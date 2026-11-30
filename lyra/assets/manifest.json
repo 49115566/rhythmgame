@@ -6,6 +6,314 @@
   },
   "steps": [
     {
+      "id": "art/bg/bloom-theory",
+      "outputs": [
+        {
+          "path": "img/bg/bloom-theory.png",
+          "bytes": 200168,
+          "sha256": "ed8b0d9f65b0efe1cbfa8d3b8880c2673ccd1bb0f76cb45182e64eb8f13208d8",
+          "kind": "background",
+          "meta": {
+            "width": 2400,
+            "height": 1000,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.0997,
+            "max": 0.2157,
+            "standardDeviation": 0.0163,
+            "colours": 572,
+            "hfEnergy": 0.002,
+            "midTone": 0.0997,
+            "svgBytes": 7060,
+            "song": "bloom-theory",
+            "title": "Bloom Theory",
+            "genre": "future-bass",
+            "motif": "petal-bloom",
+            "stageWidth": 1600,
+            "stageHeight": 1000,
+            "bleedPx": 400,
+            "playfieldX": 832,
+            "playfieldY": 140,
+            "playfieldWidth": 736,
+            "playfieldHeight": 680,
+            "hfGate": 0.012,
+            "renderer": "rsvg-convert",
+            "playfieldMean": 0.1171,
+            "playfieldStandardDeviation": 0.0134,
+            "playfieldMax": 0.2157,
+            "playfieldHfEnergy": 0.0022,
+            "brightnessMinMean": 0.0582,
+            "brightnessMinMax": 0.1294,
+            "brightnessMaxMean": 0.1994,
+            "brightnessMaxMax": 0.4314
+          }
+        }
+      ]
+    },
+    {
+      "id": "art/bg/neon-skyline",
+      "outputs": [
+        {
+          "path": "img/bg/neon-skyline.png",
+          "bytes": 191324,
+          "sha256": "bedb9125d99a4fb5f755f7fa93feb93acd4fe894834f0395285de74919d7b6d3",
+          "kind": "background",
+          "meta": {
+            "width": 2400,
+            "height": 1000,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.1004,
+            "max": 0.1882,
+            "standardDeviation": 0.0168,
+            "colours": 966,
+            "hfEnergy": 0.002,
+            "midTone": 0.1004,
+            "svgBytes": 3063,
+            "song": "neon-skyline",
+            "title": "Neon Skyline",
+            "genre": "j-pop",
+            "motif": "moon-cloud",
+            "stageWidth": 1600,
+            "stageHeight": 1000,
+            "bleedPx": 400,
+            "playfieldX": 832,
+            "playfieldY": 140,
+            "playfieldWidth": 736,
+            "playfieldHeight": 680,
+            "hfGate": 0.012,
+            "renderer": "rsvg-convert",
+            "playfieldMean": 0.1153,
+            "playfieldStandardDeviation": 0.0129,
+            "playfieldMax": 0.1882,
+            "playfieldHfEnergy": 0.0026,
+            "brightnessMinMean": 0.0587,
+            "brightnessMinMax": 0.1098,
+            "brightnessMaxMean": 0.2009,
+            "brightnessMaxMax": 0.3765
+          }
+        }
+      ]
+    },
+    {
+      "id": "art/bg/overclock",
+      "outputs": [
+        {
+          "path": "img/bg/overclock.png",
+          "bytes": 208095,
+          "sha256": "94a92084c8095c09406997c582dc7830e0d2d3659d729facf82b23ac44031b0a",
+          "kind": "background",
+          "meta": {
+            "width": 2400,
+            "height": 1000,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.0918,
+            "max": 0.1804,
+            "standardDeviation": 0.0153,
+            "colours": 806,
+            "hfEnergy": 0.0029,
+            "midTone": 0.0918,
+            "svgBytes": 4099,
+            "song": "overclock",
+            "title": "Overclock",
+            "genre": "drum-and-bass",
+            "motif": "speed-rings",
+            "stageWidth": 1600,
+            "stageHeight": 1000,
+            "bleedPx": 400,
+            "playfieldX": 832,
+            "playfieldY": 140,
+            "playfieldWidth": 736,
+            "playfieldHeight": 680,
+            "hfGate": 0.012,
+            "renderer": "rsvg-convert",
+            "playfieldMean": 0.1054,
+            "playfieldStandardDeviation": 0.0123,
+            "playfieldMax": 0.1765,
+            "playfieldHfEnergy": 0.0038,
+            "brightnessMinMean": 0.0536,
+            "brightnessMinMax": 0.1059,
+            "brightnessMaxMean": 0.1837,
+            "brightnessMaxMax": 0.3608
+          }
+        }
+      ]
+    },
+    {
+      "id": "art/bg/pixel-heart",
+      "outputs": [
+        {
+          "path": "img/bg/pixel-heart.png",
+          "bytes": 156301,
+          "sha256": "90e2cc0e316870e5a27212611fc67324a51198f31cd9a7c5c8edb34c59b94c9d",
+          "kind": "background",
+          "meta": {
+            "width": 2400,
+            "height": 1000,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.0981,
+            "max": 0.1882,
+            "standardDeviation": 0.018,
+            "colours": 453,
+            "hfEnergy": 0.0023,
+            "midTone": 0.0981,
+            "svgBytes": 3465,
+            "song": "pixel-heart",
+            "title": "Pixel Heart",
+            "genre": "chiptune",
+            "motif": "block-heart",
+            "stageWidth": 1600,
+            "stageHeight": 1000,
+            "bleedPx": 400,
+            "playfieldX": 832,
+            "playfieldY": 140,
+            "playfieldWidth": 736,
+            "playfieldHeight": 680,
+            "hfGate": 0.012,
+            "renderer": "rsvg-convert",
+            "playfieldMean": 0.1119,
+            "playfieldStandardDeviation": 0.0136,
+            "playfieldMax": 0.1882,
+            "playfieldHfEnergy": 0.0023,
+            "brightnessMinMean": 0.0574,
+            "brightnessMinMax": 0.1098,
+            "brightnessMaxMean": 0.1962,
+            "brightnessMaxMax": 0.3765
+          }
+        }
+      ]
+    },
+    {
+      "id": "art/jacket/bloom-theory",
+      "outputs": [
+        {
+          "path": "img/jackets/bloom-theory.png",
+          "bytes": 682468,
+          "sha256": "c07aea09ba4dfe39b71f9c02462f4176660e5e320ffa43e8b91060e9179beca9",
+          "kind": "jacket",
+          "meta": {
+            "width": 1600,
+            "height": 1600,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.1965,
+            "max": 0.9804,
+            "standardDeviation": 0.109,
+            "colours": 14516,
+            "hfEnergy": 0.0396,
+            "midTone": 0.1965,
+            "svgBytes": 45625,
+            "song": "bloom-theory",
+            "title": "Bloom Theory",
+            "genre": "future-bass",
+            "motif": "petal-bloom",
+            "accentPrimary": "#a66bff",
+            "accentSecondary": "#5ce1e6",
+            "renderer": "rsvg-convert",
+            "wireframeDoodle": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "art/jacket/neon-skyline",
+      "outputs": [
+        {
+          "path": "img/jackets/neon-skyline.png",
+          "bytes": 571751,
+          "sha256": "aa7c69350efc17979786ba3a0fcc7e468cb1b32929244a1ccc4753987d4cd0ab",
+          "kind": "jacket",
+          "meta": {
+            "width": 1600,
+            "height": 1600,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.183,
+            "max": 1,
+            "standardDeviation": 0.1197,
+            "colours": 16485,
+            "hfEnergy": 0.0392,
+            "midTone": 0.183,
+            "svgBytes": 39770,
+            "song": "neon-skyline",
+            "title": "Neon Skyline",
+            "genre": "j-pop",
+            "motif": "moon-cloud",
+            "accentPrimary": "#ff2d78",
+            "accentSecondary": "#35e0d0",
+            "renderer": "rsvg-convert",
+            "wireframeDoodle": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "art/jacket/overclock",
+      "outputs": [
+        {
+          "path": "img/jackets/overclock.png",
+          "bytes": 830726,
+          "sha256": "b453f6eba8cacd4deb5263645c7dff0710eeb169d241e34c990d22dcbff1d263",
+          "kind": "jacket",
+          "meta": {
+            "width": 1600,
+            "height": 1600,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.1998,
+            "max": 0.949,
+            "standardDeviation": 0.1414,
+            "colours": 22257,
+            "hfEnergy": 0.0564,
+            "midTone": 0.1998,
+            "svgBytes": 43277,
+            "song": "overclock",
+            "title": "Overclock",
+            "genre": "drum-and-bass",
+            "motif": "speed-rings",
+            "accentPrimary": "#9dff3d",
+            "accentSecondary": "#3f7dff",
+            "renderer": "rsvg-convert",
+            "wireframeDoodle": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "art/jacket/pixel-heart",
+      "outputs": [
+        {
+          "path": "img/jackets/pixel-heart.png",
+          "bytes": 547991,
+          "sha256": "01e6e7fc37540bc2eea74d8f3b298395c75343f5e9ec859184210f863fad341f",
+          "kind": "jacket",
+          "meta": {
+            "width": 1600,
+            "height": 1600,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.1996,
+            "max": 1,
+            "standardDeviation": 0.1497,
+            "colours": 5389,
+            "hfEnergy": 0.0393,
+            "midTone": 0.1996,
+            "svgBytes": 41322,
+            "song": "pixel-heart",
+            "title": "Pixel Heart",
+            "genre": "chiptune",
+            "motif": "block-heart",
+            "accentPrimary": "#ff4d9d",
+            "accentSecondary": "#ffc23d",
+            "renderer": "rsvg-convert",
+            "wireframeDoodle": false
+          }
+        }
+      ]
+    },
+    {
       "id": "bgm/menu-loop",
       "outputs": [
         {

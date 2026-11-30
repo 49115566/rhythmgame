@@ -38,6 +38,7 @@ import { fileURLToPath } from 'node:url';
 
 import { AssetAssertionError, describe, formatUnknown, assert, assertEqual, assertRange } from './lib/assert.mjs';
 import { encodeAac, probeJson, decodeToF32, requireTools, SAMPLE_RATE } from './lib/ffmpeg.mjs';
+import { requireTools as requireRasterTools } from './lib/exec.mjs';
 import {
   buildManifest,
   readManifest,
@@ -62,6 +63,8 @@ import { bloomTheory } from './synth/songs/bloom-theory.mjs';
 import { overclock } from './synth/songs/overclock.mjs';
 import { pixelHeart } from './synth/songs/pixel-heart.mjs';
 import { menuBgm } from './synth/menu-bgm.mjs';
+import { jacketSteps } from './artgen/jackets.mjs';
+import { backgroundSteps } from './artgen/backgrounds.mjs';
 import {
   assertDecodedSeam,
   assertGenreDistinctness,
@@ -113,7 +116,11 @@ const STEPS = [
     requireBreak: false,
     minSections: 1,
   }),
-  // Milestone 4 appends the raster steps here.
+  // Milestone 4: the raster half. Eight self-delivering steps in the same shape as a song —
+  // four jackets (1600×1600, one per song) and four gameplay backgrounds (2400×1000). They
+  // are not filtered into `SONG_CHECK_STEPS` below, which selects on `kind`.
+  ...jacketSteps(),
+  ...backgroundSteps(),
 ];
 
 // The songs the cross-asset checks (onset alignment and genre distinctness) run over.
@@ -596,6 +603,30 @@ function buildSteps(steps, { tempDir }) {
     // Three shapes now: an SFX reports a peak and a centroid, a song reports loudness,
     // and a loop reports its seam — for a loop the seam is the thing that can be wrong,
     // and a build line that hid it would hide the only number worth watching.
+    //
+    // A raster step (milestone 4) reports a fourth shape: mid-tone, spread, high-frequency
+    // energy and dimensions. It has no `channels` and no `lengthSamples`, which is why the
+    // audio branch below is guarded rather than assumed — without this branch the first
+    // raster step would write a valid PNG and then crash the build.
+    if (step.kind === 'jacket' || step.kind === 'background') {
+      const playfield = summary.playfieldMean === undefined ? '' : `  playfield mid ${summary.playfieldMean.toFixed(3)}`;
+      const brightness =
+        summary.brightness === undefined
+          ? ''
+          : `  ×${summary.brightness[0].factor}→${summary.brightness[0].mean.toFixed(3)}` +
+            ` ×${summary.brightness[summary.brightness.length - 1].factor}→` +
+            `${summary.brightness[summary.brightness.length - 1].mean.toFixed(3)}`;
+      const totalRasterBytes = result.outputs.reduce((sum, output) => sum + output.bytes, 0);
+      console.log(
+        `✓ ${step.id.padEnd(20)} ${result.outputs.map(output => output.path).join(', ').padEnd(30)} ` +
+          `${bytes(totalRasterBytes).padStart(9)}  ` +
+          `png ${summary.width}×${summary.height}  mid ${summary.mean.toFixed(3)}  ` +
+          `sd ${summary.standardDeviation.toFixed(3)}  hf ${summary.hfEnergy.toFixed(4)}  ` +
+          `${summary.colours} colours${playfield}${brightness}`,
+      );
+      continue;
+    }
+
     const detail =
       step.kind === 'song'
         ? `peak ${summary.integratedLufs.toFixed(2)} LUFS  tp ${summary.truePeakDbtp.toFixed(2)} dBTP  ` +
@@ -700,6 +731,7 @@ function runBuild(options) {
   }
 
   requireTools(['ffmpeg', 'ffprobe']);
+  requireRasterTools(['rsvg-convert', 'convert']);
 
   const previousText = existsSync(MANIFEST_FILE) ? readFileSync(MANIFEST_FILE, 'utf8') : null;
   const freshlyBuilt = buildSteps(steps, { tempDir: TMP_DIR });
@@ -744,6 +776,7 @@ function firstDifference(expected, actual) {
 function runCheck(options) {
   const steps = selectSteps(options.only);
   requireTools(['ffmpeg', 'ffprobe']);
+  requireRasterTools(['rsvg-convert', 'convert']);
 
   if (!existsSync(MANIFEST_FILE)) {
     console.error(`✗ ${relativeToRepo(MANIFEST_FILE)}: manifest is missing — run \`npm run assets:build\` first`);
