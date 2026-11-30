@@ -9,7 +9,10 @@
     "ios": "expo start --ios",
     "typecheck": "tsc --noEmit",
     "deps:check": "node scripts/check-deps.mjs",
-    "spike:tone": "node scripts/gen-spike-tone.mjs"
+    "spike:tone": "node scripts/gen-spike-tone.mjs",
+    "assets:build": "node ../tools/build-assets.mjs",
+    "assets:check": "node ../tools/build-assets.mjs --check",
+    "assets:clean": "node ../tools/build-assets.mjs --clean"
   },
   "devDependencies": {
     "@types/react": "~19.3.0",

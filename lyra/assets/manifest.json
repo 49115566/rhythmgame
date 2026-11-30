@@ -1,0 +1,326 @@
+{
+  "schemaVersion": 1,
+  "generator": {
+    "name": "lyra-asset-pipeline",
+    "version": "0.1.0"
+  },
+  "steps": [
+    {
+      "id": "sfx/break-charge",
+      "outputs": [
+        {
+          "path": "audio/sfx/break-charge.m4a",
+          "bytes": 10137,
+          "sha256": "dc8faf51d7324c853ac78bd3748ef2c1e43884358bbde1624ca0ab2a4a90e41b",
+          "kind": "sfx",
+          "meta": {
+            "sfx": "break-charge",
+            "group": "cue",
+            "variation": 0,
+            "character": "rising noise band plus sine swell, no closing impact",
+            "sweepHz": [
+              150,
+              1300
+            ],
+            "noiseBandHz": [
+              120,
+              5600
+            ],
+            "seed": 1583181827,
+            "peakBeforeNormaliseDbfs": -0.47,
+            "lengthSamples": 26460,
+            "lengthMs": 600,
+            "sampleRate": 44100,
+            "channels": 1,
+            "bitrate": "128k",
+            "peakDbfs": -3,
+            "encodedPeakDbfs": -2.759,
+            "encodedRmsDbfs": -16.43,
+            "containerDurationMs": 600,
+            "encodedBytes": 10137,
+            "centroidHz": 5627.2
+          }
+        }
+      ]
+    },
+    {
+      "id": "sfx/purchase-chime",
+      "outputs": [
+        {
+          "path": "audio/sfx/purchase-chime.m4a",
+          "bytes": 7829,
+          "sha256": "c97a42e2fbb37a2ce0224ed090811735b545ad0896240de9306ede4ded8a5fc3",
+          "kind": "sfx",
+          "meta": {
+            "sfx": "purchase-chime",
+            "group": "cue",
+            "variation": 0,
+            "character": "two-note arpeggio, C6 then G6, bell partial",
+            "notesHz": [
+              1046.5,
+              1568
+            ],
+            "noteStartsMs": [
+              0,
+              110
+            ],
+            "seed": 4097005099,
+            "peakBeforeNormaliseDbfs": 4.38,
+            "lengthSamples": 19845,
+            "lengthMs": 450,
+            "sampleRate": 44100,
+            "channels": 1,
+            "bitrate": "128k",
+            "peakDbfs": -3,
+            "encodedPeakDbfs": -2.967,
+            "encodedRmsDbfs": -15.12,
+            "containerDurationMs": 450,
+            "encodedBytes": 7829,
+            "centroidHz": 1830.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "sfx/stamp-hit",
+      "outputs": [
+        {
+          "path": "audio/sfx/stamp-hit.m4a",
+          "bytes": 5589,
+          "sha256": "809a4e977d8da21359cf38c30d459ffe9e2e200291b57353b02402373823cbd4",
+          "kind": "sfx",
+          "meta": {
+            "sfx": "stamp-hit",
+            "group": "cue",
+            "variation": 0,
+            "character": "low thump with inharmonic metallic sparkle 8 ms later",
+            "thumpHz": [
+              90,
+              55
+            ],
+            "partialsHz": [
+              2410,
+              3170,
+              4090
+            ],
+            "seed": 2279931656,
+            "peakBeforeNormaliseDbfs": 5.5,
+            "lengthSamples": 13230,
+            "lengthMs": 300,
+            "sampleRate": 44100,
+            "channels": 1,
+            "bitrate": "128k",
+            "peakDbfs": -3,
+            "encodedPeakDbfs": -2.023,
+            "encodedRmsDbfs": -19.626,
+            "containerDurationMs": 300,
+            "encodedBytes": 5589,
+            "centroidHz": 6987.1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sfx/tap-1",
+      "outputs": [
+        {
+          "path": "audio/sfx/tap-1.m4a",
+          "bytes": 1965,
+          "sha256": "08de5c6f267f48d91cf558a9d9906277640943fced359269f52b272505261c0e",
+          "kind": "sfx",
+          "meta": {
+            "sfx": "tap-1",
+            "group": "tap",
+            "variation": 1,
+            "character": "mid pitched click, medium decay, soft noise transient",
+            "baseHz": 1320,
+            "decayTauMs": 16,
+            "noiseMix": 0.4,
+            "pan": -0.35,
+            "panPolicy": "file pan is this fixed per-variation offset; at runtime the game adds the lane pan from lanes[] and clamps to [-1, 1]",
+            "lanes": [
+              {
+                "lane": 0,
+                "variation": 1,
+                "pan": -0.6
+              },
+              {
+                "lane": 1,
+                "variation": 2,
+                "pan": -0.2
+              },
+              {
+                "lane": 2,
+                "variation": 3,
+                "pan": 0.2
+              },
+              {
+                "lane": 3,
+                "variation": 1,
+                "pan": 0.6
+              }
+            ],
+            "seed": 2932956448,
+            "peakBeforeNormaliseDbfs": -1.13,
+            "lengthSamples": 2822,
+            "lengthMs": 63.991,
+            "sampleRate": 44100,
+            "channels": 2,
+            "bitrate": "128k",
+            "peakDbfs": -3,
+            "encodedPeakDbfs": -3.108,
+            "encodedRmsDbfs": -17.235,
+            "containerDurationMs": 63.991,
+            "encodedBytes": 1965,
+            "centroidHz": 1705.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "sfx/tap-2",
+      "outputs": [
+        {
+          "path": "audio/sfx/tap-2.m4a",
+          "bytes": 2119,
+          "sha256": "ba72245f9d620aae971e323ca6a39fd73ff15ca74ec337659c8187c315f57508",
+          "kind": "sfx",
+          "meta": {
+            "sfx": "tap-2",
+            "group": "tap",
+            "variation": 2,
+            "character": "high pitched click, short decay, bright noise transient",
+            "baseHz": 1760,
+            "decayTauMs": 11,
+            "noiseMix": 0.62,
+            "pan": 0,
+            "panPolicy": "file pan is this fixed per-variation offset; at runtime the game adds the lane pan from lanes[] and clamps to [-1, 1]",
+            "lanes": [
+              {
+                "lane": 0,
+                "variation": 1,
+                "pan": -0.6
+              },
+              {
+                "lane": 1,
+                "variation": 2,
+                "pan": -0.2
+              },
+              {
+                "lane": 2,
+                "variation": 3,
+                "pan": 0.2
+              },
+              {
+                "lane": 3,
+                "variation": 1,
+                "pan": 0.6
+              }
+            ],
+            "seed": 2983289305,
+            "peakBeforeNormaliseDbfs": -0.92,
+            "lengthSamples": 2999,
+            "lengthMs": 68.005,
+            "sampleRate": 44100,
+            "channels": 2,
+            "bitrate": "128k",
+            "peakDbfs": -3,
+            "encodedPeakDbfs": -2.842,
+            "encodedRmsDbfs": -19.126,
+            "containerDurationMs": 68.005,
+            "encodedBytes": 2119,
+            "centroidHz": 2867.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "sfx/tap-3",
+      "outputs": [
+        {
+          "path": "audio/sfx/tap-3.m4a",
+          "bytes": 2247,
+          "sha256": "a00d15eb57ff4e22140f9ef39b2f2da2fbd7e8c46dd72c005eb72f9124921364",
+          "kind": "sfx",
+          "meta": {
+            "sfx": "tap-3",
+            "group": "tap",
+            "variation": 3,
+            "character": "low pitched click, longer decay, almost no noise",
+            "baseHz": 988,
+            "decayTauMs": 23,
+            "noiseMix": 0.1,
+            "pan": 0.35,
+            "panPolicy": "file pan is this fixed per-variation offset; at runtime the game adds the lane pan from lanes[] and clamps to [-1, 1]",
+            "lanes": [
+              {
+                "lane": 0,
+                "variation": 1,
+                "pan": -0.6
+              },
+              {
+                "lane": 1,
+                "variation": 2,
+                "pan": -0.2
+              },
+              {
+                "lane": 2,
+                "variation": 3,
+                "pan": 0.2
+              },
+              {
+                "lane": 3,
+                "variation": 1,
+                "pan": 0.6
+              }
+            ],
+            "seed": 2966511686,
+            "peakBeforeNormaliseDbfs": -1.25,
+            "lengthSamples": 3175,
+            "lengthMs": 71.995,
+            "sampleRate": 44100,
+            "channels": 2,
+            "bitrate": "128k",
+            "peakDbfs": -3,
+            "encodedPeakDbfs": -3.07,
+            "encodedRmsDbfs": -16.739,
+            "containerDurationMs": 71.995,
+            "encodedBytes": 2247,
+            "centroidHz": 1169.1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sfx/ui-tick",
+      "outputs": [
+        {
+          "path": "audio/sfx/ui-tick.m4a",
+          "bytes": 2111,
+          "sha256": "7c0ca33242ee151dab118c2f437fab64b35d787c75d4fbdc616e281f67918326",
+          "kind": "sfx",
+          "meta": {
+            "sfx": "ui-tick",
+            "group": "cue",
+            "variation": 0,
+            "character": "soft 880 Hz blip, 2 ms attack, single quiet harmonic",
+            "baseHz": 880,
+            "seed": 2384904331,
+            "peakBeforeNormaliseDbfs": -0.59,
+            "lengthSamples": 2822,
+            "lengthMs": 63.991,
+            "sampleRate": 44100,
+            "channels": 1,
+            "bitrate": "128k",
+            "peakDbfs": -3,
+            "encodedPeakDbfs": -3.015,
+            "encodedRmsDbfs": -14.971,
+            "containerDurationMs": 63.991,
+            "encodedBytes": 2111,
+            "centroidHz": 1014.6
+          }
+        }
+      ]
+    }
+  ]
+}
