@@ -1,0 +1,17 @@
+{
+  "expo": {
+    "name": "lyra",
+    "slug": "lyra",
+    "version": "0.1.0",
+    "scheme": "lyra",
+    "orientation": "landscape",
+    "statusBar": {
+      "hidden": true
+    },
+    "newArchEnabled": true,
+    "plugins": ["expo-router"],
+    "ios": {
+      "bundleIdentifier": "com.lyra.rhythmgame"
+    }
+  }
+}
