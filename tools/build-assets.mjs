@@ -56,6 +56,8 @@ import {
   dbfs,
   PEAK_DBFS,
 } from './synth/sfx.mjs';
+import { songStep } from './synth/song-render.mjs';
+import { neonSkyline } from './synth/songs/neon-skyline.mjs';
 
 // Resolved from this file, never from `process.cwd()`, so `node tools/build-assets.mjs`
 // from the repo root and `npm run assets:build` from `lyra/` are the same command.
@@ -82,8 +84,17 @@ const PRE_ENCODE_PEAK_TOLERANCE_DB = 0.01;
 
 const STEPS = [
   ...sfxSteps(),
-  // Milestone 2 appends the songs and the menu BGM here; milestone 4 the raster steps.
+  // Milestone 2: the songs. Each delivers audio, `events.json` and `meta.json` — three
+  // outputs from one step, which is why the step contract below is a list rather than a
+  // single path. Milestone 3 appends the other three songs and the menu BGM; milestone 4
+  // the raster steps.
+  songStep({ definition: neonSkyline }),
 ];
+
+// Every file a step delivers, whether it is a one-output SFX or a three-output song.
+function declaredPaths(step) {
+  return step.declaredPaths ?? [step.outputPath];
+}
 
 const USAGE = `Usage: node tools/build-assets.mjs [options]
 
@@ -97,7 +108,7 @@ Options:
   --help             print this text
 
 Step ids:
-${STEPS.map(step => `  ${step.id.padEnd(24)} ${step.outputPath}`).join('\n')}
+${STEPS.map(step => `  ${step.id.padEnd(24)} ${declaredPaths(step).join(', ')}`).join('\n')}
 `;
 
 function usageError(message) {
@@ -195,10 +206,56 @@ function tempPaths(step, root) {
   };
 }
 
-// Renders the step, encodes the WAV into `outFile`, and asserts the delivered file. The
-// WAV is deleted as soon as ffmpeg has read it: intermediate PCM must never enter the
-// tree (`.gitignore` covers `assets/.tmp/` as a second line of defence).
-function renderStep(step, { tempDir, outFile }) {
+// Renders a step and delivers its output(s).
+//
+// Two step shapes share this function. A milestone-1 **SFX** step renders mono or
+// stereo Float32 channels through `step.render()` and returns one encoded file. A
+// **song** step owns its whole pipeline — render, normalise, encode, verify, write JSON
+// — and returns the list of files it delivered. Which shape a step is, is declared by
+// the step itself (`step.render({tempDir, outDir})` returning `{ outputs }` means the
+// step is self-delivering), so the orchestrator holds no per-kind knowledge and adding
+// a third shape later cannot mean editing this branch twice.
+const SFX_CONTRACT = {
+  peakPolicy: 'exact',
+  peakDbfs: PEAK_DBFS,
+  maxBytes: 512 * 1024,
+  durationToleranceSamples: 0,
+  measureCentroid: true,
+};
+
+function stepContract(step) {
+  return { ...SFX_CONTRACT, ...(step.audio ?? {}) };
+}
+
+function renderStep(step, { tempDir, outDir }) {
+  // A self-delivering step (a song) writes its own declared outputs into `outDir`.
+  if (step.declaredPaths) {
+    const result = step.render({ tempDir, outDir });
+    if (!Array.isArray(result.outputs) || result.outputs.length === 0) {
+      throw new AssetAssertionError(step.outputPath, 'step declares paths but its render returned no outputs');
+    }
+    const declared = [...step.declaredPaths].sort().join(',');
+    const produced = result.outputs.map(output => output.path).sort().join(',');
+    if (declared !== produced) {
+      throw new AssetAssertionError(
+        step.outputPath,
+        `render delivered [${produced}] but the step declares [${declared}]`,
+      );
+    }
+    for (const output of result.outputs) {
+      const file = path.join(outDir, output.path);
+      if (!existsSync(file)) {
+        throw new AssetAssertionError(output.path, 'declared output was not written');
+      }
+      if (sha256File(file) !== output.sha256) {
+        throw new AssetAssertionError(output.path, 'the file on disk does not match the hash the step reported');
+      }
+    }
+    return result;
+  }
+
+  const contract = stepContract(step);
+  const outFile = path.join(outDir, step.outputPath);
   const rendered = step.render();
 
   if (!Array.isArray(rendered.channels) || rendered.channels.length !== step.channels) {
@@ -218,6 +275,8 @@ function renderStep(step, { tempDir, outFile }) {
 
   // The render's own peak, before encoding. Asserted exactly at −3 dBFS because that is
   // a decision this pipeline makes and can guarantee; the codec's overshoot is not.
+  // `peakPolicy: 'normalised'` would skip the fixed target — no milestone-1 step asks
+  // for that, and the default keeps their bytes where they are.
   let prePeak = 0;
   for (const channel of rendered.channels) {
     for (const sample of channel) {
@@ -226,10 +285,10 @@ function renderStep(step, { tempDir, outFile }) {
     }
   }
   const prePeakDb = dbfs(prePeak);
-  if (!(Math.abs(prePeakDb - PEAK_DBFS) <= PRE_ENCODE_PEAK_TOLERANCE_DB)) {
+  if (contract.peakPolicy === 'exact' && !(Math.abs(prePeakDb - contract.peakDbfs) <= PRE_ENCODE_PEAK_TOLERANCE_DB)) {
     throw new AssetAssertionError(
       step.outputPath,
-      `rendered peak is ${prePeakDb.toFixed(3)} dBFS, expected ${PEAK_DBFS} dBFS ±${PRE_ENCODE_PEAK_TOLERANCE_DB}`,
+      `rendered peak is ${prePeakDb.toFixed(3)} dBFS, expected ${contract.peakDbfs} dBFS ±${PRE_ENCODE_PEAK_TOLERANCE_DB}`,
     );
   }
 
@@ -243,7 +302,7 @@ function renderStep(step, { tempDir, outFile }) {
     rmSync(wav, { force: true });
   }
 
-  const measured = assertEncoded(step, m4a, prePeakDb);
+  const measured = assertEncoded(step, m4a, prePeakDb, contract);
 
   // Delivery is a rename from the temp directory: measured, ffmpeg's output bytes do not
   // depend on the file's name or directory, so staging cannot change what ships.
@@ -254,34 +313,47 @@ function renderStep(step, { tempDir, outFile }) {
   const outputBytes = statSync(outFile).size;
 
   return {
-    output: {
-      path: step.outputPath,
-      bytes: outputBytes,
-      sha256,
-      kind: step.kind,
-      meta: {
-        ...rendered.meta,
-        lengthSamples: step.lengthSamples,
-        lengthMs: step.lengthMs,
-        sampleRate: SAMPLE_RATE,
-        channels: step.channels,
-        bitrate: step.bitrate,
-        peakDbfs: PEAK_DBFS,
-        encodedPeakDbfs: measured.encodedPeakDbfs,
-        encodedRmsDbfs: measured.encodedRmsDbfs,
-        containerDurationMs: measured.containerDurationMs,
-        encodedBytes: outputBytes,
-        centroidHz: measured.centroidHz,
+    outputs: [
+      {
+        path: step.outputPath,
+        bytes: outputBytes,
+        sha256,
+        kind: step.kind,
+        meta: {
+          ...rendered.meta,
+          lengthSamples: step.lengthSamples,
+          lengthMs: step.lengthMs,
+          sampleRate: SAMPLE_RATE,
+          channels: step.channels,
+          bitrate: step.bitrate,
+          peakDbfs: contract.peakDbfs,
+          encodedPeakDbfs: measured.encodedPeakDbfs,
+          encodedRmsDbfs: measured.encodedRmsDbfs,
+          containerDurationMs: measured.containerDurationMs,
+          encodedBytes: outputBytes,
+          centroidHz: measured.centroidHz,
+        },
       },
-    },
+    ],
     measured,
+    summary: {
+      lengthSamples: step.lengthSamples,
+      channels: step.channels,
+      encodedPeakDbfs: measured.encodedPeakDbfs,
+      centroidHz: measured.centroidHz,
+      containerFrameDelta: 0,
+    },
   };
 }
 
 // Asserts the *encoded* file: codec, rate, channels, container duration in frames, the
 // decoded peak band, and that there is signal at all. Done on the file ffmpeg wrote, not
 // on the buffer the renderer produced, because the file is what ships.
-function assertEncoded(step, file, prePeakDb) {
+//
+// `contract` carries the per-step differences (see `stepContract`). The defaults are
+// milestone 1's values exactly, so the seven SFX steps keep the assertions they shipped
+// with: an exact frame count, a 512 KB cap and a measured spectral centroid.
+function assertEncoded(step, file, prePeakDb, contract) {
   const assetPath = step.outputPath;
   const probe = probeJson(file, { cwd: REPO_ROOT });
   const { stream, format } = probe;
@@ -294,7 +366,17 @@ function assertEncoded(step, file, prePeakDb) {
   // count exactly. This is what lets charts and audio agree by construction instead of
   // by measurement. Measured exact for all seven SFX on ffmpeg 6.1.1; a step whose
   // encoder pads differently fails here rather than drifting silently.
-  assertEqual(stream.duration_ts, step.lengthSamples, assetPath, 'container duration_ts (frames)');
+  //
+  // `durationToleranceSamples` is 0 for every SFX step and 44 (1 ms) for a song, where
+  // measured encoder behaviour makes an exact match impossible — see the header of
+  // `tools/synth/song-render.mjs`.
+  const delta = stream.duration_ts - step.lengthSamples;
+  assert(
+    Math.abs(delta) <= contract.durationToleranceSamples,
+    assetPath,
+    `container duration_ts is ${stream.duration_ts}, ${delta} frames from the declared ${step.lengthSamples} ` +
+      `(tolerance ±${contract.durationToleranceSamples})`,
+  );
 
   // The container's reported duration is a derived float and rounds down by up to a
   // millisecond (0.063991 for 2822/44100 = 0.0639909…), so it is checked in a band.
@@ -309,7 +391,11 @@ function assertEncoded(step, file, prePeakDb) {
   );
 
   assert(format.size > 0, assetPath, 'delivered file is empty');
-  assert(format.size < 512 * 1024, assetPath, `delivered file is ${format.size} bytes, far above any SFX budget`);
+  assert(
+    format.size < contract.maxBytes,
+    assetPath,
+    `delivered file is ${format.size} bytes, above the step's ${contract.maxBytes}-byte cap`,
+  );
 
   const decoded = decodeToF32(file, { channels: step.channels });
   let peak = 0;
@@ -346,9 +432,10 @@ function assertEncoded(step, file, prePeakDb) {
     encodedPeakDbfs,
     encodedRmsDbfs,
     containerDurationMs: Number(containerDurationMs.toFixed(3)),
+    containerFrameDelta: delta,
     // The centroid is measured on the decoded file: it is the timbre the player hears,
-    // not the one the renderer intended.
-    centroidHz: Number(spectralCentroid(decoded.channels).toFixed(1)),
+    // not the one the renderer intended. A song skips it — see `stepContract`.
+    centroidHz: contract.measureCentroid ? Number(spectralCentroid(decoded.channels).toFixed(1)) : null,
     decodedFrames: decoded.frames,
   };
 }
@@ -395,10 +482,9 @@ function buildSteps(steps, { tempDir }) {
   const measuredById = new Map();
 
   for (const step of steps) {
-    const outFile = path.join(ASSETS_DIR, step.outputPath);
     let result;
     try {
-      result = renderStep(step, { tempDir, outFile });
+      result = renderStep(step, { tempDir, outDir: ASSETS_DIR });
     } catch (error) {
       if (error instanceof AssetAssertionError) {
         console.error(`✗ ${step.id} ${error.path}: ${error.reason}`);
@@ -406,17 +492,22 @@ function buildSteps(steps, { tempDir }) {
       }
       throw error;
     }
-    outputsById.set(step.id, [result.output]);
+    outputsById.set(step.id, result.outputs);
     measuredById.set(step.id, result.measured);
 
-    const { measured } = result;
+    const { summary } = result;
+    const detail =
+      step.kind === 'song'
+        ? `peak ${summary.integratedLufs.toFixed(2)} LUFS  tp ${summary.truePeakDbtp.toFixed(2)} dBTP  ` +
+          `${summary.eventCount} events  frames ${formatDelta(summary.containerFrameDelta)}`
+        : `peak ${summary.encodedPeakDbfs.toFixed(2)} dBFS  centroid ${summary.centroidHz.toFixed(0)} Hz`;
+
+    const totalBytes = result.outputs.reduce((sum, output) => sum + output.bytes, 0);
     console.log(
-      `✓ ${step.id.padEnd(20)} ${step.outputPath.padEnd(30)} ` +
-        `${bytes(result.output.bytes).padStart(9)}  ` +
+      `✓ ${step.id.padEnd(20)} ${result.outputs.map(output => output.path).join(', ').padEnd(30)} ` +
+        `${bytes(totalBytes).padStart(9)}  ` +
         `aac ${SAMPLE_RATE} Hz ${step.channels === 1 ? 'mono' : `${step.channels}ch`}  ` +
-        `${step.lengthSamples} frames  ` +
-        `peak ${measured.encodedPeakDbfs.toFixed(2)} dBFS  ` +
-        `centroid ${measured.centroidHz.toFixed(0)} Hz`,
+        `${summary.lengthSamples} frames  ${detail}`,
     );
   }
 
@@ -427,6 +518,12 @@ function buildSteps(steps, { tempDir }) {
   }
 
   return outputsById;
+}
+
+// Shows a container frame delta with its sign, because "−25 frames" is a measurement and
+// "25 frames" reads like a rounding error in the wrong direction.
+function formatDelta(delta) {
+  return `${delta >= 0 ? '+' : ''}${delta}`;
 }
 
 // Builds the manifest for the *whole* code-declared step list, reusing committed records
@@ -551,36 +648,51 @@ function runCheck(options) {
 
   try {
     for (const step of steps) {
-      const outFile = path.join(ASSETS_DIR, step.outputPath);
-
-      // 1. The delivered file must still be the one the manifest describes.
-      if (!existsSync(outFile)) {
-        report(step.outputPath, 'declared output is missing from lyra/assets');
-        continue;
-      }
-      const onDiskHash = sha256File(outFile);
+      const paths = declaredPaths(step);
       const declared = declaredById.get(step.id);
       if (!declared) {
         report(step.outputPath, `step "${step.id}" has no record in the manifest`);
         continue;
       }
-      const declaredOutput = declared.find(output => output.path === step.outputPath);
-      if (!declaredOutput) {
-        report(step.outputPath, `step "${step.id}" does not declare this path in the manifest`);
-        continue;
-      }
-      if (onDiskHash !== declaredOutput.sha256) {
-        report(
-          step.outputPath,
-          `file on disk has sha256 ${onDiskHash.slice(0, 16)}…, manifest says ${declaredOutput.sha256.slice(0, 16)}…`,
-        );
-        continue;
-      }
 
-      // 2. Re-render it elsewhere and require the same bytes.
+      // 1. Every delivered file must still be the one the manifest describes. A song
+      //    delivers three, so a check that looked only at `outputPath` would vouch for an
+      //    `events.json` nobody verified — and that file is phase 4's input.
+      let missing = false;
+      const declaredOutputs = [];
+      for (const outputPath of paths) {
+        const file = path.join(ASSETS_DIR, outputPath);
+        if (!existsSync(file)) {
+          report(outputPath, 'declared output is missing from lyra/assets');
+          missing = true;
+          continue;
+        }
+        const declaredOutput = declared.find(output => output.path === outputPath);
+        if (!declaredOutput) {
+          report(outputPath, `step "${step.id}" does not declare this path in the manifest`);
+          missing = true;
+          continue;
+        }
+        const onDiskHash = sha256File(file);
+        if (onDiskHash !== declaredOutput.sha256) {
+          report(
+            outputPath,
+            `file on disk has sha256 ${onDiskHash.slice(0, 16)}…, manifest says ${declaredOutput.sha256.slice(0, 16)}…`,
+          );
+          missing = true;
+          continue;
+        }
+        declaredOutputs.push(declaredOutput);
+      }
+      if (missing) continue;
+
+      // 2. Re-render it elsewhere and require the same bytes. `outDir` is the scratch
+      //    directory, so the re-render never overwrites the committed asset it is
+      //    comparing against.
+      const stepDir = path.join(checkDir, step.id.replace(/\//g, '-'));
       let result;
       try {
-        result = renderStep(step, { tempDir: checkDir, outFile: path.join(checkDir, `${step.id.replace(/\//g, '-')}-out.m4a`) });
+        result = renderStep(step, { tempDir: stepDir, outDir: stepDir });
       } catch (error) {
         if (error instanceof AssetAssertionError) {
           report(error.path, `re-render failed: ${error.reason}`);
@@ -588,23 +700,35 @@ function runCheck(options) {
         }
         throw error;
       }
-      freshlyBuilt.set(step.id, [result.output]);
+      freshlyBuilt.set(step.id, result.outputs);
       measuredById.set(step.id, result.measured);
 
-      if (result.output.sha256 !== declaredOutput.sha256) {
-        report(
-          step.outputPath,
-          `re-rendered sha256 ${result.output.sha256.slice(0, 16)}… differs from the committed ` +
-            `${declaredOutput.sha256.slice(0, 16)}… — the generator is no longer reproducing its output`,
-        );
-        continue;
+      let differs = false;
+      for (const output of result.outputs) {
+        const committed = declaredOutputs.find(candidate => candidate.path === output.path);
+        if (!committed) {
+          report(output.path, `re-render produced a file the manifest does not list for step "${step.id}"`);
+          differs = true;
+          continue;
+        }
+        if (output.sha256 !== committed.sha256) {
+          report(
+            output.path,
+            `re-rendered sha256 ${output.sha256.slice(0, 16)}… differs from the committed ` +
+              `${committed.sha256.slice(0, 16)}… — the generator is no longer reproducing its output`,
+          );
+          differs = true;
+          continue;
+        }
+        if (output.bytes !== committed.bytes) {
+          report(output.path, `re-rendered size ${output.bytes} differs from the committed ${committed.bytes}`);
+          differs = true;
+        }
       }
-      if (result.output.bytes !== declaredOutput.bytes) {
-        report(step.outputPath, `re-rendered size ${result.output.bytes} differs from the committed ${declaredOutput.bytes}`);
-        continue;
-      }
+      if (differs) continue;
 
-      console.log(`✓ ${step.id.padEnd(20)} byte-identical (${result.output.sha256.slice(0, 16)}…)`);
+      const hashes = result.outputs.map(output => output.sha256.slice(0, 16) + '…').join(' ');
+      console.log(`✓ ${step.id.padEnd(20)} byte-identical (${hashes})`);
     }
 
     try {
@@ -698,8 +822,11 @@ function runClean() {
   assertSpikeToneIntact('before cleaning');
 
   // Only paths the code declares, plus the manifest. No globbing: a wildcard is how a
-  // clean step eats something it did not generate.
-  const targets = STEPS.map(step => assertCleanable(path.join(ASSETS_DIR, step.outputPath)));
+  // clean step eats something it did not generate. A song declares three paths, so every
+  // one of them is listed rather than just its audio.
+  const targets = STEPS.flatMap(step =>
+    declaredPaths(step).map(outputPath => assertCleanable(path.join(ASSETS_DIR, outputPath))),
+  );
   targets.push(assertCleanable(MANIFEST_FILE));
   targets.push(assertCleanable(TMP_DIR));
 
