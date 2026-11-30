@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "song": "song/neon-skyline",
+  "title": "Neon Skyline",
+  "artist": "Lyra Sound",
+  "genre": "j-pop",
+  "schema": {
+    "bpm": 168,
+    "sampleRate": 44100,
+    "beatsPerBar": 4,
+    "totalBars": 36,
+    "samplesPerBeat": 15750,
+    "samplesPerBar": 63000,
+    "samplesPerBeatIsInteger": true,
+    "lengthSamples": 2268000,
+    "lengthMs": 51428.571,
+    "sectionOrder": [
+      "INTRO",
+      "A",
+      "B",
+      "BREAK",
+      "OUTRO"
+    ]
+  },
+  "sections": [
+    {
+      "index": 0,
+      "name": "INTRO",
+      "bars": 6,
+      "startBar": 0,
+      "endBar": 6,
+      "startSample": 0,
+      "endSample": 378000,
+      "startMs": 0,
+      "endMs": 8571.429
+    },
+    {
+      "index": 1,
+      "name": "A",
+      "bars": 10,
+      "startBar": 6,
+      "endBar": 16,
+      "startSample": 378000,
+      "endSample": 1008000,
+      "startMs": 8571.429,
+      "endMs": 22857.143
+    },
+    {
+      "index": 2,
+      "name": "B",
+      "bars": 10,
+      "startBar": 16,
+      "endBar": 26,
+      "startSample": 1008000,
+      "endSample": 1638000,
+      "startMs": 22857.143,
+      "endMs": 37142.857
+    },
+    {
+      "index": 3,
+      "name": "BREAK",
+      "bars": 6,
+      "startBar": 26,
+      "endBar": 32,
+      "startSample": 1638000,
+      "endSample": 2016000,
+      "startMs": 37142.857,
+      "endMs": 45714.286
+    },
+    {
+      "index": 4,
+      "name": "OUTRO",
+      "bars": 4,
+      "startBar": 32,
+      "endBar": 36,
+      "startSample": 2016000,
+      "endSample": 2268000,
+      "startMs": 45714.286,
+      "endMs": 51428.571
+    }
+  ],
+  "breakSection": {
+    "startSample": 1638000,
+    "endSample": 2016000,
+    "startMs": 37142.857,
+    "endMs": 45714.286
+  },
+  "loop": null,
+  "master": {
+    "peakBeforeLimitDbfs": 3.2046,
+    "targetGainDb": -4.7046,
+    "peakAfterLimitDbfs": -2.3804,
+    "limiterSamplesTouched": 30415,
+    "ceilingDbfs": -1.5,
+    "kneeDbfs": -6
+  },
+  "voices": [
+    {
+      "voice": "kick",
+      "events": 110
+    },
+    {
+      "voice": "snare",
+      "events": 58
+    },
+    {
+      "voice": "hat",
+      "events": 284
+    },
+    {
+      "voice": "bass",
+      "events": 258
+    },
+    {
+      "voice": "chordPad",
+      "events": 98
+    },
+    {
+      "voice": "lead",
+      "events": 126
+    },
+    {
+      "voice": "fx",
+      "events": 7
+    }
+  ],
+  "notes": "J-pop at 168 BPM. Stabs on a syncopated 16th grid, bell lead on the hook, four-on-the-floor in A and B, drums out for the first four bars of BREAK."
+}

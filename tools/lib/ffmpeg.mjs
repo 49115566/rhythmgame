@@ -150,9 +150,69 @@ export function encodeAac({ input, output, bitrate, channels, cwd }) {
   return { output, command: printableCommand('ffmpeg', args, cwd ?? process.cwd()) };
 }
 
-// Parsed shape: `{ streams: { codec_name, sample_rate, channels, duration, duration_ts,
-// bit_rate, nb_frames }, format: { duration, size } }`. Values are numbers where
-// ffprobe emits a number-looking string, except codec_name which stays a string.
+// Measured loudness, from ffmpeg's EBU R128 meter.
+//
+// Parsed from `ebur128=peak=true`'s summary block rather than from `loudnorm`'s JSON,
+// for a reason worth recording: `loudnorm` reports the numbers it *decided* on, and in
+// one-pass mode it silently switches to `normalization_type: "dynamic"` on peaky
+// material and then misses its own target (measured: −16.59 LUFS for a requested −14,
+// with the encoded file at +0.7 dBFS true peak). `ebur128` is a meter, not a
+// controller: it reports what is there.
+//
+//   I   — integrated loudness over the gated programme, in LUFS
+//   TP  — maximum true peak (4× oversampled), in dBTP
+//   LRA — loudness range, in LU
+//
+// The summary is the last thing ebur128 prints, so the parse starts from the final
+// `Summary:` marker. A missing marker is an error rather than a silently-zero reading:
+// a loudness of 0 LUFS would pass a band check and mean nothing.
+export function measureLoudness(file, { cwd } = {}) {
+  requireTools(['ffmpeg']);
+  if (!existsSync(file)) {
+    throw new Error(`measureLoudness: ${file} does not exist`);
+  }
+  const args = ['-nostdin', '-hide_banner', '-nostats', '-i', file, '-af', 'ebur128=peak=true', '-f', 'null', '-'];
+  const result = spawnSync('ffmpeg', args, {
+    encoding: 'utf8',
+    timeout: FFMPEG_TIMEOUT_MS,
+    maxBuffer: MAX_BUFFER,
+    cwd,
+  });
+  if (result.error) {
+    if (result.error.code === 'ENOENT') throw new Error(`ffmpeg not available — ${INSTALL_HINT}.`);
+    throw new Error(`could not run ffmpeg: ${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    const stderr = String(result.stderr ?? '').trim();
+    throw new Error(`ffmpeg ebur128 exited ${result.status}${stderr ? `\n${stderr}` : ''}`);
+  }
+  return parseEbur128(String(result.stderr ?? ''));
+}
+
+// Exported so the shape can be tested against a captured log without running ffmpeg.
+export function parseEbur128(log) {
+  const summaryAt = log.lastIndexOf('Summary:');
+  if (summaryAt < 0) {
+    throw new Error('ebur128 produced no summary block — cannot measure loudness');
+  }
+  const summary = log.slice(summaryAt);
+
+  const integrated = /I:\s*(-?\d+(?:\.\d+)?|-inf)\s*LUFS/i.exec(summary);
+  const range = /LRA:\s*(-?\d+(?:\.\d+)?)\s*LU/i.exec(summary);
+  const truePeak = /Peak:\s*(-?\d+(?:\.\d+)?|-inf)\s*dBFS/i.exec(summary);
+
+  if (!integrated) throw new Error('ebur128 summary has no integrated loudness (I)');
+  if (!truePeak) throw new Error('ebur128 summary has no true peak (Peak)');
+
+  const number = match => (match && /-inf/i.test(match[1]) ? -Infinity : Number(match[1]));
+
+  return {
+    integratedLufs: number(integrated),
+    truePeakDbtp: number(truePeak),
+    loudnessRangeLu: range ? Number(range[1]) : null,
+  };
+}
+
 export function probeJson(file, { cwd } = {}) {
   requireTools(['ffprobe']);
   const fields = 'codec_name,sample_rate,channels,duration,duration_ts,bit_rate,nb_frames';

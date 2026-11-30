@@ -321,6 +321,92 @@
           }
         }
       ]
+    },
+    {
+      "id": "song/neon-skyline",
+      "outputs": [
+        {
+          "path": "audio/songs/neon-skyline.events.json",
+          "bytes": 214168,
+          "sha256": "718724a99de0946869b450b862ec796cc750893e46a084fd00abb7d68ceb1bcf",
+          "kind": "song-events",
+          "meta": {
+            "song": "song/neon-skyline",
+            "eventCount": 941,
+            "countByVoice": {
+              "bass": 258,
+              "chordPad": 98,
+              "fx": 7,
+              "hat": 284,
+              "kick": 110,
+              "lead": 126,
+              "snare": 58
+            },
+            "sectionNames": [
+              "INTRO",
+              "A",
+              "B",
+              "BREAK",
+              "OUTRO"
+            ]
+          }
+        },
+        {
+          "path": "audio/songs/neon-skyline.m4a",
+          "bytes": 1122214,
+          "sha256": "e835279b03c3128aefdad68c573a5bf72289a8e41c98f34d083e65f401fd252c",
+          "kind": "song-audio",
+          "meta": {
+            "title": "Neon Skyline",
+            "genre": "j-pop",
+            "bpm": 168,
+            "sampleRate": 44100,
+            "lengthSamples": 2268000,
+            "lengthMs": 51428.571,
+            "samplesPerBeat": 15750,
+            "samplesPerBar": 63000,
+            "samplesPerBeatIsInteger": true,
+            "totalBars": 36,
+            "eventCount": 941,
+            "sectionNames": [
+              "INTRO",
+              "A",
+              "B",
+              "BREAK",
+              "OUTRO"
+            ],
+            "breakStartSample": 1638000,
+            "breakEndSample": 2016000,
+            "integratedLufs": -14,
+            "truePeakDbtp": -1.9,
+            "loudnessRangeLu": 11.3,
+            "normalisationGainDb": 1.1,
+            "preEncodePeakDbfs": -2.516,
+            "limiterSamplesTouched": 69222,
+            "containerDurationTs": 2267975,
+            "containerFrameDelta": -25,
+            "containerToleranceSamples": 44,
+            "encodeAttempts": 1,
+            "loudnessPasses": 2,
+            "encodedBytes": 1122214,
+            "bitrate": "160k"
+          }
+        },
+        {
+          "path": "audio/songs/neon-skyline.meta.json",
+          "bytes": 2502,
+          "sha256": "c5325c856f9940e19a5769260a3662ee25f541ba11b714c6f61abf525286bcb2",
+          "kind": "song-meta",
+          "meta": {
+            "song": "song/neon-skyline",
+            "title": "Neon Skyline",
+            "genre": "j-pop",
+            "bpm": 168,
+            "lengthSamples": 2268000,
+            "lengthMs": 51428.571
+          }
+        }
+      ]
     }
   ]
 }
