@@ -1,0 +1,130 @@
+{
+  "schemaVersion": 1,
+  "image": "img/atlas/note-skins.png",
+  "width": 1280,
+  "height": 512,
+  "cellSize": 256,
+  "columns": 5,
+  "rows": 2,
+  "anchorUnits": "frame",
+  "skins": {
+    "default": {
+      "title": "Default",
+      "unlocked": true,
+      "frames": {
+        "tap": {
+          "x": 35,
+          "y": 35,
+          "w": 186,
+          "h": 186,
+          "anchorX": 93,
+          "anchorY": 93,
+          "anchorOrigin": "frame-centre"
+        },
+        "flick": {
+          "x": 294,
+          "y": 38,
+          "w": 193,
+          "h": 180,
+          "anchorX": 97,
+          "anchorY": 90,
+          "anchorOrigin": "frame-centre"
+        },
+        "slide": {
+          "x": 600,
+          "y": 27,
+          "w": 80,
+          "h": 177,
+          "anchorX": 40,
+          "anchorY": 89,
+          "anchorOrigin": "frame-centre"
+        },
+        "hold": {
+          "x": 796,
+          "y": 86,
+          "w": 200,
+          "h": 84,
+          "anchorX": 162,
+          "anchorY": 42,
+          "anchorOrigin": "cap-head",
+          "nineSlice": {
+            "left": 42,
+            "right": 72,
+            "top": 42,
+            "bottom": 42,
+            "stretchAxis": "x"
+          },
+          "stretchBandSpread": 0
+        },
+        "break": {
+          "x": 1048,
+          "y": 19,
+          "w": 208,
+          "h": 199,
+          "anchorX": 104,
+          "anchorY": 100,
+          "anchorOrigin": "frame-centre"
+        }
+      }
+    },
+    "primary": {
+      "title": "Primary",
+      "unlocked": false,
+      "frames": {
+        "tap": {
+          "x": 31,
+          "y": 287,
+          "w": 194,
+          "h": 194,
+          "anchorX": 97,
+          "anchorY": 97,
+          "anchorOrigin": "frame-centre"
+        },
+        "flick": {
+          "x": 302,
+          "y": 310,
+          "w": 169,
+          "h": 148,
+          "anchorX": 85,
+          "anchorY": 74,
+          "anchorOrigin": "frame-centre"
+        },
+        "slide": {
+          "x": 538,
+          "y": 344,
+          "w": 214,
+          "h": 80,
+          "anchorX": 107,
+          "anchorY": 40,
+          "anchorOrigin": "frame-centre"
+        },
+        "hold": {
+          "x": 792,
+          "y": 356,
+          "w": 208,
+          "h": 56,
+          "anchorX": 172,
+          "anchorY": 28,
+          "anchorOrigin": "cap-head",
+          "nineSlice": {
+            "left": 28,
+            "right": 66,
+            "top": 28,
+            "bottom": 28,
+            "stretchAxis": "x"
+          },
+          "stretchBandSpread": 0
+        },
+        "break": {
+          "x": 1054,
+          "y": 273,
+          "w": 196,
+          "h": 222,
+          "anchorX": 98,
+          "anchorY": 111,
+          "anchorOrigin": "frame-centre"
+        }
+      }
+    }
+  }
+}
