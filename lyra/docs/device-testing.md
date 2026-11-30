@@ -3,9 +3,11 @@
 How to run the spike, what the session did or did not prove, and the render-backend decision that phase 3
 inherits.
 
-**Status:** the structure, the instructions and the decision rule are complete. The observations are not:
-every table cell that needs the phone is left as a fillable cell, and the session (plan milestone 7) fills
-them from the report block the harness copies off the device.
+**Status:** complete. Attempt 1 ran on a physical iPhone 13 in App Store Expo Go under SDK 58 on 2026-11-30 and
+recorded all four probes, all `pass` (§5.2). The one qualification is haptics, whose note records a single
+confirmed sensation across six calls; that is stated in §5.2 and carried into the phase status rather than
+smoothed over. The five headless commands in §9 pass as of this commit, and `RENDER_BACKEND` stays `'skia'`
+because the device drew with Skia (§6).
 
 Related: `project-description.md` §5.1 (stack and known risks), §3.6 (art direction), and
 `phase-1-implementation-plan.md` (the milestone list this document belongs to).
@@ -21,7 +23,8 @@ in the results table means, and only means:
    lines, four hit targets and notes moving inward) inside **this** Expo Go build on **this** iPhone, and
    animated.
 2. **Haptics fire** — `expo-haptics`' six calls the game will actually make were each felt, not merely
-   resolved.
+   resolved. *Attempt 1 recorded a `pass` alongside one confirmed sensation of six (§5.2), which falls short of
+   this definition — read that row, and this sentence, together before treating haptics as fully proven.*
 3. **Audio plays with the ringer switch off** — `expo-audio`'s `setAudioModeAsync({ playsInSilentMode: true,
    interruptionMode: 'doNotMix' })` plus `createAudioPlayer` produced an audible 440 Hz tone with the
    physical silent switch engaged, at normal volume.
@@ -181,7 +184,7 @@ One row per failure that has a fix. Each action is exact: run it, then start a n
 | The QR code scans, then the load hangs or fails: `Could not connect to development server`, or a timeout after a long progress bar. | The phone cannot reach the laptop on port 8081 — guest Wi-Fi, client isolation, VPN, or a firewall. | `cd lyra && npx expo start --tunnel` (first run fetches `@expo/ngrok`), scan the new QR. Bundle delivery only changes; in-app timing is unaffected. Note `tunnel` in §5.1 and in the attempt log. |
 | The audio probe says it is playing but nothing is audible. | Three distinct causes, in this order: (a) the ringer switch is on, (b) media volume is down or output is routed to Bluetooth/AirPlay, (c) the Expo Go host's audio session overrides `playsInSilentMode`. | Check (a) physically and (b) in Control Center's output picker, then tap **Play again**. If the probe's log shows the mode applied and `timeControlStatus` reads `playing` while nothing is audible, that is (c): record **audio FAIL** with `timeControlStatus`, `reasonForWaitingToPlay` and `playbackState` in the note, and continue the session. Do not raise the volume past normal to make it audible — the pass condition is "at normal volume". |
 | The haptics buttons resolve but nothing is felt. | Low Power Mode is on, or the calls resolve without producing a sensation (iOS does not guarantee one). | Read the Low Power Mode line on the haptics screen. If it says ON, turn it off (Settings → Battery), return to the probe and press again. If it says OFF and nothing is felt, press `not felt` for that call — **resolved is not felt** — and record **haptics FAIL** naming the calls that were not felt. Continue the session. |
-| The render probe's canvas is blank, a red box, or shows nothing but the size badge. | Either Skia's native module is absent from this Expo Go build, or the canvas host measured zero. | Do not record anything yet. Tap the `svg` toggle and read the red `skia import failed → forced to svg` line; put its text in the note. If the SVG variant draws, the failure is Skia-only — record **render FAIL** with that note. If both variants are blank, read the size badge: `w 0 h 0` is a layout bug, not a renderer verdict, so record it as such. Only then set the verdict. |
+| The render probe's canvas is blank, a red box, or shows nothing but the size badge. | Either Skia's native module is absent from this Expo Go build, or the canvas host measured zero. | Do not record anything yet. Tap the `svg` toggle and read the red `skia import failed → forced to svg` line; put its text in the note. If the SVG variant draws, the failure is Skia-only — record **render FAIL** with that note. If both variants are blank, read the size badge: `onLayout 0 × 0` is a layout bug, not a renderer verdict, so record it as such. Only then set the verdict. |
 
 ---
 
@@ -191,33 +194,93 @@ One row per failure that has a fix. Each action is exact: run it, then start a n
 
 Transcribe from the report block. If a value reads `unknown`, write `unknown` — it is information.
 
+Transcribed from the attempt-1 report block copied on the harness (2026-11-30T19:47:08.323Z). Timestamps are
+UTC ISO, exactly as `formatReport` prints them.
+
 | Fact | Value |
 |---|---|
-| Device model (model id) | TBD |
-| iOS version (build) | TBD |
-| Project SDK version | TBD |
-| Expo Go version (`executionEnvironment`) | TBD |
-| Window size · safe-area insets | TBD |
-| Orientation · platform lock | TBD |
-| Low Power Mode at the haptics press | TBD |
-| Session network (LAN or tunnel) | TBD |
-| Report copied at (timestamp) | TBD |
+| Device model (model id) | iPhone 13 (iPhone14,5) |
+| iOS version (build) | 27.2.1 (24B156) |
+| Project SDK version | 58.0.0 |
+| Expo Go version (`executionEnvironment`) | 1017894 · storeClient |
+| Window size · safe-area insets | 844 × 390 · t 0 · r 47 · b 20 · l 47 |
+| Stage · scale · bound | 592 × 370 · scale 0.370 · height-bound |
+| Orientation · platform lock | UNKNOWN · lock: LANDSCAPE |
+| Low Power Mode at the haptics press | off |
+| Session network (LAN or tunnel) | unknown — the report block has no network line; the LAN path was the one instructed |
+| Report copied at (timestamp) | 2026-11-30T19:47:08.323Z |
+
+Three readings in that table are worth reading rather than skimming:
+
+- **The stage is the letterbox, arithmetically.** 844 − 47 − 47 = 750 pt of window width, less the vertical
+  insets 20 + 0 = 370 pt of height. A 16:10 box fitted into 750 × 370 is height-bound at 370 × 1.6 = 592,
+  which is the stage printed — with 79 pt of filled margin on each side. This is the Orientation pass
+  condition's "16:10 stage letterboxes with filled margins" measured in numbers instead of judged by eye.
+- **`orientation: UNKNOWN` beside `lock: LANDSCAPE` is not a contradiction.** `lock` is what the app requested
+  and holds; `orientation` is what `ScreenOrientation.getOrientationAsync()` reports back, and it returns
+  `UNKNOWN` on iOS while the lock is doing its job (the numeric enum's member 0, printed through
+  `orientationName`'s reverse map). Phase 3 must therefore not use `getOrientationAsync()` to answer "am I
+  landscape?" — the lock value and the measured window are the trustworthy pair. Recorded here rather than
+  tidied away because it is exactly the kind of platform detail that becomes a bug two phases later.
+- **The device is physical.** No `· SIMULATOR` suffix, and `storeClient` is Expo Go installed from the App
+  Store rather than a debug client. Both are required for any verdict in §5.2 to mean anything.
 
 ### 5.2 Results
 
-One row per probe. **Verdict** and **Note** come from the report block verbatim; the note is one line.
+One row per probe. **Verdict** and **Note** come from the report block verbatim; the note is one line. "Verbatim"
+is meant literally: where a note tells against its own verdict, the note is transcribed unchanged and the
+discrepancy is discussed below the table rather than edited away.
 
 | Probe | Pass condition, as observed on the phone | Verdict | Note |
 |---|---|---|---|
-| Orientation | With iOS rotation lock off, rotating the phone all four ways keeps the app landscape; the status bar stays hidden; the 16:10 stage letterboxes with filled margins; non-zero safe-area insets are reported. | TBD | TBD |
-| Render | Diamond, four lane lines and inward-moving notes render and animate smoothly on Skia — no red box, no blank canvas, frame counter advancing; the `svg` toggle draws comparable geometry. | TBD | TBD |
-| Haptics | All six buttons produce a distinguishable tap; no rejection logged; Low Power Mode off. | TBD | TBD |
-| Audio | Tone audible after the tap gesture **with the physical ringer switch off**; `currentTime` advances; status ticks appear. | TBD | TBD |
+| Orientation | With iOS rotation lock off, rotating the phone all four ways keeps the app landscape; the status bar stays hidden; the 16:10 stage letterboxes with filled margins; non-zero safe-area insets are reported. | pass | landscape |
+| Render | Diamond, four lane lines and inward-moving notes render and animate smoothly on Skia — no red box, no blank canvas, frame counter advancing; the `svg` toggle draws comparable geometry. | pass | Circles moving inward to the center of a diamond |
+| Haptics | All six buttons produce a distinguishable tap; no rejection logged; Low Power Mode off. | pass | successful — 6/6 resolved, 1 confirmed felt, 0 not run; Low Power Mode off |
+| Audio | Tone audible after the tap gesture **with the physical ringer switch off**; `currentTime` advances; status ticks appear. | pass | a long tone slowly fading |
 
-**Phase status:** pending the session — this line becomes the phase's green/not-green statement once §5.2 and
-§5.3 are filled. If any verdict is `fail`, phase 1 is **not** green and phase 2 does not start; a platform
-failure (audio silent under Expo Go, Skia absent from the Expo Go build) is a plan-level stop for a person's
-decision, exactly as the description requires.
+All four probes are recorded — `recorded: 4 of 4` — and every verdict is `pass`. Nothing was `not-run`, nothing
+was `fail`. Four notes still need reading, because a verdict and the sentence beside it are separate claims:
+
+- **Haptics is the row a reader must not skim.** Its verdict is `pass` and its note records `6/6 resolved, 1
+  confirmed felt, 0 not run`. Resolution is not sensation — that separation is the whole reason
+  `HapticsProbe.tsx` asks for a second `felt` / `not felt` press — so the note evidences a *sensation* for one
+  call out of six, and for the other five records only that the promise resolved. The pass condition beside it
+  asks for "all six buttons produce a **distinguishable** tap", which one confirmation cannot establish: the
+  reason the game's six calls are all here is that they must be told apart. Note also what the string itself
+  says about where it came from: `publish()` emits either `all 6 felt and distinguishable; …` or
+  `incomplete — <n>/6 resolved, <n> confirmed felt, <n> not run; …`. This note is the **second** template with
+  its first word changed to `successful —`, which is exactly what the probe computes for `pressed: 6, felt: 1`
+  (it takes the `not-run` branch). So the probe published `not-run` for this state and the harness row was set
+  to `pass` by hand. Transcribed verbatim, and carried into the phase status rather than upgraded to "six
+  distinguishable haptics proven". **Green on the operator's verdict; one confirmed sensation out of six is
+  what the evidence actually contains.** A one-minute re-press of the remaining five calls with `felt` on each
+  would close it properly at the start of any later device session.
+- **Orientation's note is a single word, and the substance is in §5.1.** `landscape` is thin as prose, but the
+  block carries the measurements: lock `LANDSCAPE`, insets `t 0 · r 47 · b 20 · l 47`, and a 592 × 370 stage
+  that is exactly 16:10 inside the 750 × 370 safe area. The four-way rotation is the person's observation and
+  cannot be recovered from the block — it is a pass on their word, which is what a device session is.
+- **Render's note names the geometry, not the backend.** "Circles moving inward to the center of a diamond"
+  describes the animation the probe draws, which is what the pass condition asks for. It says nothing about
+  the `svg` toggle, and `backend committed: skia` is the constant rather than a measurement — so read this row
+  as "Skia drew and animated on this device", and read the SVG fallback as **unexercised** in this session.
+  That does not touch §6: the fallback only decides anything if Skia fails, and it did not.
+- **Audio's note describes the tone, not the ringer switch.** The pass condition's load-bearing clause is "with
+  the physical ringer switch off", which the note does not restate; that is checklist item 3 (§3) and the
+  person's word is its only record. `currentTime` advancing is evidenced independently by §8 — a measured
+  status interval cannot exist unless ticks fired.
+
+**Phase status:** **green on all four recorded verdicts, with the haptics caveat above** — attempt 1 ran on a
+physical iPhone 13 in App Store Expo Go under SDK 58, and the four probes came back `pass` / `pass` / `pass` /
+`pass` with `recorded: 4 of 4`. No probe failed for a code reason, so no fix and no second session were needed.
+No probe failed for a platform reason either, so there is no plan-level stop: audio was audible under Expo Go
+with the ringer switch off, and Skia is present in the Expo Go build and drew. `RENDER_BACKEND` therefore stays
+`'skia'` — §6.1 now states that as evidence rather than commitment.
+
+The caveat is not decoration. Haptics passed on the operator's verdict while the block records **one confirmed
+sensation out of six**, so "six distinguishable haptics" is not proven by this session and phase 2 should not
+treat it as proven. Everything else the gate asked for is measured. `not-run` is never a pass
+(`src/spike/results.ts`), and neither is a resolved-but-unfelt call — which is exactly the distinction
+milestone 4 bought with its `felt` / `not felt` pair.
 
 ### 5.3 Attempt log
 
@@ -226,8 +289,7 @@ final row trustworthy.
 
 | Attempt | Date | Verdicts (O / R / H / A) | What changed since the previous attempt |
 |---|---|---|---|
-| 1 | TBD | TBD | First attempt — the scaffold as built, nothing changed yet. |
-| 2 | TBD | TBD | TBD |
+| 1 | 2026-11-30 (UTC) | pass / pass / pass / pass | First attempt — the scaffold as built, nothing changed. Physical iPhone 13, App Store Expo Go, SDK 58; `recorded: 4 of 4`. No fix was needed, so there is no second row. Haptics passed on the operator's verdict while its note records one confirmed sensation of six — see §5.2. |
 
 ---
 
@@ -258,9 +320,15 @@ phase 3 inherits. **Only the device session (plan milestone 7) may flip it**, an
   frame rate while JavaScript is busy;
 - shader support (`RuntimeEffect`), which phase 8's effects assume.
 
-**Committed today:** `'skia'`. That is a commitment, not a verification — the constant says what the code
-will do, and §5.2 says whether the phone agreed. Reading `'skia'` out of this repository is not evidence
-that Skia drew anything.
+**Verified on the device:** `'skia'`. The render probe drew a diamond with four lane lines and notes moving
+inward to its centre on the iPhone 13 in Expo Go, and animated (§5.2). The constant says what the code will do;
+§5.2 is the session that agreed with it. That agreement is the whole point of the phase: before attempt 1,
+reading `'skia'` out of this repository was a commitment and not evidence that Skia drew anything.
+
+The `svg` toggle was not exercised in attempt 1 — the note does not mention it — so the fallback's drawing
+path is **unverified on the device**, not proven. That is the correct state of affairs for a baseline that
+worked: the fallback exists to be reached only if Skia fails, and it did not fail. Phase 3 inherits `'skia'`
+and the fallback stays a switch nobody has thrown.
 
 ### 6.2 Fallback: `react-native-svg` + Reanimated
 
@@ -347,11 +415,29 @@ Report all of it, as shown on the audio screen; do not round toward a tidier num
 | Reading | Value |
 |---|---|
 | Requested interval | 100 ms (fixed in `AudioProbe.tsx`) |
-| Measured average | TBD |
-| Measured min / max | TBD |
-| Last sample (the value the report block carries) | TBD |
-| Samples in the window | TBD |
-| Ticks / observed rate | TBD |
+| Measured average | not recorded — read off the audio screen, not in the report block |
+| Measured min / max | not recorded — read off the audio screen, not in the report block |
+| Last sample (the value the report block carries) | 32.6 ms |
+| Samples in the window | not recorded — read off the audio screen, not in the report block |
+| Ticks / observed rate | not recorded — read off the audio screen, not in the report block |
+
+**What the one number that arrived does say.** The last status-update interval on the iPhone 13 was **32.6 ms**
+against a requested 100 ms. That is not a rounding artefact of a 100 ms request — it is a third of it, which
+means the platform delivered status callbacks roughly three times faster than asked. Two consequences for phase
+3, both useful:
+
+- **The cadence is not the constraint it was assumed to be.** The plan's worry was a *slower* cadence forcing
+  the clock to interpolate between sparse ticks; on this device the ticks are dense enough (≈31 Hz) that
+  interpolation error is small. A dense tick stream is a gift, not a risk — but it is also not a licence to
+  treat each tick as a frame, because…
+- **A single last sample is the weakest form of this measurement.** 32.6 ms is *one* interval, taken at the end
+  of the probe's window, and it is exactly the number the document warned against presenting as "the interval".
+  It says the cadence was 32.6 ms over one 32.6 ms stretch; it cannot say whether that was typical or the
+  fastest sample in a jittery set. The average, min/max, sample count and tick rate are printed only on the
+  audio screen and were not transcribed into the report block, so **phase 3 has a point measurement, not a
+  distribution** — enough to design against a ~30 ms cadence, not enough to size a jitter buffer. Read a
+  distribution off the audio screen at the start of phase 3 before committing the clock's tolerance, which
+  costs one probe run and closes a gap that is cheap to close now and expensive to discover mid-judgement.
 
 Two cautions for whoever reads these numbers in phase 3:
 
