@@ -108,15 +108,15 @@ export function fitCanvasInto(box: Size): CanvasFit {
  */
 export const PLAYFIELD_PCT: Pct = { x: 27, y: 14, w: 46, h: 68 };
 export const VANISHING_POINT_PCT: PointPct = { x: 50, y: 48 };
-/** `elements[id=hit_targets].bounds_pct` — four fixed targets near the centre. */
-export const HIT_TARGETS_PCT: Pct = { x: 44, y: 38, w: 12, h: 16 };
+/** `elements[id=hit_targets].bounds_pct` — the box the four lanes emerge from. */
+export const SPAWN_BOX_PCT: Pct = { x: 44, y: 38, w: 12, h: 16 };
 
 /** `{432, 140, 736, 680}` design px. */
 export const PLAYFIELD: Rect = pctRectToCanvas(PLAYFIELD_PCT);
 /** `(800, 480)` design px. */
 export const VANISHING_POINT: Point = pctPointToCanvas(VANISHING_POINT_PCT);
 /** `{704, 380, 192, 160}` design px — contains the vanishing point. */
-export const HIT_TARGETS: Rect = pctRectToCanvas(HIT_TARGETS_PCT);
+export const SPAWN_BOX: Rect = pctRectToCanvas(SPAWN_BOX_PCT);
 
 /** The four corners the lane rays run toward. */
 export const PLAYFIELD_CORNERS = {
@@ -167,10 +167,10 @@ export const PLAYFIELD_CENTRE: Point = {
 /**
  * Where a ray from `origin` through `target` leaves `box`.
  *
- * The vanishing point sits inside the hit-target box, so every lane ray crosses
- * the box exactly once: take the smallest positive parameter of the four axis
- * boundary crossings. For the upper-left lane this is `(704, 391.3)` — the
- * target the notes there travel to, derived rather than hand-placed.
+ * The vanishing point sits inside the spawn box, so every lane ray crosses the
+ * box exactly once: take the smallest positive parameter of the four axis
+ * boundary crossings. For the upper-left lane this is `(704, 391.3)` — the point
+ * the notes there emerge from, derived rather than hand-placed.
  */
 export function rayBoxExit(origin: Point, target: Point, box: Rect): Point {
   const dx = target.x - origin.x;
@@ -191,18 +191,18 @@ export type LaneId = 'upperLeft' | 'upperRight' | 'lowerLeft' | 'lowerRight';
 /**
  * One of the four lanes: the wireframe's "four lane lines radiate from the
  * central vanishing area toward the four corners of the playfield", plus the
- * hit target where the lane leaves the hit-target box.
+ * spawn point where the lane leaves the spawn box.
  *
- * `from` is on the playfield border (outer, near the player); `to` is the fixed
- * hit target (inner, near the vanishing point). Notes travel `from` → `to`.
+ * `from` is the spawn point, just outside the vanishing point; `to` is the fixed
+ * hit target at the playfield corner. Notes travel `from` → `to`.
  */
 export type Lane = { id: LaneId; from: Point; to: Point };
 
 const LANE_IDS: readonly LaneId[] = ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight'];
 
 export const LANES: readonly Lane[] = LANE_IDS.map(id => {
-  const from = PLAYFIELD_CORNERS[id];
-  return { id, from, to: rayBoxExit(VANISHING_POINT, from, HIT_TARGETS) };
+  const to = PLAYFIELD_CORNERS[id];
+  return { id, from: rayBoxExit(VANISHING_POINT, to, SPAWN_BOX), to };
 });
 
 export function laneById(id: LaneId): Lane {
@@ -214,7 +214,7 @@ export function laneById(id: LaneId): Lane {
 
 /**
  * Note animation parameters. **Probe values, not wireframe contracts** — the
- * wireframe says notes travel inward along the lanes and says nothing about
+ * wireframe says notes travel outward along the lanes and says nothing about
  * tempo, so these are chosen to read clearly in a five-second glance and are
  * safe to retune (phase 3 owns real timing).
  */
@@ -242,7 +242,7 @@ export function noteProgress(elapsedMs: number, phase: number): number {
   return cycles - Math.floor(cycles);
 }
 
-/** Linear interpolation from the lane's outer end to its hit target. */
+/** Linear interpolation from the lane's spawn point to its hit target. */
 export function notePosition(lane: Lane, progress: number): Point {
   return {
     x: lane.from.x + (lane.to.x - lane.from.x) * progress,
@@ -251,10 +251,10 @@ export function notePosition(lane: Lane, progress: number): Point {
 }
 
 /**
- * Radius shrinks as a note travels inward, which reads as perspective: notes
- * near the playfield edge are "closer" and drawn larger, notes at the hit
- * targets are "further" and drawn smaller.
+ * Radius grows as a note travels outward, which reads as perspective: notes at
+ * the spawn point are "further" and drawn smaller, notes at the hit targets are
+ * "closer" and drawn larger.
  */
 export function noteRadiusAt(progress: number): number {
-  return NOTE_RADIUS_OUTER + (NOTE_RADIUS_INNER - NOTE_RADIUS_OUTER) * progress;
+  return NOTE_RADIUS_INNER + (NOTE_RADIUS_OUTER - NOTE_RADIUS_INNER) * progress;
 }

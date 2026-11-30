@@ -20,8 +20,8 @@ The phase exists to answer four questions that would invalidate the plan if the 
 in the results table means, and only means:
 
 1. **Skia renders** — `@shopify/react-native-skia` 2.14.0 drew the playfield geometry (a diamond, four lane
-   lines, four hit targets and notes moving inward) inside **this** Expo Go build on **this** iPhone, and
-   animated.
+   lines, four hit targets at the playfield corners and notes moving outward) inside **this** Expo Go build on
+   **this** iPhone, and animated.
 2. **Haptics fire** — `expo-haptics`' six calls the game will actually make were each felt, not merely
    resolved. *Attempt 1 recorded a `pass` alongside one confirmed sensation of six (§5.2), which falls short of
    this definition — read that row, and this sentence, together before treating haptics as fully proven.*
@@ -234,7 +234,7 @@ discrepancy is discussed below the table rather than edited away.
 | Probe | Pass condition, as observed on the phone | Verdict | Note |
 |---|---|---|---|
 | Orientation | With iOS rotation lock off, rotating the phone all four ways keeps the app landscape; the status bar stays hidden; the 16:10 stage letterboxes with filled margins; non-zero safe-area insets are reported. | pass | landscape |
-| Render | Diamond, four lane lines and inward-moving notes render and animate smoothly on Skia — no red box, no blank canvas, frame counter advancing; the `svg` toggle draws comparable geometry. | pass | Circles moving inward to the center of a diamond |
+| Render | Diamond, four lane lines and outward-moving notes render and animate smoothly on Skia — no red box, no blank canvas, frame counter advancing; the `svg` toggle draws comparable geometry. | pass | Circles moving outward to the corners of a diamond |
 | Haptics | All six buttons produce a distinguishable tap; no rejection logged; Low Power Mode off. | pass | successful — 6/6 resolved, 1 confirmed felt, 0 not run; Low Power Mode off |
 | Audio | Tone audible after the tap gesture **with the physical ringer switch off**; `currentTime` advances; status ticks appear. | pass | a long tone slowly fading |
 
@@ -259,7 +259,7 @@ was `fail`. Four notes still need reading, because a verdict and the sentence be
   block carries the measurements: lock `LANDSCAPE`, insets `t 0 · r 47 · b 20 · l 47`, and a 592 × 370 stage
   that is exactly 16:10 inside the 750 × 370 safe area. The four-way rotation is the person's observation and
   cannot be recovered from the block — it is a pass on their word, which is what a device session is.
-- **Render's note names the geometry, not the backend.** "Circles moving inward to the center of a diamond"
+- **Render's note names the geometry, not the backend.** "Circles moving outward to the corners of a diamond"
   describes the animation the probe draws, which is what the pass condition asks for. It says nothing about
   the `svg` toggle, and `backend committed: skia` is the constant rather than a measurement — so read this row
   as "Skia drew and animated on this device", and read the SVG fallback as **unexercised** in this session.
@@ -321,7 +321,7 @@ phase 3 inherits. **Only the device session (plan milestone 7) may flip it**, an
 - shader support (`RuntimeEffect`), which phase 8's effects assume.
 
 **Verified on the device:** `'skia'`. The render probe drew a diamond with four lane lines and notes moving
-inward to its centre on the iPhone 13 in Expo Go, and animated (§5.2). The constant says what the code will do;
+outward to its corners on the iPhone 13 in Expo Go, and animated (§5.2). The constant says what the code will do;
 §5.2 is the session that agreed with it. That agreement is the whole point of the phase: before attempt 1,
 reading `'skia'` out of this repository was a commitment and not evidence that Skia drew anything.
 
