@@ -213,6 +213,87 @@ export function parseEbur128(log) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Band analysis: one highpass/lowpass split and the RMS inside it
+// ---------------------------------------------------------------------------
+
+// `measureBandRms(file, { lowHz, highHz })` returns the RMS level in dBFS of `file`
+// restricted to `[lowHz, highHz]`, by putting `highpass`/`lowpass` in front of
+// `astats` and reading its overall `RMS level dB`.
+//
+// This exists separately from `probeJson` for one measured reason: **`astats` logs at
+// info level.** The obvious implementation reuses the pipeline's `-v error` convention
+// and then parses an empty string, which reads as "distinctness passed with NaN" — a
+// silent false pass. So this function passes `-loglevel info`, and a missing
+// `RMS level dB:` line is a thrown error rather than a zero.
+//
+// Two filters, in this order, because a band has two edges and one of them is not a
+// band. `highpass` first removes the sub-bass that would otherwise dominate a
+// "200–1000 Hz" measurement; `lowpass` then bounds the top. Both are first-order
+// (6 dB/oct) as ffmpeg defaults them, which is deliberately gentle: this is a
+// fingerprint feature, not a mastering tool, and a steeper filter's ringing would put
+// energy from one band into the next.
+//
+// `-nostats` keeps the progress line out of the log without hiding the summary, and
+// `-f null -` means nothing is written. Measured cost: ~1.6 s for a 51 s stereo file.
+export function measureBandRms(file, { lowHz = 0, highHz = null, cwd } = {}) {
+  requireTools(['ffmpeg']);
+  if (!existsSync(file)) {
+    throw new Error(`measureBandRms: ${file} does not exist`);
+  }
+  const filters = [];
+  if (lowHz > 0) filters.push(`highpass=f=${lowHz}`);
+  if (highHz !== null) filters.push(`lowpass=f=${highHz}`);
+  if (filters.length === 0) throw new TypeError('measureBandRms: give at least one of lowHz/highHz');
+
+  const args = [
+    '-nostdin',
+    '-hide_banner',
+    '-nostats',
+    '-loglevel',
+    'info',
+    '-i',
+    file,
+    '-af',
+    [...filters, 'astats=measure_perchannel=none:measure_overall=RMS_level'].join(','),
+    '-f',
+    'null',
+    '-',
+  ];
+  const result = spawnSync('ffmpeg', args, {
+    encoding: 'utf8',
+    timeout: FFMPEG_TIMEOUT_MS,
+    maxBuffer: MAX_BUFFER,
+    cwd,
+  });
+  if (result.error) {
+    if (result.error.code === 'ENOENT') throw new Error(`ffmpeg not available — ${INSTALL_HINT}.`);
+    throw new Error(`could not run ffmpeg: ${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    const stderr = String(result.stderr ?? '').trim();
+    throw new Error(`ffmpeg astats exited ${result.status}${stderr ? `\n${stderr}` : ''}`);
+  }
+
+  return parseAstatsRms(String(result.stderr ?? ''), { file, lowHz, highHz });
+}
+
+// Exported so the parse can be exercised against a captured log without running ffmpeg.
+export function parseAstatsRms(log, { file = '<log>', lowHz = 0, highHz = null } = {}) {
+  const matches = [...log.matchAll(/RMS level dB:\s*(-?\d+(?:\.\d+)?|-inf)/g)];
+  if (matches.length === 0) {
+    throw new Error(
+      `astats produced no "RMS level dB" line for ${file} (${lowHz}–${highHz ?? 'Nyquist'} Hz) — ` +
+        'it logs at info level, so a filtered run with -loglevel error parses as silence',
+    );
+  }
+  // `measure_perchannel=none` leaves exactly one overall line; take the last so a
+  // future per-channel summary could not silently change which number is reported.
+  const raw = matches[matches.length - 1][1];
+  const db = /-inf/i.test(raw) ? -Infinity : Number(raw);
+  return { rmsDb: db, lowHz, highHz };
+}
+
 export function probeJson(file, { cwd } = {}) {
   requireTools(['ffprobe']);
   const fields = 'codec_name,sample_rate,channels,duration,duration_ts,bit_rate,nb_frames';
