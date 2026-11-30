@@ -1,0 +1,76 @@
+{
+  "schema_version": "1.0",
+  "wireframe_id": "start_screen",
+  "title": "Start Screen",
+  "source": {
+    "sketch_page": 2,
+    "sketch_sheet": "Song Select and Home Menu",
+    "source_image": "image23.jpg",
+    "screen_orientation": "landscape"
+  },
+  "canvas": {
+    "width": 1600,
+    "height": 1000,
+    "aspect_ratio": "16:10",
+    "background": "plain white/off-white; low-fidelity graphite pencil",
+    "render_style": "grayscale pencil wireframe"
+  },
+  "purpose": "Launch screen. A cloud-shaped logo lockup sits in the center, with a minimal 'Tap to start' prompt at the bottom and a settings/menu affordance in the top-right corner.",
+  "layout": {
+    "type": "single centered splash screen",
+    "screen_card_bounds_pct": { "x": 18, "y": 17, "w": 58, "h": 62 }
+  },
+  "elements": [
+    {
+      "id": "screen_card",
+      "type": "container",
+      "description": "Large rounded-rectangle splash panel with a hand-drawn outline.",
+      "bounds_pct": { "x": 18, "y": 17, "w": 58, "h": 62 },
+      "style": { "stroke": "graphite pencil", "stroke_width_px": 3, "fill": "none", "corner_radius_px": 26 }
+    },
+    {
+      "id": "settings_menu_button",
+      "type": "icon_button",
+      "description": "Small circular button in the top-right corner containing three stacked horizontal lines (hamburger menu icon).",
+      "bounds_pct": { "x": 70, "y": 19, "w": 4, "h": 5 },
+      "style": { "shape": "circle", "stroke": "graphite", "icon": "three horizontal lines", "fill": "none" },
+      "interaction": "Open settings menu.",
+      "annotation_refs": ["A_SETTINGS"]
+    },
+    {
+      "id": "logo_cloud",
+      "type": "logo_placeholder",
+      "text": "[LOGO]",
+      "description": "A large cloud-shaped blob drawn with a bumpy outline in the center of the screen. The placeholder text [LOGO] is written inside it in uppercase letters.",
+      "bounds_pct": { "x": 27, "y": 32, "w": 38, "h": 27 },
+      "style": { "shape": "cloud/blob outline", "stroke": "graphite", "fill": "none", "text": "[LOGO]", "font_size_px": 54, "font": "hand-lettered uppercase", "align": "center" }
+    },
+    {
+      "id": "tap_to_start",
+      "type": "prompt",
+      "text": "Tap  to  start",
+      "description": "Centered handwritten prompt near the bottom of the splash panel, with extra spacing between the words.",
+      "bounds_pct": { "x": 30, "y": 68, "w": 32, "h": 5 },
+      "style": { "font": "hand-lettered", "font_size_px": 28, "letter_spacing": "wide", "align": "center", "color": "graphite" },
+      "interaction": "Leave splash screen and enter the Home menu (or next launch step)."
+    }
+  ],
+  "annotations": [
+    {
+      "id": "A_SETTINGS",
+      "text": "Settings menu; should have options to transfer account + clear cache",
+      "anchor": "settings_menu_button",
+      "handwriting_note": "Written to the right of the start screen; an arrow points left/down to the hamburger button."
+    },
+    {
+      "id": "A_START_LABEL",
+      "text": "Start Screen",
+      "anchor": "screen_card",
+      "handwriting_note": "Written vertically to the left of the splash panel."
+    }
+  ],
+  "flows": [
+    { "from": "start_screen", "to": "home_menu", "trigger": "Tap to start" },
+    { "from": "start_screen", "to": "settings", "trigger": "hamburger/settings button" }
+  ]
+}

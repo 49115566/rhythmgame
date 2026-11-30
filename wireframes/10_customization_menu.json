@@ -1,0 +1,198 @@
+{
+  "schema_version": "1.0",
+  "wireframe_id": "customization_menu",
+  "title": "Customization Menu",
+  "source": {
+    "sketch_page": 4,
+    "sketch_sheet": "Customization Menu",
+    "source_image": "image28.jpg",
+    "screen_orientation": "landscape"
+  },
+  "canvas": {
+    "width": 1600,
+    "height": 1000,
+    "aspect_ratio": "16:10",
+    "background": "plain white/off-white; low-fidelity graphite pencil",
+    "render_style": "grayscale pencil wireframe; locked/unowned items are hatched and crossed out"
+  },
+  "purpose": "Cosmetic selection screen reached from the Home menu. It resembles the Shop screen but is for equipping owned skins and partners rather than buying them. A to Shop button provides a shortcut to the Shop, and locked items are greyed out.",
+  "layout": {
+    "type": "single rounded customization card with a Skins section and a Partner section",
+    "screen_card_bounds_pct": { "x": 14, "y": 10, "w": 58, "h": 74 },
+    "skins_grid_bounds_pct": { "x": 17, "y": 19, "w": 46, "h": 23 },
+    "partner_grid_bounds_pct": { "x": 17, "y": 55, "w": 25, "h": 18 },
+    "scroll_hint_bounds_pct": { "x": 74, "y": 30, "w": 8, "h": 12 }
+  },
+  "elements": [
+    {
+      "id": "screen_card",
+      "type": "container",
+      "description": "Large rounded-rectangle customization panel containing the Skins and Partner sections. The outline is continuous around both sections.",
+      "bounds_pct": { "x": 14, "y": 10, "w": 58, "h": 74 },
+      "style": { "stroke": "graphite pencil", "stroke_width_px": 3, "fill": "none", "corner_radius_px": 24 },
+      "annotation_refs": ["A_SIMILAR", "A_CUSTOM_LABEL"]
+    },
+    {
+      "id": "skins_tab",
+      "type": "tab",
+      "text": "Skins",
+      "description": "Active tab at the top-left of the card, drawn as a banner/flag with a notched fold.",
+      "bounds_pct": { "x": 16, "y": 10, "w": 15, "h": 7 },
+      "style": { "shape": "flag/banner with notched end", "stroke": "graphite", "fill": "none", "font_size_px": 26 },
+      "interaction": "Show the Skins section."
+    },
+    {
+      "id": "to_shop_button",
+      "type": "button",
+      "text": "to Shop",
+      "description": "Small rounded button near the top-right corner of the card.",
+      "bounds_pct": { "x": 55, "y": 11.5, "w": 11, "h": 4.5 },
+      "style": { "shape": "rounded rectangle", "stroke": "graphite", "fill": "none", "font_size_px": 20, "align": "center" },
+      "interaction": "Open the Shop screen.",
+      "annotation_refs": ["A_TO_SHOP"]
+    },
+    {
+      "id": "skins_grid",
+      "type": "item_grid",
+      "description": "Row of four square skin cards with a preview doodle and a name below. Default and Primary are available; Pastel and Tropical are not owned, greyed out, hatched, and crossed out.",
+      "bounds_pct": { "x": 17, "y": 19, "w": 46, "h": 23 },
+      "items": [
+        {
+          "id": "skin_default",
+          "name": "Default",
+          "preview_doodle": "five-point star outline in a square",
+          "state": "available",
+          "selected": true,
+          "bounds_pct": { "x": 17.5, "y": 19.5, "w": 9.5, "h": 22 }
+        },
+        {
+          "id": "skin_primary",
+          "name": "Primary",
+          "preview_doodle": "three circles arranged like a dice face",
+          "state": "available",
+          "selected": false,
+          "bounds_pct": { "x": 29.5, "y": 19.5, "w": 9.5, "h": 22 }
+        },
+        {
+          "id": "skin_pastel_locked",
+          "name": "Pastel",
+          "preview_doodle": "moon/leaf doodle covered by diagonal hatching",
+          "state": "not_owned",
+          "selected": false,
+          "caption_suffix": "(Not Owned)",
+          "overlay": "diagonal hatch and slash across the preview",
+          "bounds_pct": { "x": 41.5, "y": 19.5, "w": 9.5, "h": 22 },
+          "annotation_refs": ["A_GREYED"]
+        },
+        {
+          "id": "skin_tropical_locked",
+          "name": "Tropical",
+          "preview_doodle": "leaf/flower doodle covered by diagonal hatching",
+          "state": "not_owned",
+          "selected": false,
+          "caption_suffix": "(Not Owned)",
+          "overlay": "diagonal hatch and slash across the preview",
+          "bounds_pct": { "x": 53.5, "y": 19.5, "w": 9.5, "h": 22 },
+          "annotation_refs": ["A_GREYED"]
+        }
+      ],
+      "item_style": {
+        "card": "square with double-line outline",
+        "preview": "square with thin outline",
+        "name_font_px": 18,
+        "caption_font_px": 15,
+        "caption_placement": "below the preview, inside the item card",
+        "selection_visual": "not explicitly drawn beyond the Default card; per annotation, tapping an item should show which item is selected"
+      }
+    },
+    {
+      "id": "scroll_hint",
+      "type": "gesture_hint",
+      "description": "Downward arrow along the right side of the card with the label Scroll, indicating the Partner section is below.",
+      "bounds_pct": { "x": 74, "y": 30, "w": 8, "h": 12 },
+      "style": { "icon": "down arrow", "text": "Scroll", "font_size_px": 21 },
+      "annotation_refs": ["A_SCROLL"]
+    },
+    {
+      "id": "partner_tab",
+      "type": "tab",
+      "text": "Partner",
+      "description": "Second section tab below the Skins grid, drawn as a banner/flag with a notched fold.",
+      "bounds_pct": { "x": 16, "y": 47, "w": 15, "h": 6 },
+      "style": { "shape": "flag/banner with notched end", "stroke": "graphite", "fill": "none", "font_size_px": 24 },
+      "interaction": "Show the Partner section."
+    },
+    {
+      "id": "partner_grid",
+      "type": "item_grid",
+      "description": "Row of two partner cards with preview doodles but no visible name labels. The first is available; the second is hatched, crossed out, and locked.",
+      "bounds_pct": { "x": 17, "y": 55, "w": 25, "h": 18 },
+      "items": [
+        {
+          "id": "partner_one",
+          "label": null,
+          "preview_doodle": "round creature with leaf/ear tufts and small feet",
+          "state": "available",
+          "bounds_pct": { "x": 17.5, "y": 55.5, "w": 10.5, "h": 17 }
+        },
+        {
+          "id": "partner_two_locked",
+          "label": null,
+          "preview_doodle": "bug/insect creature with wings or legs",
+          "state": "locked",
+          "overlay": "diagonal hatching and slash across the preview",
+          "bounds_pct": { "x": 30, "y": 55.5, "w": 10.5, "h": 17 },
+          "annotation_refs": ["A_GREYED"]
+        }
+      ],
+      "item_style": {
+        "card": "square with double-line outline",
+        "preview": "square with thin outline",
+        "label_note": "No partner names are written in this sketch."
+      }
+    }
+  ],
+  "annotations": [
+    {
+      "id": "A_TAP_SELECT",
+      "text": "Tap to show selection",
+      "anchor": "skin_default",
+      "handwriting_note": "Written above/left of the Default card; an arrow points down-right to the card."
+    },
+    {
+      "id": "A_TO_SHOP",
+      "text": "button to go to Shop",
+      "anchor": "to_shop_button",
+      "handwriting_note": "Written above/right of the card with an arrow pointing left to the to Shop button."
+    },
+    {
+      "id": "A_GREYED",
+      "text": "Greyed out",
+      "anchor": "skin_pastel_locked",
+      "handwriting_note": "Written to the right of the Pastel and Tropical cards; an arrow points left at their hatched previews."
+    },
+    {
+      "id": "A_SCROLL",
+      "text": "Scroll",
+      "anchor": "scroll_hint",
+      "handwriting_note": "Written beside a downward arrow along the right edge of the card."
+    },
+    {
+      "id": "A_SIMILAR",
+      "text": "looks very similar to Shop screen",
+      "anchor": "screen_card",
+      "handwriting_note": "Written below the customisation card; an arrow points up-left into the card."
+    },
+    {
+      "id": "A_CUSTOM_LABEL",
+      "text": "Customization menu",
+      "anchor": "screen_card",
+      "handwriting_note": "Written vertically to the left of the screen card."
+    }
+  ],
+  "flows": [
+    { "from": "home_menu", "to": "customization_menu", "trigger": "Customization" },
+    { "from": "customization_menu", "to": "shop", "trigger": "to Shop button" },
+    { "from": "customization_menu", "to": "home_menu", "trigger": "back/close" }
+  ]
+}

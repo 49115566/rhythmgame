@@ -1,0 +1,179 @@
+{
+  "schema_version": "1.0",
+  "wireframe_id": "shop",
+  "title": "Shop (Skins and Partner tabs)",
+  "source": {
+    "sketch_page": 3,
+    "sketch_sheet": "Shop, Settings, and Customization",
+    "source_image": "image24.jpg",
+    "screen_orientation": "landscape"
+  },
+  "canvas": {
+    "width": 1600,
+    "height": 1000,
+    "aspect_ratio": "16:10",
+    "background": "plain white/off-white; low-fidelity graphite pencil",
+    "render_style": "grayscale pencil wireframe; sold-out items are hatched/crossed out"
+  },
+  "purpose": "Store for cosmetic skins and partner/mascot characters. The screen scrolls vertically between a Skins section and a Partner section. Each item can be tapped to open a detail pop-up. A currency balance is always visible in the top-right of each section.",
+  "layout": {
+    "type": "scrollable shop with two stacked sections (Skins then Partner)",
+    "skins_view_bounds_pct": { "x": 10, "y": 10, "w": 47, "h": 40 },
+    "partner_view_bounds_pct": { "x": 10, "y": 52, "w": 47, "h": 40 }
+  },
+  "elements": [
+    {
+      "id": "shop_card_skins",
+      "type": "container",
+      "description": "Rounded-rectangle shop panel for the Skins section. Top edge has a folded-corner tab labeled Skins.",
+      "bounds_pct": { "x": 10, "y": 10, "w": 47, "h": 40 },
+      "style": { "stroke": "graphite pencil", "stroke_width_px": 3, "fill": "none", "corner_radius_px": 24 }
+    },
+    {
+      "id": "skins_tab",
+      "type": "tab",
+      "text": "Skins",
+      "description": "Active section tab drawn as a banner/flag with a notched fold at the top-left of the card.",
+      "bounds_pct": { "x": 13, "y": 10, "w": 12, "h": 7 },
+      "style": { "shape": "flag/banner with notched end", "stroke": "graphite", "fill": "none", "font_size_px": 28 },
+      "interaction": "Scroll/jump to Skins section."
+    },
+    {
+      "id": "currency_skins",
+      "type": "currency_display",
+      "text": "10,123",
+      "description": "Rounded rectangle in the top-right of the Skins card with a small coin icon and the balance.",
+      "bounds_pct": { "x": 44, "y": 11, "w": 11, "h": 5 },
+      "style": { "shape": "rounded rectangle", "stroke": "graphite", "fill": "none", "coin_icon": "circle with mark", "font_size_px": 22 }
+    },
+    {
+      "id": "skins_grid",
+      "type": "item_grid",
+      "description": "Row of three skin cards. Each card contains a square preview doodle, the skin name, and a price with coin icon. The third card is sold out and has a diagonal slash across its preview.",
+      "bounds_pct": { "x": 13, "y": 19, "w": 41, "h": 24 },
+      "items": [
+        {
+          "id": "skin_pastel",
+          "name": "Pastel",
+          "preview_doodle": "abstract shell/leaf-like scribble",
+          "price": "5000",
+          "state": "available"
+        },
+        {
+          "id": "skin_tropical",
+          "name": "Tropical",
+          "preview_doodle": "leaf/flower sketch",
+          "price": "5000",
+          "state": "available"
+        },
+        {
+          "id": "skin_primary",
+          "name": "Primary",
+          "preview_doodle": "three dots/dice-face sketch",
+          "price": "SOLD",
+          "state": "sold_out",
+          "overlay": "diagonal slash across preview"
+        }
+      ],
+      "item_style": { "card": "rounded square", "preview": "square with thin outline", "name_font_px": 22, "price_font_px": 22 }
+    },
+    {
+      "id": "scroll_down_hint",
+      "type": "gesture_hint",
+      "description": "Downward arrow on the right side of the Skins card with the label 'Swipe down'.",
+      "bounds_pct": { "x": 48, "y": 22, "w": 8, "h": 16 },
+      "style": { "icon": "down arrow", "text": "Swipe down", "font_size_px": 20 },
+      "annotation_refs": ["A_SWIPE"]
+    },
+    {
+      "id": "shop_card_partner",
+      "type": "container",
+      "description": "Rounded-rectangle shop panel for the Partner section (revealed by scrolling down). Top edge has a folded-corner tab labeled Partner.",
+      "bounds_pct": { "x": 10, "y": 52, "w": 47, "h": 40 },
+      "style": { "stroke": "graphite pencil", "stroke_width_px": 3, "fill": "none", "corner_radius_px": 24 }
+    },
+    {
+      "id": "partner_tab",
+      "type": "tab",
+      "text": "Partner",
+      "bounds_pct": { "x": 13, "y": 52, "w": 13, "h": 7 },
+      "style": { "shape": "flag/banner with notched end", "stroke": "graphite", "fill": "none", "font_size_px": 28 }
+    },
+    {
+      "id": "currency_partner",
+      "type": "currency_display",
+      "text": "10,123",
+      "description": "Rounded rectangle in the top-right of the Partner card with a coin icon and the balance.",
+      "bounds_pct": { "x": 44, "y": 53, "w": 11, "h": 5 },
+      "style": { "shape": "rounded rectangle", "stroke": "graphite", "fill": "none", "coin_icon": "circle with mark", "font_size_px": 22 }
+    },
+    {
+      "id": "partners_grid",
+      "type": "item_grid",
+      "description": "Row of partner cards. Each card contains a square preview doodle, a [NAME] placeholder, and a price. The second card is sold out and has a diagonal slash across its preview.",
+      "bounds_pct": { "x": 13, "y": 61, "w": 33, "h": 25 },
+      "items": [
+        {
+          "id": "partner_one",
+          "name": "[NAME]",
+          "preview_doodle": "round creature with small feet/ears",
+          "price": "10,000",
+          "state": "available"
+        },
+        {
+          "id": "partner_two",
+          "name": "[NAME]",
+          "preview_doodle": "bug-like creature with wings/legs",
+          "price": "SOLD",
+          "state": "sold_out",
+          "overlay": "diagonal slash across preview"
+        }
+      ],
+      "item_style": { "card": "rounded square", "preview": "square with thin outline", "name_font_px": 22, "price_font_px": 22 }
+    },
+    {
+      "id": "scroll_icon",
+      "type": "icon",
+      "description": "Small circular icon in the bottom-right of the Partner card containing up/down arrows, indicating the screen is scrollable.",
+      "bounds_pct": { "x": 52, "y": 84, "w": 4, "h": 5 },
+      "style": { "shape": "circle", "stroke": "graphite", "icon": "up/down arrows", "fill": "none" }
+    }
+  ],
+  "annotations": [
+    {
+      "id": "A_TAP_POPUP",
+      "text": "When tapped, puts a pop-up",
+      "anchor": "skins_grid",
+      "handwriting_note": "Written to the right of the Skins grid; an arrow points left at the third skin card."
+    },
+    {
+      "id": "A_SWIPE",
+      "text": "Swipe down",
+      "anchor": "scroll_down_hint",
+      "handwriting_note": "Written beside a downward arrow between the Skins and Partner cards."
+    },
+    {
+      "id": "A_PARTNER_POPUP",
+      "text": "Also has a pop-up like the skins",
+      "anchor": "partners_grid",
+      "handwriting_note": "Written to the right of the Partner grid with an arrow pointing left at the partner cards."
+    },
+    {
+      "id": "A_SFX",
+      "text": "[can also buy special SFX for rhythm gameplay]",
+      "anchor": "shop_card_partner",
+      "handwriting_note": "Bracketed note written under the Partner card."
+    },
+    {
+      "id": "A_SHOP_LABEL",
+      "text": "Shop",
+      "anchor": "shop_card_skins",
+      "handwriting_note": "Written vertically to the left of the shop screens."
+    }
+  ],
+  "flows": [
+    { "from": "shop", "to": "skin_detail_popup", "trigger": "tap a skin item" },
+    { "from": "shop", "to": "skin_detail_popup", "trigger": "tap a partner item (same pop-up pattern)" },
+    { "from": "shop", "to": "customization_menu", "trigger": "related customization screen" }
+  ]
+}

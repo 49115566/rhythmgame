@@ -1,0 +1,225 @@
+{
+  "schema_version": "1.0",
+  "wireframe_id": "settings",
+  "title": "Settings",
+  "source": {
+    "sketch_page": 3,
+    "sketch_sheet": "Shop, Settings, and Customization",
+    "source_image": "image24.jpg",
+    "screen_orientation": "landscape"
+  },
+  "canvas": {
+    "width": 1600,
+    "height": 1000,
+    "aspect_ratio": "16:10",
+    "background": "plain white/off-white; low-fidelity graphite pencil",
+    "render_style": "grayscale pencil wireframe with rectangular value boxes and slider tracks"
+  },
+  "purpose": "Scrollable settings screen. Game Settings controls rhythm-game timing and background presentation; App Settings controls the mascot, music/SFX volume, and account actions. The top card and bottom card are two separate outlined panels with close buttons.",
+  "layout": {
+    "type": "vertically scrollable settings page with two stacked cards",
+    "game_settings_bounds_pct": { "x": 24, "y": 10, "w": 52, "h": 36 },
+    "app_settings_bounds_pct": { "x": 24, "y": 52, "w": 52, "h": 38 },
+    "scroll_hint_bounds_pct": { "x": 77, "y": 43, "w": 9, "h": 10 }
+  },
+  "elements": [
+    {
+      "id": "game_settings_card",
+      "type": "container",
+      "description": "Top rounded-rectangle settings panel. A folded-corner tab labeled Settings sits on its top-left edge.",
+      "bounds_pct": { "x": 24, "y": 10, "w": 52, "h": 36 },
+      "style": { "stroke": "graphite pencil", "stroke_width_px": 3, "fill": "none", "corner_radius_px": 22 }
+    },
+    {
+      "id": "settings_tab",
+      "type": "tab",
+      "text": "Settings",
+      "description": "Active tab drawn as a banner/flag with a notched fold at the top-left of the Game Settings card.",
+      "bounds_pct": { "x": 26, "y": 10, "w": 14, "h": 6 },
+      "style": { "shape": "flag/banner with notched end", "stroke": "graphite", "fill": "none", "font_size_px": 26 },
+      "interaction": "Scroll/jump to the top of Settings."
+    },
+    {
+      "id": "game_settings_close",
+      "type": "icon_button",
+      "text": "X",
+      "description": "Small circled X in the top-right corner of the Game Settings card.",
+      "bounds_pct": { "x": 71, "y": 12, "w": 3, "h": 4 },
+      "style": { "shape": "circle", "stroke": "graphite", "icon": "X", "fill": "none" },
+      "interaction": "Close Settings and return to the previous screen."
+    },
+    {
+      "id": "game_settings_heading",
+      "type": "label",
+      "text": "Game Settings:",
+      "bounds_pct": { "x": 28, "y": 17, "w": 22, "h": 4 },
+      "style": { "font": "hand-lettered", "font_size_px": 24, "color": "graphite", "align": "left" }
+    },
+    {
+      "id": "note_speed_row",
+      "type": "setting_row",
+      "label": "Note Speed:",
+      "value": "11.0",
+      "bounds_pct": { "x": 28, "y": 22, "w": 43, "h": 5 },
+      "value_box_bounds_pct": { "x": 48, "y": 22, "w": 10, "h": 5 },
+      "stepper": {
+        "increment": { "text": "+0.1", "bounds_pct": { "x": 59, "y": 21.5, "w": 6, "h": 2.3 } },
+        "decrement": { "text": "-0.1", "bounds_pct": { "x": 59, "y": 24.3, "w": 6, "h": 2.3 } }
+      },
+      "style": { "label_font_px": 23, "value_font_px": 22, "value_box": "rounded rectangle outline", "fill": "none" },
+      "interaction": "Adjust note travel speed in 0.1 increments."
+    },
+    {
+      "id": "offset_row",
+      "type": "setting_row",
+      "label": "Offset:",
+      "value": "0",
+      "bounds_pct": { "x": 28, "y": 28, "w": 43, "h": 5 },
+      "value_box_bounds_pct": { "x": 48, "y": 28, "w": 10, "h": 5 },
+      "stepper": {
+        "increment": { "text": "+0.1", "bounds_pct": { "x": 59, "y": 27.5, "w": 6, "h": 2.3 } },
+        "decrement": { "text": "-0.1", "bounds_pct": { "x": 59, "y": 30.3, "w": 6, "h": 2.3 } }
+      },
+      "style": { "label_font_px": 23, "value_font_px": 22, "value_box": "rounded rectangle outline", "fill": "none" },
+      "interaction": "Adjust audio/visual timing offset in 0.1 increments."
+    },
+    {
+      "id": "background_brightness_row",
+      "type": "setting_row",
+      "label": "Background Brightness:",
+      "value": "50",
+      "bounds_pct": { "x": 28, "y": 34, "w": 43, "h": 6 },
+      "value_box_bounds_pct": { "x": 48, "y": 34.5, "w": 10, "h": 5 },
+      "stepper": {
+        "increment": { "text": "+10", "bounds_pct": { "x": 59, "y": 33.5, "w": 6, "h": 2.3 } },
+        "decrement": { "text": "-10", "bounds_pct": { "x": 59, "y": 36.3, "w": 6, "h": 2.3 } }
+      },
+      "style": { "label_font_px": 21, "label_lines": 2, "value_font_px": 22, "value_box": "rounded rectangle outline", "fill": "none" },
+      "interaction": "Adjust background brightness in increments of 10."
+    },
+    {
+      "id": "tap_sounds_row",
+      "type": "setting_row",
+      "label": "Tap Sounds:",
+      "value": "On",
+      "bounds_pct": { "x": 28, "y": 40.5, "w": 43, "h": 4.5 },
+      "value_box_bounds_pct": { "x": 48, "y": 40.5, "w": 10, "h": 4.5 },
+      "style": { "label_font_px": 22, "value_font_px": 22, "value_box": "rounded rectangle outline", "fill": "none" },
+      "interaction": "Toggle tap/percussion sounds during gameplay."
+    },
+    {
+      "id": "scroll_hint",
+      "type": "gesture_hint",
+      "description": "Downward arrow to the right of the gap between the two cards, labeled Scroll.",
+      "bounds_pct": { "x": 77, "y": 43, "w": 9, "h": 10 },
+      "style": { "icon": "down arrow", "text": "Scroll", "font_size_px": 21 },
+      "annotation_refs": ["A_SCROLL"]
+    },
+    {
+      "id": "app_settings_card",
+      "type": "container",
+      "description": "Bottom rounded-rectangle settings panel for app-level preferences and account actions.",
+      "bounds_pct": { "x": 24, "y": 52, "w": 52, "h": 38 },
+      "style": { "stroke": "graphite pencil", "stroke_width_px": 3, "fill": "none", "corner_radius_px": 22 }
+    },
+    {
+      "id": "app_settings_close",
+      "type": "icon_button",
+      "text": "X",
+      "description": "Small circled X in the top-right corner of the App Settings card.",
+      "bounds_pct": { "x": 71, "y": 54, "w": 3, "h": 4 },
+      "style": { "shape": "circle", "stroke": "graphite", "icon": "X", "fill": "none" },
+      "interaction": "Close Settings and return to the previous screen."
+    },
+    {
+      "id": "app_settings_heading",
+      "type": "label",
+      "text": "App settings:",
+      "bounds_pct": { "x": 28, "y": 56.5, "w": 22, "h": 4 },
+      "style": { "font": "hand-lettered", "font_size_px": 24, "color": "graphite", "align": "left" }
+    },
+    {
+      "id": "mascot_row",
+      "type": "setting_row",
+      "label": "Mascot:",
+      "value": "On",
+      "bounds_pct": { "x": 28, "y": 61.5, "w": 30, "h": 4.5 },
+      "value_box_bounds_pct": { "x": 43, "y": 61.5, "w": 8, "h": 4.5 },
+      "style": { "label_font_px": 22, "value_font_px": 22, "value_box": "rounded rectangle outline", "fill": "none" },
+      "interaction": "Toggle the mascot/partner on menu and results screens."
+    },
+    {
+      "id": "bgm_volume_row",
+      "type": "slider_row",
+      "label": "BGM Volume:",
+      "value": "75",
+      "bounds_pct": { "x": 28, "y": 67, "w": 40, "h": 5 },
+      "track_bounds_pct": { "x": 48, "y": 68.5, "w": 20, "h": 2 },
+      "scale_labels": [
+        { "text": "0", "bounds_pct": { "x": 48, "y": 65.8, "w": 3, "h": 2.5 } },
+        { "text": "75", "bounds_pct": { "x": 57, "y": 65.8, "w": 4, "h": 2.5 } },
+        { "text": "100", "bounds_pct": { "x": 64.5, "y": 65.8, "w": 5, "h": 2.5 } }
+      ],
+      "style": { "label_font_px": 21, "track": "outlined rounded track with pencil-hatched filled portion", "fill_fraction": 0.75, "knob": "small vertical tick at 75" },
+      "interaction": "Adjust background-music volume from 0 to 100."
+    },
+    {
+      "id": "sfx_volume_row",
+      "type": "slider_row",
+      "label": "SFX Volume:",
+      "value": "73",
+      "bounds_pct": { "x": 28, "y": 73, "w": 40, "h": 5 },
+      "track_bounds_pct": { "x": 48, "y": 74.5, "w": 20, "h": 2 },
+      "scale_labels": [
+        { "text": "0", "bounds_pct": { "x": 48, "y": 71.8, "w": 3, "h": 2.5 } },
+        { "text": "73", "bounds_pct": { "x": 57, "y": 71.8, "w": 4, "h": 2.5 } },
+        { "text": "100", "bounds_pct": { "x": 64.5, "y": 71.8, "w": 5, "h": 2.5 } }
+      ],
+      "style": { "label_font_px": 21, "track": "outlined rounded track with pencil-hatched filled portion", "fill_fraction": 0.73, "knob": "small vertical tick at 73" },
+      "interaction": "Adjust sound-effects volume from 0 to 100."
+    },
+    {
+      "id": "profile_settings_label",
+      "type": "label",
+      "text": "Profile Settings:",
+      "bounds_pct": { "x": 28, "y": 79.5, "w": 24, "h": 4 },
+      "style": { "font": "hand-lettered", "font_size_px": 22, "color": "graphite", "align": "left" }
+    },
+    {
+      "id": "delete_account_button",
+      "type": "button",
+      "text": "Delete account",
+      "description": "Rounded rectangular destructive action button at the bottom-left of the App Settings card.",
+      "bounds_pct": { "x": 28, "y": 84, "w": 21, "h": 5 },
+      "style": { "shape": "rounded rectangle", "stroke": "graphite", "fill": "none", "font_size_px": 22, "align": "center" },
+      "interaction": "Begin account deletion; requires the multiple confirmation prompts described in the sketch note.",
+      "annotation_refs": ["A_DELETE_CONFIRM"]
+    }
+  ],
+  "annotations": [
+    {
+      "id": "A_SETTINGS_LABEL",
+      "text": "Settings",
+      "anchor": "game_settings_card",
+      "handwriting_note": "Written vertically to the left of the two settings cards."
+    },
+    {
+      "id": "A_SCROLL",
+      "text": "Scroll",
+      "anchor": "scroll_hint",
+      "handwriting_note": "Written beside a downward arrow in the gap between the Game Settings and App Settings cards."
+    },
+    {
+      "id": "A_DELETE_CONFIRM",
+      "text": "prompt MULTIPLE TIMES to make sure",
+      "anchor": "delete_account_button",
+      "handwriting_note": "Written to the right of the Delete account button; an arrow points left at the button."
+    }
+  ],
+  "flows": [
+    { "from": "home_menu", "to": "settings", "trigger": "Settings" },
+    { "from": "start_screen", "to": "settings", "trigger": "hamburger/settings button" },
+    { "from": "settings", "to": "home_menu", "trigger": "X / close" },
+    { "from": "settings", "to": "delete_account_confirmation", "trigger": "Delete account" }
+  ]
+}

@@ -1,0 +1,238 @@
+{
+  "schema_version": "1.0",
+  "wireframe_id": "gameplay_screen",
+  "title": "Gameplay Screen",
+  "source": {
+    "sketch_page": 1,
+    "sketch_sheet": "Gameplay and Results",
+    "source_image": "image21.jpg",
+    "screen_orientation": "landscape"
+  },
+  "canvas": {
+    "width": 1600,
+    "height": 1000,
+    "aspect_ratio": "16:10",
+    "background": "plain white/off-white mobile screen fill; low-fidelity hand-drawn pencil lines",
+    "render_style": "grayscale pencil wireframe with no rendered art; only the note-design callouts on the same sketch page use color (red, teal, purple, gold, rainbow)"
+  },
+  "purpose": "Main rhythm gameplay view using a Spreading Notes / moving-note-to-fixed-hitbox layout. Notes travel inward along a set of diagonal lanes toward fixed hit targets, while score, combo, judgement, pause, and health information stay at the edges of the screen.",
+  "layout": {
+    "type": "single full-screen playfield",
+    "playfield": {
+      "bounds_pct": { "x": 27, "y": 14, "w": 46, "h": 68 },
+      "perspective": "one-point perspective with the vanishing point near the screen center; four lane lines radiate from the central vanishing area toward the four corners of the playfield",
+      "vanishing_point_pct": { "x": 50, "y": 48 }
+    },
+    "hud_zones": {
+      "top_left": "score",
+      "top_center": "combo and judgement",
+      "top_right": "pause",
+      "bottom_center": "health bar"
+    }
+  },
+  "elements": [
+    {
+      "id": "playfield",
+      "type": "playfield",
+      "description": "Large hand-drawn rectangle occupying most of the screen. Four diagonal pencil lines form a wide diamond/cone that converges on a central vanishing point. The four quadrants between the lines are the note lanes. No background art is drawn; the center area is left blank for optional song MV or a low-distraction background image.",
+      "bounds_pct": { "x": 27, "y": 14, "w": 46, "h": 68 },
+      "style": { "stroke": "dark graphite pencil", "stroke_width_px": 3, "fill": "none", "corner_radius_px": 12 },
+      "annotation_refs": ["A_BACKGROUND", "A_GRADING"]
+    },
+    {
+      "id": "score_label",
+      "type": "label",
+      "text": "Score",
+      "bounds_pct": { "x": 31, "y": 10, "w": 10, "h": 5 },
+      "style": { "font": "hand-lettered uppercase/lowercase", "font_size_px": 28, "color": "graphite", "align": "center" }
+    },
+    {
+      "id": "score_value",
+      "type": "value_box",
+      "text": "1234000",
+      "bounds_pct": { "x": 30, "y": 14, "w": 14, "h": 6 },
+      "style": { "border": "thin rounded rectangle", "fill": "none", "font_size_px": 30, "align": "center", "color": "graphite" }
+    },
+    {
+      "id": "combo_label",
+      "type": "label",
+      "text": "Combo",
+      "bounds_pct": { "x": 49, "y": 13, "w": 9, "h": 5 },
+      "style": { "font": "hand-lettered", "font_size_px": 24, "align": "center", "color": "graphite" }
+    },
+    {
+      "id": "combo_value",
+      "type": "label",
+      "text": "34",
+      "bounds_pct": { "x": 50, "y": 17, "w": 7, "h": 5 },
+      "style": { "font": "hand-lettered", "font_size_px": 34, "align": "center", "color": "graphite" }
+    },
+    {
+      "id": "judgement_text",
+      "type": "label",
+      "text": "Perfect!!",
+      "bounds_pct": { "x": 48, "y": 21, "w": 12, "h": 5 },
+      "style": { "font": "hand-lettered", "font_size_px": 26, "align": "center", "color": "graphite" }
+    },
+    {
+      "id": "pause_button",
+      "type": "icon_button",
+      "description": "Rounded square button with two short vertical bars (pause symbol).",
+      "bounds_pct": { "x": 60, "y": 11, "w": 4, "h": 6 },
+      "style": { "border": "rounded rectangle, graphite outline", "fill": "none", "icon": "pause (two vertical bars)", "icon_color": "graphite" },
+      "interaction": "Opens pause menu.",
+      "annotation_refs": ["A_PAUSE"]
+    },
+    {
+      "id": "health_bar",
+      "type": "progress_bar",
+      "description": "Long thin horizontal bar at the bottom center of the playfield, slightly rounded. A short filled segment sits just right of center; the rest is empty.",
+      "bounds_pct": { "x": 38, "y": 83, "w": 24, "h": 4 },
+      "style": { "track": "rounded rectangle outline", "fill": "graphite hatch on right-of-center segment", "stroke_width_px": 3 },
+      "annotation_refs": ["A_HEALTH"]
+    },
+    {
+      "id": "background_region",
+      "type": "background",
+      "description": "Open central area behind the note lanes. Intentionally empty in the sketch; may show the song's music video or a subdued background image.",
+      "bounds_pct": { "x": 36, "y": 24, "w": 28, "h": 45 },
+      "style": { "fill": "none / white", "opacity_note": "background can be toggled" },
+      "annotation_refs": ["A_BACKGROUND"]
+    },
+    {
+      "id": "break_star",
+      "type": "icon",
+      "description": "Five-point outlined star at the screen center with a smaller multicolored star inside it. Marks the BREAK section of the song.",
+      "bounds_pct": { "x": 47, "y": 43, "w": 6, "h": 8 },
+      "style": { "outer_star": "graphite outline, white fill", "inner_star": "multicolor (rainbow) fill", "stroke_width_px": 3 },
+      "annotation_refs": ["A_BREAK"]
+    },
+    {
+      "id": "tap_note_left_upper",
+      "type": "note",
+      "note_kind": "tap",
+      "description": "Ring/donut-shaped tap note drawn on the upper-left lane.",
+      "bounds_pct": { "x": 32, "y": 29, "w": 4, "h": 6 },
+      "style": { "shape": "concentric circles / donut", "fill": "none", "stroke": "graphite" }
+    },
+    {
+      "id": "tap_note_left_lower",
+      "type": "note",
+      "note_kind": "tap",
+      "description": "Ring/donut-shaped tap note on the lower-left lane.",
+      "bounds_pct": { "x": 32, "y": 44, "w": 4, "h": 6 },
+      "style": { "shape": "concentric circles / donut", "fill": "none", "stroke": "graphite" }
+    },
+    {
+      "id": "tap_note_right_mid",
+      "type": "note",
+      "note_kind": "tap",
+      "description": "Ring/donut-shaped tap note on the middle-right lane.",
+      "bounds_pct": { "x": 64, "y": 43, "w": 4, "h": 6 },
+      "style": { "shape": "concentric circles / donut", "fill": "none", "stroke": "graphite" }
+    },
+    {
+      "id": "tap_note_right_lower",
+      "type": "note",
+      "note_kind": "tap",
+      "description": "Ring/donut-shaped tap note on the lower-right lane.",
+      "bounds_pct": { "x": 64, "y": 49, "w": 4, "h": 6 },
+      "style": { "shape": "concentric circles / donut", "fill": "none", "stroke": "graphite" }
+    },
+    {
+      "id": "hold_note_left",
+      "type": "note",
+      "note_kind": "hold",
+      "description": "Small elongated hold note with a star at its leading end, drawn on the upper-left lane.",
+      "bounds_pct": { "x": 34, "y": 27, "w": 5, "h": 3 },
+      "style": { "shape": "rounded pill with star cap", "fill": "none", "stroke": "graphite" }
+    },
+    {
+      "id": "hit_targets",
+      "type": "hit_targets",
+      "description": "The fixed hitboxes are implied at the inner ends of the four diagonal lanes, around the center of the screen. In this sketch they are not separately boxed; the note rings themselves sit on the lanes.",
+      "bounds_pct": { "x": 44, "y": 38, "w": 12, "h": 16 },
+      "style": { "representation": "implied by lane convergence; fixed targets near center" }
+    }
+  ],
+  "component_legend": {
+    "title": "Note Designs",
+    "placement": "right-hand side of sketch page 1 (outside the gameplay screen)",
+    "default_skin_note": "Default skin; more can be unlocked",
+    "items": [
+      {
+        "id": "legend_tap",
+        "name": "Tap",
+        "description": "Concentric red/white circle (donut). Player taps it when it reaches the hitbox.",
+        "visual": { "outer_ring": "red", "inner_ring": "white", "center": "red" }
+      },
+      {
+        "id": "legend_flick_inward",
+        "name": "Flick Inward",
+        "description": "Teal/cyan ring with a small white arrow pointing inward/right at its edge. Player flicks toward the screen center.",
+        "visual": { "ring": "teal", "inner": "white", "arrow": "white, pointing right/inward" }
+      },
+      {
+        "id": "legend_slide",
+        "name": "Slide Up/Down",
+        "description": "A vertical chain of gold/amber upward chevrons ending in a gold star. The chevrons point in the direction of the slide; the star marks the start of the slide.",
+        "visual": { "chevrons": "gold, 3 upward chevrons", "terminal_marker": "gold star", "arrangement": "vertical stack" },
+        "annotations": ["Points in direction of slide", "Signifies start of slide"]
+      },
+      {
+        "id": "legend_hold",
+        "name": "Hold Note",
+        "description": "Purple rounded pill/capsule with a white star at its right end. Player holds the note for its duration.",
+        "visual": { "body": "purple filled capsule", "cap": "white star", "highlight": "purple shading" }
+      },
+      {
+        "id": "legend_break",
+        "name": "Break (center of screen)",
+        "description": "Large outlined star at the center of the screen with a small rainbow star inside. A faint white star appears and the center star expands to fill the outer rim.",
+        "visual": { "outer_star": "graphite/white outline", "inner_star": "rainbow fill" },
+        "annotations": ["Faint white star appears, center star expands to fill the outer rim."]
+      }
+    ]
+  },
+  "annotations": [
+    {
+      "id": "A_PAUSE",
+      "text": "Pause (make sure it's far enough away so that people don't press it on accident)",
+      "anchor": "pause_button",
+      "handwriting_note": "Arrow points down/left to the pause button at the top-right."
+    },
+    {
+      "id": "A_HEALTH",
+      "text": "Health Bar",
+      "anchor": "health_bar",
+      "handwriting_note": "Label is written directly under the bottom-center bar."
+    },
+    {
+      "id": "A_BACKGROUND",
+      "text": "Background can play the song's mv (if applicable) or a less distracting bg image (can be toggled)",
+      "anchor": "background_region",
+      "handwriting_note": "Arrow points up/left into the blank center area of the playfield."
+    },
+    {
+      "id": "A_BREAK",
+      "text": "Break (center of screen). Faint white star appears, center star expands to fill the outer rim.",
+      "anchor": "break_star",
+      "handwriting_note": "Written beneath the central star; the expansion note is written to the right of the star with a left-pointing arrow."
+    },
+    {
+      "id": "A_GRADING",
+      "text": "(grading is SS,S,A,B,C,D,F)",
+      "anchor": "results_screen",
+      "handwriting_note": "Written between the gameplay and results screens; applies to the grade on the Results screen."
+    },
+    {
+      "id": "A_DEFAULT_SKIN",
+      "text": "Default skin; more can be unlocked",
+      "anchor": "component_legend",
+      "handwriting_note": "Curly brace groups the Tap, Flick, Slide, Hold, and Break notes together as the default skin."
+    }
+  ],
+  "flows": [
+    { "from": "gameplay_screen", "to": "results_screen", "trigger": "song ends / health depleted", "depicted_as": "downward arrow from gameplay screen to results screen" }
+  ]
+}

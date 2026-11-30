@@ -1,0 +1,187 @@
+{
+  "schema_version": "1.0",
+  "wireframe_id": "song_select",
+  "title": "Song Select",
+  "source": {
+    "sketch_page": 2,
+    "sketch_sheet": "Song Select and Home Menu",
+    "source_image": "image23.jpg",
+    "screen_orientation": "landscape"
+  },
+  "canvas": {
+    "width": 1600,
+    "height": 1000,
+    "aspect_ratio": "16:10",
+    "background": "plain white/off-white; low-fidelity graphite pencil",
+    "render_style": "grayscale pencil wireframe except the difficulty color legend and difficulty badges, which use purple, teal, orange, and red"
+  },
+  "purpose": "Song browsing and difficulty selection. The left side is a curved jukebox/DJ-disk list of songs with their available difficulty numbers; the right side previews the selected song's jacket, title, artist, difficulty availability, and a Begin button.",
+  "layout": {
+    "type": "single screen split into a song carousel (left) and a selected-song preview (right)",
+    "screen_card_bounds_pct": { "x": 9, "y": 12, "w": 69, "h": 55 },
+    "left_carousel_bounds_pct": { "x": 11, "y": 18, "w": 36, "h": 44 },
+    "right_preview_bounds_pct": { "x": 49, "y": 18, "w": 27, "h": 45 }
+  },
+  "elements": [
+    {
+      "id": "screen_card",
+      "type": "container",
+      "description": "Large rounded-rectangle song-select panel with a hand-drawn outline. A vertical divider separates the song carousel from the preview panel.",
+      "bounds_pct": { "x": 9, "y": 12, "w": 69, "h": 55 },
+      "style": { "stroke": "graphite pencil", "stroke_width_px": 3, "fill": "none", "corner_radius_px": 24 }
+    },
+    {
+      "id": "home_button",
+      "type": "icon_button",
+      "description": "Circular button at the top-right of the screen card containing a simple house icon.",
+      "bounds_pct": { "x": 72, "y": 13, "w": 4, "h": 6 },
+      "style": { "shape": "circle", "stroke": "graphite", "icon": "house with peaked roof", "fill": "none" },
+      "interaction": "Return to Home menu.",
+      "annotation_refs": ["A_HOME"]
+    },
+    {
+      "id": "dj_disk_edge",
+      "type": "decoration",
+      "description": "Curved arc and small stack of horizontal lines at the left edge of the carousel, making the list look like a jukebox or DJ disk. The list rows fan out from this curved edge.",
+      "bounds_pct": { "x": 10, "y": 27, "w": 6, "h": 26 },
+      "style": { "shape": "concentric arcs / disk edge", "stroke": "graphite", "fill": "none" },
+      "annotation_refs": ["A_DJ"]
+    },
+    {
+      "id": "song_list",
+      "type": "carousel_list",
+      "description": "Four visible song rows, angled slightly and receding toward the left disk edge. Each row contains a small square album jacket, the song's available difficulty numbers, and one or two squiggly placeholder lines for song title/artist.",
+      "bounds_pct": { "x": 14, "y": 19, "w": 31, "h": 42 },
+      "rows": [
+        {
+          "row_id": "row_1",
+          "jacket": "small square placeholder",
+          "difficulty_numbers": ["1", "5", "8", "10+"],
+          "title_placeholder": "~~~",
+          "artist_placeholder": "~~",
+          "selected": false
+        },
+        {
+          "row_id": "row_2",
+          "jacket": "small square placeholder",
+          "difficulty_numbers": ["3", "7", "9", "12"],
+          "title_placeholder": "~~~",
+          "artist_placeholder": "~~",
+          "selected": false
+        },
+        {
+          "row_id": "row_3",
+          "jacket": "small square placeholder",
+          "difficulty_numbers": ["5+", "8+", "13", "15"],
+          "title_placeholder": "SONG NAME",
+          "artist_placeholder": "ARTIST",
+          "selected": true,
+          "style_note": "Selected row is the clearest row and displays the explicit SONG NAME / ARTIST text."
+        },
+        {
+          "row_id": "row_4",
+          "jacket": "small square placeholder",
+          "difficulty_numbers": ["4", "7+", "9", "11"],
+          "title_placeholder": "~~~",
+          "artist_placeholder": "~~",
+          "selected": false
+        }
+      ],
+      "style": { "row_height_px": 96, "jacket_size_px": 48, "font_size_px": 24, "divider": "thin squiggly underline between rows" }
+    },
+    {
+      "id": "preview_jacket",
+      "type": "image_placeholder",
+      "description": "Square album-art placeholder. Hand-drawn doodle inside: a crescent moon with a small star and a cloud-like lower shape.",
+      "bounds_pct": { "x": 53, "y": 20, "w": 16, "h": 21 },
+      "style": { "shape": "square with thin outline", "fill": "none", "doodle": "moon, star, cloud" }
+    },
+    {
+      "id": "preview_song_name",
+      "type": "label",
+      "text": "SONG NAME",
+      "bounds_pct": { "x": 53, "y": 42, "w": 16, "h": 3 },
+      "style": { "font": "hand-lettered uppercase", "font_size_px": 24, "align": "center", "color": "graphite" }
+    },
+    {
+      "id": "preview_artist",
+      "type": "label",
+      "text": "Artist",
+      "bounds_pct": { "x": 53, "y": 45, "w": 16, "h": 3 },
+      "style": { "font": "hand-lettered", "font_size_px": 20, "align": "center", "color": "graphite" }
+    },
+    {
+      "id": "available_difficulty_dots",
+      "type": "difficulty_indicator",
+      "description": "A row of four small colored circles directly below the song info, representing which difficulties are available for the selected song. Colors match the difficulty-color legend: purple (Easy), teal (Normal), orange/brown (Hard), red/pink (Expert).",
+      "bounds_pct": { "x": 53, "y": 49, "w": 16, "h": 4 },
+      "items": [
+        { "color": "purple", "difficulty": "Easy" },
+        { "color": "teal", "difficulty": "Normal" },
+        { "color": "orange", "difficulty": "Hard" },
+        { "color": "red", "difficulty": "Expert" }
+      ],
+      "style": { "shape": "filled circles with dark outline", "diameter_px": 22, "gap_px": 10 }
+    },
+    {
+      "id": "begin_button",
+      "type": "button",
+      "text": "Begin",
+      "description": "Rounded oval/pill button centered at the bottom of the preview panel.",
+      "bounds_pct": { "x": 55, "y": 55, "w": 12, "h": 5 },
+      "style": { "shape": "oval / pill", "stroke": "graphite", "fill": "none", "font_size_px": 22, "align": "center" },
+      "interaction": "Start the selected song at the selected difficulty."
+    },
+    {
+      "id": "difficulty_selector",
+      "type": "difficulty_selector",
+      "description": "A separate horizontal strip drawn to the right of the preview panel: an outlined rounded rectangle containing four larger circular difficulty medallions. A left-pointing chevron sits just outside the strip's left edge, suggesting horizontal scrolling/swiping.",
+      "bounds_pct": { "x": 81, "y": 47, "w": 15, "h": 6 },
+      "items": [
+        { "color": "purple", "difficulty": "Easy", "symbol": "S-like mark" },
+        { "color": "teal", "difficulty": "Normal", "symbol": "small mark" },
+        { "color": "orange", "difficulty": "Hard", "symbol": "small mark" },
+        { "color": "red", "difficulty": "Expert", "symbol": "small mark" }
+      ],
+      "style": { "container": "rounded rectangle outline", "medallion": "filled circle with dark outline", "chevron": "left-pointing '<'" },
+      "interaction": "Choose/scroll difficulty tiers.",
+      "annotation_refs": ["A_DIFFICULTY", "A_COLORS"]
+    }
+  ],
+  "annotations": [
+    {
+      "id": "A_HOME",
+      "text": "home menu",
+      "anchor": "home_button",
+      "handwriting_note": "Written above/right of the house button with an arrow pointing down-left to it."
+    },
+    {
+      "id": "A_DJ",
+      "text": "looks like a DJ Disk",
+      "anchor": "dj_disk_edge",
+      "handwriting_note": "Written above the left edge of the song carousel, with an arrow pointing down-right to the curved disk edge."
+    },
+    {
+      "id": "A_COLORS",
+      "text": "Difficulty Colors — Easy (purple), Normal (teal/blue), Hard (orange/brown), Expert (red/pink)",
+      "anchor": "difficulty_selector",
+      "handwriting_note": "Written in the upper-right area of the sketch page. Each difficulty name is underlined with its corresponding color."
+    },
+    {
+      "id": "A_DIFFICULTY",
+      "text": "Difficulty is on 1→16+ scale; each difficulty has a + ver. eg (1, 1+, 2, 2+ ... 15, 15+)",
+      "anchor": "difficulty_selector",
+      "handwriting_note": "Written beneath the color legend on the right side of the sketch page."
+    },
+    {
+      "id": "A_SONG_SELECT",
+      "text": "Song Select",
+      "anchor": "screen_card",
+      "handwriting_note": "Written vertically to the left of the song-select screen."
+    }
+  ],
+  "flows": [
+    { "from": "song_select", "to": "gameplay_screen", "trigger": "Begin button" },
+    { "from": "song_select", "to": "home_menu", "trigger": "home button" }
+  ]
+}

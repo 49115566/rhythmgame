@@ -1,0 +1,137 @@
+{
+  "schema_version": "1.0",
+  "wireframe_id": "home_menu",
+  "title": "Home Menu",
+  "source": {
+    "sketch_page": 2,
+    "sketch_sheet": "Song Select and Home Menu",
+    "source_image": "image23.jpg",
+    "screen_orientation": "landscape"
+  },
+  "canvas": {
+    "width": 1600,
+    "height": 1000,
+    "aspect_ratio": "16:10",
+    "background": "plain white/off-white; low-fidelity graphite pencil",
+    "render_style": "grayscale pencil wireframe with diagonal hatching on the mascot"
+  },
+  "purpose": "Main hub. A short vertical menu on the left leads to Rhythm Game, Customization, Profile, Settings, and Shop. The right half is occupied by a large mascot/partner illustration that doubles as the screen's personality and visual anchor.",
+  "layout": {
+    "type": "single screen with a left menu column and a right mascot panel",
+    "screen_card_bounds_pct": { "x": 11, "y": 18, "w": 62, "h": 66 },
+    "left_menu_bounds_pct": { "x": 13, "y": 23, "w": 24, "h": 52 },
+    "right_mascot_bounds_pct": { "x": 38, "y": 20, "w": 34, "h": 62 }
+  },
+  "elements": [
+    {
+      "id": "screen_card",
+      "type": "container",
+      "description": "Large rounded-rectangle home-menu panel with a hand-drawn outline.",
+      "bounds_pct": { "x": 11, "y": 18, "w": 62, "h": 66 },
+      "style": { "stroke": "graphite pencil", "stroke_width_px": 3, "fill": "none", "corner_radius_px": 24 }
+    },
+    {
+      "id": "rhythm_game_button",
+      "type": "menu_button",
+      "text": "Rhythm Game",
+      "description": "Large rounded pill button, the first and most prominent item in the left menu.",
+      "bounds_pct": { "x": 13, "y": 23, "w": 24, "h": 8 },
+      "style": { "shape": "rounded pill", "stroke": "graphite", "fill": "none", "font_size_px": 30, "align": "left", "padding_px": 18 },
+      "interaction": "Open Song Select / gameplay."
+    },
+    {
+      "id": "customization_button",
+      "type": "menu_button",
+      "text": "Customization",
+      "description": "Rounded pill button directly below Rhythm Game, same width.",
+      "bounds_pct": { "x": 13, "y": 33, "w": 24, "h": 8 },
+      "style": { "shape": "rounded pill", "stroke": "graphite", "fill": "none", "font_size_px": 28, "align": "left", "padding_px": 18 },
+      "interaction": "Open Customization menu."
+    },
+    {
+      "id": "profile_button",
+      "type": "menu_button",
+      "text": "Profile",
+      "description": "Smaller rounded rectangular button in the middle-left group.",
+      "bounds_pct": { "x": 13, "y": 45, "w": 11, "h": 7 },
+      "style": { "shape": "rounded rectangle", "stroke": "graphite", "fill": "none", "font_size_px": 24, "align": "center" },
+      "interaction": "Open Profile."
+    },
+    {
+      "id": "settings_button",
+      "type": "menu_button",
+      "text": "Settings",
+      "description": "Smaller rounded rectangular button placed to the right of Profile and slightly lower.",
+      "bounds_pct": { "x": 26, "y": 48, "w": 11, "h": 6 },
+      "style": { "shape": "rounded rectangle", "stroke": "graphite", "fill": "none", "font_size_px": 22, "align": "center" },
+      "interaction": "Open Settings."
+    },
+    {
+      "id": "shop_button",
+      "type": "menu_button",
+      "text": "Shop",
+      "description": "Smaller rounded rectangular button below Profile.",
+      "bounds_pct": { "x": 13, "y": 54, "w": 11, "h": 6 },
+      "style": { "shape": "rounded rectangle", "stroke": "graphite", "fill": "none", "font_size_px": 24, "align": "center" },
+      "interaction": "Open Shop."
+    },
+    {
+      "id": "menu_divider",
+      "type": "decoration",
+      "description": "Large jagged lightning-bolt-like divider that separates the left menu column from the mascot panel. It begins at the top edge of the card, angles down-left then down-right, and ends near the mascot's legs.",
+      "bounds_pct": { "x": 37, "y": 18, "w": 10, "h": 64 },
+      "style": { "shape": "lightning-bolt / jagged vertical", "stroke": "graphite", "fill": "white", "stroke_width_px": 4 }
+    },
+    {
+      "id": "mascot",
+      "type": "illustration",
+      "description": "Large hand-drawn mascot/partner standing on the right side of the card. The head is a hatched oval, the torso and one raised arm are hatched with diagonal lines. The character faces left and raises one hand in a wave.",
+      "bounds_pct": { "x": 47, "y": 22, "w": 24, "h": 53 },
+      "style": { "fill": "diagonal graphite hatching", "outline": "graphite", "pose": "standing, facing left, one arm raised/waving" },
+      "annotation_refs": ["A_MASCOT"]
+    },
+    {
+      "id": "mascot_pet",
+      "type": "illustration",
+      "description": "Rounded creature/pet at the mascot's feet, drawn as a soft blob with two pointed ears and a small squiggle face line. Filled with light hatching.",
+      "bounds_pct": { "x": 48, "y": 68, "w": 24, "h": 12 },
+      "style": { "fill": "light graphite hatching", "outline": "graphite", "shape": "rounded creature with ears" }
+    },
+    {
+      "id": "return_to_start",
+      "type": "icon_button",
+      "description": "Small circular icon at the bottom-left corner of the card containing a house-like glyph, with a curved arrow pointing to it from the outside. Used to return to the Start screen.",
+      "bounds_pct": { "x": 12, "y": 76, "w": 4, "h": 5 },
+      "style": { "shape": "circle", "stroke": "graphite", "icon": "house/home glyph", "arrow": "curved arrow pointing at the icon" },
+      "interaction": "Return to Start screen.",
+      "annotation_refs": ["A_RETURN"]
+    }
+  ],
+  "annotations": [
+    {
+      "id": "A_MASCOT",
+      "text": "Mascot/Partner",
+      "anchor": "mascot",
+      "handwriting_note": "Written above the mascot with an arrow pointing down-left to the character."
+    },
+    {
+      "id": "A_RETURN",
+      "text": "Return to Start Screen",
+      "anchor": "return_to_start",
+      "handwriting_note": "Written below the home icon with a curved arrow pointing up-left to it."
+    },
+    {
+      "id": "A_HOME_LABEL",
+      "text": "Home menu",
+      "anchor": "screen_card",
+      "handwriting_note": "Written vertically to the left of the home-menu card."
+    }
+  ],
+  "flows": [
+    { "from": "home_menu", "to": "song_select", "trigger": "Rhythm Game" },
+    { "from": "home_menu", "to": "customization_menu", "trigger": "Customization" },
+    { "from": "home_menu", "to": "settings", "trigger": "Settings" },
+    { "from": "home_menu", "to": "shop", "trigger": "Shop" },
+    { "from": "home_menu", "to": "start_screen", "trigger": "home/return icon" }
+  ]
+}

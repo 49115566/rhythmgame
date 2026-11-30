@@ -1,0 +1,99 @@
+{
+  "schema_version": "1.0",
+  "wireframe_id": "skin_detail_popup",
+  "title": "Skin Detail Pop-up",
+  "source": {
+    "sketch_page": 3,
+    "sketch_sheet": "Shop, Settings, and Customization",
+    "source_image": "image24.jpg",
+    "screen_orientation": "landscape"
+  },
+  "canvas": {
+    "width": 1600,
+    "height": 1000,
+    "aspect_ratio": "16:10",
+    "background": "dimmed/unchanged Shop screen behind a small centered modal",
+    "render_style": "grayscale pencil wireframe modal"
+  },
+  "purpose": "Confirmation/detail modal opened by tapping a shop item. Shows a larger preview of the cosmetic, its name, flavor text, price, a close button, and a preview button that shows how the skin looks in use.",
+  "layout": {
+    "type": "modal dialog over the Shop screen",
+    "modal_bounds_pct": { "x": 31, "y": 17, "w": 20, "h": 40 }
+  },
+  "elements": [
+    {
+      "id": "modal_card",
+      "type": "container",
+      "description": "Small rounded-rectangle modal card centered over the shop. Outlined in graphite.",
+      "bounds_pct": { "x": 31, "y": 17, "w": 20, "h": 40 },
+      "style": { "stroke": "graphite pencil", "stroke_width_px": 3, "fill": "white", "corner_radius_px": 16, "shadow": "none" }
+    },
+    {
+      "id": "close_button",
+      "type": "icon_button",
+      "text": "X",
+      "description": "Small X in the top-right corner of the modal.",
+      "bounds_pct": { "x": 48, "y": 18, "w": 2, "h": 3 },
+      "style": { "icon": "X", "font_size_px": 24, "stroke": "graphite", "fill": "none" },
+      "interaction": "Close the pop-up and return to Shop."
+    },
+    {
+      "id": "preview_image",
+      "type": "image_placeholder",
+      "description": "Square preview of the skin's art: a hand-drawn leaf/flower motif for the Tropical skin.",
+      "bounds_pct": { "x": 37, "y": 20, "w": 8, "h": 11 },
+      "style": { "shape": "square with thin outline", "fill": "none", "doodle": "leaf/flower" }
+    },
+    {
+      "id": "skin_name",
+      "type": "title",
+      "text": "Tropical",
+      "bounds_pct": { "x": 34, "y": 32, "w": 14, "h": 4 },
+      "style": { "font": "hand-lettered", "font_size_px": 26, "align": "center", "color": "graphite" }
+    },
+    {
+      "id": "flavor_text",
+      "type": "label",
+      "text": "[Flavor text]",
+      "description": "Placeholder line for a short description of the skin.",
+      "bounds_pct": { "x": 34, "y": 36, "w": 14, "h": 3 },
+      "style": { "font": "hand-lettered", "font_size_px": 18, "align": "center", "color": "graphite" }
+    },
+    {
+      "id": "price_button",
+      "type": "button",
+      "text": "5000",
+      "description": "Rounded rectangular price/purchase button with a small coin icon to its left.",
+      "bounds_pct": { "x": 37, "y": 41, "w": 8, "h": 5 },
+      "style": { "shape": "rounded rectangle", "stroke": "graphite", "fill": "none", "coin_icon": "circle with mark", "font_size_px": 20, "align": "center" },
+      "interaction": "Purchase the skin."
+    },
+    {
+      "id": "preview_button",
+      "type": "icon_button",
+      "description": "Small circular button in the bottom-right of the modal containing a stylized preview/eye-like glyph.",
+      "bounds_pct": { "x": 47, "y": 43, "w": 3, "h": 4 },
+      "style": { "shape": "circle", "stroke": "graphite", "icon": "preview glyph", "fill": "none" },
+      "interaction": "Show a preview of the skin.",
+      "annotation_refs": ["A_PREVIEW"]
+    }
+  ],
+  "annotations": [
+    {
+      "id": "A_TAP_POPUP",
+      "text": "When tapped, puts a pop-up",
+      "anchor": "modal_card",
+      "handwriting_note": "Written to the left of the modal; an arrow points right at the modal."
+    },
+    {
+      "id": "A_PREVIEW",
+      "text": "Button shows a preview of the skin",
+      "anchor": "preview_button",
+      "handwriting_note": "Written to the right of the modal; an arrow points left at the circular preview button."
+    }
+  ],
+  "flows": [
+    { "from": "shop", "to": "skin_detail_popup", "trigger": "tap item" },
+    { "from": "skin_detail_popup", "to": "shop", "trigger": "X / close" }
+  ]
+}

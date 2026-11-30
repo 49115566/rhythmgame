@@ -1,0 +1,133 @@
+{
+  "schema_version": "1.0",
+  "wireframe_id": "results_screen",
+  "title": "Results Screen",
+  "source": {
+    "sketch_page": 1,
+    "sketch_sheet": "Gameplay and Results",
+    "source_image": "image21.jpg",
+    "screen_orientation": "landscape"
+  },
+  "canvas": {
+    "width": 1600,
+    "height": 1000,
+    "aspect_ratio": "16:10",
+    "background": "plain white/off-white; low-fidelity graphite pencil",
+    "render_style": "grayscale pencil wireframe; only the CLEAR stamp is emphasized with heavier pencil"
+  },
+  "purpose": "Post-song score breakdown. Shows the song, difficulty, judgement counts, max combo, letter grade, and a mascot/partner reaction. Provides a stamp for Clear, Full Combo, or All Perfect and a continue arrow to the Rewards screen.",
+  "layout": {
+    "type": "rounded results card with internal left stats column and right mascot area",
+    "card_bounds_pct": { "x": 13, "y": 15, "w": 56, "h": 66 }
+  },
+  "elements": [
+    {
+      "id": "results_card",
+      "type": "container",
+      "description": "Large rounded-rectangle results panel. It has a thick hand-drawn outline and a faint vertical divider between the stats column and the mascot area.",
+      "bounds_pct": { "x": 13, "y": 15, "w": 56, "h": 66 },
+      "style": { "stroke": "graphite pencil", "stroke_width_px": 3, "fill": "white / none", "corner_radius_px": 24 }
+    },
+    {
+      "id": "results_title",
+      "type": "title",
+      "text": "RESULTS",
+      "bounds_pct": { "x": 30, "y": 15, "w": 18, "h": 6 },
+      "style": { "font": "hand-lettered uppercase", "font_size_px": 34, "color": "graphite", "background": "rectangular outline box", "align": "center" }
+    },
+    {
+      "id": "stats_block",
+      "type": "stats_list",
+      "description": "Left-aligned handwritten stat rows. Each label is followed by an ellipsis/dotted leader and a value. The Song row uses a squiggle as a placeholder for the song title.",
+      "bounds_pct": { "x": 16, "y": 24, "w": 31, "h": 43 },
+      "rows": [
+        { "label": "Song", "value": "~~~ (placeholder squiggle)" },
+        { "label": "Difficulty", "value": "EXPERT" },
+        { "label": "Perfect", "value": "152" },
+        { "label": "Good", "value": "27" },
+        { "label": "Bad", "value": "15" },
+        { "label": "Miss", "value": "30" },
+        { "label": "Combo", "value": "125" },
+        { "label": "GRADE", "value": "A" }
+      ],
+      "style": { "font": "hand-lettered", "font_size_px": 28, "line_spacing_px": 40, "color": "graphite", "alignment": "label left, value right" }
+    },
+    {
+      "id": "grade_value",
+      "type": "label",
+      "text": "GRADE: A",
+      "bounds_pct": { "x": 17, "y": 58, "w": 18, "h": 6 },
+      "style": { "font": "hand-lettered uppercase", "font_size_px": 32, "emphasis": "slightly bolder than other rows", "color": "graphite" }
+    },
+    {
+      "id": "clear_stamp",
+      "type": "stamp",
+      "text": "CLEAR",
+      "description": "Hand-drawn oval/circle stamp placed immediately to the right of the grade. It contains the word CLEAR in uppercase and is outlined more heavily, like a rubber stamp.",
+      "bounds_pct": { "x": 31, "y": 57, "w": 8, "h": 9 },
+      "style": { "shape": "rough ellipse", "stroke": "heavier graphite", "fill": "none", "text": "CLEAR", "font_size_px": 20 },
+      "annotation_refs": ["A_STAMP"]
+    },
+    {
+      "id": "mascot",
+      "type": "illustration",
+      "description": "Shaded hand-drawn character (mascot/partner) standing on the right half of the results card, facing left, giving a thumbs-up with one raised hand. The body and head are filled with diagonal pencil hatching.",
+      "bounds_pct": { "x": 47, "y": 24, "w": 19, "h": 40 },
+      "style": { "fill": "diagonal graphite hatching", "outline": "graphite", "pose": "standing, thumbs up, facing left" },
+      "annotation_refs": ["A_MASCOT"]
+    },
+    {
+      "id": "mascot_speech_bubble",
+      "type": "speech_bubble",
+      "text": "Great Work!!",
+      "description": "Cloud-like speech bubble beside the mascot's lower right, with a tail pointing toward the mascot.",
+      "bounds_pct": { "x": 53, "y": 52, "w": 13, "h": 11 },
+      "style": { "shape": "rounded cloud bubble", "stroke": "graphite", "fill": "none", "font_size_px": 22, "align": "center" }
+    },
+    {
+      "id": "next_arrow",
+      "type": "navigation_button",
+      "description": "Large outlined right-pointing arrow in the bottom-right corner of the results card. Continues to the Rewards screen.",
+      "bounds_pct": { "x": 57, "y": 66, "w": 7, "h": 8 },
+      "style": { "shape": "block arrow", "stroke": "graphite", "fill": "none", "direction": "right" },
+      "interaction": "Advance to Rewards screen.",
+      "annotation_refs": ["A_REWARDS_FLOW"]
+    },
+    {
+      "id": "divider_line",
+      "type": "divider",
+      "description": "Faint vertical pencil line separating the stats column from the mascot area. It curves slightly and is drawn freehand.",
+      "bounds_pct": { "x": 45, "y": 19, "w": 1, "h": 58 },
+      "style": { "stroke": "light graphite", "stroke_width_px": 2 }
+    }
+  ],
+  "annotations": [
+    {
+      "id": "A_STAMP",
+      "text": "Stamp that shows Clear, Full Combo (FC) or All Perfect (AP)",
+      "anchor": "clear_stamp",
+      "handwriting_note": "Written below the results card; an upward arrow points to the CLEAR stamp."
+    },
+    {
+      "id": "A_MASCOT",
+      "text": "Mascot/Partner (can be toggled off) — if off, slot will show image of song disk jacket",
+      "anchor": "mascot",
+      "handwriting_note": "Written to the right of the results card; arrow points left into the mascot illustration."
+    },
+    {
+      "id": "A_REWARDS_FLOW",
+      "text": "→ Rewards Screen",
+      "anchor": "next_arrow",
+      "handwriting_note": "Large arrow drawn from the Results card toward the Rewards card, with the label 'Rewards Screen' written vertically beside it."
+    },
+    {
+      "id": "A_GRADING",
+      "text": "(grading is SS,S,A,B,C,D,F)",
+      "anchor": "grade_value",
+      "handwriting_note": "Written above the Results card, between gameplay and results screens."
+    }
+  ],
+  "flows": [
+    { "from": "results_screen", "to": "rewards_screen", "trigger": "tap continue arrow", "depicted_as": "large right-pointing arrow" }
+  ]
+}

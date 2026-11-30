@@ -1,0 +1,163 @@
+{
+  "schema_version": "1.0",
+  "wireframe_id": "rewards_screen",
+  "title": "Rewards Screen",
+  "source": {
+    "sketch_page": 1,
+    "sketch_sheet": "Gameplay and Results",
+    "source_image": "image21.jpg",
+    "screen_orientation": "landscape"
+  },
+  "canvas": {
+    "width": 1600,
+    "height": 1000,
+    "aspect_ratio": "16:10",
+    "background": "plain white/off-white; low-fidelity graphite pencil",
+    "render_style": "grayscale pencil wireframe with one teal scribble fill on the level-progress bar"
+  },
+  "purpose": "Post-results reward and progression screen. Shows level progress, earned coins, total coin balance, a shortcut to the Shop, daily missions, and navigation back home or to Song Select.",
+  "layout": {
+    "type": "rounded rewards card with a top progress bar and two lower panels",
+    "card_bounds_pct": { "x": 12, "y": 14, "w": 76, "h": 70 }
+  },
+  "elements": [
+    {
+      "id": "rewards_card",
+      "type": "container",
+      "description": "Large rounded-rectangle rewards panel with a hand-drawn outline. A horizontal baseline near the bottom separates the card content from the two navigation shortcuts.",
+      "bounds_pct": { "x": 12, "y": 14, "w": 76, "h": 70 },
+      "style": { "stroke": "graphite pencil", "stroke_width_px": 3, "fill": "white / none", "corner_radius_px": 26 }
+    },
+    {
+      "id": "level_progress_bar",
+      "type": "progress_bar",
+      "description": "Horizontal rounded progress bar near the top of the card. The left portion is filled with a teal/blue diagonal scribble; the right portion is empty.",
+      "bounds_pct": { "x": 25, "y": 22, "w": 48, "h": 7 },
+      "style": { "track": "rounded rectangle outline", "fill": "teal/blue diagonal scribble on left ~45%", "stroke_width_px": 3 }
+    },
+    {
+      "id": "level_gain_label",
+      "type": "label",
+      "text": "+125",
+      "bounds_pct": { "x": 67, "y": 18, "w": 8, "h": 5 },
+      "style": { "font": "hand-lettered", "font_size_px": 26, "align": "right", "color": "graphite" }
+    },
+    {
+      "id": "level_value",
+      "type": "label",
+      "text": "LV 21",
+      "bounds_pct": { "x": 67, "y": 28, "w": 10, "h": 5 },
+      "style": { "font": "hand-lettered", "font_size_px": 26, "align": "left", "color": "graphite" }
+    },
+    {
+      "id": "coin_panel",
+      "type": "panel",
+      "description": "Left lower rounded panel containing coin reward and owned balance. A small coin icon sits to the left of the reward amount.",
+      "bounds_pct": { "x": 24, "y": 37, "w": 18, "h": 30 },
+      "style": { "stroke": "graphite", "fill": "none", "corner_radius_px": 14 }
+    },
+    {
+      "id": "coin_icon",
+      "type": "icon",
+      "description": "Small circle with a currency/coin mark, drawn next to the coin amounts.",
+      "bounds_pct": { "x": 26, "y": 45, "w": 3, "h": 4 },
+      "style": { "shape": "circle", "stroke": "graphite", "fill": "none" }
+    },
+    {
+      "id": "coins_earned",
+      "type": "label",
+      "text": "Coins + 10",
+      "bounds_pct": { "x": 29, "y": 41, "w": 11, "h": 4 },
+      "style": { "font": "hand-lettered", "font_size_px": 22, "color": "graphite" }
+    },
+    {
+      "id": "coins_owned",
+      "type": "label",
+      "text": "Owned: 10,123",
+      "bounds_pct": { "x": 26, "y": 48, "w": 15, "h": 6 },
+      "style": { "font": "hand-lettered", "font_size_px": 22, "color": "graphite", "line_break": "Owned: on first line, 10,123 on second line" }
+    },
+    {
+      "id": "shop_button",
+      "type": "button",
+      "text": "Shop",
+      "description": "Rounded rectangular button at the bottom of the coin panel.",
+      "bounds_pct": { "x": 27, "y": 57, "w": 11, "h": 6 },
+      "style": { "border": "rounded rectangle", "fill": "none", "font_size_px": 22, "align": "center", "color": "graphite" },
+      "interaction": "Open Shop screen."
+    },
+    {
+      "id": "missions_panel",
+      "type": "panel",
+      "description": "Right lower rounded panel titled Daily Missions. Contains three mission rows, each with a square checkbox; the second checkbox is checked. Mission text is represented by squiggles.",
+      "bounds_pct": { "x": 47, "y": 37, "w": 33, "h": 30 },
+      "style": { "stroke": "graphite", "fill": "none", "corner_radius_px": 14 }
+    },
+    {
+      "id": "missions_title",
+      "type": "label",
+      "text": "Daily Missions",
+      "bounds_pct": { "x": 50, "y": 38, "w": 17, "h": 4 },
+      "style": { "font": "hand-lettered", "font_size_px": 22, "color": "graphite", "underline": true }
+    },
+    {
+      "id": "mission_rows",
+      "type": "checklist",
+      "bounds_pct": { "x": 50, "y": 44, "w": 27, "h": 20 },
+      "rows": [
+        { "checkbox": "unchecked", "text": "~~~ (mission placeholder)", "state": "incomplete" },
+        { "checkbox": "checked", "text": "~~~ (mission placeholder)", "state": "complete" },
+        { "checkbox": "unchecked", "text": "~~~ (mission placeholder)  (2/4)", "state": "incomplete" }
+      ],
+      "style": { "checkbox": "hand-drawn square", "text": "squiggle placeholder lines", "font_size_px": 22 }
+    },
+    {
+      "id": "home_shortcut",
+      "type": "navigation_button",
+      "description": "Bottom-left shortcut with a small house/home icon and the label 'to home menu'. The home icon is a simple outlined house with a pointed roof.",
+      "bounds_pct": { "x": 14, "y": 78, "w": 18, "h": 6 },
+      "style": { "icon": "outlined house", "text": "to home menu", "font_size_px": 22, "color": "graphite" },
+      "interaction": "Return to Home menu."
+    },
+    {
+      "id": "song_select_shortcut",
+      "type": "navigation_button",
+      "description": "Bottom-right shortcut with the label 'to Song Select' followed by a large outlined right-pointing arrow.",
+      "bounds_pct": { "x": 64, "y": 78, "w": 22, "h": 6 },
+      "style": { "text": "to Song Select", "icon": "block right arrow", "font_size_px": 22, "color": "graphite" },
+      "interaction": "Return to Song Select screen."
+    }
+  ],
+  "annotations": [
+    {
+      "id": "A_LEVEL_BAR",
+      "text": "Level Progress bar",
+      "anchor": "level_progress_bar",
+      "handwriting_note": "Written to the right of the bar with an arrow pointing left at the bar."
+    },
+    {
+      "id": "A_COINS_MISSIONS",
+      "text": "also reflects coins earned from missions",
+      "anchor": "level_progress_bar",
+      "handwriting_note": "Written beneath the progress bar with an arrow pointing down-left toward the coin panel."
+    },
+    {
+      "id": "A_REWARDS_LABEL",
+      "text": "Rewards Screen",
+      "anchor": "rewards_card",
+      "handwriting_note": "Written vertically to the left of the rewards card."
+    },
+    {
+      "id": "A_NAV",
+      "text": "to home menu / to Song Select",
+      "anchor": "home_shortcut",
+      "handwriting_note": "The home shortcut is at the bottom left; the Song Select shortcut is at the bottom right with a right arrow."
+    }
+  ],
+  "flows": [
+    { "from": "results_screen", "to": "rewards_screen", "trigger": "continue arrow" },
+    { "from": "rewards_screen", "to": "home_menu", "trigger": "to home menu" },
+    { "from": "rewards_screen", "to": "song_select", "trigger": "to Song Select" },
+    { "from": "rewards_screen", "to": "shop", "trigger": "Shop button" }
+  ]
+}
