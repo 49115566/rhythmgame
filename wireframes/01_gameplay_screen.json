@@ -15,7 +15,7 @@
     "background": "plain white/off-white mobile screen fill; low-fidelity hand-drawn pencil lines",
     "render_style": "grayscale pencil wireframe with no rendered art; only the note-design callouts on the same sketch page use color (red, teal, purple, gold, rainbow)"
   },
-  "purpose": "Main rhythm gameplay view using a Spreading Notes / moving-note-to-fixed-hitbox layout. Notes travel inward along a set of diagonal lanes toward fixed hit targets, while score, combo, judgement, pause, and health information stay at the edges of the screen.",
+  "purpose": "Main rhythm gameplay view using a Spreading Notes / moving-note-to-fixed-hitbox layout. Notes travel outward along a set of diagonal lanes toward fixed hit targets at the four corners of the playfield, while score, combo, judgement, pause, and health information stay at the edges of the screen.",
   "layout": {
     "type": "single full-screen playfield",
     "playfield": {
@@ -150,9 +150,9 @@
     {
       "id": "hit_targets",
       "type": "hit_targets",
-      "description": "The fixed hitboxes are implied at the inner ends of the four diagonal lanes, around the center of the screen. In this sketch they are not separately boxed; the note rings themselves sit on the lanes.",
-      "bounds_pct": { "x": 44, "y": 38, "w": 12, "h": 16 },
-      "style": { "representation": "implied by lane convergence; fixed targets near center" }
+      "description": "The fixed hitboxes are at the outer ends of the four diagonal lanes, one at each corner of the playfield. In this sketch they are not separately boxed; the note rings themselves sit on the lanes.",
+      "bounds_pct": { "x": 27, "y": 14, "w": 46, "h": 68 },
+      "style": { "representation": "implied by lane ends; fixed targets at the four playfield corners" }
     }
   ],
   "component_legend": {
@@ -167,10 +167,10 @@
         "visual": { "outer_ring": "red", "inner_ring": "white", "center": "red" }
       },
       {
-        "id": "legend_flick_inward",
-        "name": "Flick Inward",
-        "description": "Teal/cyan ring with a small white arrow pointing inward/right at its edge. Player flicks toward the screen center.",
-        "visual": { "ring": "teal", "inner": "white", "arrow": "white, pointing right/inward" }
+        "id": "legend_flick_outward",
+        "name": "Flick Outward",
+        "description": "Teal/cyan ring with a small white arrow pointing outward/right at its edge. Player flicks toward the screen edge.",
+        "visual": { "ring": "teal", "inner": "white", "arrow": "white, pointing right/outward" }
       },
       {
         "id": "legend_slide",

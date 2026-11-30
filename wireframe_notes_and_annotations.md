@@ -39,7 +39,7 @@ The legend is drawn outside the gameplay screen on the right-hand side of Sheet 
 | Note | Sketch description | Handwritten note |
 |---|---|---|
 | Tap | Concentric red-and-white ring/donut. | — |
-| Flick Inward | Teal/cyan ring with a small white arrow pointing inward/right. | — |
+| Flick Outward | Teal/cyan ring with a small white arrow pointing outward/right. | — |
 | Slide Up/Down | Vertical chain of gold/amber chevrons ending in a gold star. | “Points in direction of slide” and “Signifies start of slide” |
 | Hold Note | Purple filled capsule with a white star at its right end. | — |
 | Break | Large outlined star at screen center with a small rainbow star inside. | “Faint white star appears, center star expands to fill the outer rim.” |
