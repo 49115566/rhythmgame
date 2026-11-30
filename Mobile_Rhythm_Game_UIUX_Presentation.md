@@ -41,7 +41,7 @@ The original comparison table groups the designs by what moves and what stays fi
 | 7 | Collapsing Hitbox | Hitbox | Notes | Collapsing hitbox shrinks toward fixed notes from corners to centre. |
 | 8 | Appearing | Hitboxes | Notes | Collapsing hitboxes shrink around fixed notes appearing at grid points. |
 
-The project uses Spreading Notes: the notes move inward along lanes toward fixed hit targets near the center of the screen.
+The project uses Spreading Notes: the notes move outward along lanes toward fixed hit targets at the corners of the screen.
 
 ---
 

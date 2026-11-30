@@ -169,9 +169,10 @@ Add route `app/spike/render.tsx`, component `src/spike/RenderProbe.tsx`, and the
 `src/spike/playfield.ts` that converts `bounds_pct` percentages into stage pixels (percent-of-1600×1000
 in, coordinates out — the same helper shape phase 3 will need). The probe draws the real playfield from
 `wireframes/01_gameplay_screen.json`: diamond at `{x:27, y:14, w:46, h:68}`, four lane lines radiating from
-the vanishing point at 50%/48%, four hit targets near centre, and several notes animating inward along the
-lanes so it proves *animation*, not a static draw — Skia's `useClock`/`useDerivedValue` if the installed
-build exposes them, Reanimated shared values otherwise; milestone 3 checks which and commits to one.
+the vanishing point at 50%/48%, four hit targets at the playfield corners, and several notes animating outward
+from the centre along the lanes so it proves *animation*, not a static draw — Skia's `useClock`/`useDerivedValue`
+if the installed build exposes them, Reanimated shared values otherwise; milestone 3 checks which and commits
+to one.
 
 `src/config/renderBackend.ts` exports `export type RenderBackend = 'skia' | 'svg'` and
 `export const RENDER_BACKEND: RenderBackend = 'skia'`, with a comment naming the doc section that records
@@ -303,7 +304,7 @@ numbered checklist in the doc, not a sentence.
 | Probe | Pass condition, observed on the phone |
 |---|---|
 | Orientation (ms 2) | With iOS rotation lock off, rotating the phone all four ways keeps the app landscape; status bar hidden; the 16:10 stage letterboxes with filled margins; non-zero safe-area insets reported |
-| Render (ms 3) | Diamond, four lanes and inward-moving notes render and animate smoothly on Skia — no red box, no blank canvas, frame counter advancing; the SVG toggle draws comparable geometry |
+| Render (ms 3) | Diamond, four lanes and outward-moving notes render and animate smoothly on Skia — no red box, no blank canvas, frame counter advancing; the SVG toggle draws comparable geometry |
 | Haptics (ms 4) | All six buttons produce a distinguishable tap; no rejection logged; Low Power Mode off |
 | Audio (ms 5) | Tone audible after the tap gesture **with the physical ringer switch off**; `currentTime` advances; status ticks appear |
 

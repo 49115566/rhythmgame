@@ -61,12 +61,12 @@ Additional UI the documentation requires but does not draw:
 
 ### 3.2 Gameplay (the core)
 
-**Spreading Notes** as specified in the presentation: four lanes radiate outward from a central vanishing
-point (the playfield diamond in `01_gameplay_screen.json`, vanishing point at 50%/48%), and notes travel
-**inward** along the lanes toward fixed hit targets near screen centre. This is the differentiator of the
-whole project — the presentation cites Peng & Lane's finding that Spreading Notes beat Falling Notes on
-both responsiveness and gameplay experience — so it must feel deliberate, not like falling notes with a
-tilt applied.
+**Spreading Notes** as specified in the presentation: four lanes run outward from a central vanishing
+point (the playfield diamond in `01_gameplay_screen.json`, vanishing point at 50%/48%) to the four corners
+of the playfield, and notes travel **outward** along the lanes to fixed hit targets at those corners. This is
+the differentiator of the whole project — the presentation cites Peng & Lane's finding that Spreading Notes
+beat Falling Notes on both responsiveness and gameplay experience — so it must feel deliberate, not like
+falling notes with a tilt applied.
 
 Five note types, all playable (from the note-design legend in `01_gameplay_screen.json`):
 
@@ -74,7 +74,7 @@ Five note types, all playable (from the note-design legend in `01_gameplay_scree
 |---|---|---|---|
 | **Tap** | Concentric red/white donut ring | Tap the ring as it reaches the target | Touch within target radius |
 | **Hold** | Purple capsule with white star cap | Press and hold for the note's duration | Press + maintained contact |
-| **Flick** | Teal ring with white inward arrow | Swipe toward screen centre | Touch + fast inward movement |
+| **Flick** | Teal ring with white outward arrow | Swipe toward the screen edge | Touch + fast outward movement |
 | **Slide** | Vertical chain of gold chevrons ending in a gold star | Sweep along the chain direction | Touch + sustained directional movement |
 | **Break** | Large outlined star at screen centre, rainbow star inside | Special note; triggers the BREAK animation — "faint white star appears, center star expands to fill the outer rim" | Tap at centre in the break window |
 
@@ -295,9 +295,9 @@ Listen to and look at the output before moving on.
 ### 3. Gameplay core
 
 Implement the Spreading Notes engine: smoothed audio-derived clock, lane geometry from the wireframe
-vanishing point, all five note types with their gesture handling, judgement windows, scoring, combo,
-health bar, pause menu, countdown and song-clear outro. One placeholder chart on one song, playable on the
-phone, tuned until it feels right. This is where the audio-clock risk is retired.
+vanishing point out to the playfield corners, all five note types with their gesture handling, judgement
+windows, scoring, combo, health bar, pause menu, countdown and song-clear outro. One placeholder chart on one
+song, playable on the phone, tuned until it feels right. This is where the audio-clock risk is retired.
 
 ### 4. Charts
 

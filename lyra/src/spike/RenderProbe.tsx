@@ -6,7 +6,6 @@ import { RENDER_BACKEND, type RenderBackend } from '@/config/renderBackend';
 import { DESIGN_CANVAS, type StageMetrics } from '@/ui/DesignStage';
 import { colors, fonts, type as typography } from '@/ui/theme';
 import {
-  HIT_TARGETS,
   LANES,
   NOTE_PERIOD_MS,
   NOTE_RADIUS_INNER,
@@ -16,6 +15,7 @@ import {
   PLAYFIELD_CENTRE,
   PLAYFIELD_CORNERS,
   PLAYFIELD_DIAMOND_PATH,
+  SPAWN_BOX,
   VANISHING_POINT,
   fitCanvasInto,
   laneById,
@@ -304,7 +304,7 @@ function StaticGeometry({ module }: { module: SkiaModule }) {
         <Line
           key={`lane-${lane.id}`}
           p1={VANISHING_POINT}
-          p2={lane.from}
+          p2={lane.to}
           color={palette.lane}
           strokeWidth={3}
         />
@@ -432,8 +432,8 @@ function SvgProbe({ fit }: { fit: CanvasFit }) {
           key={`lane-${lane.id}`}
           x1={VANISHING_POINT.x}
           y1={VANISHING_POINT.y}
-          x2={lane.from.x}
-          y2={lane.from.y}
+          x2={lane.to.x}
+          y2={lane.to.y}
           stroke={palette.lane}
           strokeWidth={3}
         />
@@ -532,9 +532,10 @@ function Readouts({
         value={`${pointText(PLAYFIELD_CENTRE)}${samePoint(PLAYFIELD_CENTRE, VANISHING_POINT) ? '  = vp ✓' : '  ≠ vp ✗'}`}
         accent={samePoint(PLAYFIELD_CENTRE, VANISHING_POINT) ? palette.okay : palette.bad}
       />
-      <Row label="hit targets" value={rectText(HIT_TARGETS)} />
+      <Row label="spawn box" value={rectText(SPAWN_BOX)} />
       <Row label="corner ul" value={pointText(PLAYFIELD_CORNERS.upperLeft)} />
-      <Row label="target ul" value={`${pointText(laneById('upperLeft').to)}  (ray exit)`} />
+      <Row label="spawn ul" value={pointText(laneById('upperLeft').from)} />
+      <Row label="target ul" value={pointText(laneById('upperLeft').to)} />
       <Text style={styles.note}>
         Frames and the skia clock advance even when nothing is painted. Visible geometry is the only
         proof of a render.
