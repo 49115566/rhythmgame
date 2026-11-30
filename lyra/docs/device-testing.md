@@ -3,9 +3,11 @@
 How to run the spike, what the session did or did not prove, and the render-backend decision that phase 3
 inherits.
 
-**Status:** the structure, the instructions and the decision rule are complete. The observations are not:
-every table cell that needs the phone is left as a fillable cell, and the session (plan milestone 7) fills
-them from the report block the harness copies off the device.
+**Status:** the structure, the instructions and the decision rule are complete; the **observations are not**.
+Attempt 1 has not been run, so every phone-derived cell in §5 records `not run` and §8 records
+`not recorded`. The code side is proven headlessly — the five commands in §9 all pass as of this commit —
+but that proves the app bundles, not that the phone hums, beeps and stays sideways. Phase 1 is **not green**
+until one person runs the session and transcribes the report block.
 
 Related: `project-description.md` §5.1 (stack and known risks), §3.6 (art direction), and
 `phase-1-implementation-plan.md` (the milestone list this document belongs to).
@@ -191,17 +193,22 @@ One row per failure that has a fix. Each action is exact: run it, then start a n
 
 Transcribe from the report block. If a value reads `unknown`, write `unknown` — it is information.
 
+**No report block has been supplied for this document.** Nothing below was observed on a phone: attempt 1
+was not run, so every cell here records the absence of an observation rather than a value. A cell reading
+`not run` is a statement of fact about this document, not a placeholder — a fillable placeholder would
+claim a session is coming, and none has happened.
+
 | Fact | Value |
 |---|---|
-| Device model (model id) | TBD |
-| iOS version (build) | TBD |
-| Project SDK version | TBD |
-| Expo Go version (`executionEnvironment`) | TBD |
-| Window size · safe-area insets | TBD |
-| Orientation · platform lock | TBD |
-| Low Power Mode at the haptics press | TBD |
-| Session network (LAN or tunnel) | TBD |
-| Report copied at (timestamp) | TBD |
+| Device model (model id) | not run — no report block |
+| iOS version (build) | not run — no report block |
+| Project SDK version | not run — no report block |
+| Expo Go version (`executionEnvironment`) | not run — no report block |
+| Window size · safe-area insets | not run — no report block |
+| Orientation · platform lock | not run — no report block |
+| Low Power Mode at the haptics press | not run — no report block |
+| Session network (LAN or tunnel) | not run — no report block |
+| Report copied at (timestamp) | not run — no report block |
 
 ### 5.2 Results
 
@@ -209,15 +216,18 @@ One row per probe. **Verdict** and **Note** come from the report block verbatim;
 
 | Probe | Pass condition, as observed on the phone | Verdict | Note |
 |---|---|---|---|
-| Orientation | With iOS rotation lock off, rotating the phone all four ways keeps the app landscape; the status bar stays hidden; the 16:10 stage letterboxes with filled margins; non-zero safe-area insets are reported. | TBD | TBD |
-| Render | Diamond, four lane lines and inward-moving notes render and animate smoothly on Skia — no red box, no blank canvas, frame counter advancing; the `svg` toggle draws comparable geometry. | TBD | TBD |
-| Haptics | All six buttons produce a distinguishable tap; no rejection logged; Low Power Mode off. | TBD | TBD |
-| Audio | Tone audible after the tap gesture **with the physical ringer switch off**; `currentTime` advances; status ticks appear. | TBD | TBD |
+| Orientation | With iOS rotation lock off, rotating the phone all four ways keeps the app landscape; the status bar stays hidden; the 16:10 stage letterboxes with filled margins; non-zero safe-area insets are reported. | not-run | No session — attempt 1 was not run, so nothing was rotated. |
+| Render | Diamond, four lane lines and inward-moving notes render and animate smoothly on Skia — no red box, no blank canvas, frame counter advancing; the `svg` toggle draws comparable geometry. | not-run | No session — Skia was never drawn on a device, so the backend is unverified, not confirmed. |
+| Haptics | All six buttons produce a distinguishable tap; no rejection logged; Low Power Mode off. | not-run | No session — none of the six calls was pressed. |
+| Audio | Tone audible after the tap gesture **with the physical ringer switch off**; `currentTime` advances; status ticks appear. | not-run | No session — the tone was never played under Expo Go. |
 
-**Phase status:** pending the session — this line becomes the phase's green/not-green statement once §5.2 and
-§5.3 are filled. If any verdict is `fail`, phase 1 is **not** green and phase 2 does not start; a platform
-failure (audio silent under Expo Go, Skia absent from the Expo Go build) is a plan-level stop for a person's
-decision, exactly as the description requires.
+**Phase status:** **not green** — attempt 1 did not happen, so all four probes are `not-run` and the phase
+has no verdict to report. This is the honest form of the gate: `not-run` is never a pass (`src/spike/results.ts`),
+and a document with no placeholder cells is not the same claim as a green one. The code side is ready and
+proven headlessly (§9's five commands all pass as of this commit), so the remaining work is one human
+session, not a fix. If any verdict comes back `fail`, phase 1 is still **not** green and phase 2 does not
+start; a platform failure (audio silent under Expo Go, Skia absent from the Expo Go build) is a plan-level
+stop for a person's decision, exactly as the description requires.
 
 ### 5.3 Attempt log
 
@@ -226,8 +236,8 @@ final row trustworthy.
 
 | Attempt | Date | Verdicts (O / R / H / A) | What changed since the previous attempt |
 |---|---|---|---|
-| 1 | TBD | TBD | First attempt — the scaffold as built, nothing changed yet. |
-| 2 | TBD | TBD | TBD |
+| 1 | not run | not-run / not-run / not-run / not-run | First attempt — the scaffold as built, nothing changed yet. |
+| 2 | — | — | Reserved: the next attempt after attempt 1 actually runs. A second row is one session, budgeted by the plan, not a surprise. |
 
 ---
 
@@ -347,11 +357,11 @@ Report all of it, as shown on the audio screen; do not round toward a tidier num
 | Reading | Value |
 |---|---|
 | Requested interval | 100 ms (fixed in `AudioProbe.tsx`) |
-| Measured average | TBD |
-| Measured min / max | TBD |
-| Last sample (the value the report block carries) | TBD |
-| Samples in the window | TBD |
-| Ticks / observed rate | TBD |
+| Measured average | not recorded — read off the audio screen, not in the report block |
+| Measured min / max | not recorded — read off the audio screen, not in the report block |
+| Last sample (the value the report block carries) | not recorded — no report block |
+| Samples in the window | not recorded — read off the audio screen, not in the report block |
+| Ticks / observed rate | not recorded — read off the audio screen, not in the report block |
 
 Two cautions for whoever reads these numbers in phase 3:
 
