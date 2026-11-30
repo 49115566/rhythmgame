@@ -6,6 +6,136 @@
   },
   "steps": [
     {
+      "id": "art/atlas/note-skins",
+      "outputs": [
+        {
+          "path": "img/atlas/note-skins.json",
+          "bytes": 2783,
+          "sha256": "7cbeb9590e576c0fc626f132c32aa7cbe9654ea74a8df070c0540ce400f8f5ee",
+          "kind": "atlas-map",
+          "meta": {
+            "schemaVersion": 1,
+            "width": 1280,
+            "height": 512,
+            "cellSize": 256,
+            "anchorUnits": "frame",
+            "skinCount": 2,
+            "noteTypeCount": 5,
+            "frameCount": 10,
+            "holdNineSlice": true
+          }
+        },
+        {
+          "path": "img/atlas/note-skins.png",
+          "bytes": 72823,
+          "sha256": "fcf76863a94c6b02c7c5dadf5f3f134db409bceb6680ba936a0a5be6077148a6",
+          "kind": "atlas",
+          "meta": {
+            "width": 1280,
+            "height": 512,
+            "cellSize": 256,
+            "skinCount": 2,
+            "noteTypeCount": 5,
+            "bitDepth": 8,
+            "colourType": 6,
+            "inkCoverage": 0.2056,
+            "standardDeviation": 0.28,
+            "colours": 3971,
+            "hfEnergy": 0.1975,
+            "matte": "#0d0a16",
+            "svgBytes": 4124
+          }
+        }
+      ]
+    },
+    {
+      "id": "art/badge/bronze",
+      "outputs": [
+        {
+          "path": "img/icons/badge-bronze.png",
+          "bytes": 4936,
+          "sha256": "151687563b75296e932fe9dcece95e353c8ee6502614d19920be80034b7482b7",
+          "kind": "texture",
+          "meta": {
+            "width": 128,
+            "height": 128,
+            "bitDepth": 8,
+            "colourType": 6,
+            "mean": 0.2063,
+            "max": 0.907,
+            "standardDeviation": 0.1832,
+            "colours": 356,
+            "hfEnergy": 0.3644,
+            "midTone": 0.2063,
+            "svgBytes": 1076,
+            "tier": "bronze",
+            "label": "bronze",
+            "family": "badge",
+            "inkCoverage": 0.4298,
+            "matte": "#0d0a16"
+          }
+        }
+      ]
+    },
+    {
+      "id": "art/badge/gold",
+      "outputs": [
+        {
+          "path": "img/icons/badge-gold.png",
+          "bytes": 4905,
+          "sha256": "c2d3b771fa723ec8f63d0a97deca7f81e799b19cac236244bd96bee7fac8fc99",
+          "kind": "texture",
+          "meta": {
+            "width": 128,
+            "height": 128,
+            "bitDepth": 8,
+            "colourType": 6,
+            "mean": 0.2466,
+            "max": 0.9137,
+            "standardDeviation": 0.2643,
+            "colours": 376,
+            "hfEnergy": 0.3652,
+            "midTone": 0.2466,
+            "svgBytes": 1076,
+            "tier": "gold",
+            "label": "gold",
+            "family": "badge",
+            "inkCoverage": 0.4298,
+            "matte": "#0d0a16"
+          }
+        }
+      ]
+    },
+    {
+      "id": "art/badge/silver",
+      "outputs": [
+        {
+          "path": "img/icons/badge-silver.png",
+          "bytes": 4934,
+          "sha256": "0fd9577ba28dfcc08282b8f44f02fa59d952fd9b9fcff98f3863eebc150ad38e",
+          "kind": "texture",
+          "meta": {
+            "width": 128,
+            "height": 128,
+            "bitDepth": 8,
+            "colourType": 6,
+            "mean": 0.2965,
+            "max": 0.9104,
+            "standardDeviation": 0.2774,
+            "colours": 379,
+            "hfEnergy": 0.3421,
+            "midTone": 0.2965,
+            "svgBytes": 1076,
+            "tier": "silver",
+            "label": "silver",
+            "family": "badge",
+            "inkCoverage": 0.4298,
+            "matte": "#0d0a16"
+          }
+        }
+      ]
+    },
+    {
       "id": "art/bg/bloom-theory",
       "outputs": [
         {
@@ -186,6 +316,64 @@
       ]
     },
     {
+      "id": "art/icon/coin",
+      "outputs": [
+        {
+          "path": "img/icons/coin.png",
+          "bytes": 11802,
+          "sha256": "9c3ed12900e39a3ec80c0376a0f36eceebb0b8d94042774d13c8e0fc21fba0ef",
+          "kind": "icon",
+          "meta": {
+            "width": 128,
+            "height": 128,
+            "bitDepth": 8,
+            "colourType": 6,
+            "mean": 0.4591,
+            "max": 1,
+            "standardDeviation": 0.2963,
+            "colours": 1122,
+            "hfEnergy": 0.4535,
+            "midTone": 0.4591,
+            "svgBytes": 812,
+            "icon": "coin",
+            "usage": "Rewards coin panel, Shop balance pill",
+            "face": "#ffc23d",
+            "inkCoverage": 0.7366,
+            "matte": "#0d0a16"
+          }
+        }
+      ]
+    },
+    {
+      "id": "art/icon/item",
+      "outputs": [
+        {
+          "path": "img/icons/item.png",
+          "bytes": 4979,
+          "sha256": "7cbb34608351e1ead5fc598ac25e722124f6028ce31d849c016afbe0994c357a",
+          "kind": "icon",
+          "meta": {
+            "width": 128,
+            "height": 128,
+            "bitDepth": 8,
+            "colourType": 6,
+            "mean": 0.142,
+            "max": 0.9686,
+            "standardDeviation": 0.1985,
+            "colours": 934,
+            "hfEnergy": 0.2639,
+            "midTone": 0.142,
+            "svgBytes": 791,
+            "icon": "item",
+            "usage": "Shop card, generic purchasable",
+            "face": "#35e0d0",
+            "inkCoverage": 0.1797,
+            "matte": "#0d0a16"
+          }
+        }
+      ]
+    },
+    {
       "id": "art/jacket/bloom-theory",
       "outputs": [
         {
@@ -309,6 +497,270 @@
             "accentSecondary": "#ffc23d",
             "renderer": "rsvg-convert",
             "wireframeDoodle": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "art/stamp/all-perfect",
+      "outputs": [
+        {
+          "path": "img/icons/stamp-all-perfect.png",
+          "bytes": 26018,
+          "sha256": "29e426377924bb018f85f60a2c74c9f723705e55eb39ee0dad077da89da7c5cb",
+          "kind": "stamp",
+          "meta": {
+            "width": 256,
+            "height": 256,
+            "bitDepth": 8,
+            "colourType": 6,
+            "mean": 0.2439,
+            "max": 1,
+            "standardDeviation": 0.2311,
+            "colours": 468,
+            "hfEnergy": 0.3435,
+            "midTone": 0.2439,
+            "svgBytes": 1061,
+            "tier": "all-perfect",
+            "label": "all-perfect",
+            "family": "stamp",
+            "ink": "#ffc23d",
+            "carriesType": false,
+            "inkCoverage": 0.3044,
+            "matte": "#0d0a16"
+          }
+        }
+      ]
+    },
+    {
+      "id": "art/stamp/clear",
+      "outputs": [
+        {
+          "path": "img/icons/stamp-clear.png",
+          "bytes": 20622,
+          "sha256": "42b487f894b5ff8957ac7d813a29fd9341e781b4ff083028bdffdfcd42b7de12",
+          "kind": "stamp",
+          "meta": {
+            "width": 256,
+            "height": 256,
+            "bitDepth": 8,
+            "colourType": 6,
+            "mean": 0.1442,
+            "max": 1,
+            "standardDeviation": 0.1753,
+            "colours": 378,
+            "hfEnergy": 0.1493,
+            "midTone": 0.1442,
+            "svgBytes": 430,
+            "tier": "clear",
+            "label": "clear",
+            "family": "stamp",
+            "ink": "#ff2d78",
+            "carriesType": false,
+            "inkCoverage": 0.1743,
+            "matte": "#0d0a16"
+          }
+        }
+      ]
+    },
+    {
+      "id": "art/stamp/full-combo",
+      "outputs": [
+        {
+          "path": "img/icons/stamp-full-combo.png",
+          "bytes": 21852,
+          "sha256": "b068ae8b03487736c9b12b1f80a1fbe2e0205eddc47bfd7b725a169f4501d6b2",
+          "kind": "stamp",
+          "meta": {
+            "width": 256,
+            "height": 256,
+            "bitDepth": 8,
+            "colourType": 6,
+            "mean": 0.2041,
+            "max": 1,
+            "standardDeviation": 0.2536,
+            "colours": 380,
+            "hfEnergy": 0.2125,
+            "midTone": 0.2041,
+            "svgBytes": 571,
+            "tier": "full-combo",
+            "label": "full-combo",
+            "family": "stamp",
+            "ink": "#a66bff",
+            "carriesType": false,
+            "inkCoverage": 0.2302,
+            "matte": "#0d0a16"
+          }
+        }
+      ]
+    },
+    {
+      "id": "art/texture/divider",
+      "outputs": [
+        {
+          "path": "img/ui/divider.png",
+          "bytes": 2479,
+          "sha256": "ed5871a51fc12f971d70a29dbb23dd77c5a92744112b1cc4e4674be48dc2464e",
+          "kind": "texture",
+          "meta": {
+            "width": 512,
+            "height": 32,
+            "bitDepth": 8,
+            "colourType": 6,
+            "mean": 0.2394,
+            "max": 0.9785,
+            "standardDeviation": 0.2997,
+            "colours": 830,
+            "hfEnergy": 0.4539,
+            "midTone": 0.2394,
+            "svgBytes": 741,
+            "family": "ui",
+            "usage": "Home neon divider highlight",
+            "inkCoverage": 0.232,
+            "matte": "#0d0a16"
+          }
+        }
+      ]
+    },
+    {
+      "id": "art/texture/grain",
+      "outputs": [
+        {
+          "path": "img/ui/grain.png",
+          "bytes": 32779,
+          "sha256": "d2433e4f456dbc04fca2b2298ff3f98977c21d1ebf02be23a9b405ed9622d387",
+          "kind": "texture",
+          "meta": {
+            "width": 256,
+            "height": 256,
+            "bitDepth": 8,
+            "colourType": 6,
+            "mean": 0.0841,
+            "max": 0.5808,
+            "standardDeviation": 0.059,
+            "colours": 120,
+            "hfEnergy": 0.4961,
+            "midTone": 0.0841,
+            "svgBytes": 77405,
+            "tileable": true,
+            "seamColumnRatio": 1.14,
+            "seamRowRatio": 1.36,
+            "family": "ui",
+            "usage": "card grain overlay",
+            "inkCoverage": 0.0268,
+            "matte": "#0d0a16"
+          }
+        }
+      ]
+    },
+    {
+      "id": "art/texture/streak",
+      "outputs": [
+        {
+          "path": "img/ui/streak.png",
+          "bytes": 5013,
+          "sha256": "24d265c46d5e14f17240223cda0977b7465a2dee3f46d55b597556556cc822fd",
+          "kind": "texture",
+          "meta": {
+            "width": 512,
+            "height": 128,
+            "bitDepth": 8,
+            "colourType": 6,
+            "mean": 0.148,
+            "max": 1,
+            "standardDeviation": 0.2065,
+            "colours": 600,
+            "hfEnergy": 0.3099,
+            "midTone": 0.148,
+            "svgBytes": 1286,
+            "family": "ui",
+            "usage": "neon light sweep over pill buttons and cards",
+            "inkCoverage": 0.1261,
+            "matte": "#0d0a16"
+          }
+        }
+      ]
+    },
+    {
+      "id": "art/wash/cards",
+      "outputs": [
+        {
+          "path": "img/washes/cards.png",
+          "bytes": 109206,
+          "sha256": "dea3de863f8d1a536dc083fbcdbb703f126194aa53e2c8c0e199ade7b6eed4a4",
+          "kind": "wash",
+          "meta": {
+            "width": 1600,
+            "height": 1000,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.0803,
+            "max": 0.1373,
+            "standardDeviation": 0.0101,
+            "colours": 284,
+            "hfEnergy": 0.0011,
+            "midTone": 0.0803,
+            "svgBytes": 2514,
+            "family": "cards",
+            "title": "Cards",
+            "primaryHue": "#ff2d78",
+            "secondaryHue": "#3f7dff"
+          }
+        }
+      ]
+    },
+    {
+      "id": "art/wash/results",
+      "outputs": [
+        {
+          "path": "img/washes/results.png",
+          "bytes": 113249,
+          "sha256": "f17d97eef45180ba913506ae4c3a1f5235da5525f829e0d412d757915e9fc591",
+          "kind": "wash",
+          "meta": {
+            "width": 1600,
+            "height": 1000,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.0816,
+            "max": 0.1333,
+            "standardDeviation": 0.0118,
+            "colours": 380,
+            "hfEnergy": 0.0015,
+            "midTone": 0.0816,
+            "svgBytes": 2514,
+            "family": "results",
+            "title": "Results",
+            "primaryHue": "#ffc23d",
+            "secondaryHue": "#5ce1e6"
+          }
+        }
+      ]
+    },
+    {
+      "id": "art/wash/stage",
+      "outputs": [
+        {
+          "path": "img/washes/stage.png",
+          "bytes": 135173,
+          "sha256": "e6294f15f3caa654f5b5be18a71bf03fefd7eec991c5305ad587c08c34437be7",
+          "kind": "wash",
+          "meta": {
+            "width": 1600,
+            "height": 1000,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.0936,
+            "max": 0.1725,
+            "standardDeviation": 0.0148,
+            "colours": 474,
+            "hfEnergy": 0.0015,
+            "midTone": 0.0936,
+            "svgBytes": 2514,
+            "family": "stage",
+            "title": "Stage",
+            "primaryHue": "#35e0d0",
+            "secondaryHue": "#a66bff"
           }
         }
       ]

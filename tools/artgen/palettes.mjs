@@ -68,6 +68,150 @@ export const DIFFICULTY = Object.freeze({
 export const DIFFICULTY_ORDER = Object.freeze(['easy', 'normal', 'hard', 'expert']);
 
 // ---------------------------------------------------------------------------
+// Note skins
+// ---------------------------------------------------------------------------
+
+// The note-design legend on `wireframes/01_gameplay_screen.json` is a third colour
+// vocabulary, separate from the base ramp and the difficulty hues, and it is *specified*:
+//
+//   tap   "Concentric red/white circle (donut)"          outer_ring red, inner_ring white, centre red
+//   flick "Teal/cyan ring with a small white arrow"      ring teal, inner white, arrow white
+//   slide "A vertical chain of gold/amber upward chevrons ending in a gold star"
+//   hold  "Purple rounded pill/capsule with a white star at its right end"
+//   break "Large outlined star … with a small rainbow star inside"
+//
+// and `A_DEFAULT_SKIN` groups those five as "Default skin; more can be unlocked". So the
+// legend's colours are a UI contract in the same way the difficulty hues are, and they live
+// here for the same reason: one vocabulary, asserted at module load, rather than a fourth
+// hex table inside `atlas.mjs`.
+//
+// §3.5 requires a second skin — "Primary", three-colour, "visually distinct in play, so the
+// Shop has a visible payoff". Its palette is this project's choice (the wireframes name the
+// skin and its SOLD price, not its colours), taken as the plainest possible reading of
+// "three-colour primary": red, yellow, blue, distributed so that no note type in the two
+// skins shares a dominant hue. Distinctness in *shape* as well as hue is what `atlas.mjs`
+// measures; the hexes here only make the hue half possible.
+//
+// A skin is keyed by the id the Shop will use, and each note type names every colour it
+// draws with, so an art function never reaches for a colour that is not in the vocabulary.
+export const NOTE_SKINS = Object.freeze({
+  default: Object.freeze({
+    id: 'default',
+    title: 'Default',
+    // `wireframe_notes_and_annotations.md`: "Default skin; more can be unlocked".
+    unlocked: true,
+    tap: Object.freeze({ ring: '#ff3b52', inner: '#fff6f9', core: '#ff3b52' }),
+    flick: Object.freeze({ ring: '#2fe0d2', inner: '#fff6f9', arrow: '#fff6f9' }),
+    slide: Object.freeze({ chevron: '#ffc23d', terminal: '#ffc23d' }),
+    hold: Object.freeze({ body: '#a66bff', cap: '#fff6f9', shade: '#7a45c8' }),
+    break: Object.freeze({
+      outline: '#f2f0f7',
+      // The legend's "multicolor (rainbow) fill". Five bands, in spectral order, because the
+      // star is small and a rainbow that is not ordered reads as confetti.
+      inner: Object.freeze(['#ff3b52', '#ffc23d', '#4ce07a', '#35b8ff', '#a66bff']),
+    }),
+  }),
+  primary: Object.freeze({
+    id: 'primary',
+    title: 'Primary',
+    // SOLD in the Shop as drawn (`07_shop.json`), so phase 3 flips this after a purchase;
+    // the flag is recorded here so the art and the economy agree about which skin is free.
+    unlocked: false,
+    // The three colours are distributed so that no note type keeps the dominant hue it has in
+    // the Default skin — a tap goes red→yellow, a flick teal→red, a slide gold→blue, a hold
+    // purple→red. That is the hue half of §3.5's distinctness; the shape half is measured in
+    // `atlas.mjs`.
+    tap: Object.freeze({ ring: '#ffd23f', inner: '#2f6bff', core: '#ffd23f' }),
+    flick: Object.freeze({ ring: '#e8253a', inner: '#ffd23f', arrow: '#ffd23f' }),
+    slide: Object.freeze({ chevron: '#2f6bff', terminal: '#e8253a' }),
+    hold: Object.freeze({ body: '#e8253a', cap: '#ffd23f', shade: '#b0182c' }),
+    break: Object.freeze({
+      outline: '#f4f6ff',
+      // Three colours rather than five: §3.5 calls this skin "three-colour", so the break's
+      // inner star repeats the skin's own three instead of the default skin's spectrum.
+      inner: Object.freeze(['#e8253a', '#ffd23f', '#2f6bff']),
+    }),
+  }),
+});
+
+// The order the atlas lays skins out in rows, and the order the Shop lists them.
+export const NOTE_SKIN_ORDER = Object.freeze(['default', 'primary']);
+
+// The five note types, in the legend's own order, which is also the atlas's column order.
+export const NOTE_TYPES = Object.freeze(['tap', 'flick', 'slide', 'hold', 'break']);
+
+// ---------------------------------------------------------------------------
+// Menu washes
+// ---------------------------------------------------------------------------
+
+// §3.6 asks for "menu background washes" behind the menu cards, and the phase plan sizes them
+// at 1600×1000 so they "compress hard". Three variants, one per menu family rather than one
+// per song: the menu is where the player chooses a song, so tinting the wash with one song's
+// hue would make the screen look like it belonged to that song. All three draw from the base
+// ramp so a card on top of any of them reads at the same contrast.
+export const WASHES = Object.freeze({
+  // Behind the home menu's DJ-disk carousel: the roundest, most centred field.
+  stage: Object.freeze({ title: 'Stage', primary: '#35e0d0', secondary: '#a66bff', centre: 0.5 }),
+  // Behind the song-select card grid: weighted low-left so the cards have a sky above them.
+  cards: Object.freeze({ title: 'Cards', primary: '#ff2d78', secondary: '#3f7dff', centre: 0.38 }),
+  // Behind the results and rewards cards: a warm-then-cool diagonal, quietest of the three.
+  results: Object.freeze({ title: 'Results', primary: '#ffc23d', secondary: '#5ce1e6', centre: 0.62 }),
+});
+
+export const WASH_ORDER = Object.freeze(['stage', 'cards', 'results']);
+
+// ---------------------------------------------------------------------------
+// Icons and UI textures
+// ---------------------------------------------------------------------------
+
+// The icon set §3.6 names: "coin/item icons, achievement and UI textures". Same reason as the
+// note skins for living here — one hex table, asserted at load, so an icon cannot be drawn in
+// a colour that appears nowhere else in the product.
+//
+//   coin   the wireframe's `coin_icon`: "small circle with a currency/coin mark", drawn next to
+//          `10,123` on Rewards and in the Shop's balance pill. Gold, because that is what the
+//          three wireframes that mention it all imply by calling it a coin.
+//   item   a generic shop item, for the Shop's cards before there is specific art for what is
+//          being sold. A cut gem, so it does not read as a coin.
+//   stamp  the three Results stamps. `02_results_screen.json` says the CLEAR stamp is "outlined
+//          more heavily, like a rubber stamp", and `A_STAMP` names the set. The colours are the
+//          *ink*, so each tier reads as a different coloured stamp as well as a different shape.
+//   badge  achievement badges in three metal tiers. Deliberately not the difficulty hues: a
+//          badge is a trophy, and reusing the difficulty palette would say "this achievement is
+//          Expert", which is a different claim.
+//   ui     the surface textures: card grain, a neon streak and a divider highlight.
+export const ICONS = Object.freeze({
+  coin: Object.freeze({ face: '#ffc23d', rim: '#b8790a', mark: '#fff6d6' }),
+  item: Object.freeze({ face: '#35e0d0', rim: '#16776f', mark: '#eafdfb' }),
+  stamp: Object.freeze({
+    // One ink colour per tier, in the order the Results screen escalates through them.
+    clear: '#ff2d78',
+    'full-combo': '#a66bff',
+    'all-perfect': '#ffc23d',
+  }),
+  badge: Object.freeze({
+    bronze: Object.freeze({ face: '#c98a4b', rim: '#8a5423', ribbon: '#ff2d78' }),
+    silver: Object.freeze({ face: '#c9d3e0', rim: '#7d8b9c', ribbon: '#3fa9ff' }),
+    gold: Object.freeze({ face: '#ffc23d', rim: '#b8790a', ribbon: '#a66bff' }),
+  }),
+  ui: Object.freeze({
+    // Grain is drawn white and multiplied down by its own opacity: a card can tint any grain
+    // to its own surface, so the texture ships neutral rather than pre-coloured.
+    grain: '#ffffff',
+    streak: '#35e0d0',
+    divider: '#9dff3d',
+  }),
+});
+
+// The order the stamps escalate in, which is also the order the Results screen picks one.
+export const STAMP_ORDER = Object.freeze(['clear', 'full-combo', 'all-perfect']);
+
+// The badge tiers, lowest first.
+export const BADGE_ORDER = Object.freeze(['bronze', 'silver', 'gold']);
+
+
+
+// ---------------------------------------------------------------------------
 // Songs
 // ---------------------------------------------------------------------------
 
@@ -208,6 +352,57 @@ export function assertPaletteTokens() {
   const listed = new Set(SONG_ORDER);
   for (const songId of Object.keys(SONGS)) {
     if (!listed.has(songId)) throw new Error(`palettes: SONGS has ${songId} but SONG_ORDER does not list it`);
+  }
+
+  // The note skins: every note type present in both skins, every colour a real hex, and the
+  // two skins distinguishable by hue rather than only by shape. A missing note type here
+  // would show up in the atlas as a blank cell, which the atlas also catches — but naming it
+  // as a palette mistake points at the file that actually made it.
+  for (const skinId of NOTE_SKIN_ORDER) {
+    const skin = NOTE_SKINS[skinId];
+    if (!skin) throw new Error(`palettes: NOTE_SKIN_ORDER names ${skinId} but NOTE_SKINS has no entry`);
+    if (skin.id !== skinId) throw new Error(`palettes: NOTE_SKINS.${skinId}.id is ${JSON.stringify(skin.id)}`);
+    for (const noteType of NOTE_TYPES) {
+      const token = skin[noteType];
+      if (!token || typeof token !== 'object') {
+        throw new Error(`palettes: skin ${skinId} has no colours for note type ${noteType}`);
+      }
+      for (const [field, value] of Object.entries(token)) {
+        if (Array.isArray(value)) {
+          if (value.length < 2) throw new Error(`palettes: ${skinId}.${noteType}.${field} needs at least two bands`);
+          value.forEach((colour, index) => assertHex(colour, `NOTE_SKINS.${skinId}.${noteType}.${field}[${index}]`));
+        } else {
+          assertHex(value, `NOTE_SKINS.${skinId}.${noteType}.${field}`);
+        }
+      }
+    }
+  }
+
+  // A skin in NOTE_SKINS that nobody lists in NOTE_SKIN_ORDER would never be rendered.
+  const listedSkins = new Set(NOTE_SKIN_ORDER);
+  for (const skinId of Object.keys(NOTE_SKINS)) {
+    if (!listedSkins.has(skinId)) throw new Error(`palettes: NOTE_SKINS has ${skinId} but NOTE_SKIN_ORDER does not list it`);
+  }
+
+  // The tap is the note the player taps most, so it is the one the two skins must not share a
+  // hue on. This is the cheap half of §3.5's "visually distinct in play"; the expensive half
+  // is the silhouette comparison in `atlas.mjs`.
+  if (NOTE_SKINS.default.tap.ring === NOTE_SKINS.primary.tap.ring) {
+    throw new Error('palettes: both skins draw the tap note in the same ring colour — §3.5 needs the skins told apart in play');
+  }
+
+  for (const washId of WASH_ORDER) {
+    const wash = WASHES[washId];
+    if (!wash) throw new Error(`palettes: WASH_ORDER names ${washId} but WASHES has no entry`);
+    assertHex(wash.primary, `WASHES.${washId}.primary`);
+    assertHex(wash.secondary, `WASHES.${washId}.secondary`);
+    if (!(wash.centre > 0 && wash.centre < 1)) {
+      throw new Error(`palettes: WASHES.${washId}.centre must be a fraction in (0, 1), got ${wash.centre}`);
+    }
+  }
+  const listedWashes = new Set(WASH_ORDER);
+  for (const washId of Object.keys(WASHES)) {
+    if (!listedWashes.has(washId)) throw new Error(`palettes: WASHES has ${washId} but WASH_ORDER does not list it`);
   }
 
   if (!SONG_ORDER.includes(DOODLE_SONG)) {

@@ -104,6 +104,23 @@ const MIN_COLOURS = 8;
 // Jackets are exempt: they are supposed to be busy.
 export const MAX_BACKGROUND_HF = 0.012;
 
+// The alpha shape's floors, measured on this machine before they were written:
+//
+//   an SVG with one 160×160 donut in a 256×256 cell       ink coverage 0.209
+//   an empty document (no geometry at all)                 ink coverage 0.000
+//
+// The global floor answers "is anything drawn at all", so it sits just above zero and well
+// below the sparsest real cell. Per-cell blankness is a different question with a different
+// control, and `atlas.mjs` asserts it per frame where it can name the cell.
+const MIN_INK_COVERAGE = 0.002;
+
+// The colour a transparent sprite is composited over for the purposes of measurement. A note
+// is drawn over the gameplay background, and this is the backgrounds' own darkest step
+// (`BASE.void`), so "how bright does this note read" is measured against the surface it
+// actually lands on. Named here rather than imported so `render.mjs` stays free of the
+// palette module.
+export const ALPHA_MATTE = '#0d0a16';
+
 // ---------------------------------------------------------------------------
 // Rendering
 // ---------------------------------------------------------------------------
@@ -118,7 +135,7 @@ export const MAX_BACKGROUND_HF = 0.012;
 //
 // The intermediate files are removed in a `finally`, so a failed render leaves no scratch
 // behind and a successful one leaves only the PNG.
-export function renderSvg(svg, { width, height, outFile, tempDir, assetPath }) {
+export function renderSvg(svg, { width, height, outFile, tempDir, assetPath, alpha = false }) {
   if (typeof svg !== 'string' || svg.length === 0) {
     throw new AssetAssertionError(assetPath, 'the art module produced an empty SVG document');
   }
@@ -146,21 +163,36 @@ export function renderSvg(svg, { width, height, outFile, tempDir, assetPath }) {
     // `-background` + `-alpha remove` + `-alpha off` flatten any alpha librsvg emitted
     // (a document with no background rect renders on transparent black) so the delivered
     // file is opaque, which is what a jacket under a label wants.
-    spawnTool('convert', [
-      rawFile,
-      '-background',
-      '#000000',
-      '-alpha',
-      'remove',
-      '-alpha',
-      'off',
-      '-strip',
-      '-depth',
-      '8',
-      `PNG24:${stagedFile}`,
-    ]);
+    //
+    // `alpha: true` is the other shape, and it is a separate branch rather than a flag on
+    // the existing one because the two produce *different file formats* and everything that
+    // already ships must keep its exact bytes. Measured on this machine: `convert in.png
+    // -background none -strip -depth 8 PNG32:out.png` gives colour type 6 (RGBA), depth 8,
+    // chunks `IHDR IDAT IEND` only, and the identical sha256 across three renders — so the
+    // determinism and no-ancillary-chunk invariants hold in both shapes.
+    //
+    // A note sprite has to be transparent: it is drawn over the playfield and its
+    // silhouette is the whole shape. Flattening it onto a matte would make every note a
+    // block of that matte colour.
+    if (alpha) {
+      spawnTool('convert', [rawFile, '-background', 'none', '-strip', '-depth', '8', `PNG32:${stagedFile}`]);
+    } else {
+      spawnTool('convert', [
+        rawFile,
+        '-background',
+        '#000000',
+        '-alpha',
+        'remove',
+        '-alpha',
+        'off',
+        '-strip',
+        '-depth',
+        '8',
+        `PNG24:${stagedFile}`,
+      ]);
+    }
 
-    const measured = measurePng(stagedFile, assetPath);
+    const measured = alpha ? measureAlphaPng(stagedFile, assetPath) : measurePng(stagedFile, assetPath);
 
     // Delivery is a copy out of scratch; the file is already measured, so what ships is what
     // was checked.
@@ -268,8 +300,52 @@ function fxMeasure(file, crop) {
   return values;
 }
 
+// The alpha channel's own statistics, for an image whose RGB is only meaningful where it is
+// inked. `-alpha extract` reduces the file to its coverage mask, so `mean` is the fraction of
+// the image that is inked rather than a blend of colour and transparency.
+const ALPHA_OUTPUT = 'mean=%[fx:mean]\nmax=%[fx:maxima]\n';
+
+function fxAlphaMeasure(file) {
+  const { stdout } = spawnTool('convert', [file, '-alpha', 'extract', '-format', ALPHA_OUTPUT, 'info:']);
+  const values = {};
+  for (const line of String(stdout).split('\n')) {
+    const [key, raw] = line.split('=');
+    if (key && raw !== undefined) values[key.trim()] = Number(raw);
+  }
+  for (const key of ['mean', 'max']) {
+    assert(Number.isFinite(values[key]), file, `could not read the alpha ${key} (${JSON.stringify(String(stdout).slice(0, 120))})`);
+  }
+  return values;
+}
+
+// The same measurement as `fxMeasure`, but of the image composited over `matte` first, so a
+// transparent sprite's brightness, spread and colour count describe what a player sees rather
+// than what the raw RGBA buffer holds (where every transparent pixel is colour 0).
+function fxMeasureComposite(file, matte) {
+  const { stdout } = spawnTool('convert', [
+    file,
+    '-background',
+    matte,
+    '-alpha',
+    'remove',
+    '-alpha',
+    'off',
+    '-format',
+    FX_OUTPUT,
+    'info:',
+  ]);
+  const values = {};
+  for (const line of String(stdout).split('\n')) {
+    const [key, raw] = line.split('=');
+    if (key && raw !== undefined) values[key.trim()] = Number(raw);
+  }
+  for (const key of ['mean', 'sd', 'max', 'colors']) {
+    assert(Number.isFinite(values[key]), file, `could not read the composited ${key} from ImageMagick's output`);
+  }
+  return values;
+}
+
 // The high-frequency energy: sd of a 4-neighbour Laplacian on the luminance, in 0..1.
-//
 // A Laplacian is the cheapest honest "how much fine detail is here" measure that does not
 // involve a transform: a smooth gradient has near-zero response almost everywhere, and any
 // high-contrast edge or dot pattern lights up. Measured on this machine at 2400×1000: 0.0035
@@ -343,6 +419,62 @@ function measurePng(file, assetPath) {
   };
 }
 
+// Measures a PNG that carries alpha, and asserts the two things that matter about that
+// shape: the format is exactly the one measured to be deterministic (type 6, depth 8, no
+// ancillary chunk), and something is actually inked.
+//
+// The ink figure is taken from the alpha channel *alone*, because `%[fx:mean]` on an RGBA
+// file averages alpha into the number: a mostly-empty sprite sheet measured a whole-file
+// mean of 0.209, which reads like a mid-bright image and is actually "the alpha is 0.21".
+// `-alpha extract` reduces the file to its coverage mask first, so the number means "this
+// fraction of the sheet is ink" and a blank cell is 0.
+//
+// The matte measurement composites the same file over a named colour, which is the only way
+// to assert the *colours* of a transparent image at all — a note is drawn over the dark
+// playfield, so that is the matte used.
+function measureAlphaPng(file, assetPath, matte = ALPHA_MATTE) {
+  const parsed = readPngChunks(file);
+  assertPngStructure(parsed, assetPath);
+
+  assertEqual(parsed.header.bitDepth, 8, assetPath, 'bit depth');
+  assertEqual(
+    parsed.header.colourType,
+    6,
+    assetPath,
+    'colour type (6 = RGBA) — a sprite drawn over the playfield must carry its own alpha; ' +
+      'types 0/2 are opaque, 3 is an ImageMagick palette reduction',
+  );
+  assertEqual(parsed.header.interlace, 0, assetPath, 'interlace method');
+
+  const ink = fxAlphaMeasure(file);
+  assert(
+    ink.mean > MIN_INK_COVERAGE,
+    assetPath,
+    `ink coverage is ${round4(ink.mean).toFixed(4)} of the sheet, at or below the ${MIN_INK_COVERAGE} floor — ` +
+      'the render produced no visible geometry (an empty document measures 0.0000)',
+  );
+
+  // The composited colours, for the expectations kit: mean/sd of what a player would see if
+  // this were laid on the playfield. Measured through `-background … -alpha remove` so the
+  // number describes the composite rather than the raw premultiplied buffer.
+  const composited = fxMeasureComposite(file, matte);
+
+  return {
+    ...parsed.header,
+    alpha: true,
+    inkCoverage: round4(ink.mean),
+    inkMax: round4(ink.max),
+    mean: round4(composited.mean),
+    max: round4(composited.max),
+    standardDeviation: round4(composited.sd),
+    colours: composited.colors,
+    hfEnergy: round4(hfEnergy(file)),
+    matte,
+    chunks: [...new Set(parsed.chunks)],
+    chunkCount: parsed.chunkCount,
+  };
+}
+
 // Measures a region of a committed PNG (the playfield of a background), for the per-asset
 // expectations and the manifest record.
 export function measureRegion(file, crop, assetPath) {
@@ -366,10 +498,31 @@ export function measureRegion(file, crop, assetPath) {
 // means the two groups (jackets, backgrounds) cannot drift into different dialects of
 // "assert the picture is right".
 export function assertExpectations(measured, expectations, assetPath) {
-  const { width, height, minMean, maxMean, maxMax, minSd, minColours, maxHf, minHf } = expectations;
+  const { width, height, minMean, maxMean, maxMax, minSd, minColours, maxHf, minHf, minInk, maxInk } = expectations;
 
   assertEqual(measured.width, width, assetPath, 'width');
   assertEqual(measured.height, height, assetPath, 'height');
+
+  // An alpha asset's own pair. `minInk` answers "did the silhouette draw at all" (an empty
+  // document is 0.0000) and `maxInk` catches the opposite failure — a shape that filled its
+  // frame, which for an icon means a stray full-canvas rect rather than a drawing. Both are
+  // measured on the alpha channel alone, so a transparent background cannot flatter either.
+  if (minInk !== undefined) {
+    assert(
+      measured.inkCoverage >= minInk,
+      assetPath,
+      `ink coverage is ${measured.inkCoverage}, below the ${minInk} floor — the silhouette is missing or too thin ` +
+        '(an empty document measures 0.0000)',
+    );
+  }
+  if (maxInk !== undefined) {
+    assert(
+      measured.inkCoverage <= maxInk,
+      assetPath,
+      `ink coverage is ${measured.inkCoverage}, above the ${maxInk} ceiling — something is filling the frame ` +
+        'that should not be (a stray full-canvas rect is the usual cause)',
+    );
+  }
 
   if (minMean !== undefined) {
     assert(measured.mean >= minMean, assetPath, `mean is ${measured.mean}, below the expected floor ${minMean} — the field is too dark to read`);
@@ -463,6 +616,8 @@ export function createArtStep({
   measureBrightnessRange = false,
   brightnessExpectations = null,
   extraMeta = {},
+  alpha = false,
+  verify = null,
 }) {
   const assetPath = `lyra/assets/${outputPath}`;
 
@@ -478,7 +633,7 @@ export function createArtStep({
     render({ tempDir, outDir }) {
       const svg = compose();
       const outFile = path.join(outDir, outputPath);
-      const measured = renderSvg(svg, { width, height, outFile, tempDir, assetPath });
+      const measured = renderSvg(svg, { width, height, outFile, tempDir, assetPath, alpha });
 
       assertExpectations(measured, expectations, assetPath);
 
@@ -545,6 +700,15 @@ export function createArtStep({
         );
       }
 
+      // A per-asset measurement the shared kit cannot express, run against the delivered file
+      // and merged into the summary and meta. Used by the tileable grain, whose "does it wrap"
+      // question is specific to one image and has no place in the general expectations kit — but
+      // which must still be asserted on the bytes that ship rather than on the SVG that made
+      // them, and must still reach the manifest so the claim is recorded.
+      const verified = verify ? verify(outFile, assetPath) : null;
+      const verifiedMeta = verified?.meta ?? {};
+      const verifiedSummary = verified?.summary ?? {};
+
       const meta = {
         width: measured.width,
         height: measured.height,
@@ -557,8 +721,17 @@ export function createArtStep({
         hfEnergy: measured.hfEnergy,
         midTone: measured.mean,
         svgBytes: measured.svgBytes,
+        ...verifiedMeta,
         ...extraMeta,
       };
+
+      // An alpha asset's numbers: how much of the frame is inked, and the matte the colour
+      // statistics were taken over. Recorded because "mean 0.09" on a transparent sprite is
+      // meaningless without knowing what it was composited over.
+      if (alpha) {
+        meta.inkCoverage = measured.inkCoverage;
+        meta.matte = measured.matte;
+      }
 
       if (regionStats) {
         meta.playfieldMean = regionStats.mean;
@@ -583,13 +756,15 @@ export function createArtStep({
         standardDeviation: measured.standardDeviation,
         hfEnergy: measured.hfEnergy,
         colours: measured.colours,
+        ...(alpha ? { inkCoverage: measured.inkCoverage } : {}),
+        ...verifiedSummary,
         ...(regionStats ? { playfieldMean: regionStats.mean, playfieldHfEnergy: regionStats.hfEnergy } : {}),
         ...(brightness ? { brightness } : {}),
       };
 
       return {
         outputs: [{ path: outputPath, bytes: measured.bytes, sha256: measured.sha256, kind, meta }],
-        measured: { ...measured, ...(regionStats ? { playfield: regionStats } : {}) },
+        measured: { ...measured, ...(verified?.measured ?? {}), ...(regionStats ? { playfield: regionStats } : {}) },
         summary,
       };
     },
