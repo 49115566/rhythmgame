@@ -1,0 +1,753 @@
+#!/usr/bin/env node
+// The only entry point for generating the game's assets.
+//
+//   node tools/build-assets.mjs             build every step, write the manifest
+//   node tools/build-assets.mjs --check     re-render into a temp dir and byte-compare
+//   node tools/build-assets.mjs --clean     delete only this pipeline's declared outputs
+//   node tools/build-assets.mjs --only <id> build one step (repeatable, or comma-separated)
+//   node tools/build-assets.mjs --jobs <n>  accepted, forced to 1 — see below
+//
+// (or from `lyra/`: `npm run assets:build`, `assets:check`, `assets:clean`)
+//
+// The ordered step list is the whole pipeline. Milestone 1 declares the seven SFX; later
+// milestones append their steps here, and every one of them inherits the same contract:
+//
+//   Deterministic  — the same inputs produce the same bytes. `--check` re-renders each
+//                    step elsewhere and compares hashes, so a step that has quietly
+//                    become thread- or clock-dependent fails here.
+//   Hermetic       — reads only files under the repo, spawns only ffmpeg/ffprobe, never
+//                    touches the network and never reads a clock.
+//   Scratch-clean  — `--clean` deletes only the outputs declared below, and refuses any
+//                    path that would reach outside `lyra/assets/` or into
+//                    `lyra/assets/audio/spike/`, which is the phase-1 device record.
+//   Idempotent     — a second run changes nothing, including the manifest.
+//   Self-asserting — every step checks its own encoded file before the manifest is
+//                    written, so a bad render fails the build instead of landing in the
+//                    repository.
+//
+// Why `--jobs` is accepted and ignored: parallel steps would race on nothing (each
+// writes its own file) but would interleave ffmpeg processes whose thread counts the
+// encoder may reflect in its output. Determinism is the phase's central claim and
+// sequential is fast enough — seven SFX take about a second. If a later milestone's
+// songs make this slow, the answer is a measured experiment, not a flag that quietly
+// changes the bytes.
+
+import { existsSync, mkdirSync, renameSync, rmSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { AssetAssertionError, describe, formatUnknown, assert, assertEqual, assertRange } from './lib/assert.mjs';
+import { encodeAac, probeJson, decodeToF32, requireTools, SAMPLE_RATE } from './lib/ffmpeg.mjs';
+import {
+  buildManifest,
+  readManifest,
+  writeManifest,
+  serialiseManifest,
+  sha256File,
+  manifestTotalBytes,
+  MAX_TOTAL_BYTES,
+} from './lib/manifest.mjs';
+import { writeWav } from './lib/wav.mjs';
+import {
+  sfxSteps,
+  TAP_IDS,
+  MIN_TAP_CENTROID_SEPARATION,
+  spectralCentroid,
+  dbfs,
+  PEAK_DBFS,
+} from './synth/sfx.mjs';
+
+// Resolved from this file, never from `process.cwd()`, so `node tools/build-assets.mjs`
+// from the repo root and `npm run assets:build` from `lyra/` are the same command.
+const TOOLS_DIR = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(TOOLS_DIR, '..');
+const ASSETS_DIR = path.join(REPO_ROOT, 'lyra/assets');
+const MANIFEST_FILE = path.join(ASSETS_DIR, 'manifest.json');
+const TMP_DIR = path.join(ASSETS_DIR, '.tmp');
+
+// The phase-1 spike tone is referenced by `src/spike/AudioProbe.tsx` and by
+// `docs/device-testing.md`. `--clean` must never eat it, so its hash is a constant: if it
+// is missing or altered at clean time, the pipeline says so instead of quietly
+// "succeeding". (Risk 7 in the phase plan.)
+const SPIKE_TONE_FILE = path.join(ASSETS_DIR, 'audio/spike/spike-tone.m4a');
+const SPIKE_TONE_SHA256 = 'd706760b819188ba7f7dff55cb56d1c43a422d044a718212cf4376a40b59c490';
+
+// A decoded AAC's peak is not the render's peak: the codec's own ringing overshoots a
+// little (measured +0.1 dB here). The pre-encode peak is asserted exactly; the decoded
+// one gets a band wide enough for a different ffmpeg build's ringing and narrow enough
+// to catch a silent or clipped render.
+const DECODED_PEAK_BAND_DBFS = [-6, -1.5];
+const DECODED_RMS_FLOOR_DBFS = -40;
+const PRE_ENCODE_PEAK_TOLERANCE_DB = 0.01;
+
+const STEPS = [
+  ...sfxSteps(),
+  // Milestone 2 appends the songs and the menu BGM here; milestone 4 the raster steps.
+];
+
+const USAGE = `Usage: node tools/build-assets.mjs [options]
+
+Options:
+  --clean            delete only this pipeline's declared outputs, then exit
+  --check            re-render every step into a temp directory and byte-compare
+                     against the committed manifest and the files on disk
+  --only <id>        build just this step; repeatable, or comma-separated
+  --jobs <n>         accepted and forced to 1 (sequential by design: determinism
+                     before speed)
+  --help             print this text
+
+Step ids:
+${STEPS.map(step => `  ${step.id.padEnd(24)} ${step.outputPath}`).join('\n')}
+`;
+
+function usageError(message) {
+  console.error(`build-assets: ${message}\n`);
+  console.error(USAGE);
+  process.exit(2);
+}
+
+function parseArgs(argv) {
+  const options = { mode: 'build', only: [], jobs: null, help: false };
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--help' || arg === '-h') {
+      options.help = true;
+      continue;
+    }
+    if (arg === '--clean') {
+      if (options.mode !== 'build') usageError('--clean cannot be combined with another mode');
+      options.mode = 'clean';
+      continue;
+    }
+    if (arg === '--check') {
+      if (options.mode !== 'build') usageError('--check cannot be combined with another mode');
+      options.mode = 'check';
+      continue;
+    }
+    if (arg === '--only') {
+      const value = argv[i + 1];
+      if (value === undefined || value.startsWith('--')) usageError('--only needs a step id');
+      options.only.push(...value.split(',').map(part => part.trim()).filter(Boolean));
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith('--only=')) {
+      options.only.push(...arg.slice('--only='.length).split(',').map(part => part.trim()).filter(Boolean));
+      continue;
+    }
+    if (arg === '--jobs' || arg.startsWith('--jobs=')) {
+      const raw = arg === '--jobs' ? argv[i + 1] : arg.slice('--jobs='.length);
+      if (raw === undefined || raw.startsWith('--')) usageError('--jobs needs a number');
+      const jobs = Number(raw);
+      if (!Number.isInteger(jobs) || jobs < 1) usageError(`--jobs must be a positive integer, got ${describe(raw)}`);
+      options.jobs = jobs;
+      if (arg === '--jobs') i += 1;
+      continue;
+    }
+    // `--offline` is milestone 7's and deliberately does not exist yet: a flag that is
+    // accepted but does nothing is worse than a flag that is absent.
+    usageError(`unknown option ${describe(arg)}`);
+  }
+
+  return options;
+}
+
+function selectSteps(only) {
+  if (only.length === 0) return STEPS;
+  const selected = [];
+  for (const id of only) {
+    const step = STEPS.find(candidate => candidate.id === id);
+    if (!step) {
+      usageError(`no step with id ${describe(id)}; known ids: ${STEPS.map(s => s.id).join(', ')}`);
+    }
+    if (!selected.includes(step)) selected.push(step);
+  }
+  return selected;
+}
+
+// ---------------------------------------------------------------------------
+// Formatting
+// ---------------------------------------------------------------------------
+
+function bytes(count) {
+  return `${count.toLocaleString('en-US')} B`;
+}
+
+function relativeToRepo(file) {
+  return path.relative(REPO_ROOT, file).split(path.sep).join('/');
+}
+
+function formatDbfs(amplitude) {
+  const value = dbfs(amplitude);
+  return Number.isFinite(value) ? `${value.toFixed(2)} dBFS` : '-inf dBFS';
+}
+
+// ---------------------------------------------------------------------------
+// Per-step rendering and assertion
+// ---------------------------------------------------------------------------
+
+function tempPaths(step, root) {
+  const stem = step.id.replace(/\//g, '-');
+  return {
+    wav: path.join(root, `${stem}.wav`),
+    m4a: path.join(root, `${stem}.m4a`),
+  };
+}
+
+// Renders the step, encodes the WAV into `outFile`, and asserts the delivered file. The
+// WAV is deleted as soon as ffmpeg has read it: intermediate PCM must never enter the
+// tree (`.gitignore` covers `assets/.tmp/` as a second line of defence).
+function renderStep(step, { tempDir, outFile }) {
+  const rendered = step.render();
+
+  if (!Array.isArray(rendered.channels) || rendered.channels.length !== step.channels) {
+    throw new AssetAssertionError(
+      step.outputPath,
+      `render produced ${Array.isArray(rendered.channels) ? rendered.channels.length : 'no'} channel(s), step declares ${step.channels}`,
+    );
+  }
+  for (const channel of rendered.channels) {
+    if (channel.length !== step.lengthSamples) {
+      throw new AssetAssertionError(
+        step.outputPath,
+        `render produced ${channel.length} frames, step declares ${step.lengthSamples}`,
+      );
+    }
+  }
+
+  // The render's own peak, before encoding. Asserted exactly at −3 dBFS because that is
+  // a decision this pipeline makes and can guarantee; the codec's overshoot is not.
+  let prePeak = 0;
+  for (const channel of rendered.channels) {
+    for (const sample of channel) {
+      const magnitude = Math.abs(sample);
+      if (magnitude > prePeak) prePeak = magnitude;
+    }
+  }
+  const prePeakDb = dbfs(prePeak);
+  if (!(Math.abs(prePeakDb - PEAK_DBFS) <= PRE_ENCODE_PEAK_TOLERANCE_DB)) {
+    throw new AssetAssertionError(
+      step.outputPath,
+      `rendered peak is ${prePeakDb.toFixed(3)} dBFS, expected ${PEAK_DBFS} dBFS ±${PRE_ENCODE_PEAK_TOLERANCE_DB}`,
+    );
+  }
+
+  const { wav, m4a } = tempPaths(step, tempDir);
+  mkdirSync(tempDir, { recursive: true });
+  writeWav(wav, { channels: rendered.channels, sampleRate: SAMPLE_RATE });
+
+  try {
+    encodeAac({ input: wav, output: m4a, bitrate: step.bitrate, channels: step.channels, cwd: REPO_ROOT });
+  } finally {
+    rmSync(wav, { force: true });
+  }
+
+  const measured = assertEncoded(step, m4a, prePeakDb);
+
+  // Delivery is a rename from the temp directory: measured, ffmpeg's output bytes do not
+  // depend on the file's name or directory, so staging cannot change what ships.
+  mkdirSync(path.dirname(outFile), { recursive: true });
+  renameSync(m4a, outFile);
+
+  const sha256 = sha256File(outFile);
+  const outputBytes = statSync(outFile).size;
+
+  return {
+    output: {
+      path: step.outputPath,
+      bytes: outputBytes,
+      sha256,
+      kind: step.kind,
+      meta: {
+        ...rendered.meta,
+        lengthSamples: step.lengthSamples,
+        lengthMs: step.lengthMs,
+        sampleRate: SAMPLE_RATE,
+        channels: step.channels,
+        bitrate: step.bitrate,
+        peakDbfs: PEAK_DBFS,
+        encodedPeakDbfs: measured.encodedPeakDbfs,
+        encodedRmsDbfs: measured.encodedRmsDbfs,
+        containerDurationMs: measured.containerDurationMs,
+        encodedBytes: outputBytes,
+        centroidHz: measured.centroidHz,
+      },
+    },
+    measured,
+  };
+}
+
+// Asserts the *encoded* file: codec, rate, channels, container duration in frames, the
+// decoded peak band, and that there is signal at all. Done on the file ffmpeg wrote, not
+// on the buffer the renderer produced, because the file is what ships.
+function assertEncoded(step, file, prePeakDb) {
+  const assetPath = step.outputPath;
+  const probe = probeJson(file, { cwd: REPO_ROOT });
+  const { stream, format } = probe;
+
+  assertEqual(stream.codec_name, 'aac', assetPath, 'codec');
+  assertEqual(stream.sample_rate, SAMPLE_RATE, assetPath, 'sample rate');
+  assertEqual(stream.channels, step.channels, assetPath, 'channel count');
+
+  // The load-bearing one: the container's frame count must equal the declared sample
+  // count exactly. This is what lets charts and audio agree by construction instead of
+  // by measurement. Measured exact for all seven SFX on ffmpeg 6.1.1; a step whose
+  // encoder pads differently fails here rather than drifting silently.
+  assertEqual(stream.duration_ts, step.lengthSamples, assetPath, 'container duration_ts (frames)');
+
+  // The container's reported duration is a derived float and rounds down by up to a
+  // millisecond (0.063991 for 2822/44100 = 0.0639909…), so it is checked in a band.
+  const containerDurationMs = stream.duration * 1000;
+  assertRange(
+    containerDurationMs,
+    step.durationBandMs[0],
+    step.durationBandMs[1],
+    assetPath,
+    'container duration',
+    'ms',
+  );
+
+  assert(format.size > 0, assetPath, 'delivered file is empty');
+  assert(format.size < 512 * 1024, assetPath, `delivered file is ${format.size} bytes, far above any SFX budget`);
+
+  const decoded = decodeToF32(file, { channels: step.channels });
+  let peak = 0;
+  let sumSquares = 0;
+  let count = 0;
+  for (const channel of decoded.channels) {
+    for (const sample of channel) {
+      const magnitude = Math.abs(sample);
+      if (magnitude > peak) peak = magnitude;
+      sumSquares += sample * sample;
+      count += 1;
+    }
+  }
+  const encodedPeakDbfs = Number(dbfs(peak).toFixed(3));
+  const encodedRmsDbfs = Number((10 * Math.log10(sumSquares / count)).toFixed(3));
+
+  assertRange(encodedPeakDbfs, DECODED_PEAK_BAND_DBFS[0], DECODED_PEAK_BAND_DBFS[1], assetPath, 'decoded peak', ' dBFS');
+  assert(
+    encodedRmsDbfs > DECODED_RMS_FLOOR_DBFS,
+    assetPath,
+    `decoded signal is silent (RMS ${encodedRmsDbfs} dBFS, floor ${DECODED_RMS_FLOOR_DBFS} dBFS)`,
+  );
+
+  // An exact-peak render that decodes far below its band means the encoder was fed
+  // something other than what the renderer produced — worth naming rather than leaving
+  // as an unexplained "too quiet".
+  assert(
+    Math.abs(encodedPeakDbfs - prePeakDb) < 6,
+    assetPath,
+    `decoded peak ${encodedPeakDbfs} dBFS is implausible against the rendered ${prePeakDb.toFixed(2)} dBFS`,
+  );
+
+  return {
+    encodedPeakDbfs,
+    encodedRmsDbfs,
+    containerDurationMs: Number(containerDurationMs.toFixed(3)),
+    // The centroid is measured on the decoded file: it is the timbre the player hears,
+    // not the one the renderer intended.
+    centroidHz: Number(spectralCentroid(decoded.channels).toFixed(1)),
+    decodedFrames: decoded.frames,
+  };
+}
+
+// §"SFX | tap ×3 mutually distinct by spectral centroid". Measured on the encoded files
+// so a codec that blurs two variations together is caught, and reported with the numbers
+// so a failure says which pair converged and by how much.
+const TAP_CENTROID_FLOOR_HZ = 1; // guards the ratio below against a degenerate zero
+
+function assertTapSeparation(measuredById) {
+  const present = TAP_IDS.filter(id => measuredById.has(id));
+  if (present.length < 2) return [];
+
+  const lines = [];
+  for (let i = 0; i < present.length; i += 1) {
+    for (let j = i + 1; j < present.length; j += 1) {
+      const a = measuredById.get(present[i]).centroidHz;
+      const b = measuredById.get(present[j]).centroidHz;
+      const lower = Math.min(a, b);
+      const higher = Math.max(a, b);
+      const separation = lower > TAP_CENTROID_FLOOR_HZ ? (higher - lower) / lower : Infinity;
+      if (!(separation >= MIN_TAP_CENTROID_SEPARATION)) {
+        throw new AssetAssertionError(
+          `${present[i]} vs ${present[j]}`,
+          `spectral centroids are ${a.toFixed(0)} Hz and ${b.toFixed(0)} Hz — ` +
+            `${(separation * 100).toFixed(1)}% apart, expected at least ` +
+            `${(MIN_TAP_CENTROID_SEPARATION * 100).toFixed(0)}%; change the timbres, not the threshold`,
+        );
+      }
+      lines.push(
+        `  ${present[i]} ${a.toFixed(0)} Hz vs ${present[j]} ${b.toFixed(0)} Hz — ${(separation * 100).toFixed(1)}% apart`,
+      );
+    }
+  }
+  return lines;
+}
+
+// ---------------------------------------------------------------------------
+// Build
+// ---------------------------------------------------------------------------
+
+function buildSteps(steps, { tempDir }) {
+  const outputsById = new Map();
+  const measuredById = new Map();
+
+  for (const step of steps) {
+    const outFile = path.join(ASSETS_DIR, step.outputPath);
+    let result;
+    try {
+      result = renderStep(step, { tempDir, outFile });
+    } catch (error) {
+      if (error instanceof AssetAssertionError) {
+        console.error(`✗ ${step.id} ${error.path}: ${error.reason}`);
+        process.exit(1);
+      }
+      throw error;
+    }
+    outputsById.set(step.id, [result.output]);
+    measuredById.set(step.id, result.measured);
+
+    const { measured } = result;
+    console.log(
+      `✓ ${step.id.padEnd(20)} ${step.outputPath.padEnd(30)} ` +
+        `${bytes(result.output.bytes).padStart(9)}  ` +
+        `aac ${SAMPLE_RATE} Hz ${step.channels === 1 ? 'mono' : `${step.channels}ch`}  ` +
+        `${step.lengthSamples} frames  ` +
+        `peak ${measured.encodedPeakDbfs.toFixed(2)} dBFS  ` +
+        `centroid ${measured.centroidHz.toFixed(0)} Hz`,
+    );
+  }
+
+  const separationLines = assertTapSeparation(measuredById);
+  if (separationLines.length > 0) {
+    console.log(`\ntap variation separation (measured on the encoded files):`);
+    for (const line of separationLines) console.log(line);
+  }
+
+  return outputsById;
+}
+
+// Builds the manifest for the *whole* code-declared step list, reusing committed records
+// for steps a partial (`--only`) build did not touch. A partial build must never write a
+// manifest that has forgotten the steps it skipped.
+function assembleManifest(steps, freshlyBuilt) {
+  const previous = existsSync(MANIFEST_FILE) ? safeReadManifest() : null;
+  const previousById = new Map(previous?.steps.map(step => [step.id, step.outputs]) ?? []);
+
+  const outputsByStep = step => {
+    const fresh = freshlyBuilt.get(step.id);
+    if (fresh) return fresh;
+
+    const reused = previousById.get(step.id);
+    if (!reused) {
+      throw new AssetAssertionError(
+        step.outputPath,
+        `step "${step.id}" was not built and has no manifest record — run a full build (no --only)`,
+      );
+    }
+    // Reuse is only safe if the declared outputs still match what is on disk, otherwise
+    // the manifest would vouch for bytes nobody generated.
+    for (const output of reused) {
+      const file = path.join(ASSETS_DIR, output.path);
+      if (!existsSync(file)) {
+        throw new AssetAssertionError(output.path, `step "${step.id}" was skipped and its file is missing`);
+      }
+      if (sha256File(file) !== output.sha256) {
+        throw new AssetAssertionError(output.path, `step "${step.id}" was skipped and its file has changed on disk`);
+      }
+    }
+    return reused;
+  };
+
+  return buildManifest({ steps: STEPS, outputsByStep });
+}
+
+function safeReadManifest() {
+  try {
+    return readManifest(MANIFEST_FILE);
+  } catch (error) {
+    if (error instanceof AssetAssertionError) {
+      console.error(`✗ manifest ${error.path}: ${error.reason}`);
+      process.exit(1);
+    }
+    throw error;
+  }
+}
+
+function runBuild(options) {
+  const steps = selectSteps(options.only);
+  if (options.jobs !== null && options.jobs !== 1) {
+    console.log('note: --jobs is accepted and forced to 1 — sequential by design: determinism before speed');
+  }
+
+  requireTools(['ffmpeg', 'ffprobe']);
+
+  const previousText = existsSync(MANIFEST_FILE) ? readFileSync(MANIFEST_FILE, 'utf8') : null;
+  const freshlyBuilt = buildSteps(steps, { tempDir: TMP_DIR });
+  const manifest = assembleManifest(steps, freshlyBuilt);
+  const text = serialiseManifest(manifest);
+  const { bytes: manifestBytes } = writeManifest(MANIFEST_FILE, manifest);
+
+  const changed = previousText !== text;
+  console.log(
+    `\n${changed ? 'wrote' : 'unchanged'} ${relativeToRepo(MANIFEST_FILE)} — ` +
+      `${bytes(manifestBytes)}, ${manifest.steps.length} step(s), ` +
+      `${bytes(manifestTotalBytes(manifest))} of assets (budget ${bytes(MAX_TOTAL_BYTES)})`,
+  );
+  if (!changed) console.log('manifest bytes are identical to the previous build (idempotent)');
+
+  // The temp WAVs are already gone; this removes the directory bones too, so a build
+  // leaves the tree exactly as it found it apart from the declared outputs.
+  if (options.only.length === 0) rmSync(TMP_DIR, { recursive: true, force: true });
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Check
+// ---------------------------------------------------------------------------
+
+function firstDifference(expected, actual) {
+  const expectedLines = expected.split('\n');
+  const actualLines = actual.split('\n');
+  const limit = Math.max(expectedLines.length, actualLines.length);
+  for (let i = 0; i < limit; i += 1) {
+    if (expectedLines[i] !== actualLines[i]) {
+      return {
+        line: i + 1,
+        expected: expectedLines[i] ?? '<end of file>',
+        actual: actualLines[i] ?? '<end of file>',
+      };
+    }
+  }
+  return null;
+}
+
+function runCheck(options) {
+  const steps = selectSteps(options.only);
+  requireTools(['ffmpeg', 'ffprobe']);
+
+  if (!existsSync(MANIFEST_FILE)) {
+    console.error(`✗ ${relativeToRepo(MANIFEST_FILE)}: manifest is missing — run \`npm run assets:build\` first`);
+    return 1;
+  }
+
+  const committedText = readFileSync(MANIFEST_FILE, 'utf8');
+  const committed = safeReadManifest();
+  const declaredById = new Map(committed.steps.map(step => [step.id, step.outputs]));
+
+  const checkDir = path.join(TMP_DIR, 'check');
+  rmSync(checkDir, { recursive: true, force: true });
+
+  let failures = 0;
+  const report = (assetPath, reason) => {
+    console.error(`✗ ${assetPath}: ${reason}`);
+    failures += 1;
+  };
+
+  const freshlyBuilt = new Map();
+  const measuredById = new Map();
+
+  try {
+    for (const step of steps) {
+      const outFile = path.join(ASSETS_DIR, step.outputPath);
+
+      // 1. The delivered file must still be the one the manifest describes.
+      if (!existsSync(outFile)) {
+        report(step.outputPath, 'declared output is missing from lyra/assets');
+        continue;
+      }
+      const onDiskHash = sha256File(outFile);
+      const declared = declaredById.get(step.id);
+      if (!declared) {
+        report(step.outputPath, `step "${step.id}" has no record in the manifest`);
+        continue;
+      }
+      const declaredOutput = declared.find(output => output.path === step.outputPath);
+      if (!declaredOutput) {
+        report(step.outputPath, `step "${step.id}" does not declare this path in the manifest`);
+        continue;
+      }
+      if (onDiskHash !== declaredOutput.sha256) {
+        report(
+          step.outputPath,
+          `file on disk has sha256 ${onDiskHash.slice(0, 16)}…, manifest says ${declaredOutput.sha256.slice(0, 16)}…`,
+        );
+        continue;
+      }
+
+      // 2. Re-render it elsewhere and require the same bytes.
+      let result;
+      try {
+        result = renderStep(step, { tempDir: checkDir, outFile: path.join(checkDir, `${step.id.replace(/\//g, '-')}-out.m4a`) });
+      } catch (error) {
+        if (error instanceof AssetAssertionError) {
+          report(error.path, `re-render failed: ${error.reason}`);
+          continue;
+        }
+        throw error;
+      }
+      freshlyBuilt.set(step.id, [result.output]);
+      measuredById.set(step.id, result.measured);
+
+      if (result.output.sha256 !== declaredOutput.sha256) {
+        report(
+          step.outputPath,
+          `re-rendered sha256 ${result.output.sha256.slice(0, 16)}… differs from the committed ` +
+            `${declaredOutput.sha256.slice(0, 16)}… — the generator is no longer reproducing its output`,
+        );
+        continue;
+      }
+      if (result.output.bytes !== declaredOutput.bytes) {
+        report(step.outputPath, `re-rendered size ${result.output.bytes} differs from the committed ${declaredOutput.bytes}`);
+        continue;
+      }
+
+      console.log(`✓ ${step.id.padEnd(20)} byte-identical (${result.output.sha256.slice(0, 16)}…)`);
+    }
+
+    try {
+      const separationLines = assertTapSeparation(measuredById);
+      if (separationLines.length > 0) {
+        console.log('\ntap variation separation (re-measured):');
+        for (const line of separationLines) console.log(line);
+      }
+    } catch (error) {
+      if (!(error instanceof AssetAssertionError)) throw error;
+      report(error.path, error.reason);
+    }
+
+    // 3. The manifest itself must be exactly what a build would write: same steps, same
+    //    order, same formatting. This is what catches a hand edit that "fixed" a hash.
+    //
+    //    Only meaningful when every step re-rendered: `assembleManifest` reuses committed
+    //    records for steps it was not handed, and reusing one for a step that just failed
+    //    would report "was skipped and its file has changed" — true, but it hides the
+    //    finding already printed above and points at the wrong thing.
+    if (options.only.length > 0) {
+      // A partial check compares only what it re-rendered; the manifest covers every step.
+    } else if (failures > 0) {
+      console.error('  manifest comparison skipped until the step failures above are fixed');
+    } else {
+      const rebuilt = assembleManifest(steps, freshlyBuilt);
+      const rebuiltText = serialiseManifest(rebuilt);
+      if (rebuiltText !== committedText) {
+        const diff = firstDifference(rebuiltText, committedText);
+        report(
+          relativeToRepo(MANIFEST_FILE),
+          diff
+            ? `manifest text differs at line ${diff.line}: rebuilt ${JSON.stringify(diff.expected.slice(0, 120))} ` +
+              `but committed ${JSON.stringify(diff.actual.slice(0, 120))}`
+            : 'manifest text differs from what a build would write',
+        );
+      } else {
+        console.log(`✓ ${relativeToRepo(MANIFEST_FILE).padEnd(30)} byte-identical`);
+      }
+    }
+  } finally {
+    rmSync(checkDir, { recursive: true, force: true });
+    if (options.only.length === 0) rmSync(TMP_DIR, { recursive: true, force: true });
+  }
+
+  if (failures > 0) {
+    console.error(`\n${failures} problem(s) — the committed assets are not what the generators produce.`);
+    return 1;
+  }
+  console.log(`\n${steps.length} step(s) checked, 0 mismatch(es)`);
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Clean
+// ---------------------------------------------------------------------------
+
+// Refuses any path that is not strictly inside `lyra/assets/`, or that sits under the
+// phase-1 spike directory. Written as a path-segment check on the resolved path rather
+// than a string prefix, so `lyra/assets-evil/` cannot pass by looking similar.
+function assertCleanable(file) {
+  const resolved = path.resolve(file);
+  const relative = path.relative(ASSETS_DIR, resolved);
+  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new AssetAssertionError(relativeToRepo(resolved), 'refusing to clean a path outside lyra/assets/');
+  }
+  const segments = relative.split(path.sep);
+  if (segments[0] === 'audio' && segments[1] === 'spike') {
+    throw new AssetAssertionError(relativeToRepo(resolved), 'refusing to clean the phase-1 spike directory');
+  }
+  return resolved;
+}
+
+function assertSpikeToneIntact(when) {
+  if (!existsSync(SPIKE_TONE_FILE)) {
+    throw new AssetAssertionError(
+      relativeToRepo(SPIKE_TONE_FILE),
+      `the phase-1 spike tone is missing ${when}; it is a committed asset and must not be deleted`,
+    );
+  }
+  const hash = sha256File(SPIKE_TONE_FILE);
+  if (hash !== SPIKE_TONE_SHA256) {
+    throw new AssetAssertionError(
+      relativeToRepo(SPIKE_TONE_FILE),
+      `hash is ${hash.slice(0, 16)}… ${when}, expected ${SPIKE_TONE_SHA256.slice(0, 16)}…`,
+    );
+  }
+}
+
+function runClean() {
+  assertSpikeToneIntact('before cleaning');
+
+  // Only paths the code declares, plus the manifest. No globbing: a wildcard is how a
+  // clean step eats something it did not generate.
+  const targets = STEPS.map(step => assertCleanable(path.join(ASSETS_DIR, step.outputPath)));
+  targets.push(assertCleanable(MANIFEST_FILE));
+  targets.push(assertCleanable(TMP_DIR));
+
+  let removed = 0;
+  for (const target of targets) {
+    if (!existsSync(target)) continue;
+    rmSync(target, { recursive: true, force: true });
+    console.log(`removed ${relativeToRepo(target)}`);
+    removed += 1;
+  }
+
+  assertSpikeToneIntact('after cleaning');
+  console.log(
+    removed === 0
+      ? '\nnothing to clean; the tree already matches a fresh checkout'
+      : `\n${removed} path(s) removed; ${relativeToRepo(SPIKE_TONE_FILE)} untouched`,
+  );
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------
+
+function main() {
+  const options = parseArgs(process.argv.slice(2));
+  if (options.help) {
+    console.log(USAGE);
+    return 0;
+  }
+
+  if (options.mode === 'clean') {
+    if (options.only.length > 0) usageError('--clean cleans every declared output; it cannot be limited with --only');
+    return runClean();
+  }
+  if (options.mode === 'check') return runCheck(options);
+  return runBuild(options);
+}
+
+try {
+  process.exitCode = main();
+} catch (error) {
+  if (error instanceof AssetAssertionError) {
+    console.error(`✗ ${error.path}: ${error.reason}`);
+    process.exitCode = 1;
+  } else {
+    // A genuine pipeline bug: message plus the innermost stack frame, not a wall of trace.
+    console.error(`build-assets: ${formatUnknown(error)}`);
+    process.exitCode = 1;
+  }
+}
