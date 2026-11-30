@@ -6,6 +6,90 @@
   },
   "steps": [
     {
+      "id": "bgm/menu-loop",
+      "outputs": [
+        {
+          "path": "audio/menu/menu-loop.events.json",
+          "bytes": 7933,
+          "sha256": "9f7c047598b1f462f56ea45a69fe0c4d2f1b2e3d808fee8cb883f9fa51ba9baa",
+          "kind": "song-events",
+          "meta": {
+            "song": "bgm/menu-loop",
+            "eventCount": 30,
+            "countByVoice": {
+              "bass": 7,
+              "chordPad": 4,
+              "hat": 8,
+              "kick": 3,
+              "lead": 8
+            },
+            "sectionNames": [
+              "A",
+              "B"
+            ]
+          }
+        },
+        {
+          "path": "audio/menu/menu-loop.m4a",
+          "bytes": 411420,
+          "sha256": "3ce38589b83e8079049b104f934f1f6b7e9e495e7e34ab5627d8c65d815e79a1",
+          "kind": "song-audio",
+          "meta": {
+            "title": "Lyra Menu Loop",
+            "genre": "menu",
+            "bpm": 84,
+            "sampleRate": 44100,
+            "lengthSamples": 882000,
+            "lengthMs": 20000,
+            "samplesPerBeat": 31500,
+            "samplesPerBar": 126000,
+            "samplesPerBeatIsInteger": true,
+            "totalBars": 7,
+            "eventCount": 30,
+            "sectionNames": [
+              "A",
+              "B"
+            ],
+            "breakStartSample": null,
+            "breakEndSample": null,
+            "loopStartSample": 0,
+            "loopEndSample": 882000,
+            "seamAmplitudeJumpRms": 0.0168,
+            "seamDerivativeJumpRms": 0.8232,
+            "seamStepRms": 0.4166,
+            "tailSilentMs": 0,
+            "integratedLufs": -13.9,
+            "truePeakDbtp": -3,
+            "loudnessRangeLu": 1.7,
+            "normalisationGainDb": 0,
+            "preEncodePeakDbfs": -2.989,
+            "limiterSamplesTouched": 5362,
+            "containerDurationTs": 882000,
+            "containerFrameDelta": 0,
+            "containerToleranceSamples": 44,
+            "encodeAttempts": 1,
+            "loudnessPasses": 1,
+            "encodedBytes": 411420,
+            "bitrate": "160k"
+          }
+        },
+        {
+          "path": "audio/menu/menu-loop.meta.json",
+          "bytes": 1873,
+          "sha256": "a3537d9d563321b6ea947b488c1541e5dc4500dff34b3ca0fca4f981f9dc14c6",
+          "kind": "song-meta",
+          "meta": {
+            "song": "bgm/menu-loop",
+            "title": "Lyra Menu Loop",
+            "genre": "menu",
+            "bpm": 84,
+            "lengthSamples": 882000,
+            "lengthMs": 20000
+          }
+        }
+      ]
+    },
+    {
       "id": "sfx/break-charge",
       "outputs": [
         {
@@ -323,6 +407,98 @@
       ]
     },
     {
+      "id": "song/bloom-theory",
+      "outputs": [
+        {
+          "path": "audio/songs/bloom-theory.events.json",
+          "bytes": 124539,
+          "sha256": "81a0598ff504d8c68b2ce67b5d3d93e5d8273da8cb9364921832b891dd0cdd48",
+          "kind": "song-events",
+          "meta": {
+            "song": "song/bloom-theory",
+            "eventCount": 553,
+            "countByVoice": {
+              "bass": 70,
+              "chordPad": 49,
+              "fx": 7,
+              "hat": 214,
+              "kick": 44,
+              "snare": 40,
+              "voxChop": 129
+            },
+            "sectionNames": [
+              "INTRO",
+              "A",
+              "B",
+              "BREAK",
+              "OUTRO"
+            ]
+          }
+        },
+        {
+          "path": "audio/songs/bloom-theory.m4a",
+          "bytes": 1094223,
+          "sha256": "be91e15c5d72352a5f867376602af712d868696c0fe21a9c9e75e01bc2255b8b",
+          "kind": "song-audio",
+          "meta": {
+            "title": "Bloom Theory",
+            "genre": "future-bass",
+            "bpm": 150,
+            "sampleRate": 44100,
+            "lengthSamples": 2257920,
+            "lengthMs": 51200,
+            "samplesPerBeat": 17640,
+            "samplesPerBar": 70560,
+            "samplesPerBeatIsInteger": true,
+            "totalBars": 32,
+            "eventCount": 553,
+            "sectionNames": [
+              "INTRO",
+              "A",
+              "B",
+              "BREAK",
+              "OUTRO"
+            ],
+            "breakStartSample": 1411200,
+            "breakEndSample": 1834560,
+            "loopStartSample": null,
+            "loopEndSample": null,
+            "seamAmplitudeJumpRms": 0,
+            "seamDerivativeJumpRms": 0,
+            "seamStepRms": 0,
+            "tailSilentMs": 185.6236,
+            "integratedLufs": -14,
+            "truePeakDbtp": -3.3,
+            "loudnessRangeLu": 5.7,
+            "normalisationGainDb": -0.6,
+            "preEncodePeakDbfs": -3.345,
+            "limiterSamplesTouched": 59137,
+            "containerDurationTs": 2257920,
+            "containerFrameDelta": 0,
+            "containerToleranceSamples": 44,
+            "encodeAttempts": 1,
+            "loudnessPasses": 2,
+            "encodedBytes": 1094223,
+            "bitrate": "160k"
+          }
+        },
+        {
+          "path": "audio/songs/bloom-theory.meta.json",
+          "bytes": 2569,
+          "sha256": "93aadf62f47e9aea74b688e6e3f76eb6cfaf0bc1d9f9a39e6dcb5b53db9954e2",
+          "kind": "song-meta",
+          "meta": {
+            "song": "song/bloom-theory",
+            "title": "Bloom Theory",
+            "genre": "future-bass",
+            "bpm": 150,
+            "lengthSamples": 2257920,
+            "lengthMs": 51200
+          }
+        }
+      ]
+    },
+    {
       "id": "song/neon-skyline",
       "outputs": [
         {
@@ -377,6 +553,12 @@
             ],
             "breakStartSample": 1638000,
             "breakEndSample": 2016000,
+            "loopStartSample": null,
+            "loopEndSample": null,
+            "seamAmplitudeJumpRms": 0,
+            "seamDerivativeJumpRms": 0,
+            "seamStepRms": 0,
+            "tailSilentMs": 47.7098,
             "integratedLufs": -14,
             "truePeakDbtp": -1.9,
             "loudnessRangeLu": 11.3,
@@ -404,6 +586,189 @@
             "bpm": 168,
             "lengthSamples": 2268000,
             "lengthMs": 51428.571
+          }
+        }
+      ]
+    },
+    {
+      "id": "song/overclock",
+      "outputs": [
+        {
+          "path": "audio/songs/overclock.events.json",
+          "bytes": 232707,
+          "sha256": "6b08cc5d769078cd6adccfbd244ad31d6f8944de884227539d975b7c5ad78d9d",
+          "kind": "song-events",
+          "meta": {
+            "song": "song/overclock",
+            "eventCount": 964,
+            "countByVoice": {
+              "bass": 57,
+              "chordPad": 18,
+              "fx": 6,
+              "hat": 308,
+              "lead": 432,
+              "snare": 143
+            },
+            "sectionNames": [
+              "INTRO",
+              "A",
+              "B",
+              "BREAK",
+              "OUTRO"
+            ]
+          }
+        },
+        {
+          "path": "audio/songs/overclock.m4a",
+          "bytes": 1036303,
+          "sha256": "5ccbb864afe3897dc3e5f1a03cb469f78afdec538a30c79c04ffaf707279b1ac",
+          "kind": "song-audio",
+          "meta": {
+            "title": "Overclock",
+            "genre": "drum-and-bass",
+            "bpm": 174,
+            "sampleRate": 44100,
+            "lengthSamples": 2189793,
+            "lengthMs": 49655.17,
+            "samplesPerBeat": 15206.8966,
+            "samplesPerBar": 60827.5862,
+            "samplesPerBeatIsInteger": false,
+            "totalBars": 36,
+            "eventCount": 964,
+            "sectionNames": [
+              "INTRO",
+              "A",
+              "B",
+              "BREAK",
+              "OUTRO"
+            ],
+            "breakStartSample": 1459862,
+            "breakEndSample": 1824828,
+            "loopStartSample": null,
+            "loopEndSample": null,
+            "seamAmplitudeJumpRms": 0,
+            "seamDerivativeJumpRms": 0,
+            "seamStepRms": 0,
+            "tailSilentMs": 99.8639,
+            "integratedLufs": -14.1,
+            "truePeakDbtp": -2.3,
+            "loudnessRangeLu": 6.9,
+            "normalisationGainDb": 0.7,
+            "preEncodePeakDbfs": -2.662,
+            "limiterSamplesTouched": 20424,
+            "containerDurationTs": 2189786,
+            "containerFrameDelta": -7,
+            "containerToleranceSamples": 44,
+            "encodeAttempts": 1,
+            "loudnessPasses": 2,
+            "encodedBytes": 1036303,
+            "bitrate": "160k"
+          }
+        },
+        {
+          "path": "audio/songs/overclock.meta.json",
+          "bytes": 2691,
+          "sha256": "c051a69ad1657f8f61f8149b1a2c29c130a895d075ade491ab4a4254291ef847",
+          "kind": "song-meta",
+          "meta": {
+            "song": "song/overclock",
+            "title": "Overclock",
+            "genre": "drum-and-bass",
+            "bpm": 174,
+            "lengthSamples": 2189793,
+            "lengthMs": 49655.17
+          }
+        }
+      ]
+    },
+    {
+      "id": "song/pixel-heart",
+      "outputs": [
+        {
+          "path": "audio/songs/pixel-heart.events.json",
+          "bytes": 189917,
+          "sha256": "3ac38ce0b02fdcb0c2914b66c808a8ba08902e8a3d3dd0ab3fd3c8f53ec76430",
+          "kind": "song-events",
+          "meta": {
+            "song": "song/pixel-heart",
+            "eventCount": 819,
+            "countByVoice": {
+              "bass": 172,
+              "chordPad": 14,
+              "fx": 6,
+              "hat": 340,
+              "kick": 41,
+              "lead": 202,
+              "snare": 44
+            },
+            "sectionNames": [
+              "INTRO",
+              "A",
+              "B",
+              "BREAK",
+              "OUTRO"
+            ]
+          }
+        },
+        {
+          "path": "audio/songs/pixel-heart.m4a",
+          "bytes": 1045545,
+          "sha256": "8285d7eed18b315514aae0f9e89a839bd4ff3f44e87c4a2cdb26465e8ac5df93",
+          "kind": "song-audio",
+          "meta": {
+            "title": "Pixel Heart",
+            "genre": "chiptune",
+            "bpm": 140,
+            "sampleRate": 44100,
+            "lengthSamples": 2116800,
+            "lengthMs": 48000,
+            "samplesPerBeat": 18900,
+            "samplesPerBar": 75600,
+            "samplesPerBeatIsInteger": true,
+            "totalBars": 28,
+            "eventCount": 819,
+            "sectionNames": [
+              "INTRO",
+              "A",
+              "B",
+              "BREAK",
+              "OUTRO"
+            ],
+            "breakStartSample": 1512000,
+            "breakEndSample": 1814400,
+            "loopStartSample": null,
+            "loopEndSample": null,
+            "seamAmplitudeJumpRms": 0,
+            "seamDerivativeJumpRms": 0,
+            "seamStepRms": 0,
+            "tailSilentMs": 171.3152,
+            "integratedLufs": -14.1,
+            "truePeakDbtp": -1.3,
+            "loudnessRangeLu": 7.1,
+            "normalisationGainDb": 4.1,
+            "preEncodePeakDbfs": -2.048,
+            "limiterSamplesTouched": 66671,
+            "containerDurationTs": 2116800,
+            "containerFrameDelta": 0,
+            "containerToleranceSamples": 44,
+            "encodeAttempts": 1,
+            "loudnessPasses": 2,
+            "encodedBytes": 1045545,
+            "bitrate": "160k"
+          }
+        },
+        {
+          "path": "audio/songs/pixel-heart.meta.json",
+          "bytes": 2633,
+          "sha256": "80fc7d9a820d5e5689e7865c1c227952cbff8c3c02b04f8652be3462f75f7666",
+          "kind": "song-meta",
+          "meta": {
+            "song": "song/pixel-heart",
+            "title": "Pixel Heart",
+            "genre": "chiptune",
+            "bpm": 140,
+            "lengthSamples": 2116800,
+            "lengthMs": 48000
           }
         }
       ]

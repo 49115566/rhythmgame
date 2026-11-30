@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "song": "song/pixel-heart",
+  "title": "Pixel Heart",
+  "artist": "Lyra Sound",
+  "genre": "chiptune",
+  "schema": {
+    "bpm": 140,
+    "sampleRate": 44100,
+    "beatsPerBar": 4,
+    "totalBars": 28,
+    "samplesPerBeat": 18900,
+    "samplesPerBar": 75600,
+    "samplesPerBeatIsInteger": true,
+    "lengthSamples": 2116800,
+    "lengthMs": 48000,
+    "sectionOrder": [
+      "INTRO",
+      "A",
+      "B",
+      "BREAK",
+      "OUTRO"
+    ]
+  },
+  "sections": [
+    {
+      "index": 0,
+      "name": "INTRO",
+      "bars": 4,
+      "startBar": 0,
+      "endBar": 4,
+      "startSample": 0,
+      "endSample": 302400,
+      "startMs": 0,
+      "endMs": 6857.143
+    },
+    {
+      "index": 1,
+      "name": "A",
+      "bars": 8,
+      "startBar": 4,
+      "endBar": 12,
+      "startSample": 302400,
+      "endSample": 907200,
+      "startMs": 6857.143,
+      "endMs": 20571.429
+    },
+    {
+      "index": 2,
+      "name": "B",
+      "bars": 8,
+      "startBar": 12,
+      "endBar": 20,
+      "startSample": 907200,
+      "endSample": 1512000,
+      "startMs": 20571.429,
+      "endMs": 34285.714
+    },
+    {
+      "index": 3,
+      "name": "BREAK",
+      "bars": 4,
+      "startBar": 20,
+      "endBar": 24,
+      "startSample": 1512000,
+      "endSample": 1814400,
+      "startMs": 34285.714,
+      "endMs": 41142.857
+    },
+    {
+      "index": 4,
+      "name": "OUTRO",
+      "bars": 4,
+      "startBar": 24,
+      "endBar": 28,
+      "startSample": 1814400,
+      "endSample": 2116800,
+      "startMs": 41142.857,
+      "endMs": 48000
+    }
+  ],
+  "breakSection": {
+    "startSample": 1512000,
+    "endSample": 1814400,
+    "startMs": 34285.714,
+    "endMs": 41142.857
+  },
+  "loop": null,
+  "master": {
+    "peakBeforeLimitDbfs": 1.5373,
+    "targetGainDb": -3.0373,
+    "peakAfterLimitDbfs": -2.3804,
+    "limiterSamplesTouched": 6452,
+    "ceilingDbfs": -1.5,
+    "kneeDbfs": -6
+  },
+  "voices": [
+    {
+      "voice": "kick",
+      "events": 41
+    },
+    {
+      "voice": "snare",
+      "events": 44
+    },
+    {
+      "voice": "hat",
+      "events": 340
+    },
+    {
+      "voice": "bass",
+      "events": 172
+    },
+    {
+      "voice": "lead",
+      "events": 202
+    },
+    {
+      "voice": "chordPad",
+      "events": 14
+    },
+    {
+      "voice": "fx",
+      "events": 6
+    }
+  ],
+  "notes": "Chiptune at 140 BPM. Square lead on the hook with a triangle counter-line a third below, noise drums (short snare body, very short hats), pulse-ish bass thump. BREAK drops the drums for three bars under a 7 kHz → 700 Hz sweep with a sustained triangle, then an impact returns to the outro."
+}

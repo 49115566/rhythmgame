@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 1,
+  "song": "song/overclock",
+  "title": "Overclock",
+  "artist": "Lyra Sound",
+  "genre": "drum-and-bass",
+  "schema": {
+    "bpm": 174,
+    "sampleRate": 44100,
+    "beatsPerBar": 4,
+    "totalBars": 36,
+    "samplesPerBeat": 15206.8966,
+    "samplesPerBar": 60827.5862,
+    "samplesPerBeatIsInteger": false,
+    "lengthSamples": 2189793,
+    "lengthMs": 49655.17,
+    "sectionOrder": [
+      "INTRO",
+      "A",
+      "B",
+      "BREAK",
+      "OUTRO"
+    ]
+  },
+  "sections": [
+    {
+      "index": 0,
+      "name": "INTRO",
+      "bars": 4,
+      "startBar": 0,
+      "endBar": 4,
+      "startSample": 0,
+      "endSample": 243310,
+      "startMs": 0,
+      "endMs": 5517.234
+    },
+    {
+      "index": 1,
+      "name": "A",
+      "bars": 10,
+      "startBar": 4,
+      "endBar": 14,
+      "startSample": 243310,
+      "endSample": 851586,
+      "startMs": 5517.234,
+      "endMs": 19310.34
+    },
+    {
+      "index": 2,
+      "name": "B",
+      "bars": 10,
+      "startBar": 14,
+      "endBar": 24,
+      "startSample": 851586,
+      "endSample": 1459862,
+      "startMs": 19310.34,
+      "endMs": 33103.447
+    },
+    {
+      "index": 3,
+      "name": "BREAK",
+      "bars": 6,
+      "startBar": 24,
+      "endBar": 30,
+      "startSample": 1459862,
+      "endSample": 1824828,
+      "startMs": 33103.447,
+      "endMs": 41379.32
+    },
+    {
+      "index": 4,
+      "name": "OUTRO",
+      "bars": 6,
+      "startBar": 30,
+      "endBar": 36,
+      "startSample": 1824828,
+      "endSample": 2189793,
+      "startMs": 41379.32,
+      "endMs": 49655.17
+    }
+  ],
+  "breakSection": {
+    "startSample": 1459862,
+    "endSample": 1824828,
+    "startMs": 33103.447,
+    "endMs": 41379.32
+  },
+  "loop": null,
+  "master": {
+    "peakBeforeLimitDbfs": 1.6564,
+    "targetGainDb": -3.1564,
+    "peakAfterLimitDbfs": -2.3804,
+    "limiterSamplesTouched": 9605,
+    "ceilingDbfs": -1.5,
+    "kneeDbfs": -6
+  },
+  "voices": [
+    {
+      "voice": "snare",
+      "events": 143
+    },
+    {
+      "voice": "hat",
+      "events": 308
+    },
+    {
+      "voice": "bass",
+      "events": 57
+    },
+    {
+      "voice": "lead",
+      "events": 432
+    },
+    {
+      "voice": "chordPad",
+      "events": 18
+    },
+    {
+      "voice": "fx",
+      "events": 6
+    }
+  ],
+  "notes": "Drum and bass at 174 BPM — the one tempo whose samplesPerBeat (15206.896…) is not an integer, so every onset is a rounded product rather than an accumulated sum. Break from snare/hat voices only (no kick), sine sub on the root, square arpeggio on 16ths, half-time feel in the second half of B. BREAK drops the break for four bars under an 8 kHz → 300 Hz sweep with one sustained sub."
+}

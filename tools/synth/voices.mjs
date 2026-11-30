@@ -356,9 +356,11 @@ export function chordPad(sampleRate, params = {}) {
 // partial. The inharmonic 2.76 ratio is what makes a sine sound struck rather than
 // blown, and it is the same trick `sfx.mjs` uses for the purchase chime.
 //
-// `square` is additive: odd harmonics up to Nyquist or up to `maxHarmonic`, whichever
-// is lower. At 44.1 kHz that is alias-free by construction, which matters for a lead
-// that sits above 1 kHz for most of the song.
+// `triangle` is the third `lead` variant, and the one Pixel Heart's chiptune needs. A
+// triangle wave's harmonic series is *odd only, falling as 1/h²* — the square's odd
+// series at 1/h is bright, and the triangle is the same partials 10–20 dB quieter,
+// which is a soft, hollow tone rather than a buzzy one. Built with the same
+// Nyquist-clamped harmonic list as `square`, so it is alias-free by construction.
 export function lead(sampleRate, params = {}) {
   const {
     frequency = 880,
@@ -391,18 +393,24 @@ export function lead(sampleRate, params = {}) {
         Math.sin(TAU * carrier + index * modulator) + secondMix * Math.sin(TAU * 2 * carrier);
       out[i] = tone * pluckEnv(t, duration, { attack, decayTau, sustain }) * 0.85;
     }
-  } else if (variant === 'square') {
+  } else if (variant === 'square' || variant === 'triangle') {
     // The harmonic list is fixed per note: every partial below Nyquist up to
     // `maxHarmonic`. Building it once keeps the per-sample loop to a sin call per
     // partial and makes "no partial above Nyquist" checkable by reading the array.
+    //
+    // The two variants differ only in the amplitude of each odd partial — 1/h for a
+    // square, 1/h² for a triangle with alternating sign, which is the closed form of
+    // the triangle's Fourier series. Same partial list, so the alias-free argument and
+    // the `maxHarmonic` parameter mean the same thing for both.
+    const square = variant === 'square';
     const harmonics = [];
     for (let h = 1; h <= maxHarmonic + 1; h += 2) {
       if (frequency * h >= nyquist) break;
       harmonics.push(h);
     }
-    if (harmonics.length === 0) throw new TypeError(`lead/square: ${frequency} Hz has no partial below Nyquist`);
+    if (harmonics.length === 0) throw new TypeError(`lead/${variant}: ${frequency} Hz has no partial below Nyquist`);
     let normalise = 0;
-    for (const h of harmonics) normalise += 1 / h;
+    for (const h of harmonics) normalise += square ? 1 / h : 1 / (h * h);
 
     let phase = 0;
     for (let i = 0; i < frames; i += 1) {
@@ -410,11 +418,137 @@ export function lead(sampleRate, params = {}) {
       phase += frequency / sampleRate;
       if (phase >= 1) phase -= 1;
       let sum = 0;
-      for (const h of harmonics) sum += Math.sin(TAU * phase * h) / h;
+      for (const h of harmonics) {
+        if (square) {
+          sum += Math.sin(TAU * phase * h) / h;
+        } else {
+          // (-1)^((h-1)/2) / h² — the alternating sign is what makes the sum a triangle
+          // rather than a rounded square. Written from `h` so the intent is checkable.
+          const sign = (((h - 1) / 2) & 1) === 0 ? 1 : -1;
+          sum += (sign * Math.sin(TAU * phase * h)) / (h * h);
+        }
+      }
       out[i] = (sum / normalise) * pluckEnv(t, duration, { attack, decayTau, sustain });
     }
   } else {
-    throw new TypeError(`lead: unknown variant ${JSON.stringify(variant)}; expected "bell" or "square"`);
+    throw new TypeError(`lead: unknown variant ${JSON.stringify(variant)}; expected "bell", "square" or "triangle"`);
+  }
+
+  for (let i = 0; i < frames; i += 1) out[i] = saturate(out[i], drive);
+  return finishVoice(out, sampleRate);
+}
+
+// ---------------------------------------------------------------------------
+// voxChop
+// ---------------------------------------------------------------------------
+
+// The vowel table, exported so a definition can name a vowel and the build can assert
+// every vowel it names exists. F1/F2/F3 come from the human vocal tract's resonances,
+// which are set by tube length rather than by pitch, so the same three numbers read as
+// the same vowel for any singer and any note.
+export const FORMANT_VOWELS = {
+  a: [730, 1090, 2440],
+  e: [530, 1840, 2480],
+  i: [270, 2290, 3010],
+  o: [570, 840, 2410],
+  u: [300, 870, 2240],
+};
+
+// A two-pole band-pass resonator as a per-sample function: a state-variable filter in
+// its band-pass output, the cheapest structure whose `Q` maps to a bandwidth in Hz.
+// Fresh state per call is what keeps a voice a pure function — no filter is shared
+// between notes, so a note's bytes never depend on what was rendered before it.
+function makeFormantBand(centreHz, sampleRate, bandwidthHz) {
+  const clamped = Math.min(centreHz, sampleRate * 0.45);
+  const f = 2 * Math.sin((Math.PI * clamped) / sampleRate);
+  // Q = centre / bandwidth, and an SVF's damping term is 1/Q.
+  const damping = Math.max(2e-3, bandwidthHz / clamped);
+  let low = 0;
+  let band = 0;
+  return sample => {
+    low += f * band;
+    const high = sample - low - damping * band;
+    band += f * high;
+    return band;
+  };
+}
+
+// The one sound no existing voice can approximate: the "vocal-ish formant chops" future
+// bass is built on. A band-limited saw through **three resonant band-passes** tuned to a
+// vowel's first three formants — that is what makes a synth sound like a voice saying a
+// vowel rather than like a lead with a filter on it. Moving between vowels on one
+// constant pitch reads as a voice changing syllable, which is exactly a chop.
+//
+// The three bands are summed 1 : 0.5 : 0.25 — F1 carries most of the loudness and F3 is
+// the "presence" that lets a chop cut through a dense supersaw mix. A one-pole band
+// would overlap the three into a single wide hump; the resonator is what makes each one
+// a formant.
+//
+// `chop` is the amplitude form: fast attack, short decay to zero, so the note is a
+// syllable rather than a sustained note.
+export function voxChop(sampleRate, params = {}) {
+  const {
+    frequency = 220,
+    duration = 0.18,
+    vowel = 'a',
+    formants = FORMANT_VOWELS,
+    bandwidth = 90,
+    vibratoCents = 0,
+    vibratoHz = 5.5,
+    attack = 0.006,
+    decayTau = 0.09,
+    sustain = 0,
+    drive = 1.1,
+    maxHarmonic = 31,
+  } = params;
+
+  const table = formants[vowel];
+  if (!table) {
+    throw new TypeError(
+      `voxChop: unknown vowel ${JSON.stringify(vowel)}; expected one of ${Object.keys(formants).join(', ')}`,
+    );
+  }
+
+  const frames = framesFor(sampleRate, duration);
+  const out = new Float32Array(frames);
+  const nyquist = sampleRate / 2;
+
+  // The carrier is a band-limited saw: every harmonic below Nyquist up to
+  // `maxHarmonic`, at 1/h. A naive saw's fold-back puts energy at frequencies the
+  // formant bands then amplify selectively, which reads as a whistle rather than as a
+  // voice — the one place in this file where a naive oscillator is not good enough.
+  const harmonics = [];
+  for (let h = 1; h <= maxHarmonic; h += 1) {
+    if (frequency * h >= nyquist) break;
+    harmonics.push(h);
+  }
+  if (harmonics.length === 0) throw new TypeError(`voxChop: ${frequency} Hz has no partial below Nyquist`);
+  let harmonicNorm = 0;
+  for (const h of harmonics) harmonicNorm += 1 / h;
+
+  const bands = table.map(hz => makeFormantBand(hz, sampleRate, bandwidth));
+  const weights = [1, 0.5, 0.25];
+  const weightSum = weights.reduce((sum, gain) => sum + gain, 0);
+
+  let phase = 0;
+  for (let i = 0; i < frames; i += 1) {
+    const t = i / sampleRate;
+    // Optional vibrato: a dead-flat pitch reads as a synth where a fraction of a
+    // semitone of wobble reads as a singer. Off by default, because on a short chop it
+    // can smear the onset the alignment check depends on.
+    const cents = vibratoCents !== 0 ? vibratoCents * Math.sin(TAU * vibratoHz * t) : 0;
+    phase += (frequency * 2 ** (cents / 1200)) / sampleRate;
+    if (phase >= 1) phase -= 1;
+
+    let carrier = 0;
+    for (const h of harmonics) carrier += Math.sin(TAU * phase * h) / h;
+    carrier /= harmonicNorm;
+
+    let shaped = 0;
+    for (let band = 0; band < bands.length; band += 1) shaped += bands[band](carrier) * weights[band];
+    shaped /= weightSum;
+
+    out[i] = shaped * pluckEnv(t, duration, { attack, decayTau, sustain });
   }
 
   for (let i = 0; i < frames; i += 1) out[i] = saturate(out[i], drive);
@@ -520,6 +654,7 @@ export const VOICES = {
   bass,
   chordPad,
   lead,
+  voxChop,
   fx,
 };
 

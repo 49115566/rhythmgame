@@ -58,6 +58,18 @@ import {
 } from './synth/sfx.mjs';
 import { songStep } from './synth/song-render.mjs';
 import { neonSkyline } from './synth/songs/neon-skyline.mjs';
+import { bloomTheory } from './synth/songs/bloom-theory.mjs';
+import { overclock } from './synth/songs/overclock.mjs';
+import { pixelHeart } from './synth/songs/pixel-heart.mjs';
+import { menuBgm } from './synth/menu-bgm.mjs';
+import {
+  assertDecodedSeam,
+  assertGenreDistinctness,
+  assertOnsetAlignment,
+  measureSong,
+  recordOnsetAlignment,
+  MIN_FINGERPRINT_DISTANCE,
+} from './synth/song-checks.mjs';
 
 // Resolved from this file, never from `process.cwd()`, so `node tools/build-assets.mjs`
 // from the repo root and `npm run assets:build` from `lyra/` are the same command.
@@ -86,10 +98,28 @@ const STEPS = [
   ...sfxSteps(),
   // Milestone 2: the songs. Each delivers audio, `events.json` and `meta.json` — three
   // outputs from one step, which is why the step contract below is a list rather than a
-  // single path. Milestone 3 appends the other three songs and the menu BGM; milestone 4
-  // the raster steps.
+  // single path.
   songStep({ definition: neonSkyline }),
+  // Milestone 3: the other three songs, then the menu loop. The loop declares its own
+  // kind (it is not a song), its own directory and a structure contract without a BREAK.
+  songStep({ definition: bloomTheory }),
+  songStep({ definition: overclock }),
+  songStep({ definition: pixelHeart }),
+  songStep({
+    definition: menuBgm,
+    kind: 'bgm',
+    audioDir: 'audio/menu',
+    maxBytes: 768 * 1024,
+    requireBreak: false,
+    minSections: 1,
+  }),
+  // Milestone 4 appends the raster steps here.
 ];
+
+// The songs the cross-asset checks (onset alignment and genre distinctness) run over.
+// Kept as a list of steps rather than ids so a step that is not one of these cannot be
+// dragged into the fingerprint by a matching directory.
+const SONG_CHECK_STEPS = STEPS.filter(step => step.kind === 'song' || step.kind === 'bgm');
 
 // Every file a step delivers, whether it is a one-output SFX or a three-output song.
 function declaredPaths(step) {
@@ -473,6 +503,73 @@ function assertTapSeparation(measuredById) {
   return lines;
 }
 
+// The cross-asset checks: onset alignment, the decoded seam, and genre distinctness. Run
+// after the step loop, mirroring `assertTapSeparation` exactly, and called from both
+// build and `--check` — a check that only ran on a build would let a committed asset
+// drift past it.
+//
+// Cost, measured on this machine: ~150 ms decode + ~1.1 s flux per song, plus ~1.6 s of
+// ffmpeg band analysis per song. Four songs and a loop is roughly 12 s on a build and
+// again on a check, which is printed so it is a known price rather than a surprise.
+function runSongChecks(audioRoot, restrictTo = SONG_CHECK_STEPS) {
+  const started = Date.now();
+  const measurements = [];
+  const lines = [];
+  const seamLines = [];
+
+  for (const step of restrictTo.filter(candidate => SONG_CHECK_STEPS.includes(candidate))) {
+    const audioPath = path.join(audioRoot, step.declaredPaths[0]);
+    const eventsPath = path.join(audioRoot, step.declaredPaths[1]);
+    const metaPath = path.join(audioRoot, step.declaredPaths[2]);
+    if (!existsSync(audioPath) || !existsSync(eventsPath) || !existsSync(metaPath)) {
+      throw new AssetAssertionError(step.id, 'the cross-asset checks need the delivered audio and both JSON files');
+    }
+    const measurement = measureSong({
+      id: step.id,
+      audioPath,
+      eventsPath,
+      metaPath,
+      isLoop: step.kind === 'bgm',
+    });
+    measurements.push(measurement);
+    // A loop is not onset-gated: see `recordOnsetAlignment` in `song-checks.mjs` for why,
+    // with the measured basis. Its numbers are still printed.
+    lines.push(...(step.kind === 'bgm' ? recordOnsetAlignment(measurement) : assertOnsetAlignment(measurement)));
+    seamLines.push(...assertDecodedSeam(measurement));
+  }
+
+  const distinct = assertGenreDistinctness(measurements);
+
+  return {
+    lines,
+    seamLines,
+    distinct,
+    measurements,
+    elapsedMs: Date.now() - started,
+  };
+}
+
+function printSongChecks(report) {
+  console.log('\nonset alignment (measured on the delivered files):');
+  for (const line of report.lines) console.log(line);
+  console.log('\ndecoded seam (the generator is gated on the render; this is what the encoder left):');
+  for (const line of report.seamLines) console.log(line);
+
+  if (report.distinct.lines.length > 0) {
+    console.log(`\ngenre distinctness (fingerprint distance, gate ${MIN_FINGERPRINT_DISTANCE}):`);
+    const sorted = report.distinct.lines.slice().sort((a, b) => a.distance - b.distance);
+    for (const entry of sorted) console.log(`  ${entry.pair.padEnd(46)} ${entry.distance.toFixed(3)}`);
+    console.log(
+      `  closest pair: ${report.distinct.smallestPair.join(' vs ')} at ${report.distinct.smallest.toFixed(3)}`,
+    );
+  }
+  if (report.distinct.loopLines.length > 0) {
+    const sorted = report.distinct.loopLines.slice().sort((a, b) => a.distance - b.distance);
+    console.log(`  menu loop vs songs: closest ${sorted[0].pair} at ${sorted[0].distance.toFixed(3)}`);
+  }
+  console.log(`checks took ${(report.elapsedMs / 1000).toFixed(1)} s`);
+}
+
 // ---------------------------------------------------------------------------
 // Build
 // ---------------------------------------------------------------------------
@@ -496,11 +593,18 @@ function buildSteps(steps, { tempDir }) {
     measuredById.set(step.id, result.measured);
 
     const { summary } = result;
+    // Three shapes now: an SFX reports a peak and a centroid, a song reports loudness,
+    // and a loop reports its seam — for a loop the seam is the thing that can be wrong,
+    // and a build line that hid it would hide the only number worth watching.
     const detail =
       step.kind === 'song'
         ? `peak ${summary.integratedLufs.toFixed(2)} LUFS  tp ${summary.truePeakDbtp.toFixed(2)} dBTP  ` +
           `${summary.eventCount} events  frames ${formatDelta(summary.containerFrameDelta)}`
-        : `peak ${summary.encodedPeakDbfs.toFixed(2)} dBFS  centroid ${summary.centroidHz.toFixed(0)} Hz`;
+        : step.kind === 'bgm'
+          ? `peak ${summary.integratedLufs.toFixed(2)} LUFS  tp ${summary.truePeakDbtp.toFixed(2)} dBTP  ` +
+            `${summary.eventCount} events  seam ${summary.seamStepRms.toFixed(3)}×deriv  ` +
+            `loop ${summary.loop ? `${summary.loop.startSample}..${summary.loop.endSample}` : 'none'}`
+          : `peak ${summary.encodedPeakDbfs.toFixed(2)} dBFS  centroid ${summary.centroidHz.toFixed(0)} Hz`;
 
     const totalBytes = result.outputs.reduce((sum, output) => sum + output.bytes, 0);
     console.log(
@@ -515,6 +619,22 @@ function buildSteps(steps, { tempDir }) {
   if (separationLines.length > 0) {
     console.log(`\ntap variation separation (measured on the encoded files):`);
     for (const line of separationLines) console.log(line);
+  }
+
+  // The cross-asset song checks, on the delivered files. Only when a build touched the
+  // songs is there anything new to measure; a `--only sfx/...` build would otherwise pay
+  // ~12 s to re-assert files it did not write. A full build always runs them.
+  const touchedSongs = steps.some(step => SONG_CHECK_STEPS.includes(step));
+  if (touchedSongs) {
+    try {
+      printSongChecks(runSongChecks(ASSETS_DIR));
+    } catch (error) {
+      if (error instanceof AssetAssertionError) {
+        console.error(`✗ ${error.path}: ${error.reason}`);
+        process.exit(1);
+      }
+      throw error;
+    }
   }
 
   return outputsById;
@@ -740,6 +860,21 @@ function runCheck(options) {
     } catch (error) {
       if (!(error instanceof AssetAssertionError)) throw error;
       report(error.path, error.reason);
+    }
+
+    // The cross-asset song checks, re-run. In a full check that is every song, measured
+    // from `lyra/assets`; in a partial check it is the songs in the run, measured from
+    // the scratch directory so the numbers describe the re-render rather than the
+    // committed file it is being compared against.
+    const touchedSongs = steps.some(step => SONG_CHECK_STEPS.includes(step));
+    if (touchedSongs) {
+      const partial = options.only.length > 0;
+      try {
+        printSongChecks(runSongChecks(partial ? checkDir : ASSETS_DIR, partial ? steps : undefined));
+      } catch (error) {
+        if (!(error instanceof AssetAssertionError)) throw error;
+        report(error.path, error.reason);
+      }
     }
 
     // 3. The manifest itself must be exactly what a build would write: same steps, same

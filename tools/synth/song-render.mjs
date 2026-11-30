@@ -84,6 +84,198 @@ function snapGain(db) {
   return Math.round(db * factor) / factor;
 }
 
+// ---------------------------------------------------------------------------
+// The seam (milestone 3)
+// ---------------------------------------------------------------------------
+
+// Two different questions, answered by two different predicates, because they are not
+// the same claim — and one of them nearly cannot fail.
+//
+// **A song's seam.** A song plays once and stops, so it only needs to not *click* at its
+// edges. The assertion is loose and free: the amplitude step and the circular derivative
+// jump across the seam must each be under 1e-3 × RMS. Measured on all four songs those
+// are 0.000× RMS — sample 0 is exactly 0.0 and the tail has decayed 71–82 dB below RMS.
+// That is honest insurance against a future arrangement whose last note is still ringing,
+// not evidence that anything was tuned. Said plainly here so a pass is not over-read.
+//
+// **A loop's seam.** The menu BGM must splice end-to-start forever, so the requirement is
+// the reverse: the step across the seam has to be a *typical* sample-to-sample step of the
+// signal, not merely a small one. A loop that fades to silence passes a "no click" test
+// with a hole in it — an audible gap on every repeat, which is worse than a click.
+//
+// The loop predicate is therefore relative to the signal's own derivative, and it was
+// calibrated against a control rather than chosen. The control is the same arrangement
+// rendered with the fold **disabled** — a truncated loop, exactly the defect this exists
+// to catch. Measured on this machine:
+//
+//   truncated (fold off)   seam step 27.10 × derivative RMS, derivative jump 26.59 ×
+//   folded (as shipped)    seam step  0.355 × derivative RMS, derivative jump  0.865 ×
+//
+// The gate at 3× sits ~8.5× above the shipped value and ~9× below the defect. A threshold
+// with no control beside it is a guess; this one has both numbers.
+export const SEAM_SONG_RMS_LIMIT = 1e-3;
+export const SEAM_LOOP_DERIVATIVE_LIMIT = 3;
+// A loop's final window must not be a hole. Measured on the rendered buffers with a
+// three-way control: the shipped loop's last 50 ms sit 2.6 dB below its RMS (the pad is
+// still ringing into the seam), a 200 ms fade-to-silence lands at −19.4 dB, and hard
+// silence is −inf. The floor at −12 dB sits 9.4 dB above the real thing and 7.4 dB below
+// the gentlest defect, and `tailSilentMs` below is the second, independent guard.
+export const SEAM_LOOP_TAIL_WINDOW_MS = 50;
+export const SEAM_LOOP_TAIL_FLOOR_DB = -12;
+
+// The longest run of samples at the end of the buffer below −60 dB re RMS, in ms.
+// Reported for songs (it explains *why* their seam passes) and gated for loops (where a
+// long run is the hole).
+export function tailSilentMs(channels, rms) {
+  const frames = channels[0].length;
+  const floor = rms * 1e-3;
+  let silent = 0;
+  for (let i = frames - 1; i >= 0; i -= 1) {
+    let magnitude = 0;
+    for (const channel of channels) {
+      const value = Math.abs(channel[i]);
+      if (value > magnitude) magnitude = value;
+    }
+    if (magnitude > floor) break;
+    silent += 1;
+  }
+  return (silent / SAMPLE_RATE) * 1000;
+}
+
+// RMS of the final `windowMs`, relative to the whole file's RMS, in dB.
+export function tailLevelDb(channels, rms, windowMs = SEAM_LOOP_TAIL_WINDOW_MS) {
+  const frames = channels[0].length;
+  const window = Math.min(frames, Math.max(1, Math.round((windowMs / 1000) * SAMPLE_RATE)));
+  let sumSquares = 0;
+  for (const channel of channels) {
+    for (let i = frames - window; i < frames; i += 1) sumSquares += channel[i] * channel[i];
+  }
+  const tailRms = Math.sqrt(sumSquares / (window * channels.length));
+  return { tailRms, tailDb: rms > 0 ? 20 * Math.log10(Math.max(tailRms, 1e-12) / rms) : -Infinity };
+}
+
+// Measures the seam on the rendered float buffers — pure arithmetic on the arrays, no
+// decoding. This is what must hold for the *generator*; the delivered file's own numbers
+// are measured separately by `song-checks.mjs`, because a codec can add a click the
+// generator did not have.
+export function measureSeam(channels) {
+  const frames = channels[0].length;
+  let sumSquares = 0;
+  for (const channel of channels) {
+    for (let i = 0; i < frames; i += 1) sumSquares += channel[i] * channel[i];
+  }
+  const rms = Math.sqrt(sumSquares / (frames * channels.length));
+
+  // The circular derivative treats the buffer as what it is for a loop: index n wraps to
+  // index 0. `step` is therefore the step the listener hears across the seam and `before`
+  // is the step just prior; a discontinuity is those two disagreeing.
+  const edges = channels.map(channel => {
+    const step = channel[0] - channel[frames - 1];
+    const before = channel[frames - 1] - channel[frames - 2];
+    return { step, before, jump: step - before };
+  });
+
+  let derivativeSumSquares = 0;
+  let derivativeCount = 0;
+  for (const channel of channels) {
+    for (let i = 1; i < frames; i += 1) {
+      const d = channel[i] - channel[i - 1];
+      derivativeSumSquares += d * d;
+      derivativeCount += 1;
+    }
+  }
+  const derivativeRms = Math.sqrt(derivativeSumSquares / derivativeCount);
+
+  const amplitudeJump = Math.max(...edges.map(edge => Math.abs(edge.step)));
+  const derivativeJump = Math.max(...edges.map(edge => Math.abs(edge.jump)));
+  const tail = tailLevelDb(channels, rms);
+
+  return {
+    rms,
+    derivativeRms,
+    amplitudeJump,
+    derivativeJump,
+    amplitudeJumpRms: rms > 0 ? amplitudeJump / rms : Infinity,
+    derivativeJumpRms: derivativeRms > 0 ? derivativeJump / derivativeRms : Infinity,
+    // The loop's headline number: the seam step measured in units of a typical step.
+    stepRms: derivativeRms > 0 ? amplitudeJump / derivativeRms : Infinity,
+    tailSilentMs: tailSilentMs(channels, rms),
+    tailDb: tail.tailDb,
+  };
+}
+
+// The song predicate: no click at either edge. Loose, cheap, honest about it.
+function assertSongSeam(id, seam) {
+  assert(
+    seam.amplitudeJumpRms <= SEAM_SONG_RMS_LIMIT,
+    id,
+    `the last sample is ${describe(seam.amplitudeJumpRms)} × RMS away from the first (limit ` +
+      `${SEAM_SONG_RMS_LIMIT}); the song would click at its edge`,
+  );
+  assert(
+    seam.derivativeJumpRms <= SEAM_SONG_RMS_LIMIT,
+    id,
+    `the derivative across the seam jumps by ${describe(seam.derivativeJumpRms)} × RMS (limit ` +
+      `${SEAM_SONG_RMS_LIMIT}); the waveform has a corner at the edge, which is a click`,
+  );
+}
+
+// The loop predicate: the seam must look like the inside of the signal. Both the step
+// across it and its agreement with the step before it are gated, plus the no-hole test.
+// A loop that fades out fails the tail floor; a loop that is merely truncated fails the
+// step gate by nearly an order of magnitude.
+function assertLoopSeam(id, song, seam) {
+  assert(
+    song.loop !== null && typeof song.loop === 'object',
+    id,
+    'the definition declares loop: true but the render reported no loop points',
+  );
+  assertEqual(song.loop.startSample, 0, id, 'loop.startSample');
+  assertEqual(song.loop.endSample, song.lengthSamples, id, 'loop.endSample equals lengthSamples');
+  assert(
+    song.loop.foldSamples > 0,
+    id,
+    `loop.foldSamples is ${describe(song.loop.foldSamples)}; a loop with no fold is a truncated loop`,
+  );
+
+  assert(
+    seam.stepRms <= SEAM_LOOP_DERIVATIVE_LIMIT,
+    id,
+    `the step across the loop point is ${describe(seam.stepRms)} × the derivative RMS (limit ` +
+      `${SEAM_LOOP_DERIVATIVE_LIMIT}); the end does not continue into the start. A truncated tail ` +
+      'measures 27.1× here against 0.355× folded, so this is the defect the fold exists to prevent',
+  );
+  assert(
+    seam.derivativeJumpRms <= SEAM_LOOP_DERIVATIVE_LIMIT,
+    id,
+    `the derivative across the loop point jumps by ${describe(seam.derivativeJumpRms)} × the ` +
+      `derivative RMS (limit ${SEAM_LOOP_DERIVATIVE_LIMIT}); the loop has a corner at the seam`,
+  );
+  assert(
+    seam.tailSilentMs < 2,
+    id,
+    `the last ${describe(seam.tailSilentMs)} ms of the loop are below −60 dB re RMS; a loop must ` +
+      'not be silent at its loop point, because that is a gap on every repeat',
+  );
+  assert(
+    seam.tailDb >= SEAM_LOOP_TAIL_FLOOR_DB,
+    id,
+    `the final ${SEAM_LOOP_TAIL_WINDOW_MS} ms sit ${describe(seam.tailDb)} dB below the loop's RMS ` +
+      `(floor ${SEAM_LOOP_TAIL_FLOOR_DB}): the loop fades out before it wraps, which is a hole`,
+  );
+  // The loop point must be a bar boundary, or a repetition restarts into the middle of a
+  // phrase — musically wrong even when it is sample-continuous.
+  const clock = song.clock;
+  const barSamples = clock.samplesPerBar;
+  assert(
+    Number.isInteger(Math.round(song.lengthSamples / barSamples)) &&
+      Math.abs(song.lengthSamples / barSamples - Math.round(song.lengthSamples / barSamples)) < 1e-9,
+    id,
+    `the loop length is ${song.lengthSamples} samples, which is ${song.lengthSamples / barSamples} ` +
+      'bars; a loop must end on a bar boundary',
+  );
+}
+
 function peakOf(channels) {
   let peak = 0;
   for (const channel of channels) {
@@ -254,16 +446,34 @@ function writeJsonOutput(file, document) {
 // many files a step delivers. `outDir` is the asset root for a build and a scratch
 // directory for `--check`, which is what lets a check render without overwriting the
 // committed asset it is comparing against.
-export function songStep({ definition, bitrate = '160k' }) {
+//
+// Milestone 3's options, all defaulted to milestone 2's behaviour so Neon Skyline's three
+// files cannot move:
+//
+//   kind         'song' — recorded in the manifest. The menu BGM declares 'bgm', because
+//                a loop is not a song and the manifest should not claim it is.
+//   audioDir     'audio/songs' — the BGM lives in `audio/menu/`.
+//   maxBytes     the per-file cap; a song's is 2 MB and a 20 s loop's is smaller.
+//   requireBreak / minSections
+//                passed straight to `assertSongStructure`. A loop has no BREAK.
+export function songStep({
+  definition,
+  bitrate = '160k',
+  kind = 'song',
+  audioDir = 'audio/songs',
+  maxBytes = 2 * 1024 * 1024,
+  requireBreak = true,
+  minSections = 2,
+} = {}) {
   const id = definition.id;
-  const stem = definition.id.replace(/^song\//, '');
-  const outputPath = `audio/songs/${stem}.m4a`;
-  const eventsPath = `audio/songs/${stem}.events.json`;
-  const metaPath = `audio/songs/${stem}.meta.json`;
+  const stem = definition.id.replace(/^(song|bgm)\//, '');
+  const outputPath = `${audioDir}/${stem}.m4a`;
+  const eventsPath = `${audioDir}/${stem}.events.json`;
+  const metaPath = `${audioDir}/${stem}.meta.json`;
 
   return {
     id,
-    kind: 'song',
+    kind,
     outputPath,
     bitrate,
     channels: 2,
@@ -278,12 +488,13 @@ export function songStep({ definition, bitrate = '160k' }) {
       // `normalised` rather than `exact`: the pre-encode peak is a limiter ceiling, not a
       // fixed −3 dBFS, and the *encoded* loudness is the assertion.
       peakPolicy: 'normalised',
-      maxBytes: 2 * 1024 * 1024,
+      maxBytes,
       durationToleranceSamples: CONTAINER_TOLERANCE_SAMPLES,
       audioFilter: null,
       // A song's spectral centroid is not asserted and is expensive to measure (a
       // 4,194,304-point FFT on a 2.27 M-frame buffer: ~67 MB, ~1 s). §"Verification"
-      // asks for it on SFX only.
+      // asks for it on SFX only; the distinctness check measures its own centroid on the
+      // decoded PCM at a smaller window, where it is cheap.
       measureCentroid: false,
       loudness: {
         targetLufs: TARGET_LUFS,
@@ -295,13 +506,20 @@ export function songStep({ definition, bitrate = '160k' }) {
 
     render({ tempDir, outDir }) {
       const song = renderSong(definition);
-      const structure = assertSongStructure(song, definition);
+      const structure = assertSongStructure(song, definition, { requireBreak, minSections });
 
       // Exactly the declared frame count, never "however long the render ran".
       assertEqual(song.lengthSamples, song.clock.lengthSamples, id, 'rendered lengthSamples');
       for (const channel of song.channels) {
         assertEqual(channel.length, song.lengthSamples, id, 'rendered channel frame count');
       }
+
+      // The seam, on the rendered buffer, before the encode: what the generator
+      // guarantees. `song.loop` is null for a track and set for a loop, and the two get
+      // different predicates on purpose — see this file's "The seam" section.
+      const seam = measureSeam(song.channels);
+      if (song.loop) assertLoopSeam(id, song, seam);
+      else assertSongSeam(id, seam);
 
       const baseChannels = song.channels.map(channel => Float32Array.from(channel));
       mkdirSync(tempDir, { recursive: true });
@@ -382,8 +600,18 @@ export function songStep({ definition, bitrate = '160k' }) {
                 totalBars: song.clock.totalBars,
                 eventCount: song.events.length,
                 sectionNames: song.sections.map(section => section.name),
-                breakStartSample: structure.breakSection.startSample,
-                breakEndSample: structure.breakSection.endSample,
+                breakStartSample: structure.breakSection ? structure.breakSection.startSample : null,
+                breakEndSample: structure.breakSection ? structure.breakSection.endSample : null,
+                loopStartSample: song.loop ? song.loop.startSample : null,
+                loopEndSample: song.loop ? song.loop.endSample : null,
+                // The seam, measured on the rendered buffer before the encode. It lives
+                // here rather than in the song's own `meta.json` on purpose: adding a
+                // field there would change the bytes of a song that shipped in milestone
+                // 2, and the manifest is the place that records measurements anyway.
+                seamAmplitudeJumpRms: seam.amplitudeJumpRms,
+                seamDerivativeJumpRms: seam.derivativeJumpRms,
+                seamStepRms: seam.stepRms,
+                tailSilentMs: seam.tailSilentMs,
                 integratedLufs: encoded.encoded.integratedLufs,
                 truePeakDbtp: encoded.encoded.truePeakDbtp,
                 loudnessRangeLu: encoded.encoded.loudnessRangeLu,
@@ -436,9 +664,13 @@ export function songStep({ definition, bitrate = '160k' }) {
             sectionNames: song.sections.map(section => section.name),
             encodeAttempts: encoded.attempts.length,
             loudnessPasses: resolved.log.length,
+            seamStepRms: seam.stepRms,
+            tailSilentMs: seam.tailSilentMs,
+            loop: song.loop,
           },
           // Printed by the orchestrator's build line: a song reports loudness where an
-          // SFX reports a peak and a centroid.
+          // SFX reports a peak and a centroid; a loop reports its seam instead, because
+          // for a loop the seam is the thing that can be wrong.
           summary: {
             lengthSamples: song.lengthSamples,
             channels: 2,
@@ -446,6 +678,10 @@ export function songStep({ definition, bitrate = '160k' }) {
             truePeakDbtp: encoded.encoded.truePeakDbtp,
             containerFrameDelta: encoded.deltaFrames,
             eventCount: song.events.length,
+            kind,
+            seamStepRms: seam.stepRms,
+            tailSilentMs: seam.tailSilentMs,
+            loop: song.loop,
           },
         };
       } finally {

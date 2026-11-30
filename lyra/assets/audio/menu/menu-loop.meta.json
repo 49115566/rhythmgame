@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 1,
+  "song": "bgm/menu-loop",
+  "title": "Lyra Menu Loop",
+  "artist": "Lyra Sound",
+  "genre": "menu",
+  "schema": {
+    "bpm": 84,
+    "sampleRate": 44100,
+    "beatsPerBar": 4,
+    "totalBars": 7,
+    "samplesPerBeat": 31500,
+    "samplesPerBar": 126000,
+    "samplesPerBeatIsInteger": true,
+    "lengthSamples": 882000,
+    "lengthMs": 20000,
+    "sectionOrder": [
+      "A",
+      "B"
+    ]
+  },
+  "sections": [
+    {
+      "index": 0,
+      "name": "A",
+      "bars": 4,
+      "startBar": 0,
+      "endBar": 4,
+      "startSample": 0,
+      "endSample": 504000,
+      "startMs": 0,
+      "endMs": 11428.571
+    },
+    {
+      "index": 1,
+      "name": "B",
+      "bars": 3,
+      "startBar": 4,
+      "endBar": 7,
+      "startSample": 504000,
+      "endSample": 882000,
+      "startMs": 11428.571,
+      "endMs": 20000
+    }
+  ],
+  "breakSection": null,
+  "loop": {
+    "startSample": 0,
+    "endSample": 882000,
+    "lengthSamples": 882000,
+    "foldSamples": 15120,
+    "lengthMs": 20000
+  },
+  "master": {
+    "peakBeforeLimitDbfs": -6.6119,
+    "targetGainDb": 5.1119,
+    "peakAfterLimitDbfs": -2.3804,
+    "limiterSamplesTouched": 5362,
+    "ceilingDbfs": -1.5,
+    "kneeDbfs": -6
+  },
+  "voices": [
+    {
+      "voice": "chordPad",
+      "events": 4
+    },
+    {
+      "voice": "bass",
+      "events": 7
+    },
+    {
+      "voice": "lead",
+      "events": 8
+    },
+    {
+      "voice": "hat",
+      "events": 8
+    },
+    {
+      "voice": "kick",
+      "events": 3
+    }
+  ],
+  "notes": "Menu BGM loop at 84 BPM: 7 bars (4 + 3), 882,000 samples = exactly 20.000 s, so every beat and the loop point are integer frames. Gentle sustained chords, a sparse triangle melody, one quiet kick per bar in A and none in B, soft hats on two bars. No section automation: a loop has to be loop-invariant, and its movement comes from the arrangement."
+}

@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "song": "song/bloom-theory",
+  "title": "Bloom Theory",
+  "artist": "Lyra Sound",
+  "genre": "future-bass",
+  "schema": {
+    "bpm": 150,
+    "sampleRate": 44100,
+    "beatsPerBar": 4,
+    "totalBars": 32,
+    "samplesPerBeat": 17640,
+    "samplesPerBar": 70560,
+    "samplesPerBeatIsInteger": true,
+    "lengthSamples": 2257920,
+    "lengthMs": 51200,
+    "sectionOrder": [
+      "INTRO",
+      "A",
+      "B",
+      "BREAK",
+      "OUTRO"
+    ]
+  },
+  "sections": [
+    {
+      "index": 0,
+      "name": "INTRO",
+      "bars": 4,
+      "startBar": 0,
+      "endBar": 4,
+      "startSample": 0,
+      "endSample": 282240,
+      "startMs": 0,
+      "endMs": 6400
+    },
+    {
+      "index": 1,
+      "name": "A",
+      "bars": 8,
+      "startBar": 4,
+      "endBar": 12,
+      "startSample": 282240,
+      "endSample": 846720,
+      "startMs": 6400,
+      "endMs": 19200
+    },
+    {
+      "index": 2,
+      "name": "B",
+      "bars": 8,
+      "startBar": 12,
+      "endBar": 20,
+      "startSample": 846720,
+      "endSample": 1411200,
+      "startMs": 19200,
+      "endMs": 32000
+    },
+    {
+      "index": 3,
+      "name": "BREAK",
+      "bars": 6,
+      "startBar": 20,
+      "endBar": 26,
+      "startSample": 1411200,
+      "endSample": 1834560,
+      "startMs": 32000,
+      "endMs": 41600
+    },
+    {
+      "index": 4,
+      "name": "OUTRO",
+      "bars": 6,
+      "startBar": 26,
+      "endBar": 32,
+      "startSample": 1834560,
+      "endSample": 2257920,
+      "startMs": 41600,
+      "endMs": 51200
+    }
+  ],
+  "breakSection": {
+    "startSample": 1411200,
+    "endSample": 1834560,
+    "startMs": 32000,
+    "endMs": 41600
+  },
+  "loop": null,
+  "master": {
+    "peakBeforeLimitDbfs": -0.0357,
+    "targetGainDb": -1.4643,
+    "peakAfterLimitDbfs": -2.3804,
+    "limiterSamplesTouched": 90740,
+    "ceilingDbfs": -1.5,
+    "kneeDbfs": -6
+  },
+  "voices": [
+    {
+      "voice": "kick",
+      "events": 44
+    },
+    {
+      "voice": "snare",
+      "events": 40
+    },
+    {
+      "voice": "hat",
+      "events": 214
+    },
+    {
+      "voice": "bass",
+      "events": 70
+    },
+    {
+      "voice": "chordPad",
+      "events": 49
+    },
+    {
+      "voice": "voxChop",
+      "events": 129
+    },
+    {
+      "voice": "fx",
+      "events": 7
+    }
+  ],
+  "notes": "Future bass at 150 BPM. Wide-detuned supersaw through a 10 dB per-beat sidechain pump, formant-chopped vocal syllables on a syncopated 16th grid, sine sub on the root. BREAK drops the drums for four bars under a 9 kHz → 400 Hz sweep with one sustained pad."
+}

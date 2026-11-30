@@ -32,6 +32,63 @@
 // note that starts in one section and rings into the next is shaped by both sections'
 // automation without the scheduler knowing.
 //
+// ## Loops (milestone 3)
+//
+// A song is played once and stops; the menu BGM is restarted by phase 5 forever, so it
+// must splice end-to-start without a gap or a click. A definition may therefore declare
+//
+//   loop: { foldSamples: T }
+//
+// and the engine renders `lengthSamples + 2T` frames, folding everything outside the
+// loop body back into it *circularly*. That is not a fade or a crossfade: it is the
+// exact periodic continuation of the arrangement, so the last sample flows into the
+// first because in the loop's steady state they are consecutive samples of one signal.
+//
+// Why the extension and not just a truncation: a note starting half a second before the
+// loop point has a tail that runs *past* it. Truncating that tail is a hole at the seam
+// (audible as a click on every repeat); folding it forward puts it where the next
+// repetition would have put it, and folding the following repetition's early notes
+// backward gives the loop body the tails of the repetition before it. Both directions
+// are needed, which is why the buffer is extended on both sides.
+//
+// A loop body must be **loop-invariant**, and the engine asserts it: section fades, a
+// filter sweep or a sidechain pump are all functions of "where am I in the song", and
+// folding them means applying the automation of one pass to the material of another.
+// A loop gets its movement from the arrangement (which voice plays in which bar), never
+// from automation that depends on where the pass started.
+//
+// ## Loops (milestone 3)
+//
+// A song is played once and stops; the menu BGM is restarted by phase 5 forever, so it
+// must splice end-to-start without a gap or a click. A definition may therefore declare
+//
+//   loop: true
+//
+// and the engine renders `lengthSamples + foldSamples` frames and then folds the
+// overhang back onto the head — **circularly, as a sum, not as a fade**: for every
+// sample of the loop body, `out[i] = raw[i] + raw[i + L]`. That is exactly the
+// steady-state signal of an arrangement that repeats forever, which is the only thing
+// that makes a loop sample-exact.
+//
+// Why the extension and not just a truncation: a pad or a bass note starting half a
+// second before the loop point has a tail that runs *past* it. Truncating that tail is
+// a hole at the seam — an audible click on every repeat — while folding it forward puts
+// it where the next repetition would have put it. Nothing needs folding backwards,
+// because no note starts before sample 0: the head of the loop is `raw[0]` (near zero,
+// since every voice starts from silence) *plus* the previous repetition's still-ringing
+// tail. That is why a loop can pass a seam test with no gap in it at all, and why the
+// seam assertion means something for the BGM and very little for a song.
+//
+// `foldSamples` is derived from the arrangement — the latest an event's tail can end
+// past the loop point — and asserted to be a sane fraction of the loop, so a note that
+// outlives the extension is a build failure rather than a truncated tail.
+//
+// A loop body must be **loop-invariant**, and the engine asserts it: a section fade, a
+// filter sweep or a sidechain pump is all a function of "where am I in the song", and
+// folding applies the automation of one pass to the material of another. A loop
+// therefore declares no section gain and no automation at all, and gets its movement
+// from the arrangement — which voice plays in which bar — instead.
+//
 // ## The limiter
 //
 // A memoryless soft clipper, not a look-ahead limiter. I tried a look-ahead limiter
@@ -376,8 +433,7 @@ function renderEventBuffer(definition, event, sampleRate) {
 // Mixes every event of one voice into `bus`, then applies the section automation and
 // adds the result to the master. Doing it a voice at a time keeps peak memory at two
 // stereo buses (master plus one voice) instead of eight.
-function mixVoice({ definition, voice, events, clock, sections, master, masterGain }) {
-  const frames = clock.lengthSamples;
+function mixVoice({ definition, voice, events, clock, sections, master, masterGain, frames = clock.lengthSamples }) {
   const busL = new Float32Array(frames);
   const busR = new Float32Array(frames);
 
@@ -441,6 +497,65 @@ function mixVoice({ definition, voice, events, clock, sections, master, masterGa
 }
 
 // ---------------------------------------------------------------------------
+// Loops
+// ---------------------------------------------------------------------------
+
+// How far past the loop point a tail can run, derived from the arrangement rather than
+// guessed: the last sample any event's buffer reaches, minus the loop length. Clamped
+// to at least one frame so a loop whose last note ends exactly on the bar line still
+// renders one extra sample (a fold of zero would be indistinguishable from a song).
+//
+// A tail longer than an eighth of the loop is rejected: that is not a tail, it is a
+// sustained note that has not finished when the loop restarts, and folding it would
+// stack two full repetitions on top of each other. The fix is arrangement, not a
+// longer fold.
+function loopFoldSamples(scheduled, definition) {
+  const id = definition.id ?? 'song';
+  const loopLength = scheduled.clock.lengthSamples;
+  const sampleRate = scheduled.clock.sampleRate;
+
+  let latest = 0;
+  for (const event of scheduled.events) {
+    const length =
+      typeof event.params.duration === 'number' && event.params.duration > 0
+        ? Math.round(sampleRate * event.params.duration)
+        : VOICES[event.voice](sampleRate, event.params).length;
+    const end = event.sample + length;
+    if (end > latest) latest = end;
+  }
+
+  const overhang = Math.max(0, latest - loopLength);
+  const fold = Math.max(1, overhang);
+  assert(
+    fold <= loopLength / 8,
+    id,
+    `the loop's longest tail runs ${overhang} samples past the loop point, more than an eighth of the ` +
+      `${loopLength}-sample loop: a note is still sounding when the loop restarts, so folding it would ` +
+      'stack two repetitions. Shorten the note; do not lengthen the fold.',
+  );
+  return fold;
+}
+
+// Circular fold: `out[i] = raw[i] + raw[i + loopLength]` for the body, allocating a
+// fresh pair of buffers of exactly the loop length. This is the steady state of an
+// arrangement repeating forever, expressed as one addition.
+function foldLoop(master, loopLength, foldSamples) {
+  const left = new Float32Array(loopLength);
+  const right = new Float32Array(loopLength);
+  for (let i = 0; i < loopLength; i += 1) {
+    left[i] = master.left[i];
+    right[i] = master.right[i];
+  }
+  const frames = loopLength + foldSamples;
+  for (let i = loopLength; i < frames; i += 1) {
+    const target = i - loopLength;
+    left[target] += master.left[i];
+    right[target] += master.right[i];
+  }
+  return { left, right };
+}
+
+// ---------------------------------------------------------------------------
 // Master
 // ---------------------------------------------------------------------------
 
@@ -494,6 +609,8 @@ function finaliseMaster(master, { targetPeakDbfs, ceilingDbfs, kneeDbfs }) {
 //   sections  name / bars / startSample / endSample / automation per section
 //   clock     the numbers that produced it (bpm, samplesPerBeat, lengthSamples, …)
 //   master    what the normaliser and limiter did, for `meta.json`
+//   loop      null for a song; `{ startSample, endSample, lengthSamples, foldSamples }`
+//             for a definition that declares `loop: true`
 export function renderSong(definition) {
   const id = definition.id ?? 'song';
   const scheduled = scheduleSong(definition);
@@ -512,7 +629,13 @@ export function renderSong(definition) {
     `master ceiling ${masterDefaults.ceilingDbfs} dBFS is above the target peak ${masterDefaults.targetPeakDbfs} dBFS, so the limiter would never engage`,
   );
 
-  const frames = clock.lengthSamples;
+  const loopLength = clock.lengthSamples;
+  const looping = definition.loop === true;
+  const foldSamples = looping ? loopFoldSamples(scheduled, definition) : 0;
+  // The loop body plus its overhang. For a song this is exactly lengthSamples, so the
+  // non-loop path allocates and mixes precisely what it did before.
+  const frames = loopLength + foldSamples;
+
   const master = { left: new Float32Array(frames), right: new Float32Array(frames) };
 
   const eventsByVoice = new Map();
@@ -543,16 +666,22 @@ export function renderSong(definition) {
       sections,
       master,
       masterGain: masterDefaults.gain,
+      frames,
     });
   }
 
-  const masterReport = finaliseMaster(master, masterDefaults);
+  // A loop folds its overhang back onto its head *before* the limiter, so the limiter
+  // sees the signal that will actually be played on repeat — folding after limiting
+  // would let two limited tails sum past the ceiling. With `foldSamples` 0 (every
+  // song) this is the identity, and `master` goes to the limiter untouched.
+  const folded = foldSamples > 0 ? foldLoop(master, loopLength, foldSamples) : master;
+  const masterReport = finaliseMaster(folded, masterDefaults);
 
   // The buffer is exactly `lengthSamples` by construction — allocated at that size and
   // never grown. Asserted anyway, because "by construction" is the claim this milestone
   // exists to make true, and an assertion is what keeps it true through a refactor.
   for (const name of ['left', 'right']) {
-    assertEqual(master[name].length, frames, id, `${name} channel frame count`);
+    assertEqual(folded[name].length, loopLength, id, `${name} channel frame count`);
   }
 
   const events = scheduled.events
@@ -576,7 +705,7 @@ export function renderSong(definition) {
     }));
 
   return {
-    channels: [master.left, master.right],
+    channels: [folded.left, folded.right],
     events,
     sections: sections.map(section => ({
       index: section.index,
@@ -596,7 +725,20 @@ export function renderSong(definition) {
         tone: section.tone ? { fromHz: section.tone.fromHz, toHz: section.tone.toHz, voices: section.tone.voices } : null,
       },
     })),
-    lengthSamples: frames,
+    lengthSamples: loopLength,
+    // `null` for a song — a track that plays once has no loop points, and saying so
+    // explicitly is what lets `meta.json` carry `loop: null` without a consumer having
+    // to guess whether the field is absent because there is no loop or because the
+    // generator forgot it.
+    loop: looping
+      ? {
+          startSample: 0,
+          endSample: loopLength,
+          lengthSamples: loopLength,
+          foldSamples,
+          lengthMs: round(3, clock.sampleToMs(loopLength)),
+        }
+      : null,
     clock: {
       bpm: clock.bpm,
       sampleRate: clock.sampleRate,
@@ -674,8 +816,13 @@ function sortObject(object) {
 // The shape `meta.json` takes: everything phase 3 needs to play the file correctly, and
 // nothing that would drift. Deliberately no timestamps, no absolute paths, no hashes —
 // the manifest carries those.
-export function metaDocument(song, definition) {
+//
+// `options.loop` overrides the record; it defaults to the loop the render itself
+// reported, which is `null` for every song. A song therefore writes exactly the bytes
+// it wrote before this option existed — the byte-identity `assets:check` enforces.
+export function metaDocument(song, definition, { loop } = {}) {
   const sectionSpans = new Map(song.sections.map(section => [section.name, section]));
+  const loopRecord = loop === undefined ? (song.loop ?? null) : loop;
   return {
     schemaVersion: 1,
     song: definition.id,
@@ -714,9 +861,10 @@ export function metaDocument(song, definition) {
         }
       : null,
     // No loop points for songs: §3.3's loop requirement is the menu BGM's (milestone 3).
-    // Recorded as an explicit null so a consumer never has to guess whether the field is
-    // absent because the asset has no loop or because the generator forgot it.
-    loop: null,
+    // A looping definition gets them from the render; a song gets an explicit null so a
+    // consumer never has to guess whether the field is absent because the asset has no
+    // loop or because the generator forgot it.
+    loop: loopRecord,
     master: song.master,
     voices: song.voiceStats.map(stat => ({ voice: stat.voice, events: stat.events })),
     notes: definition.notes ?? undefined,
@@ -726,7 +874,13 @@ export function metaDocument(song, definition) {
 // Asserts the structural contract §"Song audio" states, on the scheduler's own output.
 // This is the part that can be checked without decoding anything, so it runs before the
 // encode and fails a broken arrangement in milliseconds.
-export function assertSongStructure(song, definition) {
+//
+// The defaults are the song contract exactly. The options exist because the menu BGM is
+// a *loop*, not a song: it has two sections and no BREAK by design, and forcing a BREAK
+// into a 20 s menu loop would be writing the asset to satisfy a test instead of the
+// brief. `requireBreak: false, minSections: 1` is the BGM's declaration, and a song
+// that passed those options would be the bug this default guards against.
+export function assertSongStructure(song, definition, { requireBreak = true, minSections = 2 } = {}) {
   const id = definition.id ?? 'song';
 
   assert(song.events.length > 0, id, 'the song has no events');
@@ -737,7 +891,11 @@ export function assertSongStructure(song, definition) {
     previous = event.sample;
   }
 
-  assert(song.sections.length >= 2, id, `only ${song.sections.length} section(s); a song needs an intro and something after it`);
+  assert(
+    song.sections.length >= minSections,
+    id,
+    `only ${song.sections.length} section(s); expected at least ${minSections}`,
+  );
   let expectedStart = 0;
   for (const section of song.sections) {
     assertEqual(section.startSample, expectedStart, id, `section ${section.name} startSample (sections must be contiguous)`);
@@ -747,6 +905,15 @@ export function assertSongStructure(song, definition) {
   assertEqual(expectedStart, song.lengthSamples, id, 'the last section ends at lengthSamples');
 
   const names = song.sections.map(section => section.name);
+
+  if (!requireBreak) {
+    // A loop has no BREAK. It is asserted *absent* rather than merely not required, so
+    // a BGM that grew one — which the loop's invariant-automation rule forbids — is
+    // still a build failure rather than a section nobody renders.
+    assert(!names.includes('BREAK'), id, `a looping definition has no BREAK section; found ${describe(names)}`);
+    return { breakSection: null, breakEvents: 0 };
+  }
+
   assert(names.includes('BREAK'), id, `no BREAK section; found ${describe(names)}`);
 
   const breakSection = song.sections.find(section => section.name === 'BREAK');
