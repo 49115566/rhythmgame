@@ -5,11 +5,16 @@ retirement criterion the phase is judged against.
 
 **Status:** one device session has been recorded — **Route A, `/dev/clock`, 2026-12-01** (§2.8, attempt
 1). It **missed the retirement criterion**: anchor-error p95 **22.25 ms** against a 12 ms bound and max
-**141.12 ms** against 30 ms (§8). The plan's instruction for that outcome is followed literally: **the
-phase ends ungreen**, and decision 2's fallback is recorded as the decision *to make* (§9) rather than
-made here. Because a failed clock ends the session's gameplay portion (§2.4), Route B was not run, so
-§3.5, §4 and §5 carry no gameplay figures — that is the procedure working, not an omission. Every **data
-cell** still reading `TBD` is a fact this session did not produce; replacing one with a dash, an
+**141.12 ms** against 30 ms (§8). Because a failed clock ended phase 3's session before its gameplay
+portion, Route B was not run, so §3.5, §4 and §5 carry no gameplay figures.
+
+**Phase 4's measurement has not been made.** Milestone 6 built the instrument — a fitted-line anchor and
+a compare route that plays the song at 100 ms and then at 33 ms — and milestone 7 tightened the gate
+below so that a missed criterion must end in a **named rung** rather than `not chosen`. **No phase-4
+session has been run**: §2.8 has no attempt 2 or 3, §3.2/§3.3 still carry attempt 1's distribution
+alone, and §9's rung is therefore still owed. `npm run doc:check` **fails** on exactly that, which is
+the correct state and not a defect to paper over — the alternative is a rung chosen from no figures.
+Every **data cell** still reading `TBD` is a fact no session produced; replacing one with a dash, an
 estimate, or a prettier word would hide it rather than fill it.
 
 Related: `project-description.md` §5.1 risks 1–2 (§3.2 for the Offset and Note Speed settings),
@@ -19,31 +24,62 @@ document turns into a distribution), and `lyra/src/game/tuning.ts` (the values �
 
 ### Milestone 9 — the first session, and its verdict
 
-The phase gate has now been **run partly**, in the order §2.4 prescribes, and it stopped where the
-procedure says it should stop:
+*Recorded by phase 3. Kept as history: phase 4's own measurement is the section below, and it supersedes
+the last bullet.* The phase gate has now been **run partly**, in the order §2.4 prescribed, and it stopped
+where that procedure said it should stop:
 
 - **Route A (`/dev/clock`) ran and is recorded** — attempt 1 in §2.8, 2026-12-01, ≈46.0 s of the 51.4 s
   song, 462 status updates, no rejections. Its two distributions are in §3.2 and §3.3, its clock health
   in §3.4, the two other domain offsets it happened to measure in §3.6, and its verdict in §8.
 - **It missed the retirement criterion** — p95 **22.25 ms** against 12, max **141.12 ms** against 30.
   §8 records the phase verdict as **not met**. That is the plan's explicit "the phase ends ungreen"
-  outcome, and it is the outcome this milestone was built to be able to report: the timing risk is now
+  outcome, and it is the outcome this milestone was built to be able to report: the timing risk was
   *settled*, and it was settled against the clock.
-- **Route B was therefore not run.** §2.4 says that if the clock fails, the session stops caring about
-  gameplay — running Route A first is what keeps that discovery cheap. So §3.5, §4 and §5 carry no
-  gameplay figures and **every gesture row is `NOT-RUN`**, which is the honest verdict and not a `PASS`
-  by default.
+- **Route B was therefore not run.** Phase 3's §2.4 said that if the clock fails, the session stops
+  caring about gameplay — running Route A first is what kept that discovery cheap. So §3.5, §4 and §5
+  carry no gameplay figures and **every gesture row is `NOT-RUN`**, which is the honest verdict and not
+  a `PASS` by default. Phase 4's §2.5 makes Route B unconditional, so this is a fact about one session
+  rather than a rule for the next.
 - **`tuning.ts` and `clock.ts` are unchanged, and the reason is in the data.** No gameplay delta and no
   calibration exist to justify moving a judgement window; §3.3's mean signed residual (−0.68 ms) says
   the clock has no systematic sign for a constant to correct; §7.2's travel time is explicitly not a
-  timing lever; and §3.2 shows the cadence was delivered *as requested*, so nothing here points at a
+  timing lever; and §3.2 shows the cadence was delivered *as requested*, so nothing here pointed at a
   `tuning.ts` constant. Editing one anyway would be the failure this document exists to prevent.
-- **The rung of §9's ladder is not chosen.** Plan decision 2 makes that a person's decision needing the
-  planning turn that owns the next phase. §9 records what each rung weighs and answers the one question
-  §9(a) asks before leaving the first rung.
+- **The rung of §9's ladder was left unchosen** — `not chosen`, because plan decision 2 made it a
+  person's decision needing a planning turn. **Phase 4 turned that record into a failing gate:** §9's
+  cell is now the one finding `npm run doc:check` reports, and it will stay red until a rung is named
+  from figures a compare run produced. That is the correction this document has been carried forward for.
 
 The next step is therefore **not another session** but a decision: read §9, and either accept rung (a)'s
 diagnosis (the cadence) or take rung (b).
+
+### Milestone 7 of phase 4 — the instrument is built, the measurement is not made
+
+Phase 4 was built to answer that question rather than leave it open, and it has built the instrument to
+answer it. What has **not** happened is the session:
+
+- **The two changes the plan made are in the build.** `clock.ts` now anchors on the fitted least-squares
+  line rather than the freshest sample (milestone 6), and `/dev/clock`'s **compare** mode plays the song
+  at 100 ms and then at 33 ms, one remount per segment, printing one row per segment with a criterion
+  verdict each. That is the experiment §9's rung (a) diagnosis has been owed since phase 3.
+- **No phase-4 attempt exists.** §2.8 has attempt 1 and nothing after it: no attempt 2 (segment 1,
+  100 ms) and no attempt 3 (segment 2, 33 ms). Consequently §3.2 and §3.3 still carry attempt 1's
+  distribution alone, §3.5, §4 and §5 still carry no gameplay figures, and §8's verdict is still
+  attempt 1's.
+- **The gate is therefore red, deliberately and for the right reason.** `npm run doc:check` now fails
+  with one finding: §9's rung is `not chosen`, and this milestone's whole point is that `not chosen` is
+  no longer an answer. Naming a rung without the compare run's figures would be the one failure this
+  phase exists to prevent, so the red gate is the honest state rather than a defect to paper over.
+- **What unblocks it is one person with the phone**, in the order §2.4 now gives: compare mode (100 ms
+  then 33 ms), then a single-mode run with several taps for the touch row, then Route B and the
+  calibration. The attempt log gains rows 2 and 3, §3.2 and §3.3 gain their distributions as *additional
+  rows beside attempt 1's* (never as an average), and §8/§9 are then resolved by the decision rule
+  pre-committed in phase 4's plan: criterion met → `not applicable — the criterion was met`; either bound
+  still missed → **rung (b)**, because rung (a) is exhausted by fitted-line anchoring.
+- **`tuning.ts` did not move, and this milestone is where that is correct rather than a coincidence.**
+  There is no per-gesture delta to justify a window, a radius or a threshold; the one constant the phase
+  does change (`UPDATE_INTERVAL_MS`, §7.7) is not in that file and is not changed here either, because
+  the compare run that would support 33 ms has not been made.
 
 ---
 
@@ -58,15 +94,19 @@ means, and only means:
    extrapolation had drifted from the position the platform next reported, in `performance.now()`'s
    domain. `p95 ≤ 12 ms` and `max ≤ 30 ms` over a full song is the bar, and it is the bar because it
    leaves the Expert Perfect window (±35 ms) real headroom. Measured on a physical iPhone in Expo Go
-   under SDK 58; the exact model build is a fact this session did not supply (§3.1), so the result is
-   evidence for **this build on this stack**, and the stack is not named more narrowly than that.
+   under SDK 58; the exact model build is a fact attempt 1 did not supply (§3.1), so the result is
+   evidence for **this build on this stack**, and the stack is not named more narrowly than that. Note
+   that the anchor itself changed in phase 4 — from the freshest sample to the fitted line — so attempt
+   1's figures are evidence about the *old* anchor, and §3.3 says what the next attempt should expect.
 2. **The status cadence is known as a distribution, not a point.** Phase 1 recorded one 32.6 ms interval
-   against a requested 100. §3.2 records count, mean, p50, p95, min and max over the run.
+   against a requested 100. §3.2 records count, mean, p50, p95, min and max over the run — one row per
+   attempt, so the phase-4 compare run's two cadences sit beside attempt 1's rather than replacing it.
 3. **The player's residual bias is measured, not guessed.** The Offset setting exists because the clock
    cannot remove the constant part of audio-output latency (plan decision 2). §5 is the 30-second tap
    calibration whose mean signed error is the number to type into it — **and §5 has no figures, because
-   Route B never ran.** So this third condition is *unmet*, and the document says so rather than letting
-   the first two imply it.
+   Route B has not run.** So this third condition is *unmet*, and the document says so rather than
+   letting the first two imply it. Phase 4's §2.5 removes the procedural excuse: the next session runs
+   Route B whatever the clock does.
 
 It proves nothing about the following, and a reader must not infer them:
 
@@ -121,6 +161,13 @@ Also: close other audio apps (the session is `doNotMix`), and **record the outpu
 Bluetooth or AirPlay output changes the answer by up to ~300 ms, which is larger than every window in
 the game.
 
+**Copy `/spike`'s report too, in the same session.** It is the only block that prints `device:`, `ios:`,
+`sdk:` and `expo go:`, which are the four §3.1 rows that have read `not supplied` since attempt 1. It
+costs one press and it is the difference between "evidence for this build on this stack" and evidence
+for a named device. If it is skipped, §3.1 keeps its stated absences and nothing fails — the gate does
+not require it — but a session that has the phone in hand should not leave four rows unstated for the
+want of a copy button.
+
 ### 2.3 Start the dev server
 
 ```sh
@@ -131,24 +178,45 @@ Scan the QR with the Camera app. If the LAN cannot reach the phone, `npx expo st
 documented fallback (`docs/device-testing.md` §2.3); it changes only how the bundle is delivered, so
 in-app timing is unaffected — but note in §3 that the session ran over the tunnel.
 
-### 2.4 Route A — the clock distribution alone (`/dev/clock`)
+### 2.4 Route A — the clock distributions (`/dev/clock`)
 
-The narrowest, safest measurement, and the one to run **first** in every session:
+The narrowest, safest measurement, and the one to run **first** in every session. Phase 4's milestone 6
+gave this route two modes, and the order between them is the phase's experiment:
 
 1. Open `/dev/clock` — the app opens on `/`, whose diagnostics strip links it; `/spike` links it too.
-2. Tap **Tap to start**. The song plays; the screen samples the clock for as long as you leave it.
-3. Leave it for the **whole track** (~51 s). A distribution wants every sample, not the first ten
-   seconds.
-4. Read the two panels — *status interval* and *anchor error* — and press **Copy report**.
-5. Paste the block into §3.
+2. **Run compare mode first.** Press **compare · 100 / 33 ms**. The route plays the song in two segments,
+   one remount each: segment 1 requests a **100 ms** status interval, segment 2 requests **33 ms**. Two
+   segments because the cadence is the one lever §9's rung (a) identifies and this build has never
+   measured it — one cadence per row is what makes the comparison a comparison rather than an average.
+3. Leave each segment to run its full length (~40 s apiece, so the pair covers ~78 % of the 51.4 s song).
+   A segment stopped early is printed as **aborted** and produces no distribution; it is not a result,
+   and §2.8's Outcome column has to say so rather than dressing a fragment as one.
+4. Press **Copy report**. The block prints one `segment n: …` row per segment, each with its own
+   `interval …` and `anchor error …` distributions and its own criterion verdict. Paste it verbatim into
+   §6.2 and transcribe the rows into §3.2 and §3.3.
+5. **Then run single mode with several taps.** Switch back to single, press **Tap to start**, and tap the
+   playfield a handful of times. This is not part of the criterion — it is the only place the
+   `nativeEvent.timestamp` vs `performance.now()` pair is printed (§3.6), and compare mode has no tap
+   target, so a compare-only session leaves §3.6 and §5's touch-offset caveat with nothing. Several taps,
+   not one: §5 requires agreement across taps before a difference becomes a constant.
+6. Paste the single-mode block into §6.1 as well, beside attempt 1's — the stage line will differ,
+   because the playfield now spans the safe area's width rather than 592 (§3.1).
 
-This route measures the clock and nothing else. If it fails the criterion, the session stops caring
-about gameplay and §9's ladder applies; running it first is what keeps that discovery cheap.
+This route measures the clock and nothing else. If it misses the criterion, §9's ladder applies — but
+phase 4 goes on to Route B anyway (§2.5), because a missed clock beside a recorded gameplay pass is a
+complete and honest document and five `NOT-RUN` rows is not. Running the clock first is what keeps the
+discovery cheap.
 
 ### 2.5 Route B — the gameplay session (`/game`)
 
 The full session: the clock, the timing deltas, the per-gesture breakdown, the late-input count and the
 calibration.
+
+**Run it in the same session as Route A, whatever Route A's verdict was.** Phase 3's §2.4 stopped after a
+failed clock; phase 4's plan makes Route B unconditional, because the phase's job is to close the gate
+and a `not met` clock with no gameplay figures leaves §3.5, §4 and §5 empty for a second time. The gate
+accepts either shape — figures, or a stated absence — so this is a choice about evidence, not a rule
+being bent.
 
 1. Open `/game` (optionally `/game?song=neon-skyline&difficulty=expert`, which is the only pair this
    build ships a chart for; the default is that pair).
@@ -160,7 +228,7 @@ calibration.
    section → health depletion → pause/restart/resume/quit — and set each gesture's verdict by tapping
    its row (pass → fail → not-run → pass).
 5. Press **Copy report**. The block is one fact per line plus one `PASS|FAIL|NOT-RUN` row per gesture;
-   paste it into §3 and §4.
+   paste it into §3 and §4, and verbatim into §6.3.
 6. To close the panel, long-press the pause button again (or tap **close**). Closing resumes the run and
    the audio.
 
@@ -201,10 +269,20 @@ attempt needs to know it happened rather than rediscovering it.
 
 | # | Date and time | Route(s) run | Outcome (completed / abandoned, and why) | Report block pasted into |
 |---|---|---|---|---|
-| 1 | 2026-12-01, 08:54:50 UTC (the block's `session:` line — its **copy** instant, not its start) | A only: `/dev/clock` | Completed for Route A; **Route B and the calibration were deliberately not run** — Route A missed the criterion (§8), and §2.4 stops the session there | §3.2, §3.3, §3.4, §3.6, §8, and verbatim in §6.1 |
+| 1 | 2026-12-01, 08:54:50 UTC (the block's `session:` line — its **copy** instant, not its start) | A only: `/dev/clock`, single mode | Completed for Route A; **Route B and the calibration were deliberately not run** — Route A missed the criterion (§8), and phase 3's §2.4 stopped the session there | §3.2, §3.3, §3.4, §3.6, §8, and verbatim in §6.1 |
+| 2 | not recorded — no phase-4 session has run | A: `/dev/clock`, **compare mode, segment 1** (100 ms) | not run — the plan's stop condition: no device block reached this build turn | would fill §3.2, §3.3, §8 and verbatim §6.2 |
+| 3 | not recorded — no phase-4 session has run | A: `/dev/clock`, **compare mode, segment 2** (33 ms) | not run — the same; this is the segment that would settle `UPDATE_INTERVAL_MS` (§7.7) | would fill §3.2, §3.3, §8 and verbatim §6.2 |
+
+**Attempts 2 and 3 are the phase-4 measurement, and they are recorded here as absent rather than
+implied.** Each compare segment is its own attempt because each is its own remount and its own
+distribution: segment 1 repeats attempt 1's 100 ms cadence on the **fitted-line anchor**, so the two
+together separate "the anchor changed" from "the cadence changed", and segment 2 changes the cadence.
+That is what makes the pair an experiment rather than a second opinion.
 
 A second attempt gets a second row and its own §3–§5 transcription; if the two disagree, record both and
-say which one §8's verdict is based on, rather than averaging them.
+say which one §8's verdict is based on, rather than averaging them. **A segment that aborted gets a row
+and no distribution** — the block prints it as `aborted`, and a partial figure transcribed beside full
+ones would invite exactly the wrong comparison.
 
 ---
 
@@ -239,8 +317,19 @@ observation each row comes from, so nobody hunts for a line that does not exist.
 | **Audio output route** (speaker / wired / Bluetooth / AirPlay) | observed — §2.2 | not supplied — only the person at the phone can state it |
 | Which route was used (A `/dev/clock`, B `/game`, or both) | observed | A only — `/dev/clock` |
 
+**The table below is attempt 1's environment, and phase 4 changes one of its facts.** Everything here
+describes the 2026-12-01 session. The **stage row will differ on the next attempt**, and that is the
+width work showing up in the measurement rather than a device change: since phase 4 the gameplay canvas
+is `stageHeight / 1000` scaled and as wide as the device, so a ~750 × 370 safe area gives a
+**≈750 × 370** stage where attempt 1 measured **592 × 370** (16:10, height-bound, with ~79 pt of pillar
+per side). The scale becomes `availableHeight / 1000` rather than `stageWidth / 1600`. When the next
+session records its own `stage:` line, this row gains that figure beside attempt 1's rather than
+overwriting it — the two are measurements of two different layouts, and the criterion is unaffected by
+either, because it is measured in the clock's own domains rather than in stage pixels.
+
 **The six unsupplied rows above are recorded as absent, not guessed.** The device, OS, Expo Go and SDK
-lines live in the phase-1 harness block (`/spike`), which this session did not copy; the four observation
+lines live in the phase-1 harness block (`/spike`), which attempt 1 did not copy (§2.2 adds it to the
+checklist for the next one); the four observation
 rows (ringer, Low Power Mode, network, output route) are facts only the person at the phone can state. A
 model id typed from memory is not the same claim as one the app printed, so these stay open rather than
 being back-filled from inference — and they are the reason §8's verdict is stated as evidence for *this
@@ -258,22 +347,34 @@ from memory is not the same claim as one the app printed.
 
 ### 3.2 Status interval · ms
 
-Requested cadence is `UPDATE_INTERVAL_MS = 100` (`useSongClock.ts`); the platform clamps it. Phase 1's
-point measurement was **32.6 ms** (`docs/device-testing.md` §8) and that is the number this table turns
-into a distribution.
+The requested cadence is `UPDATE_INTERVAL_MS = 100` (`useSongClock.ts`) — a **choice this build made**,
+not a platform clamp, as attempt 1's row below establishes. Phase 1's **32.6 ms** point measurement
+(`docs/device-testing.md` §8) is *not* the number this table turns into a distribution: attempt 1 refuted
+it, and §3.2's own review below says how.
 
-| Count | Mean | p50 | p95 | Min | Max |
-|---|---|---|---|---|---|
-| 461 | 100.01 | 104.90 | 115.67 | 14.25 | 145.99 |
+**One table, one row per attempt.** The gate reads this table's data rows, and §3's rule is that a second
+attempt gets its own row rather than an average — so attempts 2 and 3 are appended here, in this table,
+when they exist. They do not exist yet (§2.8), and inventing a row for them would be inventing the
+measurement.
 
-**This table contradicts the expectation the paragraph above it was written on, and that is the first
+| Attempt | Count | Mean | p50 | p95 | Min | Max |
+|---|---|---|---|---|---|---|
+| 1 — single mode, 100 ms, freshest-sample anchor | 461 | 100.01 | 104.90 | 115.67 | 14.25 | 145.99 |
+
+**When the compare run happens, its two rows go here with one stated absence.** The compare block prints
+`count · mean · p50 · p95 · max` and **no `min`**, so attempts 2 and 3's `Min` cell reads `not measured —
+the compare block prints no min` rather than being left blank or back-filled from another statistic.
+That is a record of what the block does not carry, which is different from a fact nobody supplied.
+
+**This row contradicts the expectation the section was originally written on, and that is the first
 finding.** The requested interval is 100 ms and the measured mean is **100.01 ms** — the platform
 delivers the cadence it was asked for, to within a hundredth of a millisecond. Phase 1's 32.6 ms was
 **one** status interval (`docs/device-testing.md` §8 warned in as many words that it could not say
 whether it was typical), and it is now clear it was not: at 32 ms this distribution would show ~1440
 samples over the run, and it shows 461. So the ~100 ms figure needs no platform-clamp explanation, and
-the sentence above — "a value far above ~35 ms is a finding about the platform" — was the wrong prior.
-The cadence is a **value this build chooses** (`UPDATE_INTERVAL_MS`, §7.7), and it chose 100 ms.
+the sentences this section used to carry — "the platform clamps it", and "a value far above ~35 ms is a
+finding about the platform" — were the wrong prior. The cadence is a **value this build chooses**
+(`UPDATE_INTERVAL_MS`, §7.7), and it chose 100 ms.
 
 **The shape is a cadence with catch-up, not a metronome.** p50 (104.90) is *above* the mean (100.01)
 while min is 14.25: most intervals run slightly long and a few are very short, which is a stream
@@ -292,12 +393,22 @@ The prediction residual: `audioMs − timeAt(receivedAtMs)` measured **against t
 before ingesting the sample**. Measured after ingesting it would be identically zero. Magnitudes here;
 the signed mean is kept separate because a systematic sign is output latency, not jitter.
 
-| Count | p50 | p95 | Max | Mean signed |
-|---|---|---|---|---|
-| 461 | 7.84 | 22.25 | 141.12 | −0.68 |
+**One table, one row per attempt**, for the same reason as §3.2: attempts 2 and 3 are appended as rows
+when the compare run happens, and every cell they need *is* printed by a compare row (`count · p50 · p95 ·
+max · mean signed`), so they are fully transcribable. Only §3.2's `Min` has a stated absence.
 
-**This is the number the criterion is judged on, and it fails both halves** (§8: p95 22.25 ms against a
-12 ms bound; max 141.12 ms against a 30 ms bound).
+| Attempt | Count | p50 | p95 | Max | Mean signed |
+|---|---|---|---|---|---|
+| 1 — single mode, 100 ms, freshest-sample anchor | 461 | 7.84 | 22.25 | 141.12 | −0.68 |
+
+**What attempts 2 and 3 change about the reading below, and what they must not.** Attempt 1 was measured
+on the **freshest-sample** anchor; attempts 2 and 3 will be measured on the **fitted-line** anchor
+(milestone 6). So a lower p95 in attempt 2 is not evidence about the cadence yet — it is evidence that
+the anchor changed, which is what segment 1 exists to separate from segment 2's cadence change. Reading
+the three rows in the wrong order would attribute milestone 6's effect to a constant.
+
+**This is the number the criterion is judged on, and attempt 1 fails both halves** (§8: p95 22.25 ms
+against a 12 ms bound; max 141.12 ms against a 30 ms bound).
 
 Three readings, kept apart because they point at different rungs:
 
@@ -309,18 +420,28 @@ Three readings, kept apart because they point at different rungs:
 - **Max 141.12 ms is of the same order as the largest status interval (145.99 ms, §3.2), and that
   coincidence is the finding's shape.** The block carries summaries, not a per-sample cross-tabulation, so
   it cannot show that the worst residual and the worst gap *were* the same event — it can only show that
-  the two extremes are the same size. The mechanism is nevertheless forced by the model: `timeAt`
-  extrapolates from the freshest anchor, so a residual can only grow while no sample arrives, and it can
-  grow at most for as long as the longest gap. A ~146 ms gap therefore admits a ~146 ms residual, and the
-  measured 141.12 ms sits just inside that ceiling. Confirming it would need the per-sample series, which
-  `/dev/clock` does not export; the reasoning is recorded as reasoning, and the *verdict* does not depend
-  on it. What the numbers do establish is that the tail is **cadence-driven rather than a systematic model
-  error**, which is exactly the diagnosis §9(a) asks for before the ladder moves to rung (b).
+  the two extremes are the same size. The mechanism is nevertheless forced by the model: on attempt 1 the
+  clock extrapolated from the freshest anchor, so a residual could only grow while no sample arrived, and
+  it could grow at most for as long as the longest gap. A ~146 ms gap therefore admits a ~146 ms residual,
+  and the measured 141.12 ms sits just inside that ceiling. Confirming it would need the per-sample
+  series, which `/dev/clock` does not export; the reasoning is recorded as reasoning, and the *verdict*
+  does not depend on it.
 
-One measurement caveat, recorded rather than papered over: the run reached 45 952 ms of the 51 429 ms
-song (the block's `domain frame` line), so this distribution covers ~89% of the track and not the final
-~5.5 s (the outro). It does not affect the verdict — p95 nearly doubles the bound — but "over a full
-song" is claimed here on 46.0 s of the 51.4 s and the omission is stated.
+**What the fitted anchor does to that ceiling, stated so the next attempt can refute it.** Attempt 1's
+tail was cadence-shaped, which is the diagnosis §9(a) asks for before the ladder moves to rung (b). A
+fitted line removes the per-sample noise that is *not* gap-bound, so the prediction to test is that
+attempts 2 and 3's p95 falls by roughly the smoothing factor while their **max stays gap-bound**: with
+samples every ~33 ms the worst extrapolation is ~⅓ of attempt 1's, so a max near 45 ms is the arithmetic
+of the cadence alone and a max far below it means the fit is also bridging gaps. A max that does *not*
+fall with the cadence is the result that sends the ladder to rung (b) with evidence rather than a hunch.
+
+One measurement caveat, recorded rather than papered over: attempt 1's run reached 45 952 ms of the
+51 429 ms song (the block's `domain frame` line), so its distribution covers ~89 % of the track and not
+the final ~5.5 s (the outro). It does not affect the verdict — p95 nearly doubles the bound — but "over a
+full song" is claimed on 46.0 s of the 51.4 s and the omission is stated. **The compare run's coverage is
+narrower, and this is the caveat the phase verdict may have to carry:** each segment is ~40 s of the same
+51.4 s song (~78 %), so a verdict resting on attempts 2/3 rests on a narrower window than attempt 1's,
+and §8 must say so rather than letting the two look equivalent.
 
 ### 3.4 Clock health
 
@@ -339,13 +460,20 @@ proves the guards.)
 
 **The fitted rate deserves a line.** `rate 0.9979 · fitted 0.9979 · samples 21`: the least-squares fit
 over the ~2 s window found the audio device's clock running ~0.21 % slow relative to `performance.now()`
-(≈2100 ppm), and the clock extrapolates with it. `clock.ts`'s comment anticipates "a few hundred ppm, not
+(≈2100 ppm), and the clock extrapolated with it. `clock.ts`'s comment anticipates "a few hundred ppm, not
 by percent", so this is ~10× that expectation — while remaining comfortably inside the `[0.98, 1.02]`
 clamp, so it is a real rate rather than a clamp or a bad stream. Its effect on the criterion is
 **negligible**: inside one ~105 ms extrapolation window a 0.21 % rate error contributes ≈0.22 ms, against
 a measured p95 of 22.25 ms. Recorded because it is a device fact the criterion's arithmetic should not
 pretend away, not because it moves any constant — and precisely *not* a candidate for a `tuning.ts` edit,
 since `clock.ts`'s constants are the design's (plan decision 2), not tuning choices.
+
+**One thing to read carefully in those three numbers, now that the anchor has changed.** On attempt 1 the
+clock extrapolated from the **freshest sample** and carried this rate forward from it; since milestone 6 it
+anchors on the **fitted line**, so `rate` and `fitted` should stay equal to within a few ppm on the next
+attempt, and a divergence between them is the signature of the fit and the freshest sample disagreeing
+about the device's speed. That is a fact about the *instrument*, and it is worth one line at copy time
+because it costs nothing to read and would otherwise be rediscovered as a mystery.
 
 **`degraded` has to come from `/dev/clock`.** It is time-based and event-less, so the gameplay block does
 not print it at all (`diagnostics.ts` does not track it); only `/dev/clock` polls the clock's own state
@@ -375,16 +503,30 @@ This whole table is one run. §3.3 is the clock; this is the player. A clean §3
 here is an offset problem; a wide §3.3 with a clean mean is a clock problem; a shifted mean on one note
 type alone (§4) is that gesture's threshold.
 
-**Every row here is `TBD` because Route B never ran.** §2.4 runs Route A first precisely so a clock
-failure stops the session before the gameplay portion, and that is what happened (§8). These are facts a
-future session can produce once the clock can support them; they are not facts this one declined to
-measure, and filling them from the Route A block would be inventing them.
+**Every row is an absence, and it is Route B's absence rather than a measurement's.** Attempt 1's session
+stopped at Route A (§2.4 under phase 3), and no phase-4 session has run. These are facts a session can
+produce — §2.5 now says it runs unconditionally — and they are not facts this document declined to
+measure, so filling them from the Route A block would be inventing them. The gate accepts this shape
+(stated absence) *and* it accepts figures, so the next session has no reason to choose the absence.
+
+**What the phase-4 build changes about the instrument these rows come from, stated so the next figures
+are read correctly.** Two phase-4 milestones change what a gameplay delta *means*: the target ring now
+equals the touch radius (milestone 4 — no more invisible hit area), and the notes are drawn at roughly
+twice their phase-3 size (milestone 3). So a gesture that fails in the next session is a **real finding
+about the game**, not an artifact of a note too small to aim at — which is exactly why §7's vocabulary is
+about to change and why `tuning.ts` must not be nudged on the strength of the old session's absences.
 
 ### 3.6 Clock domains — the constant offsets no residual can see
 
 `/dev/clock` prints two things that §3.2–§3.3 cannot, because the residual never compares a frame
 timestamp with a JS timestamp (`app/dev/clock.tsx`'s header says so directly). Both are single readings
 at copy time, so each is one sample and not a distribution.
+
+**One of them cannot come from the compare run.** Compare mode has no tap target and its per-segment rows
+print no `domain frame` / `domain js` / `domain tap` lines, so both rows below come from **single mode**.
+That is why §2.4's step 5 adds a single-mode run with several taps after the comparison: a compare-only
+session is a complete measurement of §3.2/§3.3 and leaves this table — and §5's touch-offset caveat —
+with nothing at all.
 
 | Fact | Value | What it can and cannot say |
 |---|---|---|
@@ -415,17 +557,19 @@ reached (a failure, or a restart) rather than that the gesture was not exercised
 
 | Gesture | Notes in chart | Verdict | Evidence from the report (judged · counts · mean Δ) | Note |
 |---|---|---|---|---|
-| `tap` | 50 | NOT-RUN | no gameplay block — Route B not run (§8) | Route A missed the criterion, so §2.4 stopped the session before gameplay |
+| `tap` | 50 | NOT-RUN | no gameplay block — Route B not run (§8) | attempt 1 stopped at Route A; no phase-4 session has run |
 | `hold` | 10 | NOT-RUN | no gameplay block — Route B not run (§8) | as above; not a pass |
 | `flick` | 20 | NOT-RUN | no gameplay block — Route B not run (§8) | as above; not a pass |
 | `slide` | 30 | NOT-RUN | no gameplay block — Route B not run (§8) | as above; not a pass |
 | `break` | 6 | NOT-RUN | no gameplay block — Route B not run (§8) | as above; not a pass |
 
-**All five rows are `NOT-RUN`, and the note says why.** This is the table the milestone wanted filled
-from a gameplay session, and the reason it is empty is a *result*, not an omission: the clock failed the
-criterion that everything in this table is judged against, so the session's gameplay portion was
-deliberately skipped (§2.4). A `PASS` here would be an inference with nothing behind it, and `NOT-RUN`
-is the only verdict the evidence supports.
+**All five rows are `NOT-RUN`, and the note says why.** The reason is attempt 1's, and it no longer
+describes the procedure: phase 3's §2.4 stopped the session once the clock missed the criterion, and that
+is what happened on 2026-12-01. **Phase 4's §2.5 makes Route B unconditional**, so the next session runs
+this table whatever §8 says — because five `NOT-RUN` rows is not the closed gate the phase is for, and
+because a missed clock beside a recorded gameplay pass is a complete and honest document while an empty
+table is a second phase spent measuring nothing. A `PASS` written here without a block behind it would
+still be an inference with nothing behind it, which is why the rows stay `NOT-RUN` until a block exists.
 
 How to read a row:
 
@@ -465,9 +609,14 @@ Until this session it is a guess; this table is what turns it into a measurement
 | Agreement between the two passes · ms | not measured — Route B not run | — |
 
 **The calibration did not run, so there is no recommendation to record.** It lives in the gameplay
-overlay (§2.6), which requires Route B, which §2.4 skipped once the clock failed. Nothing in the Route A
-block substitutes for it: §3.6's single −17.48 ms tap figure is a *domain* probe on a different screen
-and is not this measurement.
+overlay (§2.6), which requires Route B, which attempt 1 never reached because phase 3's §2.4 skipped it
+once the clock failed. Nothing in the Route A block substitutes for it: §3.6's single −17.48 ms tap figure
+is a *domain* probe on a different screen and is not this measurement.
+
+**This table is empty for a procedure reason that no longer applies.** Phase 4's §2.5 runs Route B
+whatever Route A's verdict is, so the next session fills both passes here — and the gate accepts figures
+under a missed criterion, which is exactly the shape phase 4 expects. The absence stays recorded rather
+than being carried forward by habit.
 
 **The recorded value for the setting:**
 
@@ -566,12 +715,60 @@ note: this is one run, not a full-song verdict. Milestone 9 reads the distributi
 have no figures: those lines do not exist in the block that was produced, and no amount of reading this
 one would supply them.
 
+### 6.2 The compare block — the shape, and the slot it goes in
+
+Phase 4's `/dev/clock` compare mode produces a **second** block, and it is the one the phase's verdict
+rests on. Its shape, with values illustrative and **not** measured — there is no phase-4 session yet:
+
+```
+lyra audio clock — cadence comparison
+session: <ISO timestamp>
+stage: <w> × <h>
+song: <songId>
+anchor mode: fitted
+segments: 2 · one remount each, sequential
+segment 1: requested status interval: 100 ms · updates <n> (accepted <n>) · interval count <n> · mean <n> ms · p50 <n> ms · p95 <n> ms · max <n> ms · anchor error |ms| count <n> · p50 <n> ms · p95 <n> ms · max <n> ms · mean signed <+n> ms · criterion (p95 ≤ 12 ms, max ≤ 30 ms): met | not met
+segment 2: requested status interval: 33 ms · … same fields
+```
+
+Three facts about this block decide how it is transcribed, and each is a limitation rather than a
+convenience:
+
+- **No `min`.** A compare row prints `count · mean · p50 · p95 · max`; attempt 1's single-mode block was
+  the only place a `min` appeared. So §3.2's `Min` cell for attempts 2 and 3 is a **stated absence** — and
+  that is legal under the gate, which accepts a stated absence or a figure and refuses only a blank.
+- **An aborted segment prints `aborted` and no distributions.** Segment `n` may then be `aborted` with
+  nothing after it. That is a §2.8 row with an outcome and no §3 row: a partial distribution transcribed
+  beside full ones would invite exactly the comparison the abort makes invalid.
+- **No tap target, and no domain lines.** Compare mode has no touch surface, so §3.6's `domain tap` row
+  and §5's touch-offset caveat get nothing from this block — which is why §2.4's step 5 adds a
+  single-mode run with several taps in the same session.
+
+**The block pasted here when it exists, verbatim and unedited**, following §6.1's rule: the point of a
+fixed key order is that a reader can check the transcription against the source. It is not pasted here
+today, because no compare run has happened.
+
+### 6.3 The gameplay block — the slot it goes in
+
+`/game`'s **Copy report** produces the block whose shape §6 gives. **It has never been produced for a
+phase-4 build**, and it is not pasted here: attempt 1 stopped at Route A, and no phase-4 session has run.
+When one does, the block goes here verbatim, §3.5 and §5 are transcribed from its `judged notes`,
+`delta scatter`, `late inputs`, `frames` and `calibration …` lines, and §4's five rows are filled from its
+five per-gesture lines.
+
+**What is worth knowing before that session, because it changes what the numbers will mean.** Two phase-4
+milestones change the instrument: the target ring now equals the touch radius (milestone 4), and the notes
+are drawn at roughly twice their phase-3 ink (milestone 3). A `FAIL` in the next block is therefore a real
+finding about the game rather than an artifact of an unseeable target, and a `PASS` is the first one this
+project can believe. `recorded: n of 5` still counts only the rows a person set — an untouched gesture
+prints `NOT-RUN`, and `NOT-RUN` is not a pass.
+
 ---
 
 ## 7. Tunables
 
 Every value the tuning pass may move, all in `src/game/tuning.ts` unless the row says otherwise. The
-**Current** column is this commit's value; the **Tuned** column is empty until the session fills it.
+**Current** column is this commit's value; the **Tuned** column is filled by the session.
 
 What to write in **Tuned**, and nothing else:
 
@@ -579,12 +776,28 @@ What to write in **Tuned**, and nothing else:
 |---|---|---|
 | moved the constant | the new number | and say in the row's section why it moved, with the figure that forced it |
 | measured and left it alone | `unchanged` | a measurement that found the value right is still a measurement |
-| never exercised it (an easier tier, or §7.6) | `unchanged — not exercised by the Expert session` | it is a statement about what the session did, not a claim that the value is right |
-| never ran the gameplay session at all | `unchanged — not exercised (Route B not run, §8)` | the clock failed the criterion, so §2.4 stopped the session before any constant could be exercised; this is the strongest statement the evidence allows |
+| never exercised it (an easier tier, or §7.6) | `unchanged — not exercised` | it is a statement about what the session did, not a claim that the value is right |
+| never ran the gameplay session at all | `unchanged — not exercised (Route B not run, §8)` | no gameplay delta and no calibration exist, so no constant in this file could be exercised; this is the strongest statement the evidence allows |
+
+**Every row in §7.1–§7.6 reads `unchanged — not exercised (Route B not run, §8)`, and that is the fourth
+row of the vocabulary rather than a copy-paste.** Route B has genuinely not run: attempt 1 stopped at
+Route A under phase 3's order, and no phase-4 session has happened. So each cell is a statement about what
+was not measured, which is a different claim from `unchanged` — the cell `unchanged` would assert a
+measurement that found the value right, and there is no such measurement. **When the next session runs
+Route B (§2.5 now makes it unconditional), that cell is the one that changes**, per row, on the strength
+of the figure that moved it. §7.7's four rows are outside that sweep and each carries its own reasoning,
+because two of them are not `tuning.ts` gameplay values at all.
 
 An easier tier's windows cannot be tuned from an Expert-only session: the session's deltas say nothing
 about how a Normal chart feels. `unchanged — not exercised` is the honest cell for those rows, and it is
 deliberately not the same claim as `unchanged`.
+
+**`tuning.ts` did not change in this milestone, and that is the expected outcome rather than an omission.**
+The session phase 4 built now measures a *visible* game — the drawn ring equals the touch radius and the
+notes are twice the ink they were — so a gesture failing is a real finding to record, not a constant to
+nudge. Editing a window or a radius on the strength of no delta would be the failure this document exists
+to prevent, and the one constant the phase *does* contemplate changing (`UPDATE_INTERVAL_MS`, §7.7) is not
+in this file.
 
 `Wireframe fact:` values are not tunable — they come from `wireframes/*.json` or the description, and
 changing one would break a deliverable.
@@ -634,9 +847,19 @@ the criterion.
 | `BREAK_RADIUS_DESIGN_PX` | 170 | tuning choice | unchanged — not exercised (Route B not run, §8) |
 
 A gesture whose evidence shows `out-of-radius`-shaped failures at the right timing is this row, not the
-offset. 80 design px is ≈**29.6 pt** of radius at the stage scale this session measured (§3.1: 592 / 1600
-= 0.370), not the ≈31 pt this line previously estimated from a 0.39 scale — a small correction, recorded
-because the scale is now a measured fact rather than an assumption.
+offset. **The derivation changed in phase 4, and the pt figures happen not to.** The scale is now
+`availableHeight / 1000` (the canvas is 1000 design units tall and as wide as the device) rather than
+`stageWidth / 1600`, so at attempt 1's measured 370 pt of available height the factor is
+**370 / 1000 = 0.370** — the same 0.370 this row quoted, arrived at from a different pair of numbers.
+80 × 0.370 = **29.6 pt**, and 170 × 0.370 = **62.9 pt**, both unchanged. The old derivation
+(`592 / 1600`) is recorded here rather than deleted, because it is the figure that was quoted at the time
+and a reader comparing phases should see which arithmetic produced it.
+
+**One thing milestone 4 changed that this row must not be read without:** the *drawn* target ring now
+equals the touch radius for every type (`targetRingRadius(type) === hitRadiusPxFor(type)`), so this value
+is no longer a hit area the player has to infer from a smaller drawn ring. A gesture failing with its
+timing clean is therefore a statement about a radius the player could see, which is what makes this row
+worth tuning at all.
 
 ### 7.4 Gesture thresholds
 
@@ -669,8 +892,10 @@ makes the game less forgiving of a genuinely late handler, so leaving it is also
 ### 7.6 Scoring and health (listed for completeness; not this session's target)
 
 The session does not measure these, and a tuning pass should not move them without a reason this
-document can state. Every row here is filled `unchanged — not exercised (Route B not run, §8)`, per §7's
-vocabulary, and that is what keeps the no-placeholder gate satisfiable without inventing a score.
+document can state. Every row here keeps `unchanged — not exercised (Route B not run, §8)` — and note
+that this row of the vocabulary stays true here **even after Route B runs**, because the session still
+does not measure scoring or health; what keeps the no-placeholder gate satisfiable here is the stated
+absence, never an invented score.
 
 | Constant | Current | Kind | Tuned |
 |---|---|---|---|
@@ -689,7 +914,17 @@ vocabulary, and that is what keeps the no-placeholder gate satisfiable without i
 | `TOUCH_TIMESTAMP_OFFSET_MS` | `src/input/GameSurface.tsx` | 0 | measurement (§5) | unchanged — one tap sample (−17.48 ms, §3.6) is not a measurement |
 | Offset setting | not built yet (phase 5/6 settings store) | — | measurement (§5) | unchanged — no measurement exists to apply (§5) |
 | `STALL_PAUSE_MS` | `src/game/countdown.ts` | 1000 | design (see the file) | unchanged — not exercised (Route B not run, §8) |
-| `UPDATE_INTERVAL_MS` | `src/game/useSongClock.ts` | 100 | phase-1 measurement | unchanged — **not tunable here** (it is the clock's sampling rate, not a gameplay value); §9 identifies it as the likeliest lever and proposes the experiment |
+| `UPDATE_INTERVAL_MS` | `src/game/useSongClock.ts` | 100 | phase-1 measurement, now also the hook's default | unchanged — the compare run that would justify 33 ms has not been made; see below |
+
+**`UPDATE_INTERVAL_MS` is the one value this phase could have moved, and it did not move because the
+measurement that would move it does not exist.** Milestone 6 made the constant the *default* of
+`UseSongClockOptions.updateIntervalMs` rather than the only value the hook can request, so the game still
+asks for 100 ms and a diagnostic can ask for 33. Changing the default is a one-line edit in
+`useSongClock.ts` — **not** in `tuning.ts` — and the plan's condition for it is that the compare run
+*does* support the smaller cadence. No compare run has happened (§2.8, attempts 2 and 3), so the default
+stays 100 and this row stays `unchanged`. Recording 33 here while the game still requested 100 would
+describe a different program than the one that runs, which is precisely what this document exists to
+prevent.
 
 The Offset setting has no home in this build: there is no settings store until phase 6 and `tuning.ts`
 holds no offset constant. Until one exists, §5's recommendation is recorded here and **not applied** —
@@ -722,21 +957,36 @@ here as **met** or **not met** with the figures beside it:
 **Why "this phase" is the same answer as "this session", rather than more cautious.** The phase verdict
 would only differ if a later run had met the criterion. There has been one attempt (§2.8), it is the one
 these figures come from, and a criterion is not averaged over attempts — so the phase's clock risk is
-**not retired**, and the phase **ends ungreen**, which the paragraph below states is the plan's explicit
-outcome rather than a failure of the session.
+**not retired**. **Phase 4 has not changed that verdict, because phase 4 has not run a session:** the
+fitted anchor and the compare mode are in the build, and neither has been measured on a device (§2.8,
+attempts 2 and 3 are recorded as not run). The figures above are attempt 1's, measured on the
+freshest-sample anchor at a 100 ms request, and they are the only figures this document has.
 
-**Two honesty notes on the figures.** The distribution covers 46.0 s of the 51.4 s song (§3.3), so "over
-a full song" is claimed on 89% of the track. And the bound is failed by a margin that no reading of the
-caveats could close: even the *median* residual (7.84 ms) would leave only 4.2 ms of headroom inside the
-12 ms bound if the distribution were that tight, and it is not — p95 is nearly double the bound. The
+**What the phase-4 attempt must state when it lands, in this section, so it cannot be quietly skipped:**
+
+- **which attempt and segment the phase verdict rests on** — §2.8's rule ("say which one §8's verdict is
+  based on") applies to segments as much as to attempts;
+- **both bounds**, and the session verdict beside them, as the two rows above already do;
+- **the coverage caveat**, because each compare segment is ~78 % of the song where attempt 1 covered 89 %
+  (§3.3) — a verdict on a narrower window has to say so;
+- **the `> Phase verdict:` line with its figures**, because the gate requires that line *and* at least two
+  numbers in it, and because a sentence without numbers is an opinion about a measurement.
+
+**Two honesty notes on attempt 1's figures.** The distribution covers 46.0 s of the 51.4 s song (§3.3), so
+"over a full song" is claimed on 89% of the track. And the bound is failed by a margin that no reading of
+the caveats could close: even the *median* residual (7.84 ms) would leave only 4.2 ms of headroom inside
+the 12 ms bound if the distribution were that tight, and it is not — p95 is nearly double the bound. The
 verdict is robust to every interpretation of these numbers, which is why it is stated flatly.
 
-If the criterion was **met**, say so here and the phase's clock risk is retired; §9 stays as the record
-of what would have happened.
+If the criterion was **met**, say so here and the phase's clock risk is retired; §9 then reads
+`not applicable — the criterion was met`.
 
-If it was **not met**, the phase **ends ungreen**. That is the plan's explicit outcome, not a failure of
-the session: writing the numbers down honestly is what the phase was for, and §9 is the decision that
-follows.
+If it was **not met**, the phase's clock risk is **not retired** — and unlike phase 3, that is not the end
+of the ladder's story: §9 must now **name** a rung. The decision rule is pre-committed in phase 4's plan,
+so the outcome is a record rather than a negotiation: either bound missed → **rung (b)**, because rung (a)
+is exhausted (fitted-line anchoring *is* interpolation between samples) and rung (c) is not reachable
+before (b) is tried. Writing the numbers down honestly was phase 3's job; closing the ladder is phase
+4's.
 
 ---
 
@@ -761,16 +1011,34 @@ render/judge pair — and the plan scopes it as the second rung for that reason.
 **(c) Evaluate the `expo-av` route.** A different audio package reports position differently. This is
 the last rung, and it is an evaluation rather than a commitment.
 
-**The rung chosen is a person's decision and is recorded here:**
+**The rung chosen, and why this cell is the one cell in the document that is deliberately left
+unfilled.** Phase 3 recorded the rung as *not chosen* because choosing it was a person's decision; phase 4
+changed what the gate does about that, and the cell below is now the single reason `npm run doc:check`
+fails. That is the intended state: the decision rule is fixed in advance, but the **figures it reads do
+not exist yet** (§2.8, attempts 2 and 3 not run), and naming a rung without them would be the one failure
+this phase exists to prevent.
 
 | Question | Answer |
 |---|---|
-| Which rung was chosen | not chosen — plan decision 2 makes this a person's call, and it needs the planning turn that owns phase 4 |
-| Why (the figures that forced it) | the criterion was **not met** (§8): p95 22.25 ms against 12, max 141.12 ms against 30, with mean signed residual −0.68 ms (§3.3) — a wide, cadence-shaped tail with no systematic sign |
-| What it costs (milestones, or a phase re-plan) | not yet estimated; §9(a)'s diagnosis below narrows the options to (a)-cadence or (b) |
-| Recorded by / at (the attempt-log row in §2.8) | attempt 1, 2026-12-01 (§2.8) — the figures are recorded; the rung is not |
+| Which rung was chosen | not chosen — the compare run that decides between rung (a)'s diagnosis and rung (b) has not been made (§2.8), so this cell is what `npm run doc:check` now refuses |
+| Why (the figures that forced it) | the criterion was **not met** on attempt 1 (§8): p95 22.25 ms against 12, max 141.12 ms against 30, with mean signed residual −0.68 ms (§3.3) — a wide, cadence-shaped tail with no systematic sign. These are attempt 1's figures, measured on the freshest-sample anchor; attempts 2 and 3 will replace this row's reasoning, not merely its numbers |
+| What it costs (milestones, or a phase re-plan) | **rung (b)** — a native-precision metronome from a short looping buffer — costs a second time base plus a re-validation of the render/judge pair: the drawn position and the judge currently read one clock and would read two, so every millisecond of skew between them is a new class of bug. Scoped as a phase's work, not a milestone's. **Rung (a) costs nothing further** because it is already built (fitted-line anchoring, milestone 6) and only its measurement is outstanding |
+| Recorded by / at (the attempt-log row in §2.8) | attempt 1, 2026-12-01 (§2.8) — the figures are recorded; the rung is owed until attempts 2 and 3 exist |
 
-### What §9(a) asks, answered from this session's numbers
+**The decision rule that will fill this table, so the next turn does not have to invent one.** Phase 4's
+plan fixes it in advance precisely so the outcome is a record rather than a negotiation:
+
+| If the compare run's segments measure… | Then this cell reads |
+|---|---|
+| p95 ≤ 12 ms **and** max ≤ 30 ms | `not applicable — the criterion was met`, and the phase-3 risk is retired |
+| either bound still missed | **(b)** — the looping-buffer metronome — with the figures above replaced by the ones that missed, because rung (a) is exhausted (fitted-line anchoring *is* interpolation between samples) and rung (c) is not reachable before (b) is tried |
+
+**A rung named here still has to carry its figures.** The gate accepts `(a)`, `(b)`, `(c)` or `not
+applicable` in the cell above — it rejects `not chosen` and it rejects prose that merely contains one of
+the letters — and it then requires the "Why" row to hold at least two numbers. A rung with no figures
+beside it is a preference, not a reading of a session.
+
+### What §9(a) asks, answered from attempt 1's numbers
 
 Rung (a)'s own instruction is to decide, **before** leaving it, whether §3.2's distribution is "a platform
 clamp (a p50 near 32 ms with a tight spread) or a pathological stream (a large spread, or a large `max`
@@ -781,26 +1049,41 @@ with a normal p50)". The measured distribution is **neither**, and that answer i
   cadence it was asked for, so the ~105 ms medians are the request, not a floor.
 - **Not pathological.** A pathological stream would show a large spread or a large `max` against a normal
   p50. The spread is modest (min 14.25 → p95 115.67) and the single max (145.99 ms) is 1.4× the p95.
-- **Therefore the cadence is a value this build chooses, not one the platform imposes.** `UPDATE_INTERVAL_MS`
-  is 100 ms (`useSongClock.ts`), and it is labelled `phase-1 measurement` in §7.7 — but phase 1 measured
-  *one* interval and this session shows the request was honoured, so the constant is a **choice that has
-  never been justified against the criterion**.
+- **Therefore the cadence is a value this build chooses, not one the platform imposes.**
+  `UPDATE_INTERVAL_MS` is 100 ms (`useSongClock.ts`), and §7.7 records it as a phase-1 measurement that
+  phase 4 made measurable without changing its value — because phase 1 measured *one* interval and
+  attempt 1 shows the request was honoured, so the constant is a **choice that has never been justified
+  against the criterion**.
 
-**The consequence, stated as a proposal for the deciding turn rather than a change made here.** If the
-residual's tail is bounded by the sample gap, then halving the gap should roughly halve the worst-case
-extrapolation — which is a *hypothesis this session supports but does not test*, because only one cadence
-was measured. The cheap next step is therefore **not** rung (b): it is one repeat of Route A at a smaller
-`updateInterval` (say 33 ms, ≈3× the sample rate), recorded as attempt 2 in §2.8. If the p95 falls roughly
-in proportion, the clock is retired by a one-line constant change and rung (b) is never needed; if it does
-not, the tail is not cadence-bound and the ladder genuinely moves to (b). That experiment is deliberately
-**not run in this commit**: it needs a device, and choosing it is a decision, not a tuning edit.
+**The experiment §9(a) names is built and not yet run.** If the residual's tail is bounded by the sample
+gap, then a smaller gap should shrink the worst-case extrapolation — a hypothesis attempt 1 supports but
+does not test, because only one cadence was measured. The cheap next step is therefore **not** rung (b):
+it is the compare run, 100 ms then 33 ms, recorded as attempts 2 and 3 (§2.8). If the p95 and max fall
+roughly in proportion, the clock is retired by a one-line default change in `useSongClock.ts` (§7.7) and
+rung (b) is never needed; if they do not, the tail is not cadence-bound and the ladder genuinely moves to
+(b). **That run has not happened**, which is why §7.7's row still reads 100 and why the rung above is owed.
+
+### The fitted anchor's own risk, which attempt 1 could not measure
+
+Milestone 6 changed the anchor from the freshest sample to the **least-squares fitted line**, and that
+change carries a risk this section must state rather than leave for a surprise: smoothing has roughly
+**2 s of inertia**, so a genuine mid-song jump in the audio position would be followed slowly instead of
+immediately. Two things bound the exposure — seeks are *rejected* rather than followed, and a >250 ms
+stall degrades to rate 1.0 — but a mid-song discontinuity inside that window is the case where the fitted
+line is worse than the fresh anchor it replaced.
+
+**The figure that would reveal it is per-segment `max`, not p95.** A slowly-followed jump shows up as one
+large residual, which moves `max` far more than it moves the 95th percentile. So attempts 2 and 3's `max`
+figures are load-bearing for two questions at once — whether the tail is cadence-bound, and whether the
+fit is dragging — and a `max` that stays near attempt 1's 141 ms while p95 falls is the signature of the
+second problem rather than the first.
 
 **Why no constant in `tuning.ts` was changed for this finding.** `UPDATE_INTERVAL_MS` is not in
 `tuning.ts` (§7.7 puts it in `useSongClock.ts`), and it is not a gameplay-feel value — it is the sampling
 rate of the measurement and the clock. Moving it on the strength of one cadence's distribution would be a
-guess; the experiment above is how it becomes a measurement. `tuning.ts` holds judgement windows, gesture
-thresholds and scoring, and the session produced **no gameplay delta at all** (§3.5, §4), so there is
-nothing in that file this evidence points at.
+guess; the compare run is how it becomes a measurement. `tuning.ts` holds judgement windows, gesture
+thresholds and scoring, and the record contains **no gameplay delta at all** (§3.5, §4), so there is
+nothing in that file this evidence points at. That is the fourth row of §7's vocabulary, not a fifth.
 
 If the criterion **was** met, fill this table with `not applicable — the criterion was met` and the
 figures beside it, rather than leaving it blank; a blank reads as "nobody decided", which is a different
@@ -810,35 +1093,41 @@ thing from "no decision was needed".
 
 ## 10. Where the results go, and who does it
 
-This document is the method. **Milestone 9 is the session that fills it**, and its closing gate is
-machine-checkable so the phase cannot be closed on a person's word:
+This document is the method. **A device session fills it**, and its closing gate is machine-checkable so
+the phase cannot be closed on a person's word:
 
 ```sh
 cd lyra && npm run doc:check     # the gate below, as a script
-cd lyra && npm run doc:check -- --self-test   # proves the checker passes a filled doc and fails an empty one
+cd lyra && npm run doc:check -- --self-test   # proves both directions of every rule the gate reads
 ```
 
 The checker (`scripts/check-tuning-doc.mjs`) enforces, and exits non-zero until every one holds:
 
 - no **data cell** in any table is a placeholder (`TBD`, `not recorded`);
-- §3.2 carries six numbers and §3.3 five;
-- §3.5 and §5 carry the figures they name **when the criterion was met**, and a stated reason
-  (`not measured — …`) when it was **not met** — because plan §2.4 stops the session at Route A, so a
-  failed clock means the gameplay numbers legitimately do not exist;
+- §3.2 and §3.3 carry their figures **in every data row** — six and five measurement cells respectively,
+  each a number or a stated absence (`not measured — …`), so a second attempt appended as a row is checked
+  as strictly as the first and an absence the block cannot supply (the compare block prints no `min`) is
+  recorded rather than left blank;
+- §3.5 and §5 carry the figures they name **when the criterion was met**, and when it was **not met**
+  either a stated reason (`not measured — …`) **or** the figures — because a missed clock beside a
+  recorded gameplay pass is this phase's expected shape, and a rule that rejected the figures could only
+  be satisfied by overwriting a measurement;
 - §4 has one row per gesture — `tap`, `hold`, `flick`, `slide`, `break` — each with a `PASS`/`FAIL`/
   `NOT-RUN` verdict and non-empty evidence, and a `NOT-RUN` with a stated reason;
 - §8 carries p95 and max as figures, `met`/`not met` against each bound, a session verdict, and a phase
   verdict line with the figures beside it;
-- §9 names a rung (`a`/`b`/`c`), or `not applicable` when the criterion was met, or `not chosen` **with
-  the figures that forced the question** — the plan's own words are that a missed criterion records "the
-  fallback from decision 2 … as the decision to make", so choosing it is out of this milestone's scope;
+- §9 **names a rung** — `(a)`, `(b)`, `(c)`, or `not applicable` when the criterion was met — with at
+  least two figures in its "Why" row. **`not chosen` is rejected**, and so is prose that merely contains
+  one of the letters; naming the rung is this phase's deliverable, not a decision it may leave owed;
 - and the full headless gate passes one more time (`npm run deps:check`, `npm run typecheck`, `npm test`,
   `npx expo-doctor`, `npx expo export --platform ios`).
 
 **Exit 0 means "complete and honest", not "green".** The two are different claims and this document keeps
-them apart: the gate closes because every fact is recorded, and §8 records the phase as **not met**. A
-checker that refused to close on a missed criterion would be unsatisfiable exactly when honesty mattered
-most, so the run prints the phase verdict beside its result.
+them apart: the gate closes because every fact is recorded, and §8 may still record the phase as **not
+met**. A checker that refused to close on a missed criterion would be unsatisfiable exactly when honesty
+mattered most, so the run prints the phase verdict and the rung beside its result — **read the exit code
+and that line together**, because exit 0 with `not met` means "recorded, ungreen, ladder closed", never
+"passed".
 
 **Why it reads cells and not the whole file.** An earlier draft of this gate said "the file contains no
 `TBD` and no `not recorded`". That can never pass: the document has to tell the person what an unfilled
@@ -848,13 +1137,24 @@ and a whole-file search could only be satisfied by deleting the gate's own defin
 placeholder fails. `--self-test` pins that distinction: a filled fixture must pass, an unfilled one must
 fail, and prose naming the placeholders must not fail.
 
-**The honest state as of this commit:** the checker **passes**, and the phase is **not green**. Those two
-facts are the milestone's outcome and they belong in one sentence. Every number this document needed from
-a phone has either been measured (the clock, §3.2–§3.4) or is recorded as unmeasured with the reason it is
-unmeasured (§3.5, §4, §5) — and nothing was invented to close a gap. §8 records the criterion as **not
-met** on the figures the session produced, which is the plan's explicit "the phase ends ungreen" outcome.
+**The self-test proves both directions of the rule this phase changed, which is the point of changing it.**
+A checker whose only evidence is that it passed is not evidence, so `--self-test` asserts that a document
+naming rung **(b)** passes **and** that a document reading `not chosen` **fails** — the second built from
+this document's own prose-shaped cell (`not chosen — plan decision 2 makes this a person's call`), not
+from the bare token. That distinction matters more than it looks: the bare token fails an
+`/\b(a|b|c)\b/` test for reasons unrelated to the bug, while the prose cell is the one the old rule
+accepted on the indefinite article in "a person's call". A fixture built on the token would have gone
+green over a gate that still lied.
 
-What remains is a **decision, not a measurement**: §9's ladder. The cheapest next evidence is one repeat of
-Route A at a smaller `updateInterval` (§9's proposal), and whether to run it — or to accept rung (a)'s
-diagnosis and go straight to rung (b) — is the planning turn's call, not this document's.
+**The honest state as of this milestone:** the checker **fails**, and that is the phase's correct state
+rather than a regression. Every number this document has from a phone was measured on 2026-12-01 (the
+clock, §3.2–§3.4) or is recorded as unmeasured with the reason it is unmeasured (§3.5, §4, §5) — and
+nothing was invented to close a gap. Phase 4 built the instrument to replace attempt 1's distribution
+(fitted-line anchor, compare mode) and tightened this gate so the ladder cannot stay open, but **no
+phase-4 session has run**, so §9's rung is owed and `doc:check` names exactly that and nothing else.
+
+What remains is **one session and one decision, in that order**. The session is §2.4's compare run
+(100 ms then 33 ms), a single-mode tap run for §3.6, and Route B with its calibration; the decision is
+§9's, and the rule that makes it is committed in advance above. Running the session without the decision
+leaves the gate red; naming the rung without the session would be inventing the evidence.
 
