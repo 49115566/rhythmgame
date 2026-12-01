@@ -69,15 +69,30 @@ import type { SlideDir } from '@/game/types';
  * `Tuning choice:` how many design px one 256 px atlas cell occupies, at the moment a
  * note reaches its target.
  *
- * This sets the absolute size of every note, and it is chosen against the two numbers it
- * has to agree with rather than invented: the drawn hit-target ring is
- * `hitTargetRingRadius` = 14 design px (`geometry.ts`), and a tap's ink is 186 of its
- * 256 px cell, so 56 puts a tap at ≈41 design px across — comfortably bigger than the
- * 28 px ring it lands in, and about 16 pt at the iPhone 13's ≈0.39 stage scale, which is
- * a note a thumb can aim at. Milestone 9 owns whether it is right; the wireframe fixes
- * no note size.
+ * This sets the absolute size of every note, and since phase 4's milestone 3 it is chosen
+ * against the thing the note has to be *aimed at* — the touch radius in `tuning.ts` — rather
+ * than against the marker the renderer happens to draw. At 112 a tap's 186 px of ink is
+ * 81.375 design px across, which is 30.1 pt at the measured 0.370 stage scale
+ * (`docs/gameplay-tuning.md` §3.1: 592 / 1600), and a break's 208 px is 91.0 — about the
+ * width of the 80 px radius `tuning.ts#HIT_RADIUS_DESIGN_PX` asks a thumb to cover. On the
+ * way in the same tap is 32.55 design px (12.0 pt), because `NOTE_SCALE_AT_SPAWN` scales it
+ * by 0.4; the endpoints are untouched by the doubling, so this is a uniformly bigger picture
+ * and not a different foreshortening.
+ *
+ * Phase 3 shipped 56, which drew a tap at 40.6875 design px (15.1 pt) — exactly half — and
+ * that is why the milestone asks for a doubling rather than a fresh judgement call.
+ * `playfield.test.ts` asserts the ratio against the atlas's own 186/256 rather than against
+ * a literal, so it compares two drawings and catches the next change that is not a doubling.
+ *
+ * One thing this milestone deliberately does **not** do: `hitTargetRingRadius` in
+ * `geometry.ts` is still 14 design px, so a note is now intentionally larger than the marker
+ * it lands in (81.4 of ink against a 28 px ring diameter). Milestone 4 raises the marker to
+ * the touch radius; until then the ink is sized against the radius the thumb must cover, which
+ * is the number that decides whether the note reads as the thing to aim at.
+ *
+ * Milestone 9 owns whether it is right; the wireframe fixes no note size.
  */
-export const NOTE_CELL_DESIGN_PX = 56;
+export const NOTE_CELL_DESIGN_PX = 112;
 
 /**
  * `Tuning choice:` the perspective endpoints — the scale multiplier at the spawn point
@@ -110,38 +125,54 @@ export const ALPHA_RAMP_PROGRESS = 0.08;
  * the target so a missed note keeps travelling outward instead of vanishing at the ring
  * it failed to hit — the milestone asks for exactly that.
  *
- * # Why 1.15 rather than phase 3's 1.2 — phase 4, milestone 2
+ * # Why the bound is a fraction that has to be re-derived — phase 4, milestones 2 and 3
  *
  * The overshoot past the target is `(bound − 1) × laneLength`, and `laneLength` grows with
  * the canvas width (599.934 px at the reference width, 816.218 at 2166) while the corner's
  * distance from the canvas edge does not. So a *fraction* of the lane stops being a safe
- * distance the moment the playfield spans the device:
+ * distance the moment the playfield spans the device. Milestone 2 chose 1.15 for that on
+ * phase 3's note size; milestone 3 doubled the note cell, which doubles the ink and halves
+ * the margin, so the fraction had to be re-derived rather than kept.
  *
- * | canvas width | overshoot at 1.2 | largest frame's left edge at 1.2 | last safe bound |
- * |---|---|---|---|
- * | 1600 (reference) | 119.99 px | 16.57 | 1.229 |
- * | 2027 (measured phone) | 152.36 px | 0.15 | 1.200 |
- * | 2166 (a 19.5:9 canvas) | 163.24 px | **−6.09** | 1.192 |
- * | 2600 | 197.30 px | **−25.74** | 1.173 |
+ * # The re-derivation at the doubled cell (112)
  *
- * The largest frame at these bounds is `primary/tap` — a 194 px frame at `NOTE_SCALE_AT_TARGET`
- * — not the break, because a break is drawn stationary at the layout centre and never
- * travels a lane. At 1.15 the worst clearance across every frame, lane and skin is
- * 44.74 px at the reference width, 36.84 at 2027, 33.43 at 2166 and 22.57 at 2600 (all
- * measured, worst case `primary/tap` at the bound), so the widest tested canvas still has
- * 0.023 of progress — 23 px of travel — before it reaches its own 1.173 limit. The sweep in
- * `playfield.test.ts` is the authority for that claim.
+ * Clearance is the worst of the four margins between a sprite's bounding box and its
+ * canvas edge, over every lane, skin, note type and slide direction at the bound, with a
+ * break drawn stationary at the layout centre as `song.ts` places it. The binding frame is
+ * `primary/tap` — 194 source px, i.e. 84.875 design px at `NOTE_SCALE_AT_TARGET` — because
+ * a break never travels a lane and the rotated `primary/tap` is the widest thing that does.
  *
- * 1.15 keeps the phase-3 requirement — a missed note still travels past the ring for a
- * visible stretch rather than vanishing on it — while stopping short of the canvas edge on
- * every width the layout supports. The alternative fix, raising `HIT_TARGET_INSET_PX`, was
- * rejected: it would need ≥ 128 px at 2166 and ≥ 144 at 2600, i.e. a *wider* inset than the
- * layout's own 120, which is the "playfield stops spanning the device" regression the inset
- * clamp exists to prevent. Moving this bound is a one-constant change; widening the inset
- * would have moved the geometry milestone 1 owns.
+ * | canvas width | overshoot at 1.14 | clearance at 1.15 | clearance at 1.14 | last safe bound |
+ * |---|---|---|---|---|
+ * | 1600 (reference) | 84.0 px | 14.14 | 19.94 | 1.174 |
+ * | 2027 (measured phone) | 106.7 px | 7.28 | 14.78 | 1.160 |
+ * | 2166 (a 19.5:9 canvas) | 114.3 px | 4.16 | 12.23 | 1.155 |
+ * | 2333 (a 21:9 canvas) | 123.4 px | **0.45** | 9.19 | 1.150 |
+ * | 2600 | 138.1 px | **−5.91** | 3.90 | 1.144 |
+ *
+ * **1.15 survives the sweep's three widths but not the arithmetic behind it.** It clears
+ * 2166 by 4.16 px, yet the same phone class at 21:9 (2333) is down to 0.45 px and a
+ * 2600-wide tablet is 5.91 px *outside*. A margin of 0.45 px is the same thinness milestone
+ * 2 refused at 0.15 px, so the bound moves again rather than being kept and explained.
+ *
+ * The rule that picked 1.14: the sweep in `playfield.test.ts` at {1600, 2027, 2166} is the
+ * authority, and 1.14 is the largest bound that also keeps a positive margin at 2600 — the
+ * far end of `PLAYFIELD_INSET_FRAC`'s unclamped range and the width `geometry.test.ts` pins
+ * alongside 1600 and 2027. It is not the largest bound that is safe everywhere: the
+ * clearance crosses zero at ≈2790 px wide, and past that the same re-derivation applies
+ * again. The sweep's widths are unchanged by this milestone, so 2333 is covered by the
+ * table above rather than by the loop.
+ *
+ * 1.14 still keeps the phase-3 requirement — a missed note travels 84.0 px past the target
+ * at the reference width and 114.3 px at 2166, i.e. visibly past the ring rather than
+ * vanishing on it — while stopping short of the canvas edge on every width the layout
+ * supports. The alternative fix, raising `HIT_TARGET_INSET_PX`, was rejected in milestone 2
+ * for needing a wider inset than the layout's own 120, and at this note size it would need
+ * 126 at 2600 and still not cover a 21:9 phone. Moving this bound is a one-constant change;
+ * widening the inset would have moved the geometry milestone 1 owns.
  */
 export const CULL_MIN_PROGRESS = 0;
-export const CULL_MAX_PROGRESS = 1.15;
+export const CULL_MAX_PROGRESS = 1.14;
 
 /**
  * How far a note has travelled along its lane, as a fraction of the lane.

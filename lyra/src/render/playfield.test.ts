@@ -29,7 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, test } from 'node:test';
 
 import { ATLAS_MAP, ATLAS_SIZE, frameFor } from '@/assets/atlas';
-import { NOTE_TYPES, SKIN_IDS } from '@/assets/types';
+import { NOTE_TYPES, SKIN_IDS, type AtlasFrame, type NoteType, type SkinId } from '@/assets/types';
 import {
   LANES,
   gameplayLayout,
@@ -39,6 +39,7 @@ import {
   laneUnitOutward,
   type Lane,
 } from '@/game/geometry';
+import { hitRadiusPxFor } from '@/game/tuning';
 import {
   ALPHA_RAMP_PROGRESS,
   CULL_MAX_PROGRESS,
@@ -78,6 +79,17 @@ const SHEET_IS_GRID = ATLAS_SIZE.width === CELL_SIZE * ATLAS_MAP.columns;
 /** Design px per source px at the hit target. */
 const SOURCE_SCALE = NOTE_CELL_DESIGN_PX / CELL_SIZE;
 
+/**
+ * The note cell phase 3 shipped, design px — the value phase 4's milestone 3 doubled.
+ *
+ * The single literal in the size assertions, and deliberately so: the atlas supplies the
+ * ink-to-cell ratio (186/256 for a tap) and `layout.ts` supplies today's cell, so this is
+ * the one historical number the doubling has to be measured *against*. If the milestone is
+ * remembered wrongly this line is what is wrong, not the test — which is the opposite of
+ * what a magic number in the assertion would tell you.
+ */
+const PHASE3_NOTE_CELL_DESIGN_PX = 56;
+
 /** The default note speed's travel, `travelMsFor(11)` — the chart's own number. */
 const TRAVEL_MS = 16000 / 11;
 
@@ -90,11 +102,12 @@ const TRAVEL_MS = 16000 / 11;
  *   (`geometry.test.ts` pins the same three numbers, and its comment derives this one).
  * - **2166** — a 19.5:9 canvas, which is the aspect the shipping iPhone actually reports.
  *
- * 2027 is not enough on its own: at `CULL_MAX_PROGRESS = 1.2` the widest frame cleared the edge
- * by 0.15 px there and was 6.09 px *outside* at 2166, because the overshoot past the target is a
- * fraction of a lane and the lane grows with the canvas. Two widths of {1600, 2027} would have
- * gone green on a build that clips a note on the phone. 2166 is here to make that visible, and
- * the bound in `layout.ts` was re-derived until all three passed.
+ * 2027 is not enough on its own: at phase 3's `CULL_MAX_PROGRESS` the widest frame cleared the
+ * edge by 0.15 px there and was 6.09 px *outside* at 2166, because the overshoot past the target
+ * is a fraction of a lane and the lane grows with the canvas. Two widths of {1600, 2027} would
+ * have gone green on a build that clips a note on the phone. 2166 is here to make that visible,
+ * and the bound in `layout.ts` (`CULL_MAX_PROGRESS`, 1.14 since milestone 3 re-derived it for the
+ * doubled note cell) is kept where all three pass.
  */
 const SWEEP_CANVAS_WIDTHS = [1600, 2027, 2166] as const;
 
@@ -234,6 +247,168 @@ describe('perspective', () => {
       assert.ok(scale > previous, 'a note travelling outward must not shrink');
       previous = scale;
     }
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Milestone 3: notes a thumb can see                                         */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The skin gameplay actually draws with, `NOTE_SKIN_ID` in `NoteSprite.tsx`.
+ *
+ * A copy rather than the import: `NoteSprite.tsx` imports
+ * `@shopify/react-native-skia`, which throws without its native module, so importing it
+ * here would make this whole file unloadable under `node --test` — the one property
+ * `layout.ts` exists to keep. Kept equal by the assertion below rather than by memory.
+ */
+const SHIPPED_SKIN: SkinId = 'default';
+
+/**
+ * How many design px of ink a frame covers at `cell`, before perspective, in each axis.
+ *
+ * The unrotated ink, deliberately: for a rectangle `w × h` turned by `θ` the axis-aligned
+ * box is `(w|cos θ| + h|sin θ|, w|sin θ| + h|cos θ|)`, and since `|cos θ| + |sin θ| ≥ 1`
+ * that box is never smaller than `min(w, h)` in either axis. So a bar this measure clears
+ * is also cleared by the rotated sprite — the conservative number, not a convenient one.
+ */
+function inkAt(type: NoteType, skin: SkinId, cellDesignPx: number): { width: number; height: number } {
+  const frame: AtlasFrame = frameFor(skin, type);
+  const scale = cellDesignPx / CELL_SIZE;
+  return { width: frame.w * scale, height: frame.h * scale };
+}
+
+describe('notes a thumb can see — phase 4, milestone 3', () => {
+  test('the skin these size assertions are about is the one gameplay draws', () => {
+    // `SHIPPED_SKIN` cannot be imported (see above), so it is checked against the atlas's own
+    // record of which skin a player has: exactly one skin is `unlocked`, and it is this one.
+    // A phase-5 unlock that flips `primary` on makes this assertion fail loudly instead of
+    // leaving the strict bar pointed at a skin nobody sees.
+    const unlocked = SKIN_IDS.filter(skin => ATLAS_MAP.skins[skin].unlocked);
+    assert.deepEqual(unlocked, [SHIPPED_SKIN]);
+  });
+
+  test('a tap’s ink is at least twice what phase 3 drew — measured against the atlas', () => {
+    // The milestone's requirement, and its shape: both numbers are *drawings*, derived from
+    // the atlas's own 186-of-256 ink and the two cell sizes, so this compares two pictures
+    // rather than restating the constant it is meant to guard. It holds at exactly 2× by
+    // construction today — its job is to catch the next change that is not a doubling, and
+    // to fail with a number that says which way the note moved.
+    const frame = frameFor(SHIPPED_SKIN, 'tap');
+    const phase3 = inkAt('tap', SHIPPED_SKIN, PHASE3_NOTE_CELL_DESIGN_PX);
+    const now = inkAt('tap', SHIPPED_SKIN, NOTE_CELL_DESIGN_PX);
+
+    assert.ok(
+      now.width >= 2 * phase3.width,
+      `a tap is ${now.width.toFixed(3)} design px across; phase 3 drew ${phase3.width.toFixed(3)} ` +
+        `(${frame.w}/${CELL_SIZE} of the cell), so the milestone's doubling is not in effect`,
+    );
+    assert.ok(now.height >= 2 * phase3.height);
+
+    // The size that motivated the doubling, stated as the player sees it: 30 pt is a thumb's
+    // width, 15 pt was not. The 0.370 scale is the measured one (docs/gameplay-tuning.md §3.1).
+    approx(phase3.width, 40.6875, 1e-9);
+    approx(now.width, 81.375, 1e-9);
+    assert.ok(now.width * 0.37 >= 30, `a tap is only ${(now.width * 0.37).toFixed(1)} pt across at the measured scale`);
+  });
+
+  test('every note type’s ink is at least a third of the touch radius it is aimed within', () => {
+    // The milestone's second requirement. The bar is the *touch radius* from `tuning.ts`,
+    // imported rather than written as 80/170 so milestone 4 raising it to the ring radius
+    // re-aims this test instead of quietly passing a stale one. Scale 1 — the target — is
+    // where the note matters; at `NOTE_SCALE_AT_SPAWN`'s 0.4 every type would be a third
+    // smaller and this would read as a failure of a deliberate choice.
+    const scale = noteScaleAt(NOTE_SCALE_AT_TARGET);
+    assert.equal(scale, 1);
+
+    // The shipped skin in both axes: this is the assertion that is red before the doubling
+    // and green after, which is what makes it news rather than a restatement. At 56 the
+    // slide was 17.50 × 38.72 (a narrow column) and the hold 43.75 × 18.38 — both under
+    // 26.67 — so a thumb aimed at the ink, not at the radius, was aiming at a sliver.
+    for (const type of NOTE_TYPES) {
+      const ink = inkAt(type, SHIPPED_SKIN, NOTE_CELL_DESIGN_PX * scale);
+      const bar = hitRadiusPxFor(type) / 3;
+      assert.ok(
+        ink.width >= bar,
+        `${SHIPPED_SKIN}/${type} is ${ink.width.toFixed(2)} px wide, under a third of the ` +
+          `${hitRadiusPxFor(type)} px radius it must be aimed within (${bar.toFixed(2)})`,
+      );
+      assert.ok(
+        ink.height >= bar,
+        `${SHIPPED_SKIN}/${type} is ${ink.height.toFixed(2)} px tall, under a third of the ` +
+          `${hitRadiusPxFor(type)} px radius it must be aimed within (${bar.toFixed(2)})`,
+      );
+    }
+
+    // Every skin, on the ink's larger axis. `primary/hold` is 91.00 × 24.50 at this cell and
+    // 24.50 is under 26.67, so a both-axes bar for *every* skin is impossible without
+    // exceeding the milestone's "double the cell" — that is a recorded exclusion, not an
+    // oversight, and milestone 4's ring radius is where it belongs. `primary` is not drawn
+    // (it is `"unlocked": false`), which is why the shipped-skin bar above can be the strict
+    // one and this can be the weaker one without the game shipping a sliver.
+    for (const skin of SKIN_IDS) {
+      for (const type of NOTE_TYPES) {
+        const ink = inkAt(type, skin, NOTE_CELL_DESIGN_PX * scale);
+        const bar = hitRadiusPxFor(type) / 3;
+        assert.ok(
+          Math.max(ink.width, ink.height) >= bar,
+          `${skin}/${type} is ${ink.width.toFixed(2)} × ${ink.height.toFixed(2)} px, under a third ` +
+            `of the ${hitRadiusPxFor(type)} px radius on its larger axis too (${bar.toFixed(2)})`,
+        );
+      }
+    }
+  });
+
+  test('doubling the cell leaves a hold’s drawn body length unchanged', () => {
+    // A hold's body is derived in *design* px and stored in *source* px, so a bigger cell
+    // halves the stored length (`2321.06 → 1160.53` source px for the placeholder chart's
+    // 1231 ms holds) and re-multiplying by the new scale draws the same picture. That is what
+    // proves `holdBodyGeometry`'s division by `sourceScale` is the right derivation rather
+    // than a coincidence that happened to hold at one cell size.
+    const lane = LANES[0];
+    const frame = frameFor(SHIPPED_SKIN, 'hold');
+    const slice = frame.nineSlice;
+    assert.ok(slice, 'a hold must carry nine-slice insets');
+
+    const geometryAt = (cellDesignPx: number) =>
+      holdBodyGeometry({
+        durationMs: 1231,
+        travelMs: TRAVEL_MS,
+        laneLengthPx: laneLength(lane),
+        sourceScale: cellDesignPx / CELL_SIZE,
+        frameWidth: frame.w,
+        anchorX: frame.anchorX,
+        slice,
+      });
+
+    const phase3 = geometryAt(PHASE3_NOTE_CELL_DESIGN_PX);
+    const now = geometryAt(NOTE_CELL_DESIGN_PX);
+    const phase3Scale = PHASE3_NOTE_CELL_DESIGN_PX / CELL_SIZE;
+    const nowScale = NOTE_CELL_DESIGN_PX / CELL_SIZE;
+
+    // Half the source px, because the design-px body is what the duration fixes.
+    approx(now.bodySourceLength, phase3.bodySourceLength / 2, 1e-6);
+
+    // The invariant the player sees: from the tail's outer edge to the anchor — the head's
+    // own right edge — is the same design-px length at both cells, and equal to the length
+    // the duration asks for. `tail.destLeft` is negative source px, hence the sign.
+    const bodyAt = (hold: typeof phase3, scale: number) => -hold.pieces.tail.destLeft * scale;
+    approx(bodyAt(phase3, phase3Scale), bodyAt(now, nowScale), 1e-6);
+    approx(bodyAt(now, nowScale), holdBodyLengthPx(1231, TRAVEL_MS, laneLength(lane)), 1e-6);
+
+    // The caps, by contrast, *do* grow with the cell: their source widths are the art's own
+    // pixels and are untouched by the cell, so their drawn width doubles with it. That is
+    // inherent to a 9-slice in source px and is the recorded trade of this milestone — a
+    // short hold's band narrows by exactly that growth, and `holdPieces` clamps rather than
+    // inverting. Phase 5's chart authoring owns whether that is acceptable for short holds.
+    for (const piece of ['tail', 'head'] as const) {
+      assert.equal(now.pieces[piece].sourceWidth, phase3.pieces[piece].sourceWidth);
+      approx(now.pieces[piece].destWidth * nowScale, 2 * phase3.pieces[piece].destWidth * phase3Scale, 1e-6);
+    }
+
+    // The band still shows the frame's own band as its source, never a neighbouring cell.
+    assert.equal(now.pieces.band.sourceWidth, frame.w - slice.left - slice.right);
+    assert.ok(now.pieces.band.destWidth > 0, 'the placeholder chart’s 1231 ms hold must still have a band');
   });
 });
 
