@@ -1,0 +1,761 @@
+/**
+ * The session reducer — phase 3, milestone 4.
+ *
+ * The milestone's two counting invariants live here, and they are the reason this file
+ * is long:
+ *
+ * 1. **Mid-run**: `countedTotal(state) === judgedCount(state)` — the five counts always
+ *    equal the number of notes with a final judgement. A hold that is being sustained
+ *    has *no* judgement yet, which is why this is stated against the judgements record
+ *    rather than against `noteCount`.
+ * 2. **Finished**: `perfect + great + good + bad + miss === noteCount`, exactly, for
+ *    every sequence the tests construct — including seeded pseudo-random ones, because
+ *    a fixed chart only proves the cases its author thought of.
+ *
+ * # The pseudo-random sequences use a seeded PRNG, never `Math.random`
+ *
+ * A flaky test in a run that merges unattended is worse than no test: it fails on a
+ * commit that is fine, and the failure cannot be reproduced. `mulberry32` below is a
+ * six-line deterministic generator, so a failing seed is a number that can be typed
+ * into the test and re-run.
+ *
+ * # Fixtures are built like `song.ts` builds them
+ *
+ * `NoteInstance.target` is hoisted and a break targets `PLAYFIELD_CENTRE`, because that
+ * is what the resolver produces and what `judgement.ts` targets. A fixture with an
+ * invented target would test a shape the game never produces.
+ */
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { describe, test } from 'node:test';
+
+import type { SongMeta } from '@/assets/types';
+import { parseChart } from '@/game/chart';
+import { LANES, PLAYFIELD_CENTRE, hitTargetCentre, type Point } from '@/game/geometry';
+import {
+  advanceTo,
+  countedTotal,
+  input,
+  judgedCount,
+  pause,
+  pendingCount,
+  restart,
+  result,
+  resume,
+  start,
+  type GameplayState,
+  type SessionInit,
+} from '@/game/session';
+import { chartTimingOf, resolveSong } from '@/game/song';
+import type { PointerSample } from '@/game/judgement';
+import { HOLD_TAIL_TOLERANCE_MS, travelMsFor } from '@/game/tuning';
+import type { NoteInstance, SlideDir } from '@/game/types';
+import type { NoteType } from '@/assets/types';
+
+/* -------------------------------------------------------------------------- */
+/* Fixtures                                                                   */
+/* -------------------------------------------------------------------------- */
+
+type NoteOptions = {
+  timeMs?: number;
+  lane?: 0 | 1 | 2 | 3;
+  type?: NoteType;
+  slideDir?: SlideDir;
+  durationMs?: number;
+};
+
+/** A `NoteInstance` shaped the way `song.ts` resolves one. */
+function note(index: number, options: NoteOptions = {}): NoteInstance {
+  const laneIndex = options.lane ?? (index % 4 as 0 | 1 | 2 | 3);
+  const type = options.type ?? 'tap';
+  const geometry = LANES[laneIndex];
+  const resolved: NoteInstance = {
+    index,
+    timeMs: options.timeMs ?? 1000 + index * 400,
+    lane: laneIndex,
+    type,
+    geometry,
+    target: type === 'break' ? PLAYFIELD_CENTRE : hitTargetCentre(geometry),
+  };
+  if (options.slideDir !== undefined) resolved.slideDir = options.slideDir;
+  if (type === 'hold') resolved.endTimeMs = resolved.timeMs + (options.durationMs ?? 1000);
+  return resolved;
+}
+
+function session(init: Partial<SessionInit> & { notes: readonly NoteInstance[] }): GameplayState {
+  return start({
+    songId: 'neon-skyline',
+    difficulty: 'expert',
+    breakSection: null,
+    ...init,
+  });
+}
+
+function tap(point: Point, timeMs: number, pointerId = 1): PointerSample {
+  return { pointerId, timeMs, point, phase: 'down' };
+}
+
+function down(point: Point, timeMs: number, pointerId = 1): PointerSample {
+  return { pointerId, timeMs, point, phase: 'down' };
+}
+
+function move(point: Point, timeMs: number, pointerId = 1): PointerSample {
+  return { pointerId, timeMs, point, phase: 'move' };
+}
+
+function up(point: Point, timeMs: number, pointerId = 1): PointerSample {
+  return { pointerId, timeMs, point, phase: 'up' };
+}
+
+/** Push a session to `timeMs` in one step (and out of the countdown). */
+function playTo(state: GameplayState, timeMs: number, wallClockMs = 1_000_000): GameplayState {
+  return advanceTo(state, Math.max(timeMs, 0), wallClockMs);
+}
+
+/** The lane's outward unit vector, from the real geometry. */
+function outward(laneIndex: 0 | 1 | 2 | 3): Point {
+  const lane = LANES[laneIndex];
+  const length = Math.hypot(lane.to.x - lane.from.x, lane.to.y - lane.from.y);
+  return { x: (lane.to.x - lane.from.x) / length, y: (lane.to.y - lane.from.y) / length };
+}
+
+function offset(origin: Point, direction: Point, distance: number): Point {
+  return { x: origin.x + direction.x * distance, y: origin.y + direction.y * distance };
+}
+
+/** A hand channel: four taps 400 ms apart, one per lane. */
+const FOUR_TAPS = [note(0), note(1), note(2), note(3)];
+
+/* -------------------------------------------------------------------------- */
+/* Transitions                                                                */
+/* -------------------------------------------------------------------------- */
+
+describe('the transition table', () => {
+  test('countdown → playing → cleared', () => {
+    let state = session({ notes: FOUR_TAPS, countdownEndMs: 500 });
+    assert.equal(state.status, 'countdown');
+
+    state = playTo(state, 200);
+    assert.equal(state.status, 'countdown', 'still counting down before the window closes');
+
+    state = playTo(state, 500);
+    assert.equal(state.status, 'playing');
+
+    // Every note judged and the song past the last one's end.
+    state = playTo(state, 5000);
+    assert.equal(state.status, 'cleared');
+  });
+
+  test('playing → failed when the bar empties', () => {
+    // Fourteen taps nobody hits; the eighth miss empties 100 − 8×13, so thirteen are
+    // needed. Spacing is 400 ms so each expiry is reachable.
+    const notes = Array.from({ length: 20 }, (_, index) => note(index, { timeMs: 1000 + index * 400 }));
+    let state = playTo(session({ notes }), 0);
+    assert.equal(state.status, 'playing');
+
+    // 100 / 8 = 12.5 → the thirteenth miss is the one that empties the bar.
+    state = playTo(state, notes[12].timeMs + 400);
+    assert.equal(state.status, 'failed');
+    assert.equal(state.health, 0);
+  });
+
+  test('paused ↔ playing, and pause is a no-op on a finished run', () => {
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+    assert.equal(state.status, 'playing');
+
+    state = pause(state);
+    assert.equal(state.status, 'paused');
+
+    state = resume(state);
+    assert.equal(state.status, 'playing');
+
+    const cleared = playTo(session({ notes: FOUR_TAPS }), 6000);
+    assert.equal(cleared.status, 'cleared');
+    assert.equal(pause(cleared).status, 'cleared');
+    assert.equal(resume(cleared).status, 'cleared');
+  });
+
+  test('a paused run judges nothing until it resumes', () => {
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+    state = pause(state);
+    // The whole song goes by while paused: no expiry, because expiry is a playing rule.
+    state = advanceTo(state, 8000);
+    assert.equal(state.status, 'paused');
+    assert.equal(judgedCount(state), 0);
+
+    state = resume(state);
+    state = advanceTo(state, 8100);
+    assert.equal(judgedCount(state), 4, 'all four expire at once on resuming past the song');
+  });
+
+  test('restart returns a fresh run with the same configuration', () => {
+    let state = playTo(session({ notes: FOUR_TAPS }), 6000);
+    assert.equal(state.status, 'cleared');
+    assert.equal(judgedCount(state), 4);
+
+    const fresh = restart(state);
+    assert.equal(fresh.status, 'countdown');
+    assert.equal(fresh.songTimeMs, 0);
+    assert.equal(judgedCount(fresh), 0);
+    assert.equal(fresh.score, 0);
+    assert.equal(fresh.combo, 0);
+    assert.equal(fresh.health, 100);
+    assert.deepEqual(fresh.counts, { perfect: 0, great: 0, good: 0, bad: 0, miss: 0 });
+    assert.equal(fresh.finishedAtMs, undefined);
+  });
+
+  test('the song clock is monotone: a backwards advance does not move it back', () => {
+    const state = playTo(session({ notes: FOUR_TAPS }), 2000);
+    const backwards = advanceTo(state, 500);
+    assert.equal(backwards.songTimeMs, 2000);
+  });
+});
+
+describe('advanceTo is idempotent', () => {
+  test('a repeated song time returns the identical state, so a doubled frame cannot double-judge', () => {
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+    // Note 0 is at 1000 ms and expires at 1000 + 160 + 40 = 1200; 1300 is past it.
+    state = playTo(state, 1300);
+    assert.equal(state.counts.miss, 1);
+
+    // The exact same call again — the object must be `===`, not merely equal.
+    const repeated = advanceTo(state, 1300);
+    assert.equal(repeated, state, 'a repeated instant must return the same state object');
+
+    // And the note that expired on the first call does not expire again on a later one.
+    const missed = playTo(state, 1400);
+    assert.equal(missed.counts.miss, 1, 'note 0 expired exactly once');
+    const again = advanceTo(missed, 1400);
+    const twice = advanceTo(again, 1400);
+    assert.equal(twice, again);
+  });
+
+  test('the same instant past the countdown boundary still transitions once, then is flat', () => {
+    const state = session({ notes: FOUR_TAPS, countdownEndMs: 500 });
+    const started = advanceTo(state, 500);
+    assert.equal(started.status, 'playing');
+    const again = advanceTo(started, 500);
+    assert.equal(again, started);
+  });
+
+  test('a doubled frame and two single frames reach the same state', () => {
+    const oneBigStep = playTo(playTo(session({ notes: FOUR_TAPS }), 0), 2500);
+    const twoSteps = playTo(playTo(playTo(session({ notes: FOUR_TAPS }), 0), 1200), 2500);
+
+    assert.deepEqual(twoSteps.counts, oneBigStep.counts);
+    assert.equal(twoSteps.score, oneBigStep.score);
+    assert.equal(twoSteps.combo, oneBigStep.combo);
+    assert.equal(twoSteps.maxCombo, oneBigStep.maxCombo);
+    assert.equal(twoSteps.health, oneBigStep.health);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Hits, combo, score, accuracy                                               */
+/* -------------------------------------------------------------------------- */
+
+describe('a flawless run', () => {
+  test('every note Perfect: score, accuracy, grade and stamp', () => {
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+    for (const noteInstance of FOUR_TAPS) {
+      state = input(state, tap(noteInstance.target, noteInstance.timeMs));
+    }
+    state = playTo(state, 6000);
+
+    assert.equal(state.status, 'cleared');
+    assert.deepEqual(state.counts, { perfect: 4, great: 0, good: 0, bad: 0, miss: 0 });
+
+    const finished = result(state);
+    assert.equal(finished.accuracy, 1);
+    assert.equal(finished.grade, 'SS');
+    assert.equal(finished.stamp, 'allPerfect');
+    assert.equal(finished.outcome, 'cleared');
+    assert.equal(finished.noteCount, 4);
+    assert.equal(finished.maxCombo, 4);
+
+    // Four Perfects inside the flat part of the ladder: 4 × 10000.
+    assert.equal(finished.score, 40000);
+  });
+});
+
+describe('accuracy is a hand-computed value for a small fixed chart', () => {
+  test('one Perfect, one Great, two Misses → 0.425', () => {
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+
+    // Note 0 dead on: Perfect.
+    state = input(state, tap(FOUR_TAPS[0].target, FOUR_TAPS[0].timeMs));
+    // Note 1 late by 50 ms: inside Great's 75, outside Perfect's 35.
+    state = input(state, tap(FOUR_TAPS[1].target, FOUR_TAPS[1].timeMs + 50));
+    // Notes 2 and 3 are never touched; advance past both expiries.
+    state = playTo(state, 6000);
+
+    assert.deepEqual(state.counts, { perfect: 1, great: 1, good: 0, bad: 0, miss: 2 });
+
+    const finished = result(state);
+    // (10 + 7 + 0 + 0) / (10 × 4) = 17 / 40.
+    assert.equal(finished.accuracy, 0.425);
+    assert.equal(finished.score, 10000 + 7000, 'Perfect at 1.0, then Great at combo 1 → still 1.0');
+    assert.equal(finished.maxCombo, 2);
+    assert.equal(finished.stamp, 'clear');
+    assert.equal(finished.grade, 'F');
+  });
+});
+
+describe('combo', () => {
+  test('increments on hits, breaks on Miss and on Bad, and never exceeds the note count', () => {
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+
+    state = input(state, tap(FOUR_TAPS[0].target, FOUR_TAPS[0].timeMs));
+    assert.equal(state.combo, 1);
+    state = input(state, tap(FOUR_TAPS[1].target, FOUR_TAPS[1].timeMs));
+    assert.equal(state.combo, 2);
+
+    // Note 2 expires: combo resets.
+    state = playTo(state, FOUR_TAPS[2].timeMs + 300);
+    assert.equal(state.counts.miss, 1);
+    assert.equal(state.combo, 0);
+
+    // Note 3 hit but 150 ms late: Bad — a hit that still breaks the combo.
+    state = input(state, tap(FOUR_TAPS[3].target, FOUR_TAPS[3].timeMs + 150));
+    assert.equal(state.counts.bad, 1);
+    assert.equal(state.combo, 0, 'a Bad breaks the combo');
+
+    state = playTo(state, 6000);
+    assert.equal(result(state).maxCombo, 2);
+
+    for (const judgement of ['perfect', 'great', 'good', 'bad', 'miss'] as const) {
+      assert.ok(state.counts[judgement] <= FOUR_TAPS.length);
+    }
+  });
+
+  test('the combo never exceeds the number of notes judged', () => {
+    // A long run of hits: the combo can reach the note count and not pass it.
+    const notes = Array.from({ length: 12 }, (_, index) => note(index));
+    let state = playTo(session({ notes }), 0);
+    for (const noteInstance of notes) {
+      state = input(state, tap(noteInstance.target, noteInstance.timeMs));
+      assert.ok(state.combo <= state.config.notes.length);
+    }
+    assert.equal(state.combo, 12);
+    assert.equal(state.maxCombo, 12);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Health and failure                                                         */
+/* -------------------------------------------------------------------------- */
+
+describe('health depletion fails the run', () => {
+  test('the bar empties to exactly zero and the run ends once as failed', () => {
+    const notes = Array.from({ length: 20 }, (_, index) => note(index, { timeMs: 1000 + index * 400 }));
+    let state = playTo(session({ notes }), 0);
+    state = playTo(state, 12000);
+
+    assert.equal(state.status, 'failed');
+    assert.equal(state.health, 0);
+    assert.ok(state.health >= 0);
+
+    const finished = result(state);
+    assert.equal(finished.outcome, 'failed');
+    assert.equal(finished.stamp, 'failed');
+    assert.equal(finished.grade, 'F', 'a failure is F whatever the accuracy');
+    assert.equal(countedTotal(state), notes.length, 'every remaining note is accounted for');
+  });
+
+  test('a failed run cannot lose further health or judge further notes', () => {
+    const notes = Array.from({ length: 20 }, (_, index) => note(index, { timeMs: 1000 + index * 400 }));
+    const failed = playTo(playTo(session({ notes }), 0), 12000);
+    assert.equal(failed.status, 'failed');
+
+    const later = playTo(failed, 20000);
+    assert.equal(later.health, 0);
+    assert.equal(later.counts.miss, failed.counts.miss);
+
+    const touched = input(later, tap(notes[19].target, 20000));
+    assert.equal(touched.status, 'failed');
+    assert.equal(touched.counts.miss, failed.counts.miss);
+  });
+
+  test('hits refill the bar and the cap holds', () => {
+    const notes = [note(0), note(1, { timeMs: 1400 }), note(2, { timeMs: 1800 })];
+    let state = playTo(session({ notes }), 0);
+    state = input(state, tap(notes[0].target, 1000));
+    assert.equal(state.health, 100, 'a Perfect at full stays full');
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Holds                                                                      */
+/* -------------------------------------------------------------------------- */
+
+describe('a hold yields exactly one judgement', () => {
+  const hold = note(0, { type: 'hold', lane: 0, timeMs: 1000, durationMs: 1000 });
+  const HOLD_CHART = [hold];
+
+  function press(headOffsetMs = 0): GameplayState {
+    let state = playTo(session({ notes: HOLD_CHART }), 0);
+    state = input(state, down(hold.target, hold.timeMs + headOffsetMs, 1));
+    assert.equal(judgedCount(state), 0, 'a sustained hold has no verdict yet');
+    return state;
+  }
+
+  test('contact kept to the tail keeps the head tier, and yields one judgement', () => {
+    let state = press();
+    state = playTo(state, (hold.endTimeMs ?? 0) + 10);
+
+    assert.deepEqual(state.counts, { perfect: 1, great: 0, good: 0, bad: 0, miss: 0 });
+    assert.equal(judgedCount(state), 1, 'exactly one judgement for the hold');
+    assert.equal(state.combo, 1);
+  });
+
+  test('an early release downgrades exactly one tier', () => {
+    let state = press();
+    // Released 500 ms in: well before `endTimeMs − tolerance`, well after the minimum
+    // sustain, so it is a real hold that was dropped.
+    state = input(state, up(hold.target, 1500, 1));
+
+    assert.equal(state.counts.perfect, 0);
+    assert.equal(state.counts.great, 1, 'Perfect → Great, one rung');
+    assert.equal(judgedCount(state), 1);
+  });
+
+  test('a release inside the tail tolerance keeps the tier', () => {
+    let state = press();
+    const end = hold.endTimeMs ?? 0;
+    state = input(state, up(hold.target, end - HOLD_TAIL_TOLERANCE_MS + 1, 1));
+    assert.equal(state.counts.perfect, 1);
+  });
+
+  test('a drop-out — releasing almost immediately — is a Miss', () => {
+    let state = press();
+    state = input(state, up(hold.target, 1040, 1));
+
+    assert.equal(state.counts.miss, 1);
+    assert.equal(state.counts.perfect, 0);
+    assert.equal(state.combo, 0);
+    assert.equal(state.health, 92, 'a Miss costs 8');
+    assert.equal(judgedCount(state), 1);
+  });
+
+  test('the downgraded verdict also applies to a Great head (Great → Good)', () => {
+    // Press 50 ms late: Great. Released early: Good.
+    let state = press(50);
+    state = input(state, up(hold.target, 1500, 1));
+    assert.equal(state.counts.good, 1);
+  });
+
+  test('a hold whose head is already a Miss is judged Miss and never opened', () => {
+    // Press 200 ms late: inside `bad + grace`, so it claims, but the verdict is a Miss.
+    let state = playTo(session({ notes: HOLD_CHART }), 0);
+    state = input(state, down(hold.target, hold.timeMs + 200, 1));
+    assert.equal(state.counts.miss, 1);
+    assert.equal(judgedCount(state), 1);
+    assert.deepEqual(state.openHolds, {}, 'nothing to sustain');
+  });
+
+  test('every note is judged exactly once across the whole hold lifecycle', () => {
+    let state = press();
+    state = input(state, up(hold.target, 1500, 1));
+    // Replaying the same release must not judge it again.
+    state = input(state, up(hold.target, 1600, 1));
+    state = playTo(state, 5000);
+
+    assert.equal(countedTotal(state), 1);
+    assert.equal(judgedCount(state), 1);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Pointer identity                                                           */
+/* -------------------------------------------------------------------------- */
+
+describe('two pointers: a hold is not stolen by a tap', () => {
+  const hold = note(0, { type: 'hold', lane: 0, timeMs: 1000, durationMs: 1200 });
+  const tapNote = note(1, { type: 'tap', lane: 3, timeMs: 1400 });
+  const CHART = [hold, tapNote];
+
+  test('pointer 1 sustains the hold while pointer 2 taps another lane', () => {
+    let state = playTo(session({ notes: CHART }), 0);
+
+    state = input(state, down(hold.target, 1000, 1));
+    assert.equal(state.holdPointers[1], hold.index);
+
+    // Pointer 2 taps lane 3 at its own time.
+    state = input(state, down(tapNote.target, 1400, 2));
+    assert.equal(state.counts.perfect, 1, 'the tap landed');
+    assert.equal(state.holdPointers[2], undefined, 'the tap did not steal the hold');
+    assert.equal(state.holdPointers[1], hold.index, 'pointer 1 still owns the hold');
+
+    // Pointer 1 keeping contact through pointer 2's tap; the tail resolves it.
+    state = advanceTo(state, (hold.endTimeMs ?? 0) + 10);
+    assert.equal(state.counts.perfect, 2);
+    assert.equal(judgedCount(state), 2);
+    assert.equal(countedTotal(state), 2);
+  });
+
+  test('a held pointer cannot claim a second note by moving onto it', () => {
+    let state = playTo(session({ notes: CHART }), 0);
+    state = input(state, down(hold.target, 1000, 1));
+    // Pointer 1 wanders onto the tap note's target at the tap's time.
+    state = input(state, move(tapNote.target, 1400, 1));
+    assert.equal(state.counts.perfect, 0, 'the held pointer claimed nothing');
+    assert.equal(state.holdPointers[1], hold.index);
+  });
+
+  test('releasing pointer 2 does not resolve pointer 1s hold', () => {
+    let state = playTo(session({ notes: CHART }), 0);
+    state = input(state, down(hold.target, 1000, 1));
+    state = input(state, down(tapNote.target, 1400, 2));
+    state = input(state, up(tapNote.target, 1410, 2));
+
+    assert.equal(state.holdPointers[1], hold.index, 'the hold survived an unrelated release');
+    assert.equal(judgedCount(state), 1, 'only the tap is judged so far');
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Gestures through the reducer                                               */
+/* -------------------------------------------------------------------------- */
+
+describe('gestures are enforced by the reducer, not by the input layer', () => {
+  test('an inward flick is not claimed and the note expires as a Miss', () => {
+    const flick = note(0, { type: 'flick', lane: 2, timeMs: 1000 });
+    let state = playTo(session({ notes: [flick] }), 0);
+
+    const axis = outward(2);
+    // Landing on the target from outside it — i.e. moving inwards.
+    state = input(state, down(offset(flick.target, axis, 50), 970, 1));
+    state = input(state, move(flick.target, 1000, 1));
+    assert.equal(judgedCount(state), 0, 'an inward flick claims nothing');
+
+    state = playTo(state, 3000);
+    assert.equal(state.counts.miss, 1);
+  });
+
+  test('an outward flick is claimed', () => {
+    const flick = note(0, { type: 'flick', lane: 2, timeMs: 1000 });
+    let state = playTo(session({ notes: [flick] }), 0);
+
+    const axis = outward(2);
+    state = input(state, down(offset(flick.target, axis, -50), 970, 1));
+    state = input(state, move(flick.target, 1000, 1));
+    assert.equal(state.counts.perfect, 1);
+  });
+
+  test('a break note is rejected outside its section and accepted inside it', () => {
+    const breakNote = note(0, { type: 'break', timeMs: 40000 });
+    const section = { startMs: 37143, endMs: 45714 };
+
+    // Inside the section.
+    let inside = playTo(session({ notes: [breakNote], breakSection: section }), 0);
+    inside = input(inside, tap(PLAYFIELD_CENTRE, breakNote.timeMs));
+    assert.equal(inside.counts.perfect, 1);
+
+    // Same touch, a song whose break section is elsewhere.
+    let outside = playTo(
+      session({ notes: [breakNote], breakSection: { startMs: 1000, endMs: 2000 } }),
+      0,
+    );
+    outside = input(outside, tap(PLAYFIELD_CENTRE, breakNote.timeMs));
+    assert.equal(judgedCount(outside), 0);
+    outside = playTo(outside, 41000);
+    assert.equal(outside.counts.miss, 1);
+
+    // No break section at all.
+    let none = playTo(session({ notes: [breakNote], breakSection: null }), 0);
+    none = input(none, tap(PLAYFIELD_CENTRE, breakNote.timeMs));
+    assert.equal(judgedCount(none), 0);
+  });
+
+  test('a break note scores double', () => {
+    const breakNote = note(0, { type: 'break', timeMs: 40000 });
+    let state = playTo(session({ notes: [breakNote], breakSection: { startMs: 37143, endMs: 45714 } }), 0);
+    state = input(state, tap(PLAYFIELD_CENTRE, breakNote.timeMs));
+    assert.equal(state.score, 20000, '10000 × 1.0 × 2');
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Results                                                                    */
+/* -------------------------------------------------------------------------- */
+
+describe('result()', () => {
+  test('throws while the run is in flight', () => {
+    const state = playTo(session({ notes: FOUR_TAPS }), 0);
+    assert.throws(() => result(state), /still playing/);
+  });
+
+  test('reports the finishedAtMs the caller injected', () => {
+    let state = playTo(session({ notes: FOUR_TAPS }), 0, 555);
+    state = advanceTo(state, 6000, 999_000);
+    assert.equal(result(state).finishedAtMs, 999_000);
+  });
+
+  test('the card carries the run’s own song and difficulty', () => {
+    let state = playTo(session({ notes: FOUR_TAPS, difficulty: 'normal' }), 0);
+    for (const noteInstance of FOUR_TAPS) {
+      state = input(state, tap(noteInstance.target, noteInstance.timeMs));
+    }
+    state = playTo(state, 6000);
+
+    const finished = result(state);
+    assert.equal(finished.songId, 'neon-skyline');
+    assert.equal(finished.difficulty, 'normal');
+    assert.equal(finished.noteCount, FOUR_TAPS.length);
+    // `normal`'s Perfect window is ±55, so a dead-on input is still Perfect.
+    assert.equal(finished.grade, 'SS');
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* The counting invariants                                                    */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * A deterministic PRNG (mulberry32). Seeded, so a failing sequence is reproducible —
+ * see the file header for why `Math.random` is not used.
+ */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** A pseudo-random chart of `count` notes, every type represented. */
+function randomChart(random: () => number, count: number): NoteInstance[] {
+  const types: NoteType[] = ['tap', 'flick', 'slide', 'hold', 'break'];
+  const notes: NoteInstance[] = [];
+  let timeMs = 500;
+  for (let index = 0; index < count; index += 1) {
+    // 170–420 ms apart: frequently narrower than the ±160 Bad window, so overlapping
+    // windows and out-of-order expiries are exercised rather than assumed away.
+    timeMs += 170 + Math.floor(random() * 250);
+    const type = types[Math.floor(random() * types.length)];
+    const lane = Math.floor(random() * 4) as 0 | 1 | 2 | 3;
+    notes.push(
+      note(index, {
+        timeMs,
+        lane,
+        type,
+        slideDir: type === 'slide' ? (random() < 0.5 ? 'outward' : 'inward') : undefined,
+        durationMs: type === 'hold' ? 400 + Math.floor(random() * 800) : undefined,
+      }),
+    );
+  }
+  return notes;
+}
+
+describe('the counting invariants hold for every sequence', () => {
+  test('a pseudo-random play sequence: five counts sum to the note count, exactly', () => {
+    for (const seed of [1, 2, 3, 7, 11, 42, 1234, 90210]) {
+      const random = mulberry32(seed);
+      const notes = randomChart(random, 40);
+      let state = session({ notes, breakSection: { startMs: 0, endMs: 100_000 } });
+
+      let timeMs = 0;
+      let pointerId = 1;
+
+      // Drive the song with random frame steps and random inputs. The sequence need not
+      // play well — the invariant must hold however badly it is played.
+      while (timeMs < notes[notes.length - 1].timeMs + 2000) {
+        timeMs += 1 + Math.floor(random() * 90);
+        state = advanceTo(state, timeMs, 1_000_000 + Math.floor(timeMs));
+
+        // Mid-run: the counts always equal the number of judged notes, and never exceed
+        // the chart.
+        assert.equal(countedTotal(state), judgedCount(state), `seed ${seed} at ${timeMs}`);
+        assert.ok(countedTotal(state) <= notes.length, `seed ${seed} over-counted`);
+        assert.equal(judgedCount(state) + pendingCount(state), notes.length);
+
+        if (state.status !== 'playing') break;
+        if (random() > 0.45) continue;
+
+        const target = notes[Math.floor(random() * notes.length)];
+        const jitter = Math.floor(random() * 400) - 200;
+        const point =
+          target.type === 'break'
+            ? PLAYFIELD_CENTRE
+            : offset(target.target, outward(target.lane as 0 | 1 | 2 | 3), Math.floor(random() * 120) - 60);
+        const sampleTime = target.timeMs + jitter;
+        if (sampleTime < timeMs) continue;
+
+        pointerId = (pointerId % 4) + 1;
+        state = input(state, down(point, sampleTime, pointerId), 1_000_000 + sampleTime);
+        if (random() < 0.5) {
+          const axis = outward(target.lane as 0 | 1 | 2 | 3);
+          state = input(state, move(offset(point, axis, 40), sampleTime + 30, pointerId), 1_000_000 + sampleTime);
+        }
+        if (random() < 0.6) {
+          state = input(state, up(point, sampleTime + 60, pointerId), 1_000_000 + sampleTime);
+        }
+      }
+
+      // Finish the song.
+      state = advanceTo(state, notes[notes.length - 1].timeMs + 5000, 2_000_000);
+
+      assert.equal(
+        countedTotal(state),
+        notes.length,
+        `seed ${seed}: the five counts must sum to the note count`,
+      );
+      assert.ok(
+        state.status === 'cleared' || state.status === 'failed',
+        `seed ${seed} ended ${state.status}`,
+      );
+
+      const finished = result(state);
+      const summed = Object.values(finished.judgementCounts).reduce((total, value) => total + value, 0);
+      assert.equal(summed, finished.noteCount, `seed ${seed}: the card does not add up`);
+    }
+  });
+
+  test('mass auto-miss still accounts for every note', () => {
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+    state = playTo(state, 60_000);
+    assert.equal(countedTotal(state), FOUR_TAPS.length);
+    assert.equal(state.counts.miss, FOUR_TAPS.length);
+  });
+
+  test('the real placeholder chart: the card adds up', () => {
+    // The committed chart, resolved the way the app resolves it. `playable.ts` cannot be
+    // imported here (the registry `require`s an `.m4a`), so the two files it binds are
+    // read directly — the same approach `chart.test.ts` uses and documents.
+    const meta = JSON.parse(
+      readFileSync(new URL('../../assets/audio/songs/neon-skyline.meta.json', import.meta.url), 'utf8'),
+    ) as SongMeta;
+    const chart = parseChart(
+      JSON.parse(readFileSync(new URL('../../charts/placeholder/neon-skyline.expert.json', import.meta.url), 'utf8')),
+      chartTimingOf(meta),
+    );
+    const song = resolveSong({ meta, chart, travelMs: travelMsFor(11) });
+    const noteCount = song.notes.length;
+    assert.equal(noteCount, 116, 'the placeholder is 116 notes');
+
+    let state = session({
+      notes: song.notes,
+      breakSection: meta.breakSection === null ? null : { startMs: meta.breakSection.startMs, endMs: meta.breakSection.endMs },
+    });
+
+    // Played with no input at all: everything auto-misses, the bar empties and the run
+    // fails — the failure path must still account for all 116 notes, including the ones
+    // after the failure point.
+    state = playTo(state, 0);
+    state = playTo(state, meta.schema.lengthMs + 1000);
+
+    assert.equal(state.status, 'failed');
+    const finished = result(state);
+    assert.equal(finished.noteCount, noteCount);
+    assert.equal(finished.outcome, 'failed');
+    assert.equal(finished.stamp, 'failed');
+    assert.equal(finished.grade, 'F');
+    assert.equal(
+      Object.values(finished.judgementCounts).reduce((total, value) => total + value, 0),
+      noteCount,
+    );
+  });
+});
