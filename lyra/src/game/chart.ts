@@ -12,8 +12,18 @@
  * reason: a wrong chart is an authoring bug, and the place to find it is load, where
  * the message can name the offending note — not the playfield, where a note that
  * never appears looks like a missed input. So every note-level failure names the
- * note's index in the file (`chart: note 37 has lane 4; lanes are 0–3`), which is the
+ * note's index in the file (`chart: note 37 has lane 6; lanes are 0–5`), which is the
  * number a person editing the JSON counts to.
+ *
+ * # The lane range is derived, not written down
+ *
+ * The valid lane indices are `0 … LANE_ORDER.length − 1`, taken from `@/game/geometry`, so the
+ * six-lane layout widened the format without a second place to update. Before that the range was
+ * a literal `[0, 1, 2, 3]`, and the failure mode of leaving it behind is silent in the direction
+ * that matters: a validator that refuses a lane the geometry supports turns a playable note into a
+ * load error, while a validator that *accepts* too wide a range resolves the note onto lane 0's
+ * geometry through `song.ts#laneGeometryFor`'s fallback and draws it in the wrong place with no
+ * symptom at all. One definition of "how many lanes" is the guard for both.
  *
  * # Why the timing comes in as an argument
  *
@@ -64,6 +74,7 @@
  */
 
 import { DIFFICULTY_IDS, NOTE_TYPES, SONG_IDS, type DifficultyId, type NoteType, type SongId } from '@/assets/types';
+import { LANE_ORDER } from '@/game/geometry';
 import type { Chart, ChartHeader, ChartNote, SlideDir } from '@/game/types';
 
 /**
@@ -78,8 +89,23 @@ export const CHART_SCHEMA_VERSION = 1;
 /** `slideDir` is a closed set of two, both meaningful (outward is the default). */
 const SLIDE_DIRS: readonly SlideDir[] = ['outward', 'inward'];
 
-/** Lane indices a chart may author. `LaneIndex` is exactly this in `geometry.ts`. */
-const LANE_INDICES: readonly number[] = [0, 1, 2, 3];
+/**
+ * Lane indices a chart may author, **derived from `LANE_ORDER`** rather than written out.
+ *
+ * A literal `[0, 1, 2, 3]` lived here until the six-lane layout widened the format, and it is
+ * exactly the kind of constant that lies: the layout gained two lanes and this validator kept
+ * accepting only four, so a valid chart would have been refused by a message naming a range the
+ * geometry no longer had. Deriving it means "how many lanes" has one definition
+ * (`@/game/geometry#LANE_ORDER`) and `LaneIndex` is exactly this set.
+ *
+ * `@/game/geometry` is pure and Node-loadable — its only imports are `@/design/canvas`,
+ * `@/assets/types` as a type and `./tuning` — which is what lets `chart.test.ts` keep running
+ * under `node --test`.
+ */
+const LANE_INDICES: readonly number[] = LANE_ORDER.map((_, index) => index);
+
+/** `0–${LANE_INDICES.length - 1}`, built once so the rejection message cannot drift from the range. */
+const LANE_RANGE = `0–${LANE_INDICES.length - 1}`;
 
 /** The keys a header may carry; anything else is a typo the validator must not ignore. */
 const HEADER_KEYS: readonly string[] = [
@@ -275,11 +301,11 @@ function parseNote(value: unknown, index: number): ChartNote {
 
   // `lane` is required on every note and *ignored* for `break` — see the header. It must
   // still be an integer, so a `"lane": "2"` is caught, but any integer is accepted for a
-  // break rather than 0–3: the field carries no meaning there and phase 4's validator is
+  // break rather than a lane range: the field carries no meaning there and phase 4's validator is
   // told to exempt break from lane validity rather than this format inventing a constraint.
   const lane = requireInteger(value, 'lane', where, index);
   if (noteType !== 'break' && !LANE_INDICES.includes(lane)) {
-    fail(`${where} has lane ${lane}; lanes are 0–3`, index);
+    fail(`${where} has lane ${lane}; lanes are ${LANE_RANGE}`, index);
   }
 
   const note: ChartNote = { timeMs, lane: lane as ChartNote['lane'], type: noteType };

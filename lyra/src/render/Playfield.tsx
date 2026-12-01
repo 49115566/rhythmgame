@@ -245,7 +245,7 @@ export function Playfield({
       />
 
       {/*
-       * The four lane rails — three stacked strokes each, widest and faintest first, so the
+       * The six lane rails — three stacked strokes each, widest and faintest first, so the
        * halo sits under the glow and the glow under the core.
        *
        * `LANE_RAY_OPACITY` is applied once, here, rather than on each band: the constant means
@@ -255,6 +255,10 @@ export function Playfield({
        *
        * The gradient is defined once per lane and handed to all three strokes, because they share
        * one `start`/`end`: three definitions would be three chances for the direction to drift.
+       *
+       * Since the six-lane layout this draws six rails with no change beyond the list it maps:
+       * two of them are exactly horizontal, at `y = 480` on the playfield's left and right sides,
+       * and a horizontal `LinearGradient` is a gradient the engine already handles.
        */}
       {layout.lanes.map(lane => (
         <LaneRail key={`lane-${lane.id}`} lane={lane} palette={palette} bands={bands} />
@@ -282,8 +286,15 @@ export function Playfield({
         />
       </Path>
 
-      {/* A short tick at each vertex, pointing inward — see `layout.ts#diamondVertexTicks`. */}
-      {diamondVertexTicks(layout.diamond).map(tick => (
+      {/*
+       * A short tick at each vertex, pointing inward — see `layout.ts#diamondVertexTicks`.
+       *
+       * The **horizontal pair is omitted** since the six-lane layout: the left and right lanes run
+       * along `y = 480` and the diamond's left and right vertices sit exactly on them, so a tick
+       * there would be a brighter 22 px segment of the rail it lies on. The top and bottom vertices
+       * no lane reaches, so those two ticks still mark the rhombus.
+       */}
+      {diamondVertexTicks(layout.diamond, { omitHorizontalAxis: true }).map(tick => (
         <Line
           key={`tick-${tick.vertex.x}-${tick.vertex.y}`}
           p1={tick.vertex}

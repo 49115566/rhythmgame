@@ -32,7 +32,14 @@ import { describe, test } from 'node:test';
 
 import type { SongMeta } from '@/assets/types';
 import { parseChart } from '@/game/chart';
-import { LANES, PLAYFIELD_CENTRE, hitTargetCentre, laneUnitOutward, type Point } from '@/game/geometry';
+import {
+  LANES,
+  PLAYFIELD_CENTRE,
+  hitTargetCentre,
+  laneUnitOutward,
+  type LaneIndex,
+  type Point,
+} from '@/game/geometry';
 import {
   advanceTo,
   countedTotal,
@@ -62,7 +69,7 @@ import { computeStageRect } from '@/ui/stageMetrics';
 
 type NoteOptions = {
   timeMs?: number;
-  lane?: 0 | 1 | 2 | 3;
+  lane?: LaneIndex;
   type?: NoteType;
   slideDir?: SlideDir;
   durationMs?: number;
@@ -70,7 +77,10 @@ type NoteOptions = {
 
 /** A `NoteInstance` shaped the way `song.ts` resolves one. */
 function note(index: number, options: NoteOptions = {}): NoteInstance {
-  const laneIndex = options.lane ?? (index % 4 as 0 | 1 | 2 | 3);
+  // Spread over however many lanes the geometry has rather than a literal four: the six-lane
+  // layout should flow through these fixtures without a second edit, and `LANES.length` is what
+  // the chart format's own range is derived from.
+  const laneIndex = options.lane ?? ((index % LANES.length) as LaneIndex);
   const type = options.type ?? 'tap';
   const geometry = LANES[laneIndex];
   const resolved: NoteInstance = {
@@ -117,7 +127,7 @@ function playTo(state: GameplayState, timeMs: number, wallClockMs = 1_000_000): 
 }
 
 /** The lane's outward unit vector, from the real geometry. */
-function outward(laneIndex: 0 | 1 | 2 | 3): Point {
+function outward(laneIndex: LaneIndex): Point {
   const lane = LANES[laneIndex];
   const length = Math.hypot(lane.to.x - lane.from.x, lane.to.y - lane.from.y);
   return { x: (lane.to.x - lane.from.x) / length, y: (lane.to.y - lane.from.y) / length };
@@ -725,7 +735,7 @@ function randomChart(random: () => number, count: number): NoteInstance[] {
     // windows and out-of-order expiries are exercised rather than assumed away.
     timeMs += 170 + Math.floor(random() * 250);
     const type = types[Math.floor(random() * types.length)];
-    const lane = Math.floor(random() * 4) as 0 | 1 | 2 | 3;
+    const lane = Math.floor(random() * LANES.length) as LaneIndex;
     notes.push(
       note(index, {
         timeMs,
@@ -769,14 +779,14 @@ describe('the counting invariants hold for every sequence', () => {
         const point =
           target.type === 'break'
             ? PLAYFIELD_CENTRE
-            : offset(target.target, outward(target.lane as 0 | 1 | 2 | 3), Math.floor(random() * 120) - 60);
+            : offset(target.target, outward(target.lane), Math.floor(random() * 120) - 60);
         const sampleTime = target.timeMs + jitter;
         if (sampleTime < timeMs) continue;
 
         pointerId = (pointerId % 4) + 1;
         state = input(state, down(point, sampleTime, pointerId), 1_000_000 + sampleTime);
         if (random() < 0.5) {
-          const axis = outward(target.lane as 0 | 1 | 2 | 3);
+          const axis = outward(target.lane);
           state = input(state, move(offset(point, axis, 40), sampleTime + 30, pointerId), 1_000_000 + sampleTime);
         }
         if (random() < 0.6) {

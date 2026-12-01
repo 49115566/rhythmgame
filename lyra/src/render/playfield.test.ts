@@ -562,7 +562,7 @@ describe('sprites stay on the canvas', () => {
        *
        * `song.ts` gives a break `target = layout.centre` and lane 0's geometry as an inert
        * placeholder, and `NoteSprite` draws it from `note.target` to `note.target` at rotation
-       * 0. So it is **stationary at the centre**, not travelling each of four lanes — sweeping
+       * 0. So it is **stationary at the centre**, not travelling each lane — sweeping
        * it over the lanes, as this test used to, modelled a picture the renderer cannot
        * produce. At 1600 the error was invisible (a break's y does not move either way); at
        * 2027 the wrong model put its ink at x = −1.71 px, i.e. a red test caused by the test.
@@ -570,7 +570,13 @@ describe('sprites stay on the canvas', () => {
        * Its *size* does still depend on progress (`noteScaleAt`), so the sweep covers every
        * progress rather than one placement: the largest ink is at the cull bound.
        */
-      const breakLane: Lane = { id: 'upperLeft', from: layout.centre, to: layout.centre };
+      const breakLane: Lane = {
+        id: 'upperLeft',
+        from: layout.centre,
+        anchor: layout.centre,
+        to: layout.centre,
+        inset: 0,
+      };
       for (const skin of SKIN_IDS) {
         const frame = frameFor(skin, 'break');
         for (const progress of sweepProgresses()) {
@@ -1090,7 +1096,7 @@ describe('the playfield’s static surface — phase 4, milestone 5', () => {
     );
   });
 
-  test('the diamond’s four vertex ticks stay inside the diamond and the playfield', () => {
+  test('the diamond’s vertex ticks stay inside the diamond and the playfield', () => {
     /*
      * The diamond's top and bottom vertices sit exactly on the playfield's edges (`y = 140` and
      * `y = 820`), so an *outward* tick at either would land in the HUD's zone — `score_value`'s box
@@ -1130,6 +1136,61 @@ describe('the playfield’s static surface — phase 4, milestone 5', () => {
       DIAMOND_TICK_PX < halfHeight,
       `a ${DIAMOND_TICK_PX} px tick is not short against a ${halfHeight} px half-height`,
     );
+  });
+
+  test('the two ticks the renderer omits would lie exactly on the edge lanes’ rails', () => {
+    // The six-lane layout's one ink collision, asserted so the omission in `Playfield.tsx` has a
+    // reason a test can state. The diamond's left and right vertices are at `y = 480`, which is the
+    // edge lanes' own `y` — so an inward tick at either points **along** the rail it sits on and
+    // marks nothing, while the top and bottom vertices stay clear of every lane and keep their
+    // ticks.
+    for (const width of SWEEP_CANVAS_WIDTHS) {
+      const layout = gameplayLayout(width);
+      const all = diamondVertexTicks(layout.diamond);
+      const drawn = diamondVertexTicks(layout.diamond, { omitHorizontalAxis: true });
+
+      assert.equal(drawn.length, 2, `${width}px canvas: only the top and bottom ticks survive`);
+      assert.deepEqual(
+        drawn.map(tick => tick.vertex.y),
+        [layout.diamond[0]?.y, layout.diamond[2]?.y],
+        `${width}px canvas: the surviving ticks must be the vertical pair`,
+      );
+
+      // Compared by coordinate, not by identity: these are two separate calls and so two separate
+      // arrays of objects.
+      const isDrawn = (tick: { vertex: { x: number; y: number } }) =>
+        drawn.some(other => other.vertex.x === tick.vertex.x && other.vertex.y === tick.vertex.y);
+      const omitted = all.filter(tick => !isDrawn(tick));
+      assert.equal(omitted.length, 2);
+      for (const tick of omitted) {
+        // The omitted vertex is on the horizontal axis, and the lane that passes through it is one
+        // of the two edge lanes — same `y`, and the vertex lies between its spawn point and target.
+        assert.equal(tick.vertex.y, layout.centre.y, `${width}px canvas: an omitted tick is not horizontal`);
+        const lane = layout.lanes.find(candidate => {
+          if (candidate.from.y !== tick.vertex.y || candidate.to.y !== tick.vertex.y) return false;
+          const low = Math.min(candidate.from.x, candidate.to.x);
+          const high = Math.max(candidate.from.x, candidate.to.x);
+          return tick.vertex.x >= low && tick.vertex.x <= high;
+        });
+        assert.ok(lane, `${width}px canvas: no edge lane runs through the omitted tick at x = ${tick.vertex.x}`);
+        assert.ok(
+          lane.id === 'left' || lane.id === 'right',
+          `${width}px canvas: the tick at x = ${tick.vertex.x} lies on ${lane.id}, which is not an edge lane`,
+        );
+        // And the tick's own direction is along `x`, which is what makes it coincide with the rail
+        // rather than merely cross it.
+        approx(tick.tip.y, tick.vertex.y, 1e-9);
+      }
+
+      // The retained pair, by contrast, is vertical and clear of every lane.
+      for (const tick of drawn) {
+        approx(tick.vertex.x, layout.centre.x, 1e-9);
+        for (const lane of layout.lanes) {
+          const onLane = lane.from.y === tick.vertex.y && lane.to.y === tick.vertex.y;
+          assert.ok(!onLane, `${width}px canvas: ${lane.id} runs through a retained diamond tick`);
+        }
+      }
+    }
   });
 
   test('the rail bands nest as three widths around one core', () => {

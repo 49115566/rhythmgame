@@ -24,7 +24,15 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import { DIFFICULTY_IDS } from '@/assets/types';
-import { LANES, PLAYFIELD_CENTRE, gameplayLayout, hitTargetCentre, targetRingRadius, type Point } from '@/game/geometry';
+import {
+  LANES,
+  PLAYFIELD_CENTRE,
+  gameplayLayout,
+  hitTargetCentre,
+  targetRingRadius,
+  type LaneIndex,
+  type Point,
+} from '@/game/geometry';
 import {
   appendPointerSample,
   claimNote,
@@ -63,7 +71,7 @@ const EXPERT: JudgementWindows = { perfect: 35, great: 75, good: 110, bad: 160 }
 
 type NoteOptions = {
   timeMs?: number;
-  lane?: 0 | 1 | 2 | 3;
+  lane?: LaneIndex;
   type?: NoteType;
   slideDir?: SlideDir;
   durationMs?: number;
@@ -129,7 +137,7 @@ function straightTrail(
 }
 
 /** The lane's outward unit direction, from the real geometry. */
-function outward(laneIndex: 0 | 1 | 2 | 3): Point {
+function outward(laneIndex: LaneIndex): Point {
   const lane = LANES[laneIndex];
   const length = Math.hypot(lane.to.x - lane.from.x, lane.to.y - lane.from.y);
   return { x: (lane.to.x - lane.from.x) / length, y: (lane.to.y - lane.from.y) / length };
@@ -445,7 +453,7 @@ describe('targeting is nearest-first within the window', () => {
       const corner = targetRingRadius('tap');
       const rim = targetRingRadius('break');
 
-      // Centre-to-centre clearance, all four lanes.
+      // Centre-to-centre clearance, all six lanes.
       for (const lane of layout.lanes) {
         const centre = hitTargetCentre(lane);
         const apart = Math.hypot(centre.x - layout.centre.x, centre.y - layout.centre.y);
@@ -455,17 +463,38 @@ describe('targeting is nearest-first within the window', () => {
         );
       }
 
-      // The rim's own bounding box against the corner ring's, which is the tight direction.
+      // The rim's own bounding box against the corner ring's, which is the tight direction — for
+      // the **corner** lanes only, and that restriction is the six-lane layout's doing. The two
+      // edge targets sit on the rim's own horizontal midline (`y = 480`), so their *vertical* offset
+      // from the centre is zero and a vertical-band measure would report a −250 px "gap" for two
+      // discs that are 632 px apart horizontally. The Euclidean assertion above is the honest one
+      // for every lane; this one is about the diagonal lanes' vertical approach, which is the
+      // tightest distance in the playfield and stays a claim about them.
       const nearest = Math.min(
-        ...layout.lanes.map(lane => {
-          const centre = hitTargetCentre(lane);
-          return Math.abs(centre.y - layout.centre.y) - (rim + corner);
-        }),
+        ...layout.lanes
+          .filter(lane => lane.id !== 'left' && lane.id !== 'right')
+          .map(lane => {
+            const centre = hitTargetCentre(lane);
+            return Math.abs(centre.y - layout.centre.y) - (rim + corner);
+          }),
       );
       assert.ok(
         nearest > 0,
         `at ${width} px the break rim reaches into a corner ring vertically: ${nearest.toFixed(2)} px of gap`,
       );
+
+      // And the edge lanes' own tight direction is horizontal: their rings clear the rim by the
+      // same 250 px budget against a 632–946 px horizontal separation.
+      for (const id of ['left', 'right'] as const) {
+        const lane = layout.lanes.find(candidate => candidate.id === id);
+        assert.ok(lane, `at ${width} px the layout has no ${id} lane`);
+        const centre = hitTargetCentre(lane);
+        const horizontal = Math.abs(centre.x - layout.centre.x) - (rim + corner);
+        assert.ok(
+          horizontal > 0,
+          `at ${width} px the break rim reaches into the ${id} ring horizontally: ${horizontal.toFixed(2)} px of gap`,
+        );
+      }
     }
   });
 
@@ -555,8 +584,12 @@ describe('flick needs outward motion', () => {
     assert.equal(result.claimed, undefined);
   });
 
-  test('the four lanes each measure along their own axis', () => {
-    for (const laneIndex of [0, 1, 2, 3] as const) {
+  test('all six lanes each measure along their own axis', () => {
+    // Extended to six by the six-lane layout. The two edge lanes are the interesting entries: their
+    // axis is exactly `(∓1, 0)`, so for the first time an inward flick is a purely *horizontal*
+    // gesture in the wrong direction, and a sign error in `laneUnitOutward` would be invisible in
+    // the diagonal cases (where both components are non-zero and a flip looks like a different lane).
+    for (const laneIndex of [0, 1, 2, 3, 4, 5] as const) {
       const flick = note({ type: 'flick', lane: laneIndex, index: laneIndex });
       const axis = outward(laneIndex);
       const trail = straightTrail(offset(flick.target, axis, -40), flick.target, 1000, 40);
@@ -567,6 +600,34 @@ describe('flick needs outward motion', () => {
       const rejected = claimNote([flick], sample(flick.target, 1000, 'move'), inward, NO_BREAK_SECTION);
       assert.equal(rejected.claimed, undefined, `lane ${laneIndex} accepted an inward flick`);
     }
+
+    // The edge lanes' axes, stated exactly: the left lane's outward direction is `−x`, so a
+    // *rightward* flick on it is inward and must be rejected while a leftward one is accepted.
+    assert.deepEqual(outward(4), { x: -1, y: 0 });
+    assert.deepEqual(outward(5), { x: 1, y: 0 });
+
+    const leftFlick = note({ type: 'flick', lane: 4, index: 0 });
+    const rightward = straightTrail(
+      offset(leftFlick.target, { x: 1, y: 0 }, -40),
+      leftFlick.target,
+      1000,
+      40,
+    );
+    assert.equal(
+      claimNote([leftFlick], sample(leftFlick.target, 1000, 'move'), rightward, NO_BREAK_SECTION).claimed,
+      undefined,
+      'a rightward swipe on the left lane is an inward flick and must not claim it',
+    );
+    const leftward = straightTrail(
+      offset(leftFlick.target, { x: -1, y: 0 }, -40),
+      leftFlick.target,
+      1000,
+      40,
+    );
+    assert.ok(
+      claimNote([leftFlick], sample(leftFlick.target, 1000, 'move'), leftward, NO_BREAK_SECTION).claimed,
+      'a leftward swipe on the left lane is an outward flick and must claim it',
+    );
   });
 });
 

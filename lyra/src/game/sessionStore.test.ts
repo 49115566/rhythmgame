@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, test } from 'node:test';
 
 import { advanceTo, pause, start, type GameplayState } from '@/game/session';
-import { LANES, hitTargetCentre } from '@/game/geometry';
+import { LANES, hitTargetCentre, type LaneIndex } from '@/game/geometry';
 import type { NoteInstance } from '@/game/types';
 import {
   clear,
@@ -41,11 +41,12 @@ function run(overrides: Partial<Parameters<typeof start>[0]> = {}): GameplayStat
 
 /** One tap note, resolved the way `song.ts` resolves one. */
 function note(index: number): NoteInstance {
-  const geometry = LANES[index % 4 as 0 | 1 | 2 | 3];
+  const lane = (index % LANES.length) as LaneIndex;
+  const geometry = LANES[lane];
   return {
     index,
     timeMs: 1000 + index * 400,
-    lane: index % 4 as 0 | 1 | 2 | 3,
+    lane,
     type: 'tap',
     geometry,
     target: hitTargetCentre(geometry),

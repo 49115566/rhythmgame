@@ -23,17 +23,49 @@ import { hitRadiusPxFor } from './tuning';
  * safe: `tuning.ts`'s radii, the judgement windows, the HUD's vertical boxes and every
  * timing value are `y`- or time-based and are untouched by width. Phase 4's decision 1.
  *
- * # The four lanes are the same length — the phase-1 wart is gone
+ * # The four corner lanes are the same length — the phase-1 wart is gone
  *
  * Until this milestone the spawn box was centred at `y = 460` while the playfield centre
  * was `y = 480`, so the upper rays left through the box's side edges and the lower rays
  * through its bottom edge: upper lanes 370.321 px, lower 412.607 px, **11.4 % apart**. The
- * box is now centred on the playfield centre, all four rays leave through a side edge
+ * box is now centred on the playfield centre, all four corner rays leave through a side edge
  * symmetrically, and the four corner-to-corner lane lengths are bit-for-bit equal. (The
  * *inset* lengths, `from` → target, differ by ≈1e-13 px because
  * `from + (corner − from)·t` rounds in a different order for two different `from` values —
  * float ordering, not a design difference; `geometry.test.ts` states both precisely.)
  * `geometry.test.ts` asserts the equality and records what changed.
+ *
+ * # Six lanes: the four corners plus the left and right edge midpoints
+ *
+ * The playfield carries **six** lanes since phase 4's milestone 8: the wireframe's four
+ * corner rays, and two more aimed at the playfield's **left and right edge midpoints** —
+ * `(playfield.x, 480)` and `(playfield.x + width, 480)`, i.e. the diamond's horizontal axis.
+ * Left and right, not up and down: the top and bottom edge midpoints and the diamond's
+ * vertical vertices are deliberately **not** lanes, so every target sits on the horizon line
+ * the player's thumbs already rest on and none sits in the HUD's band at `y = 140`/`y = 820`.
+ *
+ * Two consequences a reader must not have to derive:
+ *
+ * - **The corner lanes are unchanged, to the bit.** Their inset still derives from the ring
+ *   radius exactly as milestone 4 left it, so every pinned angle, unit vector and target
+ *   coordinate in `geometry.test.ts` kept its value; only the lane *count* moved. The two
+ *   edge lanes are appended to `LANE_ORDER` **after** the four corners, so a committed
+ *   chart's `lane: 0–3` still means the same physical lane it always did.
+ * - **The edge lanes are shorter per unit of travel.** An edge-midpoint target is inset from
+ *   a *straight* edge, so the ring needs only `radius` of inset rather than
+ *   `radius / min(|ux|, |uy|)`; the 120 px floor is therefore what places it, and its
+ *   travelled length is 536.0 px at the reference width against the corner lanes' 524.934.
+ *   That is **2.1 % longer**, i.e. one `travelMs` is still very nearly one pixel speed. The
+ *   gap grows with canvas width — 10.4 % at 2027, 17.2 % at 2600 — because the corner inset
+ *   grows with width while the edge inset sticks at the floor. Judgement is time-based, so
+ *   this is a feel difference rather than a correctness one, and `geometry.test.ts` pins both
+ *   ends of the range so an unrelated inset change cannot move it silently.
+ *
+ * The three spawn points on each side of the box are **43.4 px apart** at the reference width
+ * (`436.596`, `480`, `523.404`), which is deliberate and measured: a tap's ink at
+ * `NOTE_SCALE_AT_SPAWN` is ≈32.5 px across, so the three notes are distinct at spawn and
+ * separate further as they travel. `geometry.test.ts` asserts the separation rather than
+ * leaving it to a screenshot.
  *
  * # Two coordinate spaces, deliberately kept apart
  *
@@ -202,49 +234,66 @@ export const SPAWN_BOX_HEIGHT = 160;
 export const SPAWN_BOX_HALF_WIDTH_FRAC = 0.06;
 
 /**
- * The **floor** on how far inward along its lane a hit target sits from its playfield corner,
- * in design px. The inset actually used is `layout.targetInset`, which is derived per width —
- * see below and `gameplayLayout`.
+ * The **floor** on how far inward along its lane a hit target sits from its playfield anchor
+ * (a corner, or — since the six-lane layout — an edge midpoint), in design px. The inset
+ * actually used is derived per lane and carried on `Lane#inset`; `layout.targetInset` is the
+ * value the four **corner** lanes share, which is what the layout's documented arithmetic and
+ * the pinned reference coordinates are about.
  *
- * A target exactly at the corner draws its ring half outside the playfield, and since phase 4's
+ * A target exactly at the anchor draws its ring half outside the playfield, and since phase 4's
  * milestone 4 the ring *is* the touch radius (80 for a corner), so the target has to move inward
  * far enough that the whole disc is on the field. It moves along its own lane, which changes no
- * angle (the inset point is on the `from → corner` segment) and no timing (judgement is
+ * angle (the inset point is on the `from → anchor` segment) and no timing (judgement is
  * time-based), i.e. it is visual only.
  *
  * # Why a floor and not the value
  *
- * The clearance the ring needs is **not** the inset: the inset is along a diagonal lane, so the
- * axis-aligned clearance of the target centre is `min(|ux|, |uy|) × inset`, and that factor
- * *shrinks as the canvas widens* (0.412 at 1600, 0.336 at 2027, 0.268 at 2600) because a wider
- * playfield makes the lanes shallower. A single constant therefore cannot satisfy the invariant
+ * The clearance the ring needs is **not** the inset: for a diagonal lane, moving `t` inward
+ * gains `min(|ux|, |uy|) × t` of axis-aligned clearance, and that factor *shrinks as the canvas
+ * widens* (0.412 at 1600, 0.336 at 2027, 0.268 at 2600) because a wider playfield makes the
+ * lanes shallower. A single constant therefore cannot satisfy the invariant
  * `clearance ≥ ring radius` at every width: 2600 needs 299, and 299 at 1600 would buy 123 px of
- * clearance and shorten the lane by a fifth. So the requirement is inverted per width —
+ * clearance and shorten the lane by a fifth. So the requirement is inverted per width — see
+ * `clearanceInset`, which solves it directly for any lane direction rather than by dividing by a
+ * pre-computed factor:
  *
  * ```
- * targetInset = max(HIT_TARGET_INSET_MIN_PX, ceil(hitRadiusPxFor('tap') / min(|ux|, |uy|)))
+ * inset = max(HIT_TARGET_INSET_MIN_PX, the smallest t with clearance(from + t·u) ≥ radius)
  * ```
  *
  * — which is milestone 4's replacement for the phase-1-era literal `HIT_TARGET_INSET_PX = 120`
  * (the value the plan predicted would merely need enlarging). That width-independent constant is
  * **gone** rather than re-pointed, because a single number that is right at 1600 is wrong at
  * 2027 and 2600 — the "constant that lies" this phase exists to remove. Read
- * `layout.targetInset`; at the reference width it is 195. `geometry.test.ts`'s clearance
- * assertion is the authority; the derivation exists to satisfy it by construction rather than by
- * a transcribed number.
+ * `layout.targetInset`; at the reference width it is 195 for the corner lanes and 120 for the two
+ * edge lanes. `geometry.test.ts`'s clearance assertion is the authority; the derivation exists to
+ * satisfy it by construction rather than by a transcribed number.
  *
- * 120 remains as the floor for one reason only: it is the value that shipped, and it keeps a
- * narrow canvas from pulling its targets right up against the centre. It does **not** resolve the
- * one place the two constraints genuinely conflict. On a canvas narrow enough that the inset is a
- * large fraction of the lane, the derived inset puts a corner target inside the break's rim: at
- * 500 px wide the derivation gives 153 and the target sits 246.62 px from the centre, against a
- * combined `break + corner` of 250. The floor cannot help there because the derivation is already
- * above it — the conflict is intrinsic, not a clamp being too low. It resolves itself at ≈520 px
- * wide and is gone for good by 700, where the inset falls back to the floor. No landscape device
- * produces a canvas that narrow (`canvasWidthForAspect` sanitises an unmeasured stage; a 4:3
- * tablet is 1333 wide, where the derivation gives 168 and clears by 80.13 px), so the resolution
- * is to state the bound and assert non-overlap over the widths devices actually have rather than
- * to distort the ring to suit a canvas that cannot occur.
+ * # The division-by-zero the six-lane layout would otherwise have walked into
+ *
+ * Milestone 4's derivation divided by `min(|ux|, |uy|)`, which is **zero** for a purely horizontal
+ * lane — so the two edge lanes would have derived an `Infinity` inset and a target placed off the
+ * canvas, with no crash to announce it. `clearanceInset` is written as "for each axis the target
+ * moves along, how far must it move", so an axis with no motion contributes nothing instead of
+ * contributing a division by zero, and a horizontal lane derives `radius / |ux| = 80` and then
+ * takes the floor. `geometry.test.ts` asserts a finite, in-playfield target on every lane, which
+ * is the regression trap for exactly this.
+ *
+ * 120 remains as the floor for two reasons: it is the value that shipped, and it keeps a narrow
+ * canvas from pulling its targets right up against the centre. It is also what places the two
+ * **edge** targets at every width — a straight-edge anchor needs only `radius / 1 = 80` of inset,
+ * so the floor is the binding value there and the edge lanes exist between 120 and the corner
+ * lanes' derived inset. It does **not** resolve the one place the two constraints genuinely
+ * conflict. On a canvas narrow enough that the inset is a large fraction of the lane, the derived
+ * inset puts a corner target inside the break's rim: at 500 px wide the derivation gives 153 and
+ * the target sits 246.62 px from the centre, against a combined `break + corner` of 250. The
+ * floor cannot help there because the derivation is already above it — the conflict is intrinsic,
+ * not a clamp being too low. It resolves itself at ≈520 px wide and is gone for good by 700, where
+ * the inset falls back to the floor. No landscape device produces a canvas that narrow
+ * (`canvasWidthForAspect` sanitises an unmeasured stage; a 4:3 tablet is 1333 wide, where the
+ * derivation gives 168 and clears by 80.13 px), so the resolution is to state the bound and assert
+ * non-overlap over the widths devices actually have rather than to distort the ring to suit a
+ * canvas that cannot occur.
  */
 export const HIT_TARGET_INSET_MIN_PX = 120;
 
@@ -270,36 +319,68 @@ function clamp(value: number, min: number, max: number): number {
 /* Lanes                                                                      */
 /* -------------------------------------------------------------------------- */
 
-export type LaneId = 'upperLeft' | 'upperRight' | 'lowerLeft' | 'lowerRight';
+export type LaneId = 'upperLeft' | 'upperRight' | 'lowerLeft' | 'lowerRight' | 'left' | 'right';
 
 /**
- * One of the four lanes: the wireframe's "four lane lines radiate from the
- * central vanishing area toward the four corners of the playfield", plus the
- * spawn point where the lane leaves the spawn box.
+ * The four lanes that aim at a playfield **corner** — the wireframe's own four.
  *
- * `from` is the spawn point, just outside the vanishing point; `to` is the hit target —
- * **the playfield corner pulled `targetInset` inward along the lane**, not the
- * corner itself (the corners remain on the layout as `corners`). Notes travel `from` → `to`,
- * so progress `1` is where a note is judged, which is what the renderer's cull and the
- * input layer's target both mean by "the target".
+ * A separate type from `LaneId` for one reason: `layout.corners` is keyed by it, so
+ * `layout.corners.left` is a **compile error** rather than a nonsense point. The two edge
+ * lanes have no corner, and typing them into the corner record is exactly the mistake a
+ * `Record<LaneId, Point>` would let through silently.
  */
-export type Lane = { id: LaneId; from: Point; to: Point };
+export type CornerLaneId = 'upperLeft' | 'upperRight' | 'lowerLeft' | 'lowerRight';
+
+/** The two lanes added by the six-lane layout: the playfield's left and right edge midpoints. */
+export type EdgeLaneId = 'left' | 'right';
 
 /**
- * A lane as a number, for charts and arrays. `0–3` in `LANE_ORDER` order, which
+ * One of the six lanes: the wireframe's "four lane lines radiate from the
+ * central vanishing area toward the four corners of the playfield", plus the two that aim at
+ * the playfield's left and right edge midpoints, plus the spawn point where the lane leaves
+ * the spawn box.
+ *
+ * `from` is the spawn point, just outside the vanishing point; `anchor` is the point the ray
+ * runs toward before any inset — a playfield corner for the four corner lanes, an edge
+ * midpoint for the two edge lanes; `to` is the hit target — **the anchor pulled `inset`
+ * inward along the lane**, not the anchor itself. Notes travel `from` → `to`, so progress `1`
+ * is where a note is judged, which is what the renderer's cull and the input layer's target
+ * both mean by "the target".
+ *
+ * `inset` is carried per lane rather than read from the layout because the two edge lanes
+ * derive a **different** inset from the four corner lanes: see `HIT_TARGET_INSET_MIN_PX` and
+ * `gameplayLayout`.
+ */
+export type Lane = { id: LaneId; from: Point; anchor: Point; to: Point; inset: number };
+
+/**
+ * A lane as a number, for charts and arrays. `0–5` in `LANE_ORDER` order, which
  * is also the layout's own lane order — so `LANES[chartNote.lane]` is the lane that note
  * travels down, with no lookup function on the hot path.
  */
-export type LaneIndex = 0 | 1 | 2 | 3;
+export type LaneIndex = 0 | 1 | 2 | 3 | 4 | 5;
 
 /**
- * `LaneIndex` → `LaneId`. The order is the wireframe's own reading order
- * (upper row left-to-right, then lower row), and it must stay identical to the
+ * `LaneIndex` → `LaneId`. The first four are the wireframe's own reading order
+ * (upper row left-to-right, then lower row), and the order must stay identical to the
  * order `gameplayLayout` builds `lanes` in — `geometry.test.ts` asserts exactly that,
  * because a chart's `lane: 2` silently meaning a different lane is a bug nothing else
  * would catch.
+ *
+ * # Why the two edge lanes are appended rather than interleaved
+ *
+ * `left` and `right` could sit at indices 1 and 4 in a left-to-right reading order, and that
+ * would be pleasanter to author against. It is deliberately **not** what this order does: the
+ * placeholder chart is committed, and renumbering lanes 0–3 would silently re-lane all 116 of
+ * its notes — a change with no visible cause, in a file whose whole invariant is that a lane
+ * index means one physical lane. Appending costs a reader one sentence of this comment and
+ * buys every existing chart keeping its meaning. Phase 5's 16 authored charts can use the
+ * reading order they like *within* this mapping.
  */
-export const LANE_ORDER = ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight'] as const;
+export const LANE_ORDER = ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight', 'left', 'right'] as const;
+
+/** The four corner lanes in `LANE_ORDER` order — `LANE_ORDER.slice(0, 4)`, named for callers. */
+export const CORNER_LANE_ORDER: readonly CornerLaneId[] = ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight'];
 
 /* -------------------------------------------------------------------------- */
 /* The layout, as a function of canvas width                                  */
@@ -320,10 +401,16 @@ export type GameplayLayout = {
   /** The clamped horizontal inset the playfield is drawn inside. */
   inset: number;
   /**
-   * How far inward along its lane each corner hit target sits, in design px — **derived**, not
-   * a constant: `max(HIT_TARGET_INSET_MIN_PX, ceil(hitRadiusPxFor('tap') / min(|ux|, |uy|)))`.
-   * One value for all four lanes, because the four lanes are mirrors and their clearance
-   * factors are equal to ~1e-13. See `HIT_TARGET_INSET_MIN_PX`.
+   * How far inward along its lane each **corner** hit target sits, in design px — **derived**, not
+   * a constant: `max(HIT_TARGET_INSET_MIN_PX, clearanceInset(...))` for a corner lane's direction.
+   * One value for all four corner lanes, because they are mirrors and their clearance factors are
+   * equal to ~1e-13. See `HIT_TARGET_INSET_MIN_PX`.
+   *
+   * The two **edge** lanes carry their own value on `Lane#inset` (120 at every supported width,
+   * because the floor is what places a straight-edge target). This field is deliberately the
+   * corners' value rather than a maximum or a minimum: it is the quantity the layout's documented
+   * arithmetic and every pinned reference coordinate describe, and an "inset" that silently meant
+   * one lane group's number would be the kind of constant that lies.
    */
   targetInset: number;
   playfield: Rect;
@@ -331,10 +418,20 @@ export type GameplayLayout = {
   vanishingPoint: Point;
   /** `(canvasWidth / 2, 480)` — equal to `vanishingPoint` by construction. */
   centre: Point;
-  /** The box the four lanes emerge from, centred on `centre` on both axes. */
+  /** The box the six lanes emerge from, centred on `centre` on both axes. */
   spawnBox: Rect;
-  /** The playfield's four corners — where the lane rays run toward, before the target inset. */
-  corners: Record<LaneId, Point>;
+  /**
+   * The playfield's four corners — where the four corner lane rays run toward, before the target
+   * inset. Keyed by `CornerLaneId`, so `corners.left` is a compile error: the edge lanes have no
+   * corner.
+   */
+  corners: Record<CornerLaneId, Point>;
+  /**
+   * What every lane's ray runs toward before the inset, corner and edge alike — `LANE_ORDER` order,
+   * index for index. `Lane#anchor` is the same point; this record exists so a caller can read an
+   * anchor by id without depending on the lane's index.
+   */
+  anchors: Record<LaneId, Point>;
   /** `LANE_ORDER` order, index for index. Each `to` is the inset hit target. */
   lanes: readonly Lane[];
   /** The fixed-proportion rhombus: four points, top → right → bottom → left. */
@@ -351,6 +448,10 @@ export type GameplayLayout = {
  * boundary crossings. For the reference layout's upper-left lane this is
  * `(704, 436.5957…)` — the point the notes there emerge from, derived rather than
  * hand-placed.
+ *
+ * A ray with one zero component (the two edge lanes, `dy === 0`) skips the corresponding axis
+ * entirely and leaves through a vertical edge, which is the branch that was never exercised until
+ * the six-lane layout and is why the test suite now sweeps those lanes.
  */
 export function rayBoxExit(origin: Point, target: Point, box: Rect): Point {
   const dx = target.x - origin.x;
@@ -367,23 +468,73 @@ export function rayBoxExit(origin: Point, target: Point, box: Rect): Point {
 }
 
 /**
+ * How far along a lane a target must move back from its `anchor` for its ring to clear
+ * `playfield`'s edge, in design px — the derivation `HIT_TARGET_INSET_MIN_PX` documents.
+ *
+ * # Why the answer is `radius / |axis unit|` and not a distance measured from `from`
+ *
+ * The inset is taken **at the anchor end**: `to = anchor − inset · u`, where `u` is the outward
+ * unit vector. Every anchor this layout uses is *on* the playfield's boundary (a corner or an edge
+ * midpoint), so the target's clearance to the near edge is exactly `inset × |u_axis|` on each axis
+ * it travels along, and the ring fits when that reaches the ring radius on **both** axes:
+ *
+ * ```
+ * u         = normalize(anchor − from)
+ * inset     = max over axes with u_axis ≠ 0 of  radius / |u_axis|
+ * ```
+ *
+ * Which is milestone 4's `radius / min(|ux|, |uy|)` for a diagonal lane — algebraically the same
+ * number, written without the division that a horizontal lane would poison. A lane with
+ * `u.y === 0` therefore derives `radius / 1 = 80` rather than an `Infinity` that would place its
+ * target off the canvas with nothing to announce it. That is the whole reason the six-lane layout
+ * rewrote this derivation instead of reusing it: `min(|ux|, |uy|)` is zero for exactly the two
+ * lanes this feature adds, and `Math.ceil(80 / 0)` is a number that typechecks.
+ *
+ * A `u` that is zero on **both** axes (a degenerate lane, `from === anchor`) returns 0 rather than
+ * `NaN`: it cannot occur from `gameplayLayout`, and a caller probing the function directly should
+ * not get a poison value. The result is neither floored nor rounded here — the caller applies
+ * `HIT_TARGET_INSET_MIN_PX` and `Math.ceil`, so this function answers one question and the layout
+ * decides what to do with the answer.
+ */
+export function clearanceInset(from: Point, anchor: Point, ringRadius: number): number {
+  const dx = anchor.x - from.x;
+  const dy = anchor.y - from.y;
+  const length = Math.hypot(dx, dy);
+  if (!(length > 0)) return 0;
+
+  const ux = dx / length;
+  const uy = dy / length;
+
+  let required = 0;
+  if (ux !== 0) required = Math.max(required, ringRadius / Math.abs(ux));
+  if (uy !== 0) required = Math.max(required, ringRadius / Math.abs(uy));
+  return required;
+}
+
+/**
  * Build the whole gameplay layout for a canvas `canvasWidth` design px wide.
  *
  * The arithmetic, in one place so a regression is a red test rather than a phone screenshot:
  *
  * ```
- * inset      = clamp(round(0.03 × W), 40, 120)
- * playfield  = { x: inset, y: 140, w: W − 2·inset, h: 680 }
- * centre     = vanishingPoint = { W / 2, 480 }
- * spawnBox   = { x: centre.x − halfW, y: 400, w: 2·halfW, h: 160 }   halfW = round(0.06·W)
- * minComp    = min over lanes of min(|corner.x − from.x|, |corner.y − from.y|) / cornerLength
- * targetInset = max(120, ceil(ringRadius('tap') / minComp))
- * lanes      = rayBoxExit(centre, corner, spawnBox) → corner, shortened by targetInset at the corner end
- * diamond    = full playfield height, half-width capped at 1.6 × halfHeight
+ * inset       = clamp(round(0.03 × W), 40, 120)
+ * playfield   = { x: inset, y: 140, w: W − 2·inset, h: 680 }
+ * centre      = vanishingPoint = { W / 2, 480 }
+ * spawnBox    = { x: centre.x − halfW, y: 400, w: 2·halfW, h: 160 }   halfW = round(0.06·W)
+ * anchors     = the playfield's 4 corners, plus (playfield.x, 480) and (playfield.x + w, 480)
+ * laneInset   = max(120, ceil(clearanceInset(from, anchor, playfield, ringRadius('tap'))))
+ * lanes       = rayBoxExit(centre, anchor, spawnBox) → anchor, shortened by laneInset at the anchor end
+ * targetInset = the corner lanes' shared laneInset (195 at the reference width; the edge lanes
+ *               take the 120 floor, because a straight-edge anchor needs only the ring radius)
+ * diamond     = full playfield height, half-width capped at 1.6 × halfHeight
  * ```
  *
- * `targetInset` is derived rather than constant since milestone 4, and the derivation is what
- * makes the cleared-ring invariant hold at every width — see `HIT_TARGET_INSET_MIN_PX`.
+ * `laneInset` is derived rather than constant since milestone 4, and the derivation is what makes
+ * the cleared-ring invariant hold at every width — see `HIT_TARGET_INSET_MIN_PX`. Since the
+ * six-lane layout it is derived **per lane direction** rather than once for all of them, because
+ * the two edge lanes move along one axis and a `min(|ux|, |uy|)` factor is zero there; for the
+ * four diagonal lanes the per-lane result is numerically identical to milestone 4's shared one, so
+ * their pinned coordinates did not move.
  *
  * `canvasWidth` must be a positive, finite number: a stage that has not been measured yet
  * reports a degenerate size, and `canvasWidthForAspect` in `@/design/canvas` is the function
@@ -426,49 +577,80 @@ export function gameplayLayout(canvasWidth: number): GameplayLayout {
     height: SPAWN_BOX_HEIGHT,
   };
 
-  const corners: Record<LaneId, Point> = {
+  const corners: Record<CornerLaneId, Point> = {
     upperLeft: { x: playfield.x, y: playfield.y },
     upperRight: { x: playfield.x + playfield.width, y: playfield.y },
     lowerLeft: { x: playfield.x, y: playfield.y + playfield.height },
     lowerRight: { x: playfield.x + playfield.width, y: playfield.y + playfield.height },
   };
 
-  // The lane's `to` is the *hit target*: the corner pulled inward `targetInset` along the lane.
-  // Doing it here rather than in `hitTargetCentre` is what keeps `notePositionAt` and
-  // `spritePositionAt` honest — progress 1 is where the player hits, so a renderer that
-  // extrapolates past 1 travels past the target rather than past a corner nothing draws.
+  /*
+   * The two edge lanes aim at the playfield's **left and right edge midpoints** — the diamond's
+   * horizontal axis, `y = 480`. Left and right, never up and down: the top and bottom edge
+   * midpoints would put targets 170 px from the HUD's band and the diamond's vertical vertices are
+   * 340 px from the centre against a 170 px break rim, so neither is a lane this layout wants. The
+   * edge midpoint is also the point the playfield frame's own stroke runs through, which is what
+   * makes an edge target read as sitting on the frame.
+   */
+  const anchors: Record<LaneId, Point> = {
+    ...corners,
+    left: { x: playfield.x, y: centre.y },
+    right: { x: playfield.x + playfield.width, y: centre.y },
+  };
+
+  // The lane's `to` is the *hit target*: the anchor pulled inward along the lane. Doing it here
+  // rather than in `hitTargetCentre` is what keeps `notePositionAt` and `spritePositionAt` honest
+  // — progress 1 is where the player hits, so a renderer that extrapolates past 1 travels past the
+  // target rather than past a corner nothing draws.
   const rays = LANE_ORDER.map(id => {
-    const corner = corners[id];
-    const from = rayBoxExit(vanishingPoint, corner, spawnBox);
-    const dx = corner.x - from.x;
-    const dy = corner.y - from.y;
+    const anchor = anchors[id];
+    const from = rayBoxExit(vanishingPoint, anchor, spawnBox);
+    const dx = anchor.x - from.x;
+    const dy = anchor.y - from.y;
     const length = Math.hypot(dx, dy);
-    // The axis-aligned clearance a point `inset` along this lane gains, per unit of inset: the
-    // smaller of the two legs, as a fraction of the lane. This is the whole reason the inset is
-    // derived — the factor falls as the canvas widens (0.412 at 1600, 0.336 at 2027, 0.268 at
-    // 2600), because a wider playfield makes every lane shallower.
-    return { id, corner, from, dx, dy, length, perInset: Math.min(Math.abs(dx), Math.abs(dy)) / length };
+    return { id, anchor, from, dx, dy, length };
   });
 
   /*
-   * One inset for all four lanes, derived from the *smallest* clearance factor of the four, so
-   * every corner ring clears the playfield by at least its own radius. The lanes are mirrors, so
-   * the four factors are equal to within ~1e-13 px and taking the min is a guard against float
-   * noise rather than a design difference; computing it once and sharing it keeps the lanes
-   * exactly equal in length, which is the phase-4 property `geometry.test.ts` pins.
+   * The **corner** lanes' shared inset: the largest required inset over the four diagonal
+   * directions, so every corner ring clears the playfield by at least its own radius. The four are
+   * mirrors, so their requirements are equal to within ~1e-13 px and taking the max is a guard
+   * against float noise rather than a design difference; computing it once and sharing it keeps
+   * the four corner lanes exactly equal in length, which is the phase-4 property
+   * `geometry.test.ts` pins. Their pinned coordinates are unchanged by the six-lane layout
+   * *because* this arithmetic is the same arithmetic it always was, just written without the
+   * division that a horizontal lane would poison.
    */
-  const minClearanceFactor = Math.min(...rays.map(ray => ray.perInset));
+  const cornerRadius = hitRadiusPxFor('tap');
   const targetInset = Math.max(
     HIT_TARGET_INSET_MIN_PX,
-    Math.ceil(hitRadiusPxFor('tap') / minClearanceFactor),
+    Math.ceil(
+      Math.max(
+        ...rays
+          .filter(ray => (CORNER_LANE_ORDER as readonly LaneId[]).includes(ray.id))
+          .map(ray => clearanceInset(ray.from, ray.anchor, cornerRadius)),
+      ),
+    ),
   );
 
   const lanes: readonly Lane[] = rays.map(ray => {
-    const scale = (ray.length - targetInset) / ray.length;
+    // Each lane's own inset, floored: a straight-edge lane needs only `radius` and is therefore
+    // placed by the floor (120 at every supported width), while a diagonal lane is placed by the
+    // derivation (195 at the reference width). A playfield too short for the ring would derive an
+    // inset longer than the lane; `geometry.test.ts` asserts a positive travelled length on every
+    // lane rather than this function silently clamping, because a lane pointing backwards is a
+    // layout that should be visible as a failure.
+    const insetForLane = Math.max(
+      HIT_TARGET_INSET_MIN_PX,
+      Math.ceil(clearanceInset(ray.from, ray.anchor, cornerRadius)),
+    );
+    const scale = (ray.length - insetForLane) / ray.length;
     return {
       id: ray.id,
       from: ray.from,
+      anchor: ray.anchor,
       to: { x: ray.from.x + ray.dx * scale, y: ray.from.y + ray.dy * scale },
+      inset: insetForLane,
     };
   });
 
@@ -496,6 +678,7 @@ export function gameplayLayout(canvasWidth: number): GameplayLayout {
     centre,
     spawnBox,
     corners,
+    anchors,
     lanes,
     diamond,
     diamondPath,
@@ -537,8 +720,8 @@ export const REFERENCE_LAYOUT: GameplayLayout = reference;
  * `lyra/docs/wireframe-mapping.md` (milestone 2) and asserted as documentation in
  * `geometry.test.ts`. The spawn box's `{44, 38, 12, 16}` is likewise prose now: it was never a
  * wireframe box at all (`LAYOUT` has no `spawn_box` entry; `elements[id=hit_targets]` is the
- * whole playfield), and the live box is centred on `centre` so that all four lane lengths are
- * equal — see `SPAWN_BOX_HALF_WIDTH_FRAC`.
+ * whole playfield), and the live box is centred on `centre` so that all four **corner** lane lengths
+ * are equal — see `SPAWN_BOX_HALF_WIDTH_FRAC`.
  */
 
 /** `{48, 140, 1504, 680}` design px at the reference width. */
@@ -577,8 +760,11 @@ export const PLAYFIELD_DIAMOND_PATH: string = reference.diamondPath;
  */
 export const PLAYFIELD_CENTRE: Point = reference.centre;
 
-/** The four lanes at the reference width, `LANE_ORDER` order. */
+/** The six lanes at the reference width, `LANE_ORDER` order. */
 export const LANES: readonly Lane[] = reference.lanes;
+
+/** What every lane's ray runs toward before the inset, at the reference width — corners and edge midpoints. */
+export const LANE_ANCHORS = reference.anchors;
 
 export function laneById(id: LaneId): Lane {
   const lane = LANES.find(candidate => candidate.id === id);
@@ -587,7 +773,7 @@ export function laneById(id: LaneId): Lane {
   return lane;
 }
 
-/** The lane a chart's numeric `lane` refers to. Total: `LaneIndex` is `0–3`. */
+/** The lane a chart's numeric `lane` refers to. Total: `LaneIndex` is `0–5`. */
 export function laneByIndex(index: LaneIndex): Lane {
   return LANES[index];
 }
@@ -604,9 +790,16 @@ export function laneLength(lane: Lane): number {
  * against: a flick is outward when `dot(delta, laneUnitOutward(lane))` is
  * positive, a slide is a run of movement that stays outward.
  *
- * Normalized, so it carries no length. Since this milestone the four lanes *are* the same
- * length (see the header), so a judgement measured against this axis is length-independent
- * as well as direction-correct — one `travelMs` now means one pixel speed on every lane.
+ * Normalized, so it carries no length. The four **corner** lanes are equal in length (see the
+ * header), so a judgement measured against their axis is length-independent as well as
+ * direction-correct. The two edge lanes are 2.1 % longer at the reference width and grow more
+ * unequal with canvas width (10.4 % at 2027, 17.2 % at 2600) because their inset is the floor;
+ * judgement is time-based, so what that costs is a pixel speed, not a hit window, and it is the
+ * one feel difference the six-lane layout introduces.
+ *
+ * For an edge lane this is exactly `(∓1, 0)` — the first axis-aligned lane directions the game has
+ * had, and worth knowing because `0°` and `±180°` are the angles where a rotation is a no-op and a
+ * sign error is invisible.
  */
 export function laneUnitOutward(lane: Lane): Point {
   const length = laneLength(lane);
@@ -623,6 +816,11 @@ export function laneUnitOutward(lane: Lane): Point {
  * upper two are negative because they travel up-screen. (Before this milestone's wider
  * playfield the pair was −137.2648° / −42.7352°; the angle is a function of the canvas
  * width, so it is a drawn value, not a constant.)
+ *
+ * The two edge lanes are exactly `180` and `0` — the first axis-aligned lane angles the game has
+ * had. They are stated because a sign or mirror error at `0°`/`180°` is invisible in the number
+ * (unlike at −155°, where a wrong sign is obviously wrong), and because a sprite rotated by them
+ * is rotated by nothing at all.
  *
  * Two things a renderer must not assume: this is the lane axis, not any given
  * sprite's own forward direction. The atlas draws flick art pointing +x and
@@ -654,11 +852,12 @@ export function notePositionAt(lane: Lane, progress: number): Point {
 /**
  * The centre of a lane's hit target — exactly the lane's `to`.
  *
- * Since phase 4's milestone 1 that is **the playfield corner inset by
- * `layout.targetInset` along the lane**, not the corner itself. The inset is applied once,
- * in `gameplayLayout`, so there is one definition of where a target is; this function stays
- * the named accessor because milestone 4's judgement work targets it and a later shift
- * should change one place rather than every caller.
+ * Since phase 4's milestone 1 that is **the lane's anchor inset along the lane**, not the anchor
+ * itself — a playfield corner for the four corner lanes, an edge midpoint for the two edge lanes.
+ * Each lane carries its own `inset` (the corner lanes' derived 195 and the edge lanes' floored 120
+ * at the reference width). The inset is applied once, in `gameplayLayout`, so there is one
+ * definition of where a target is; this function stays the named accessor because milestone 4's
+ * judgement work targets it and a later shift should change one place rather than every caller.
  */
 export function hitTargetCentre(lane: Lane): Point {
   return { x: lane.to.x, y: lane.to.y };
