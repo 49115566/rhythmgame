@@ -1,5 +1,6 @@
 import type { NoteType } from '@/assets/types';
 import { DESIGN_CANVAS, GAMEPLAY_CANVAS_HEIGHT } from '@/design/canvas';
+import { hitRadiusPxFor } from './tuning';
 
 /**
  * Playfield geometry, from percentages to pixels — **the gameplay module**.
@@ -201,23 +202,51 @@ export const SPAWN_BOX_HEIGHT = 160;
 export const SPAWN_BOX_HALF_WIDTH_FRAC = 0.06;
 
 /**
- * `Tuning choice:` how far **inward** along its lane a hit target sits from its playfield
- * corner, in design px.
+ * The **floor** on how far inward along its lane a hit target sits from its playfield corner,
+ * in design px. The inset actually used is `layout.targetInset`, which is derived per width —
+ * see below and `gameplayLayout`.
  *
- * A target exactly at the corner draws its ring half outside the playfield, and at a ring
- * radius large enough to be a touch target it would draw *off the canvas* — at the widest
- * playfield the corner is only `PLAYFIELD_INSET_MIN_PX` from the edge. So the target moves
- * inward along its own lane, which changes no angle (the inset point is on the `from → corner`
- * segment) and no timing (judgement is time-based), i.e. it is visual only.
+ * A target exactly at the corner draws its ring half outside the playfield, and since phase 4's
+ * milestone 4 the ring *is* the touch radius (80 for a corner), so the target has to move inward
+ * far enough that the whole disc is on the field. It moves along its own lane, which changes no
+ * angle (the inset point is on the `from → corner` segment) and no timing (judgement is
+ * time-based), i.e. it is visual only.
  *
- * 120 is sized for **this milestone's** 14 px ring, with a wide margin. Milestone 4 raises the
- * ring to the touch radius (80) and re-derives this constant; the clearance invariant in
- * `geometry.test.ts` is the authority, not the number. Note the measured axis-aligned
- * clearance of a target centre shrinks as the canvas widens — 49.44 px at 1600, 40.34 at 2027,
- * 32.17 at 2600 — because the inset is along the lane, not axis-aligned. That trend is why
- * milestone 4 must re-derive rather than merely enlarge.
+ * # Why a floor and not the value
+ *
+ * The clearance the ring needs is **not** the inset: the inset is along a diagonal lane, so the
+ * axis-aligned clearance of the target centre is `min(|ux|, |uy|) × inset`, and that factor
+ * *shrinks as the canvas widens* (0.412 at 1600, 0.336 at 2027, 0.268 at 2600) because a wider
+ * playfield makes the lanes shallower. A single constant therefore cannot satisfy the invariant
+ * `clearance ≥ ring radius` at every width: 2600 needs 299, and 299 at 1600 would buy 123 px of
+ * clearance and shorten the lane by a fifth. So the requirement is inverted per width —
+ *
+ * ```
+ * targetInset = max(HIT_TARGET_INSET_MIN_PX, ceil(hitRadiusPxFor('tap') / min(|ux|, |uy|)))
+ * ```
+ *
+ * — which is milestone 4's replacement for the phase-1-era literal `HIT_TARGET_INSET_PX = 120`
+ * (the value the plan predicted would merely need enlarging). That width-independent constant is
+ * **gone** rather than re-pointed, because a single number that is right at 1600 is wrong at
+ * 2027 and 2600 — the "constant that lies" this phase exists to remove. Read
+ * `layout.targetInset`; at the reference width it is 195. `geometry.test.ts`'s clearance
+ * assertion is the authority; the derivation exists to satisfy it by construction rather than by
+ * a transcribed number.
+ *
+ * 120 remains as the floor for one reason only: it is the value that shipped, and it keeps a
+ * narrow canvas from pulling its targets right up against the centre. It does **not** resolve the
+ * one place the two constraints genuinely conflict. On a canvas narrow enough that the inset is a
+ * large fraction of the lane, the derived inset puts a corner target inside the break's rim: at
+ * 500 px wide the derivation gives 153 and the target sits 246.62 px from the centre, against a
+ * combined `break + corner` of 250. The floor cannot help there because the derivation is already
+ * above it — the conflict is intrinsic, not a clamp being too low. It resolves itself at ≈520 px
+ * wide and is gone for good by 700, where the inset falls back to the floor. No landscape device
+ * produces a canvas that narrow (`canvasWidthForAspect` sanitises an unmeasured stage; a 4:3
+ * tablet is 1333 wide, where the derivation gives 168 and clears by 80.13 px), so the resolution
+ * is to state the bound and assert non-overlap over the widths devices actually have rather than
+ * to distort the ring to suit a canvas that cannot occur.
  */
-export const HIT_TARGET_INSET_PX = 120;
+export const HIT_TARGET_INSET_MIN_PX = 120;
 
 /**
  * The diamond's widest permitted aspect ratio, `halfWidth / halfHeight`.
@@ -249,7 +278,7 @@ export type LaneId = 'upperLeft' | 'upperRight' | 'lowerLeft' | 'lowerRight';
  * spawn point where the lane leaves the spawn box.
  *
  * `from` is the spawn point, just outside the vanishing point; `to` is the hit target —
- * **the playfield corner pulled `HIT_TARGET_INSET_PX` inward along the lane**, not the
+ * **the playfield corner pulled `targetInset` inward along the lane**, not the
  * corner itself (the corners remain on the layout as `corners`). Notes travel `from` → `to`,
  * so progress `1` is where a note is judged, which is what the renderer's cull and the
  * input layer's target both mean by "the target".
@@ -290,6 +319,13 @@ export type GameplayLayout = {
   canvasHeight: number;
   /** The clamped horizontal inset the playfield is drawn inside. */
   inset: number;
+  /**
+   * How far inward along its lane each corner hit target sits, in design px — **derived**, not
+   * a constant: `max(HIT_TARGET_INSET_MIN_PX, ceil(hitRadiusPxFor('tap') / min(|ux|, |uy|)))`.
+   * One value for all four lanes, because the four lanes are mirrors and their clearance
+   * factors are equal to ~1e-13. See `HIT_TARGET_INSET_MIN_PX`.
+   */
+  targetInset: number;
   playfield: Rect;
   /** `(canvasWidth / 2, 480)` — inside the spawn box, where the lane rays converge. */
   vanishingPoint: Point;
@@ -340,9 +376,14 @@ export function rayBoxExit(origin: Point, target: Point, box: Rect): Point {
  * playfield  = { x: inset, y: 140, w: W − 2·inset, h: 680 }
  * centre     = vanishingPoint = { W / 2, 480 }
  * spawnBox   = { x: centre.x − halfW, y: 400, w: 2·halfW, h: 160 }   halfW = round(0.06·W)
- * lanes      = rayBoxExit(centre, corner, spawnBox) → corner, shortened by 120 at the corner end
+ * minComp    = min over lanes of min(|corner.x − from.x|, |corner.y − from.y|) / cornerLength
+ * targetInset = max(120, ceil(ringRadius('tap') / minComp))
+ * lanes      = rayBoxExit(centre, corner, spawnBox) → corner, shortened by targetInset at the corner end
  * diamond    = full playfield height, half-width capped at 1.6 × halfHeight
  * ```
+ *
+ * `targetInset` is derived rather than constant since milestone 4, and the derivation is what
+ * makes the cleared-ring invariant hold at every width — see `HIT_TARGET_INSET_MIN_PX`.
  *
  * `canvasWidth` must be a positive, finite number: a stage that has not been measured yet
  * reports a degenerate size, and `canvasWidthForAspect` in `@/design/canvas` is the function
@@ -392,18 +433,43 @@ export function gameplayLayout(canvasWidth: number): GameplayLayout {
     lowerRight: { x: playfield.x + playfield.width, y: playfield.y + playfield.height },
   };
 
-  // The lane's `to` is the *hit target*: the corner pulled inward `HIT_TARGET_INSET_PX` along
-  // the lane. Doing it here rather than in `hitTargetCentre` is what keeps `notePositionAt`
-  // and `spritePositionAt` honest — progress 1 is where the player hits, so a renderer that
+  // The lane's `to` is the *hit target*: the corner pulled inward `targetInset` along the lane.
+  // Doing it here rather than in `hitTargetCentre` is what keeps `notePositionAt` and
+  // `spritePositionAt` honest — progress 1 is where the player hits, so a renderer that
   // extrapolates past 1 travels past the target rather than past a corner nothing draws.
-  const lanes: readonly Lane[] = LANE_ORDER.map(id => {
+  const rays = LANE_ORDER.map(id => {
     const corner = corners[id];
     const from = rayBoxExit(vanishingPoint, corner, spawnBox);
     const dx = corner.x - from.x;
     const dy = corner.y - from.y;
     const length = Math.hypot(dx, dy);
-    const scale = (length - HIT_TARGET_INSET_PX) / length;
-    return { id, from, to: { x: from.x + dx * scale, y: from.y + dy * scale } };
+    // The axis-aligned clearance a point `inset` along this lane gains, per unit of inset: the
+    // smaller of the two legs, as a fraction of the lane. This is the whole reason the inset is
+    // derived — the factor falls as the canvas widens (0.412 at 1600, 0.336 at 2027, 0.268 at
+    // 2600), because a wider playfield makes every lane shallower.
+    return { id, corner, from, dx, dy, length, perInset: Math.min(Math.abs(dx), Math.abs(dy)) / length };
+  });
+
+  /*
+   * One inset for all four lanes, derived from the *smallest* clearance factor of the four, so
+   * every corner ring clears the playfield by at least its own radius. The lanes are mirrors, so
+   * the four factors are equal to within ~1e-13 px and taking the min is a guard against float
+   * noise rather than a design difference; computing it once and sharing it keeps the lanes
+   * exactly equal in length, which is the phase-4 property `geometry.test.ts` pins.
+   */
+  const minClearanceFactor = Math.min(...rays.map(ray => ray.perInset));
+  const targetInset = Math.max(
+    HIT_TARGET_INSET_MIN_PX,
+    Math.ceil(hitRadiusPxFor('tap') / minClearanceFactor),
+  );
+
+  const lanes: readonly Lane[] = rays.map(ray => {
+    const scale = (ray.length - targetInset) / ray.length;
+    return {
+      id: ray.id,
+      from: ray.from,
+      to: { x: ray.from.x + ray.dx * scale, y: ray.from.y + ray.dy * scale },
+    };
   });
 
   // Full playfield height, width capped: the vertices stay on the playfield's midlines and its
@@ -424,6 +490,7 @@ export function gameplayLayout(canvasWidth: number): GameplayLayout {
     canvasWidth,
     canvasHeight: GAMEPLAY_CANVAS_HEIGHT,
     inset,
+    targetInset,
     playfield,
     vanishingPoint,
     centre,
@@ -588,7 +655,7 @@ export function notePositionAt(lane: Lane, progress: number): Point {
  * The centre of a lane's hit target — exactly the lane's `to`.
  *
  * Since phase 4's milestone 1 that is **the playfield corner inset by
- * `HIT_TARGET_INSET_PX` along the lane**, not the corner itself. The inset is applied once,
+ * `layout.targetInset` along the lane**, not the corner itself. The inset is applied once,
  * in `gameplayLayout`, so there is one definition of where a target is; this function stays
  * the named accessor because milestone 4's judgement work targets it and a later shift
  * should change one place rather than every caller.
@@ -598,30 +665,27 @@ export function hitTargetCentre(lane: Lane): Point {
 }
 
 /**
- * Radius of a hit target's ring, in **design px**.
+ * The drawn radius of a target's ring, per note type, in design px — **the radius judgement
+ * tests**, because phase 4's decision 4 is that the target you can hit is the target you can
+ * see.
  *
- * Carried from the phase-1 render probe, which drew this ring and had it looked
- * at on a device. It is therefore a *probe* number, not a wireframe fact — the
- * wireframe says only that targets sit at the playfield corners. Milestone 4
- * owns `tuning.ts` and relocates this to the tuning set, where the hit radius
- * and the drawn ring can be kept deliberately equal or deliberately different.
+ * ```
+ * targetRingRadius(type) === hitRadiusPxFor(type)      // 80 for the corners, 170 for a break
+ * ```
+ *
+ * The body is deliberately a delegation and not a table: `tuning.ts` stays the single place the
+ * number lives, and milestone 9's tuning pass moves the ring and the touch radius together by
+ * construction. Before milestone 4 this returned a phase-1 probe value, 14, drawn as a marker
+ * 5.7× smaller than the area a thumb had to cover — so the ring said nothing about where a hit
+ * would land.
+ *
+ * Two consequences a caller should know:
+ *
+ * - `Playfield.tsx` draws with Skia's `style="stroke"`, which centres the stroke on the radius,
+ *   so the drawn line *is* the hit boundary rather than approximately it.
+ * - The discs are large enough that they bind the layout: `gameplayLayout` derives
+ *   `targetInset` from this radius so the four corner rings stay on the playfield.
  */
-export const hitTargetRingRadius = 14;
-
-/**
- * The drawn radius of a target's ring, per note type — **14 for every type in this
- * milestone**.
- *
- * The function exists now, returning `hitTargetRingRadius` unchanged, because phase 4's
- * decision 4 makes the drawn ring equal the radius judgement tests
- * (`hitRadiusPxFor(type)` — 80 for the corners, 170 for a break). Making that a *function of
- * the note type* is a shape change and belongs here, where the layout lives; making it
- * return 80 is milestone 4's behaviour change, where `tuning.ts` is the source of truth.
- *
- * Deliberately not falling back to a per-type table yet: a caller must already ask per type
- * so milestone 4 changes this body and nothing else. `judgement.test.ts`'s own `14` stays
- * correct until then.
- */
-export function targetRingRadius(_type: NoteType): number {
-  return hitTargetRingRadius;
+export function targetRingRadius(type: NoteType): number {
+  return hitRadiusPxFor(type);
 }

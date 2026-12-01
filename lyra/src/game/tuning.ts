@@ -145,19 +145,24 @@ export function travelMsFor(noteSpeed: number): number {
 /* -------------------------------------------------------------------------- */
 
 /**
- * `Tuning choice:` the touch radius around a lane's corner target, in **design px**.
+ * `Tuning choice:` the touch radius around a lane's corner target, in **design px** — and,
+ * since phase 4's milestone 4, the radius of the ring the renderer draws for it.
  *
- * Deliberately *not* `geometry.ts#hitTargetRingRadius` (14), which is the radius of
- * the ring the renderer draws. Those two are different questions and are kept apart
- * on purpose: 14 design px is the marker a player aims at (≈5.5 pt at the iPhone 13's
- * 0.39 stage scale), while a touch target has to be big enough for a thumb. 80 design
- * px is ≈31 pt of radius at that scale — about the size of a comfortable button, and
- * small enough that two corner targets (adjacent corners are 736 px and 680 px apart)
- * can never both be inside one radius.
+ * The two were deliberately apart until milestone 4: 14 design px was a probe marker a player
+ * aimed at (≈5.2 pt at the measured 0.370 stage scale) while the touch area was 80, a 5.7×
+ * mismatch that made the visible thing a lie about where a hit landed. Phase 4's decision 4
+ * collapses them: `geometry.ts#targetRingRadius(type)` returns `hitRadiusPxFor(type)`, and
+ * `Playfield.tsx` draws with it, so **the ring you see is the area that claims the note**. This
+ * file stays the one place the number lives; the geometry side derives rather than copies.
  *
- * Milestone 9 tunes this, and `judgement.test.ts` pins the two relationships that
- * matter: the touch radius strictly exceeds the drawn ring, and the break radius
- * stays under the corner-to-centre distance.
+ * 80 design px is ≈30 pt of radius at that scale — about the size of a comfortable button, and
+ * small enough that two corner targets (adjacent targets are at least 574 px apart at the
+ * reference width and 728 px apart on a measured phone) can never both be inside one radius.
+ *
+ * Milestone 9 tunes this. `judgement.test.ts` pins the relationships that matter: the drawn
+ * corner ring *is* this radius, the drawn break rim *is* `BREAK_RADIUS_DESIGN_PX`, and
+ * `break + corner` stays under the corner-to-centre distance so the two touch areas cannot
+ * overlap.
  */
 export const HIT_RADIUS_DESIGN_PX = 80;
 
