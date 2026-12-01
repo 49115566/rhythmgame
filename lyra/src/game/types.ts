@@ -35,6 +35,11 @@
 
 import type { DifficultyId, NoteType, SkinId, SongId } from '@/assets/types';
 import type { Lane, LaneIndex, Point } from './geometry';
+// A **type-only** import, and deliberately circular: `rows.ts` imports this module's note
+// vocabulary as types and this module imports `RowChange` as a type, so both edges are erased at
+// compile time and no runtime cycle exists. Declaring the shape twice instead would be two things
+// to keep in step — the mistake this file's header warns about.
+import type { RowChange } from './rows';
 
 export type { DifficultyId, NoteType, SkinId, SongId };
 
@@ -70,6 +75,22 @@ export type Judgement = (typeof JUDGEMENTS)[number];
 export type SlideDir = 'outward' | 'inward';
 
 /**
+ * One authored row change: an instant and how many lanes are live from it — **schema v2**.
+ *
+ * The chart's `rows` timeline is the author's *intent*: `rowCountAt(rows, t)` is how many rows
+ * the player is asked to have at `t`, and each note's `lane` is a **local** index into the rows
+ * live at that note's own time (`0 … rowCountAt(rows, timeMs) − 1`). A player who misses the
+ * swipe stays at the count they had, and the notes that would have used the new lane fold onto
+ * the middle one — `rows.ts#compressLane`, which is pure and total, so two players who miss the
+ * same slide get the same chart.
+ *
+ * **Declared in `rows.ts` and re-exported here** rather than declared twice: the session records
+ * the player's own history as this same shape, and two spellings would be two things to keep in
+ * step.
+ */
+export type { RowChange } from './rows';
+
+/**
  * A chart's header — the metadata phase 4's authoring tools write and the
  * loader reads.
  *
@@ -81,6 +102,9 @@ export type SlideDir = 'outward' | 'inward';
  * `songId` and `difficulty` are the closed asset ids, not `string`: a chart for a
  * song that does not exist should fail `typecheck`, and `parseChart` is what
  * fails a *file* that disagrees with its path.
+ *
+ * `rows` is schema v2's row timeline — see `RowChange`. It is **required and may be empty**:
+ * empty means "the default count (every lane), always", which is every phase-3/4 chart.
  */
 export type ChartHeader = {
   schemaVersion: number;
@@ -92,14 +116,19 @@ export type ChartHeader = {
   bpm: number;
   /** Author's global timing nudge in ms, added to every note time at load. */
   offsetMs: number;
+  /** Schema v2: how many lanes are live, over time. Empty means the default count throughout. */
+  rows: RowChange[];
 };
 
 /**
  * One authored note, exactly as a chart file carries it.
  *
- * `lane` is a `LaneIndex`, so `0–5` in `LANE_ORDER` order — the four corners first, then the two
- * edge lanes, so `0–3` keeps the meaning it had before the six-lane layout. Two documented
- * warts, both decided by milestone 3 rather than here:
+ * `lane` is a **local** row index, `0–5`: schema v2's row count makes the number of live lanes a
+ * function of time, and a note authors `lane` in the space of the count at its own time
+ * (`0 … rowCountAt(chart.rows, timeMs) − 1`). Because `rows.ts`'s live set is a *prefix* of
+ * `LANE_ORDER`, a local index is also the canonical lane index — so `0–3` keeps exactly the
+ * meaning it had before the six-lane layout, and a chart with no row changes is unchanged. Two
+ * documented warts, both decided by milestone 3 rather than here:
  *
  * - `lane` stays **required** even for `break` notes, which are drawn at
  *   `PLAYFIELD_CENTRE` and ignore it. A rectangular record keeps phase 4's
@@ -133,9 +162,10 @@ export type Chart = ChartHeader & { notes: ChartNote[] };
  * session reducer.
  *
  * `geometry` holds the resolved `Lane` under a **different key from `lane`** on
- * purpose: `note.lane` is the authored index (`0–5`), `note.geometry` is the
- * lane's points and inset. Two fields named `lane` with different types would be a
- * trap.
+ * purpose: `note.lane` is the authored index (`0–5`, in the row count at its time), `note.geometry`
+ * is the lane it is actually played on — that lane after `rows.ts#compressLane` folded it into the
+ * rows the player had. Two fields named `lane` with different types would be a trap, and a note
+ * whose slide was missed has one of each.
  */
 export type NoteInstance = {
   /** Index into the chart's `notes`, so a judgement can name its note. */

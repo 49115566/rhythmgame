@@ -37,7 +37,7 @@ they are what make the rows below readable:
 
 | Screen | Route | Spec file | Deviations |
 |---|---|---|---|
-| Gameplay | `/game` | `wireframes/01_gameplay_screen.json` | Three: the playfield's horizontal extent, **six lanes instead of four**, and the production art beyond the pencil. See below. |
+| Gameplay | `/game` | `wireframes/01_gameplay_screen.json` | Four: the playfield's horizontal extent, **six lanes instead of four**, **a row count that moves**, and the production art beyond the pencil. See below. |
 
 ### Gameplay — `/game` → `wireframes/01_gameplay_screen.json`
 
@@ -171,6 +171,83 @@ against a tap's 32.55 design px of ink at spawn. They are distinct at spawn and 
 they travel; `geometry.test.ts` asserts the separation as a distance rather than leaving it to a
 screenshot. Raising `SPAWN_BOX_HEIGHT` would widen it and re-pin every diagonal lane, so it is a
 decision rather than a tidy-up, and it is not taken here.
+
+### Gameplay — the row count moves → `wireframes/01_gameplay_screen.json`
+
+**The spec draws a fixed field of four lanes; the build's live lane count changes during a song.**
+This is the deviation an up/down slide needs, and it is the one place the build adds a *mechanic*
+the wireframe does not describe at all. The rule it implements, quoted from the design documentation:
+
+> For up/down slides, players will quickly swipe up/down across the rows. This will change the
+> number of rows there are. If a player misses this, the game will compress the notes down to
+> whatever lanes are available. For example, if a player was supposed to go from two to three lanes
+> and misses that swipe, all notes that would've been in the new lane will go to the middle lane.
+> This is to maintain consistency across plays (i.e., if two players miss the same up slide, they
+> should have the same chart to play, rather than having them be randomly generated and giving
+> someone an easier chart).
+
+**What moved.** A chart now carries a `rows` timeline (schema v2) — `[{timeMs, count}]` — and the
+number of **live lanes** is that count at the current instant. `rows.ts` defines a row count as a
+*prefix* of `LANE_ORDER`, so two rows are the two upper corners, four are the wireframe's own four,
+and six are the full phase-4 field. `Playfield.tsx` draws the rails and targets of live lanes only;
+`session.ts` folds every note through the count at that note's own time.
+
+**Why.** The quoted rule is a mechanic the spec predates, and it is a mechanic rather than a
+presentation choice: it changes what the player must do (swipe, and keep up) and what happens when
+they do not (the chart compresses). It cannot be expressed without a live lane count, so the live
+lane count is the minimum change that makes the rule implementable.
+
+**What is preserved.** Everything the previous sections pin.
+
+- **The six-lane geometry is untouched**, to the bit: `gameplayLayout` does not take a count, the
+  lane table is always six, and every pinned angle, length and target in `geometry.test.ts` is the
+  value it was. A row count selects a prefix of that table; it never rebuilds it.
+- **A chart with no `rows` timeline is the old chart.** An empty timeline means "every lane,
+  always", `compressLane(lane, 6) === lane`, and the notes resolve onto exactly the lanes they
+  always did — which is why `start({notes})` keeps working for every pre-v2 caller and why the
+  schema bump is the only thing that can break one.
+- **A flawless run gets the authored chart.** Every note's *authored* lane is kept on
+  `NoteInstance.lane`; the fold writes `geometry` and `target` only. A player who makes every
+  change holds notes identical to the chart's, so a row change cannot quietly re-author the song.
+- **One judgement per note** (phase-3 decision 3). The fold re-lanes; it never adds, drops or
+  renumbers a note, so `judgementCounts` still sums to `noteCount`.
+
+**Recorded consequences, which this change does not resolve.**
+
+1. **"Row" is a lane count, not a table row.** The playfield is six radial lanes with no row axis,
+   so the quote's word is read as *the number of live lanes*, and "the middle lane" as the median of
+   the live prefix. If the design means a genuinely separate lateral axis crossed with the lanes,
+   this is the wrong model and the geometry would have to change with it.
+2. **`middleLaneOf` breaks ties downward.** An even live count has two middle lanes and the lower
+   one takes the fold (4 → lane 1, not 2). The quote does not say which; the choice is stated in
+   `rows.ts` so it is a decision rather than an accident.
+3. **A compression can put a note inside a ringing hold.** The fold is a function of the notes'
+   **times**, and this chart's holds are 1231 ms long (derived from a whole bass run plus its ring)
+   against notes arriving every ~178 ms. Two lanes cannot hold six notes a second *and* a sustain,
+   so a compressed chart has notes landing while a hold still rings in the same lane — 8 of them at
+   two rows, 4 at three and four, 2 at five. It is ambiguous to a player rather than unplayable by
+   any rule the engine enforces (a second pointer can claim the note, and `holdPointers` keeps the
+   holding finger out of the way), and **no lane assignment fixes it**: the collision comes from
+   note timing, which the row model deliberately does not change. The generator prints the figure
+   for every reachable count on each run (`npm run charts:placeholder`) so the cost is measured
+   rather than assumed.
+4. **The claim window leads the change.** A swipe claims a change in
+   `[change − 700 ms, change]` — never after it. A *trailing* window would append a history entry at
+   the change's authored instant and therefore re-lane notes the player had already seen and
+   possibly already been judged on, so the leading window removes that class of bug by construction.
+   It also suits the mechanic: a row change is anticipated from the music, not reacted to.
+5. **A down slide is unspecified.** The quote describes compression on a missed **up** slide and says
+   nothing about a successful or missed down swipe. The build lets a down change be claimed exactly
+   as an up one (the recogniser needs no direction rule beyond the change's own), and the placeholder
+   chart contracts in one step at a section boundary rather than stepping down a bar. Both are
+   readings, not quotes.
+6. **A missed change is permanent for the song's remainder.** The player stays at the count they had,
+   so a later change that asks for a *lower* count is already satisfied — they are simply never asked
+   to swipe for it. There is no catch-up mechanic, which follows from the quote's own
+   "compress down to whatever lanes are available" rather than from a decision here.
+7. **The row change has a static swap, not an animation.** Rails and targets appear and disappear on
+   the frame the change takes effect. Phase 8 owns motion and its performance pass; a transition here
+   would be that phase's work done blind.
 
 ### Gameplay — the playfield's production art → `wireframes/01_gameplay_screen.json`
 

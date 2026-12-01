@@ -69,7 +69,7 @@
  */
 
 import { applyHealth, initialHealth } from './health';
-import type { Point } from './geometry';
+import { REFERENCE_LAYOUT, type Lane, type LaneIndex, type Point } from './geometry';
 import {
   appendPointerSample,
   claimNote,
@@ -90,6 +90,7 @@ import {
   type JudgementCounts,
 } from './scoring';
 import {
+  GESTURE_SAMPLE_WINDOW_MS,
   GESTURE_TRAIL_MS,
   HOLD_MIN_SUSTAIN_MS,
   HOLD_TAIL_TOLERANCE_MS,
@@ -98,6 +99,16 @@ import {
   judgementWindowsFor,
   type JudgementWindows,
 } from './tuning';
+import {
+  ROW_COUNT_DEFAULT,
+  activeLaneIndices,
+  classifyRowSwipe,
+  notesForRowHistory,
+  pendingRowChange,
+  rowCountAt,
+  type RelaneableNote,
+  type RowChange,
+} from './rows';
 import type { DifficultyId, GameplayResult, Judgement, NoteInstance, NoteType, SongId } from './types';
 import { JUDGEMENTS } from './types';
 
@@ -130,7 +141,13 @@ export type JudgedTiming = {
 export type SessionConfig = {
   songId: SongId;
   difficulty: DifficultyId;
-  /** Every note, in chart order. `index` is the key every judgement is filed under. */
+  /**
+   * Every note, in chart order, **as authored** — folded against the player's row history into
+   * `GameplayState.notes`, which is what the run actually draws and judges.
+   *
+   * `index` is the key every judgement is filed under, and folding never adds, removes or
+   * renumbers a note, so this list and `state.notes` are always the same length and order.
+   */
   notes: readonly NoteInstance[];
   /** The tier's windows. Defaults to `judgementWindowsFor(difficulty)` when built. */
   windows: JudgementWindows;
@@ -140,6 +157,23 @@ export type SessionConfig = {
   countdownEndMs: number;
   /** How long past a note's window the session waits before auto-missing it. */
   missGraceMs: number;
+  /**
+   * The chart's row timeline — schema v2, with the chart's `offsetMs` already applied.
+   *
+   * Empty means the chart asks for no row changes, which is every pre-v2 chart and keeps
+   * `start({notes, …})` behaving exactly as it did: the run is in `ROW_COUNT_MAX` rows throughout
+   * and `compressLane(lane, ROW_COUNT_MAX) === lane`, so no note moves.
+   */
+  rowTimeline: readonly RowChange[];
+  /**
+   * The lane table a fold indexes into — `layout.lanes`, defaulted to the reference layout's.
+   *
+   * Carried rather than imported so a device-width canvas folds onto the corners it actually
+   * draws, for the same reason `NoteInstance.target` is baked at resolve time.
+   */
+  lanes: readonly Lane[];
+  /** The playfield centre, for a break note's target after a fold. */
+  centre: Point;
 };
 
 /** A hold whose head has been judged and whose tail is still to come. */
@@ -175,6 +209,20 @@ export type GameplayState = {
   readonly openHolds: Readonly<Record<number, OpenHold>>;
   /** Pointer identity: `pointerId` → the note index it is holding. */
   readonly holdPointers: Readonly<Record<number, number>>;
+  /**
+   * Pointer identity: `pointerId` → the note index it **claimed during this press**, judged or
+   * held alike.
+   *
+   * This is what keeps one pointer to one gesture. `holdPointers` covers only the type that stays
+   * open; a tap, slide or flick resolves on the sample that claimed it and would otherwise leave
+   * nothing behind — so the *next* `move` from that same finger would be offered to the row-swipe
+   * recogniser and could turn a note gesture into a row change mid-sweep. Claim order says a note
+   * wins over a row change, and this is the half of that rule that survives the claim itself.
+   *
+   * Cleared when the pointer lifts (with its trail), and on pause, so a fresh press is a fresh
+   * gesture.
+   */
+  readonly claimedPointers: Readonly<Record<number, number>>;
   /** Each pointer's recent path, by pointer id. */
   readonly trails: Readonly<Record<number, PointerTrail>>;
   /** Wall-clock epoch ms at which the run finished. Absent while in flight. */
@@ -212,6 +260,31 @@ export type GameplayState = {
    * in `input()` and is described there; it never changes a judgement.
    */
   readonly lateInputCount: number;
+  /**
+   * The row changes this player has claimed, as a timeline — schema v2.
+   *
+   * The chart's `rowTimeline` is what the song *asks* for; this is what the player actually
+   * reached. A missed slide leaves this shorter than the chart, which is the entire mechanism
+   * behind the documented compression: `notes` below is folded through this history, so a missed
+   * change folds the would-be new lane's notes onto the middle live lane instead of failing.
+   *
+   * Seeded in `start` with the timeline's opening count (the run begins *in* that count), and
+   * otherwise only ever appended to by `rowSwipe`. Never rewritten: a claim is final, so the
+   * history is a function of which changes were made and of nothing else — which is what makes two
+   * players who miss the same slide hold identical notes.
+   */
+  readonly rowHistory: readonly RowChange[];
+  /** Indices into `config.rowTimeline` already claimed. Index 0 is seeded at `start`. */
+  readonly claimedRowChanges: readonly number[];
+  /**
+   * The notes this run actually plays: `config.notes` folded through `rowHistory`.
+   *
+   * Same length and order as `config.notes` — folding re-lanes a note but never adds, drops or
+   * renumbers one — so `judgements`' keys, `noteCount` and the Results invariant are all
+   * untouched. This is what the judge, the renderer and every derivation read; `config.notes` is
+   * only ever the authored source a re-fold starts from.
+   */
+  readonly notes: readonly NoteInstance[];
 };
 
 /** What a caller supplies to build a run. Windows and the grace default from `tuning`. */
@@ -226,6 +299,18 @@ export type SessionInit = {
   missGraceMs?: number;
   /** Defaults to `judgementWindowsFor(difficulty)` — the tier's table. */
   windows?: JudgementWindows;
+  /**
+   * The chart's row timeline, with its `offsetMs` already applied — schema v2.
+   *
+   * Defaults to empty, which means "no row changes, every lane": a caller that predates v2 (every
+   * test fixture, every hand-built chart) then behaves exactly as it did, because
+   * `compressLane(lane, ROW_COUNT_MAX) === lane` and no note moves.
+   */
+  rowTimeline?: readonly RowChange[];
+  /** The lane table a fold indexes into. Defaults to the reference layout's six lanes. */
+  lanes?: readonly Lane[];
+  /** The playfield centre, a folded break note's target. Defaults to the reference layout's. */
+  centre?: Point;
 };
 
 /**
@@ -236,6 +321,7 @@ export type SessionInit = {
  * section, and taking exactly those keeps the dependency arrow one-way.
  */
 export function start(init: SessionInit): GameplayState {
+  const rowTimeline = init.rowTimeline ?? [];
   const config: SessionConfig = {
     songId: init.songId,
     difficulty: init.difficulty,
@@ -244,7 +330,22 @@ export function start(init: SessionInit): GameplayState {
     breakSection: init.breakSection,
     countdownEndMs: init.countdownEndMs ?? 0,
     missGraceMs: init.missGraceMs ?? MISS_GRACE_MS,
+    rowTimeline,
+    lanes: init.lanes ?? REFERENCE_LAYOUT.lanes,
+    centre: init.centre ?? REFERENCE_LAYOUT.centre,
   };
+
+  /*
+   * The run opens **in** the timeline's first count, so change 0 is claimed rather than swiped: a
+   * player does not slide to reach the count the song starts in, and treating it as pending would
+   * make the song's first instant a gesture. A chart with no timeline opens at the default count,
+   * which is `ROW_COUNT_MAX` and therefore folds nothing.
+   */
+  const opening: RowChange[] =
+    rowTimeline.length === 0
+      ? [{ timeMs: 0, count: ROW_COUNT_DEFAULT }]
+      : [{ timeMs: rowTimeline[0].timeMs, count: rowTimeline[0].count }];
+  const claimedRowChanges = rowTimeline.length === 0 ? [] : [0];
 
   return {
     config,
@@ -258,10 +359,26 @@ export function start(init: SessionInit): GameplayState {
     health: initialHealth(),
     openHolds: {},
     holdPointers: {},
+    claimedPointers: {},
     trails: {},
     finishedAtMs: undefined,
     lateInputCount: 0,
+    rowHistory: opening,
+    claimedRowChanges,
+    notes: foldNotes(config, opening),
   };
+}
+
+/**
+ * Fold the authored notes through a row history — the session's one call into `rows.ts`.
+ *
+ * `config.notes` is already a `NoteInstance[]`, which `RelaneableNote` is a structural subset of;
+ * the cast is that subset rather than a conversion, and every field the fold reads (`lane`,
+ * `timeMs`, `index`, `type`) is the authored one, because `start` stores the *resolved* notes and
+ * the resolver never rewrites `lane`.
+ */
+function foldNotes(config: SessionConfig, history: readonly RowChange[]): NoteInstance[] {
+  return notesForRowHistory(config.notes as readonly RelaneableNote[], history, config.lanes, config.centre);
 }
 
 /** A zeroed tally, walked from `JUDGEMENTS` so a tier cannot be missed. */
@@ -281,6 +398,9 @@ export function restart(state: GameplayState): GameplayState {
     countdownEndMs: state.config.countdownEndMs,
     missGraceMs: state.config.missGraceMs,
     windows: state.config.windows,
+    rowTimeline: state.config.rowTimeline,
+    lanes: state.config.lanes,
+    centre: state.config.centre,
   });
 }
 
@@ -305,19 +425,24 @@ export function restart(state: GameplayState): GameplayState {
  * The settlement can end the run: a hold resolved as a `miss` costs health, and a bar at
  * its floor fails. In that case `failed` stands and this returns it rather than a paused
  * run — a failure is not something a pause can undo.
+ *
+ * **`claimedPointers` is cleared with them**, for the same physical reason: a pause ends the
+ * contact that carried it. Keeping the record across a pause would let a resumed finger inherit
+ * "this press is already spent on a note" from before the menu, and the row swipe it means would be
+ * silently ignored until it lifted.
  */
 export function pause(state: GameplayState): GameplayState {
   if (state.status !== 'playing' && state.status !== 'countdown') return state;
 
   let settled = state;
-  for (const note of state.config.notes) {
+  for (const note of settled.notes) {
     const hold = settled.openHolds[note.index];
     if (hold === undefined) continue;
     settled = releaseAt(settled, note, hold, settled.songTimeMs);
   }
   if (settled.status === 'failed') return settled;
 
-  return { ...settled, status: 'paused' };
+  return { ...settled, status: 'paused', claimedPointers: {} };
 }
 
 /**
@@ -469,7 +594,7 @@ function fail(state: GameplayState, wallClockMs: number | undefined): GameplaySt
   const counts = { ...state.counts };
   const judgements: Record<number, Judgement> = { ...state.judgements };
 
-  for (const note of state.config.notes) {
+  for (const note of state.notes) {
     if (judgements[note.index] !== undefined) continue;
     judgements[note.index] = 'miss';
     counts.miss += 1;
@@ -483,6 +608,7 @@ function fail(state: GameplayState, wallClockMs: number | undefined): GameplaySt
     combo: 0,
     openHolds: {},
     holdPointers: {},
+    claimedPointers: {},
     finishedAtMs: wallClockMs,
   };
 }
@@ -504,7 +630,7 @@ function clear(state: GameplayState, wallClockMs: number | undefined): GameplayS
 
 /** Notes that can still be claimed: not judged, and not currently held open. */
 function pendingNotes(state: GameplayState): NoteInstance[] {
-  return state.config.notes.filter(
+  return state.notes.filter(
     note => state.judgements[note.index] === undefined && state.openHolds[note.index] === undefined,
   );
 }
@@ -560,7 +686,33 @@ export function input(state: GameplayState, sample: PointerSample, wallClockMs?:
     claimed: judged,
   });
   const lateInput = withTrail.lateInputCount + lateInputArrivals(withTrail, sample);
-  if (!claimed) return { ...withTrail, lateInputCount: lateInput };
+  if (!claimed) {
+    /*
+     * Nothing to judge, so the sample is offered to the **row swipe** recogniser — schema v2.
+     *
+     * Claim order is deliberate and load-bearing: a sample that could hit a note always hits it,
+     * and only a sample that hit nothing can change the row count. Without that ordering a slide
+     * up a lane would read as a row change, because the two gestures share the vertical axis more
+     * than either would like.
+     *
+     * `move` only. A `down` has no trail to measure yet, and an `up` has already been handled as a
+     * hold release above; the recogniser also refuses anything that is not dominated by vertical
+     * travel, so a diagonal lane slide that missed its note does not become a row change either.
+     *
+     * **And not from a pointer that has already claimed a note this press.** A tap or a flick
+     * resolves on the sample that claimed it, so without this guard the finger's *later* `move`
+     * samples — still part of that same note gesture — would be offered to the recogniser and could
+     * turn a note gesture into a row change mid-sweep. One pointer, one gesture.
+     */
+    const withCount = { ...withTrail, lateInputCount: lateInput };
+    if (withTrail.claimedPointers[sample.pointerId] !== undefined) return withCount;
+    return sample.phase === 'move' ? rowSwipe(withCount, sample) : withCount;
+  }
+
+  // Remember that this pointer's press was spent on a note, whatever the note type. Cleared on
+  // release with the trail, so the next press is a fresh gesture.
+  const claimedPointers = { ...withTrail.claimedPointers, [sample.pointerId]: claimed.index };
+  const withClaim: GameplayState = { ...withTrail, claimedPointers, lateInputCount: lateInput };
 
   const verdict = judgementFor(claimed.timeMs, sample.timeMs, withTrail.config.windows);
 
@@ -568,20 +720,58 @@ export function input(state: GameplayState, sample: PointerSample, wallClockMs?:
   // press was not a hit, so there is nothing to sustain.
   if (claimed.type === 'hold' && verdict !== 'miss') {
     const openHolds = {
-      ...withTrail.openHolds,
+      ...withClaim.openHolds,
       [claimed.index]: { pointerId: sample.pointerId, headJudgement: verdict, pressTimeMs: sample.timeMs },
     };
-    const holdPointers = { ...withTrail.holdPointers, [sample.pointerId]: claimed.index };
-    return { ...withTrail, openHolds, holdPointers, lateInputCount: lateInput };
+    const holdPointers = { ...withClaim.holdPointers, [sample.pointerId]: claimed.index };
+    return { ...withClaim, openHolds, holdPointers };
   }
 
-  return resolveNote(
-    { ...withTrail, lateInputCount: lateInput },
-    claimed,
-    verdict,
-    wallClockMs,
-    sample.timeMs,
-  );
+  return resolveNote(withClaim, claimed, verdict, wallClockMs, sample.timeMs);
+}
+
+/**
+ * Claim a charted row change with a swipe — schema v2's one new action.
+ *
+ * Called from `input` **only** for a `move` sample that claimed no note, so a gesture that could
+ * have hit a note always hits it. Three things have to agree before anything changes:
+ *
+ * 1. the pointer's trail is a row swipe, in a direction (`classifyRowSwipe`);
+ * 2. some charted change is unclaimed and its window contains this instant (`pendingRowChange`);
+ * 3. the swipe's direction is the one that change asks for.
+ *
+ * When all three hold, the claim is recorded and the run's notes are re-folded through the new
+ * history. When any fails, the state is returned **unchanged** — not a copy — so a stream of move
+ * samples that are not row swipes costs no allocation and cannot churn the renderer.
+ *
+ * # Why a wrong-direction swipe does nothing
+ *
+ * A down swipe during an up change is not "a row change in the wrong direction": there is nothing
+ * to claim there, and treating it as a claim would let a player skip the mechanic. The change
+ * stays pending until its window closes, at which point the player simply never made it — which is
+ * the miss the compression covers.
+ */
+function rowSwipe(state: GameplayState, sample: PointerSample): GameplayState {
+  const direction = classifyRowSwipe(state.trails[sample.pointerId], GESTURE_SAMPLE_WINDOW_MS);
+  if (direction === null) return state;
+
+  const pending = pendingRowChange(state.config.rowTimeline, state.claimedRowChanges, sample.timeMs);
+  if (pending === null || pending.direction !== direction) return state;
+
+  /*
+   * The history entry records the change's **authored instant**, never the swipe's. Two players
+   * who make the same change then hold identical histories however far apart their fingers landed,
+   * which is what makes "the same slide, the same chart" true rather than approximately true.
+   */
+  const rowHistory = [...state.rowHistory, { timeMs: pending.change.timeMs, count: pending.change.count }];
+  const claimedRowChanges = [...state.claimedRowChanges, pending.index];
+
+  return {
+    ...state,
+    rowHistory,
+    claimedRowChanges,
+    notes: foldNotes(state.config, rowHistory),
+  };
 }
 
 /**
@@ -622,7 +812,7 @@ function lateInputArrivals(state: GameplayState, sample: PointerSample): number 
    * press anywhere on the screen shortly after a miss would be counted as a late input to
    * it, and the number would grow with how much the player's hands wandered.
    */
-  for (const note of state.config.notes) {
+  for (const note of state.notes) {
     if (state.judgements[note.index] !== 'miss') continue;
     if (!isWithinWindow(note.timeMs, sample.timeMs, windows, state.config.missGraceMs)) continue;
     if (pointDistance(sample.point, note.target) > hitRadiusPxFor(note.type)) continue;
@@ -667,14 +857,18 @@ function releaseHold(
   const noteIndex = state.holdPointers[sample.pointerId];
   const trails = { ...state.trails };
   delete trails[sample.pointerId];
+  // The press is over, so the pointer's "already spent on a note" mark goes with it: the next
+  // press on the same id is a fresh gesture and may claim a row change.
+  const claimedPointers = { ...state.claimedPointers };
+  delete claimedPointers[sample.pointerId];
 
-  const withoutTrail: GameplayState = { ...state, trails };
+  const withoutTrail: GameplayState = { ...state, trails, claimedPointers };
   if (noteIndex === undefined) return withoutTrail;
 
   const hold = withoutTrail.openHolds[noteIndex];
   if (!hold) return withoutTrail;
 
-  const note = withoutTrail.config.notes.find(candidate => candidate.index === noteIndex);
+  const note = withoutTrail.notes.find(candidate => candidate.index === noteIndex);
   if (!note || note.endTimeMs === undefined) {
     // Unreachable for a hold resolved against `song.ts`, which guarantees `endTimeMs`.
     return withoutTrail;
@@ -740,7 +934,7 @@ export function advanceTo(
     | { at: number; kind: 'expiry'; note: NoteInstance };
 
   const due: Due[] = [];
-  for (const note of next.config.notes) {
+  for (const note of next.notes) {
     const open = next.openHolds[note.index];
     if (open && note.endTimeMs !== undefined && time >= note.endTimeMs) {
       due.push({ at: note.endTimeMs, kind: 'tail', note });
@@ -788,10 +982,10 @@ export function advanceTo(
   if (next.status !== 'playing') return next;
 
   // Cleared: every note judged, and the song past the last note's end.
-  const allJudged = next.config.notes.every(note => next.judgements[note.index] !== undefined);
+  const allJudged = next.notes.every(note => next.judgements[note.index] !== undefined);
   if (!allJudged) return next;
 
-  const lastEndMs = next.config.notes.reduce(
+  const lastEndMs = next.notes.reduce(
     (latest, note) => Math.max(latest, note.endTimeMs ?? note.timeMs),
     Number.NEGATIVE_INFINITY,
   );
@@ -810,7 +1004,30 @@ export function judgedCount(state: GameplayState): number {
 
 /** How many notes are still open — unjudged, whether or not a hold is being sustained. */
 export function pendingCount(state: GameplayState): number {
-  return state.config.notes.length - judgedCount(state);
+  return state.notes.length - judgedCount(state);
+}
+
+/**
+ * How many rows the player currently has — schema v2.
+ *
+ * Read from the **player's history**, not the chart's timeline: the two differ exactly when a
+ * change was missed, and the difference is the whole feature. The renderer draws this many lanes;
+ * the chart asked for `rowCountAt(state.config.rowTimeline, t)`.
+ */
+export function rowCount(state: GameplayState): number {
+  return rowCountAt(state.rowHistory, state.songTimeMs);
+}
+
+/**
+ * The canonical lane indices the player currently has, in `LANE_ORDER` order.
+ *
+ * `rows.ts#activeLaneIndices`' answer for the current count — a prefix of the layout, so lane `i`
+ * means the same physical lane at every count. The renderer maps this to `config.lanes` and drops
+ * the rails and targets of every lane outside it, which is what makes a row change *visible*: the
+ * two extra rails appearing is the picture of the swipe landing.
+ */
+export function activeLaneIndicesFor(state: GameplayState): readonly LaneIndex[] {
+  return activeLaneIndices(rowCount(state));
 }
 
 /**
@@ -839,7 +1056,7 @@ export function result(state: GameplayState): GameplayResult {
   }
 
   const total = countedTotal(state);
-  const noteCount = state.config.notes.length;
+  const noteCount = state.notes.length;
   if (total !== noteCount) {
     throw new Error(
       `session: the judgement counts sum to ${total} but the chart has ${noteCount} notes — ` +

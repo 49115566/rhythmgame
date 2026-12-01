@@ -133,10 +133,10 @@ import { beatMsFor, SessionDiagnostics, type JudgedTimingSample } from '@/game/d
 import { gameplayLayout, type GameplayLayout } from '@/game/geometry';
 import { formatScore } from '@/game/handoff';
 import { loadPlayableSong, MissingChartError, type LoadedSong } from '@/game/playable';
-import { advanceTo, endSession, input, pause, resume, start, type GameplayState } from '@/game/session';
+import { advanceTo, endSession, input, pause, resume, rowCount, start, type GameplayState } from '@/game/session';
 import { clearRun, pending, publish, recordResult, subscribe, take } from '@/game/sessionStore';
 import { NOTE_SPEED_DEFAULT, judgementWindowsFor, travelMsFor } from '@/game/tuning';
-import type { Judgement } from '@/game/types';
+import type { Judgement, NoteInstance } from '@/game/types';
 import { useSongClock, type ClockIngestObservation } from '@/game/useSongClock';
 import { GameSurface } from '@/input/GameSurface';
 import { DevOverlay } from '@/render/DevOverlay';
@@ -489,6 +489,20 @@ function GameSession({
       notes: song.notes,
       breakSection: song.meta.breakSection,
       countdownEndMs: song.countdownWindow.endMs,
+      /*
+       * Schema v2's row timeline, with the chart's own offset already folded into its instants by
+       * `song.ts` — the same shifted timeline the resolver folded `song.notes` with, so the run's
+       * first fold reproduces the notes the resolver produced rather than shifting them again.
+       *
+       * `lanes` and `centre` are the device layout's, not the reference one: a fold re-derives
+       * `target` from a lane, and the judge tests a touch against it.
+       */
+      rowTimeline: song.chart.rows.map(change => ({
+        timeMs: change.timeMs + song.chart.offsetMs,
+        count: change.count,
+      })),
+      lanes: layout.lanes,
+      centre: layout.centre,
     }),
   );
 
@@ -1052,6 +1066,12 @@ function GameSession({
             background={BACKGROUNDS[song.songId]}
             brightness={BACKGROUND_BRIGHTNESS_DEFAULT}
             layout={layout}
+            /*
+             * The player's row count, from the session — not the chart's. These differ exactly
+             * when a slide was missed, and the picture must show the lanes the player actually
+             * has, because those are the lanes the judge will test a touch against.
+             */
+            rowCount={rowCount(state)}
             palette={SONG_PALETTE[song.songId]}
           />
           {/*
@@ -1059,7 +1079,7 @@ function GameSession({
            * background, lanes and corner targets stay — they are the tap target — and a note
            * flying past unjudged would read as a missed note the player was never meant to hit.
            */}
-          {calibrating ? null : <NoteLayer song={runSong} songTime={clock.songTime} />}
+          {calibrating ? null : <NoteLayer song={runSong} notes={state.notes} songTime={clock.songTime} />}
         </Group>
       </Canvas>
 
@@ -1254,16 +1274,30 @@ function GameSession({
  */
 const NoteLayer = memo(function NoteLayer({
   song,
+  notes,
   songTime,
 }: {
   song: LoadedSong;
+  /** The run's folded notes — `state.notes`, not `song.notes`. See the header. */
+  notes: readonly NoteInstance[];
   songTime: SharedValue<number>;
 }) {
   const image = useNoteSkinImage();
 
+  /*
+   * `notes` is the **session's** list, not `song.notes`, and that is load-bearing since schema v2:
+   * a missed row change folds each affected note onto the middle live lane, and the judge tests a
+   * touch against `state.notes[i].target`. Drawing `song.notes` would put the sprite in one lane
+   * and the hit area in another — a silent mismatch of exactly the kind `game.tsx`'s `runSong`
+   * comment warns about, because it looks like art rather than like a bug.
+   *
+   * The two lists have the same length and order (`rows.ts#notesForRowHistory` re-lanes a note
+   * without adding, dropping or renumbering one), so `note.index` is still the key the session
+   * files judgements under.
+   */
   return (
     <>
-      {song.notes.map(note => (
+      {notes.map(note => (
         <MemoNoteSprite
           key={note.index}
           note={note}
