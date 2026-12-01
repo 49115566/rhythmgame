@@ -44,16 +44,49 @@ milestone 9's tuning pass will judge:
 |---|---|
 | notes | 116 over 35.715 s → **3.25 notes/s** |
 | types | tap 50, hold 10, slide 30, flick 20, break 6 |
-| lanes | upperLeft 21, upperRight 15, lowerLeft 20, lowerRight 20, left 20, right 20 |
+| lanes | upperLeft 37, upperRight 28, lowerLeft 27, lowerRight 11, left 7, right 6 |
 | span | first note 8571 ms, last note 44286 ms |
-| min same-lane gap | 1428 ms between starts (1428 ms after a hold's end) |
+| min same-lane gap | 357 ms between starts (357 ms after a hold's end) |
 | peak simultaneous | 1 |
 
-All **six** lanes are used, because the generator's walk spreads over every lane the game defines (the
-four playfield corners, then the playfield's left and right edge midpoints). Lanes 4 and 5 are ordinary
-lanes here rather than overflow — `chart.test.ts` asserts every lane carries at least one note. The
-minimum same-lane gap doubled from 714 ms to 1428 ms when the sixth lane arrived, which is that walk's
-point: twice as many lanes at the same note density.
+### Rows — schema v2, and why the lane counts changed
+
+The chart now carries a `rows` timeline, so **the number of live lanes is a function of time**:
+
+| from | rows live |
+|---|---|
+| 0 ms | 2 |
+| 8571 ms (A) | 3 |
+| 22857 ms (B) | 4 |
+| 24286 ms (B, +1 bar) | 5 |
+| 25714 ms (B, +2 bars) | 6 |
+| 45714 ms (OUTRO) | 2 |
+
+A row count is a **prefix** of `LANE_ORDER`, so a note may only author a lane the section it sits in
+has: the INTRO authors lanes 0–1, verse A 0–2, and the second verse climbs to all six. That is why
+the per-lane counts above are not evenly spread — lanes 4 and 5 are only live for the last two bars
+of verse B, and lane 3 for verse B's first bar onward. The `upperLeft` count is the largest partly
+because the six break notes sit at lane 0: a break is drawn at the playfield centre and its lane
+carries no position, but the record requires the field.
+
+The generator steps an increase **one row per bar**, because a swipe adds one row. A decrease
+happens in one change at a section boundary, which is a decision rather than a measurement: the
+quote this feature implements describes compression on a *missed* up slide and says nothing about a
+down slide, so contracting in one step at a section boundary invents nothing. `lyra/docs/wireframe-mapping.md`
+records that as the open question it is.
+
+Both the previous numbers and these describe the **authored** chart. A player who misses a row
+change gets a folded variant instead — the same notes, with the lanes they could not reach
+compressed onto the middle lane they have (`src/game/rows.ts#compressLane`) — and that variant can
+have a same-lane gap below 357 ms. That is the documented cost of missing a slide: the quote asks
+for a *consistent* chart, not an easy one, so the generator asserts this gap on authored lanes only.
+
+All **six** lanes are used, because the generator's walk spreads over every lane live at each note's
+own instant, and verse B climbs to six. `chart.test.ts` asserts every lane carries at least one note.
+The minimum same-lane gap fell from 1428 ms to 357 ms: earlier sections have only two or three lanes
+to spread over, so the walk reaches a lane again sooner than it did when all six were always
+available. That is a real consequence of the feature and not a generator regression — it is the same
+walk, given fewer lanes to choose from.
 
 3.25 notes/s with no simultaneous notes is deliberately sparse for a level-15 Expert chart
 (real Expert charts run 5–8 notes/s). Nothing in the generator tunes density: it is a

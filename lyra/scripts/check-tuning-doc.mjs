@@ -198,7 +198,18 @@ function parseSections(markdown) {
 /* The rules                                                                  */
 /* -------------------------------------------------------------------------- */
 
-const GESTURES = ['tap', 'hold', 'flick', 'slide', 'break'];
+/**
+ * Every gesture the game judges or recognises, one row each in §4.
+ *
+ * `rowswipe` is the sixth and it is **not a note type** — it is the up/down slide that changes how
+ * many lanes are live (`rows.ts`). It belongs in this table anyway, and for the same reason the
+ * other five do: it is a gesture with a success and a failure, the failure has a consequence
+ * (the chart is compressed, not failed), and a session that never tried it should say so rather
+ * than leave a reader to assume it works. Its row's note count is deliberately `—`: a row swipe is
+ * not a note, so a count in that column would compare it against the chart's note composition and
+ * mean nothing.
+ */
+const GESTURES = ['tap', 'hold', 'flick', 'slide', 'break', 'rowswipe'];
 
 /**
  * Read one table's data rows as `first cell → remaining cells`.

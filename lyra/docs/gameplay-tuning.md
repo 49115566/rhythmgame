@@ -562,6 +562,13 @@ reached (a failure, or a restart) rather than that the gesture was not exercised
 | `flick` | 20 | NOT-RUN | no gameplay block — Route B not run (§8) | as above; not a pass |
 | `slide` | 30 | NOT-RUN | no gameplay block — Route B not run (§8) | as above; not a pass |
 | `break` | 6 | NOT-RUN | no gameplay block — Route B not run (§8) | as above; not a pass |
+| `rowswipe` | — | NOT-RUN | no gameplay block — Route B not run (§8) | the up/down slide: no claim on the row timeline was attempted, so its window and the compressed chart are unmeasured |
+
+**`rowswipe` is the sixth gesture and not a note type.** It is the up/down slide that changes how
+many lanes are live (`rows.ts`). Its column of note counts is `—` on purpose: a row swipe is not a
+note, so a count there would be compared against the chart's composition and mean nothing. What the
+row tracks instead is whether **any** charted change was claimed and what the window felt like; a
+`PASS` needs a session that made every change in a song and saw the count arrive at each one.
 
 **All five rows are `NOT-RUN`, and the note says why.** The reason is attempt 1's, and it no longer
 describes the procedure: phase 3's §2.4 stopped the session once the clock missed the criterion, and that

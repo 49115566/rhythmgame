@@ -91,12 +91,15 @@ const isInAB = (event: { section: string }): boolean => event.section === 'A' ||
  */
 function goodChartValue(): Record<string, unknown> {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     songId: 'neon-skyline',
     difficulty: 'expert',
     level: 15,
     bpm: 168,
     offsetMs: 0,
+    // Schema v2's timeline: empty means the default count throughout, which is every
+    // pre-v2 chart and keeps these fixtures about the rules they were written for.
+    rows: [],
     notes: [
       { timeMs: 1000, lane: 0, type: 'tap' },
       { timeMs: 2000, lane: 1, type: 'hold', durationMs: 500 },
@@ -278,8 +281,13 @@ describe('parseChart rejects the neighbours of those six rules', () => {
   });
 
   test('a schemaVersion this validator does not understand', () => {
-    const value = mutated(chart => (chart.schemaVersion = 2));
-    expectReject(value, /schemaVersion is 2; expected 1/);
+    const value = mutated(chart => (chart.schemaVersion = 3));
+    expectReject(value, /schemaVersion is 3; expected 2/);
+  });
+
+  test('a v1 chart, which has no row timeline and is a different format', () => {
+    const value = mutated(chart => (chart.schemaVersion = 1));
+    expectReject(value, /schemaVersion is 1; expected 2/);
   });
 
   test('a songId no song has', () => {

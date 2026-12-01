@@ -157,6 +157,19 @@ export type PlayfieldProps = {
    */
   layout: GameplayLayout;
   /**
+   * How many lanes are **live** right now — schema v2's row count.
+   *
+   * Optional and defaulted to every lane, so a caller that predates the row model (the probe, a
+   * test, the static-art assertions) draws exactly the six-lane playfield it always did.
+   *
+   * A row change is *the number of rails and targets on screen*, so this is the one prop that
+   * makes a row swipe visible: `layout.lanes` is always the full six, and the live set is its
+   * prefix. Nothing else about the drawing changes — a lane that is out of the count is simply not
+   * drawn, and the lanes that remain keep their geometry exactly, so a note does not move when a
+   * row appears beside it.
+   */
+  rowCount?: number;
+  /**
    * The song's colours — `SONG_PALETTE[songId]` from `@/render/songPalette`.
    *
    * **Required, not defaulted**, and deliberately so: there is exactly one call site, and a
@@ -177,10 +190,22 @@ export function Playfield({
   background,
   brightness = BACKGROUND_BRIGHTNESS_DEFAULT,
   layout,
+  rowCount = layout.lanes.length,
   palette,
 }: PlayfieldProps) {
   const overlayOpacity = brightnessOverlayOpacity(brightness);
   const bands = railBandWidths();
+
+  /*
+   * The live lanes — `layout.lanes`' prefix for this row count.
+   *
+   * A prefix rather than a re-derived layout, because `layout` is built once per canvas width and
+   * the lane geometry must not depend on the count: lane 0 is the same rail at two rows as at six,
+   * so a row change adds a rail without moving the ones already there. `slice` is also what keeps
+   * the drawn set and `session.activeLaneIndicesFor` in agreement — both are the same prefix of
+   * the same order, which is the property `rows.ts` documents.
+   */
+  const liveLanes = layout.lanes.slice(0, Math.max(0, Math.min(rowCount, layout.lanes.length)));
 
   /*
    * The background is a bundled PNG, so it has to be decoded into an `SkImage` before Skia
@@ -259,8 +284,12 @@ export function Playfield({
        * Since the six-lane layout this draws six rails with no change beyond the list it maps:
        * two of them are exactly horizontal, at `y = 480` on the playfield's left and right sides,
        * and a horizontal `LinearGradient` is a gradient the engine already handles.
+       *
+       * Since the row model the list is `liveLanes` rather than `layout.lanes`: a rail is drawn
+       * only while its lane is live, which is what makes an up/down slide visible. The geometry of
+       * a rail is unaffected by the count, so the rails that remain do not move when one appears.
        */}
-      {layout.lanes.map(lane => (
+      {liveLanes.map(lane => (
         <LaneRail key={`lane-${lane.id}`} lane={lane} palette={palette} bands={bands} />
       ))}
 
@@ -312,8 +341,12 @@ export function Playfield({
        * 60° of an arc at `ringRadius + BRACKET_GAP_PX`, so its inner stroke edge clears the ring's
        * outer edge by `BRACKET_GAP_PX − PLAYFIELD_STROKE_PX` — `layout.ts#bracketArc` states why
        * that is by construction rather than by a measured number here.
+       *
+       * Live lanes only, for the same reason as the rails: a target a player cannot reach is not
+       * a target. Because a row change only ever *adds or removes* lanes, every ring that stays
+       * stays exactly where it was.
        */}
-      {layout.lanes.map(lane => {
+      {liveLanes.map(lane => {
         const centre = hitTargetCentre(lane);
         const bracket = bracketArc({
           target: centre,

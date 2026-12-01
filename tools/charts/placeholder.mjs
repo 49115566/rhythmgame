@@ -86,7 +86,14 @@ const SONG_ID = 'neon-skyline';
 const DIFFICULTY = 'expert';
 /** §3.3's Neon Skyline Expert level. A medallion number, not a tier. */
 const LEVEL = 15;
-const SCHEMA_VERSION = 1;
+/**
+ * The chart schema this generator writes.
+ *
+ * **2** adds the `rows` timeline: how many lanes are live, over time. Bumped in lockstep with
+ * `lyra/src/game/chart.ts#CHART_SCHEMA_VERSION`, because a file this generator writes and a
+ * validator that does not understand it is a load error with no useful cause.
+ */
+const SCHEMA_VERSION = 2;
 
 /**
  * Samples per millisecond. `asset-pipeline.md` §6.5: the synth exports integer sample
@@ -110,6 +117,9 @@ const MIN_LANE_GAP_MS = 250;
 const MIN_SLIDE_RUN = 3;
 
 const LANE_COUNT = 6;
+
+/** `@/game/rows.ts#ROW_COUNT_MIN` — below two lanes there is no lane to fold a missed slide onto. */
+const ROW_COUNT_MIN = 2;
 /**
  * `@/game/geometry#LANE_ORDER`, spelled out because this is a `.mjs` tool that does not go through
  * the TypeScript path aliases. The order is load-bearing and must match exactly: the four corners
@@ -123,6 +133,130 @@ assert(
   OUT_FILE,
   `LANE_ORDER_NAMES has ${LANE_ORDER_NAMES.length} names but LANE_COUNT is ${LANE_COUNT}`,
 );
+
+/**
+ * The row count each of the song's sections is played in — schema v2's row timeline.
+ *
+ * `@/game/rows.ts` reads a row count as **the number of live lanes**, and its live set at `count`
+ * is the prefix `LANE_ORDER[0 … count − 1]`. So a section's count is also the highest lane index a
+ * note there may author, and `assignLanes` below only considers the lanes the section has.
+ *
+ * Derived from the song's own section names rather than from a list of times, which is what makes
+ * it reproducible: the synth's `meta.sections` is committed, and a change to the arrangement that
+ * moved a section boundary moves the row change with it instead of leaving a hand-typed time
+ * pointing at the wrong bar.
+ *
+ * The shape is the quote's own example at the top of the song — **two rows in the intro, three at
+ * the first verse** — then a further lane for the second verse. The break takes all six because
+ * the break is drawn at the playfield's centre and its lane is not a position, so a narrower ring
+ * there would buy nothing; the outro returns to two, which is where a player's thumb ends up.
+ *
+ * Every count is a legitimate `ROW_COUNT_MIN … ROW_COUNT_MAX` value and each differs from the one
+ * before it — `chart.ts` requires that, because a change to the count a song is already in has no
+ * direction to swipe.
+ */
+const ROW_COUNT_BY_SECTION = {
+  INTRO: 2,
+  A: 3,
+  B: 6,
+  BREAK: 6,
+  OUTRO: 2,
+};
+
+/** The row count in effect at `timeMs`, from the timeline — `rows.ts#rowCountAt`, in JS. */
+function rowCountAt(rows, timeMs) {
+  let count = rows[0].count;
+  for (const change of rows) {
+    if (change.timeMs > timeMs) break;
+    count = change.count;
+  }
+  return count;
+}
+
+/**
+ * Build the `rows` timeline from the song's sections.
+ *
+ * Derives the timeline from the song's own arrangement rather than from hand-typed times, so a
+ * change to the arrangement moves the row changes with it.
+ *
+ * # A swipe adds one row, so an increase is stepped
+ *
+ * The gesture is a single up slide, so a section that wants more rows than the previous section
+ * had asks for them **one bar at a time** — the player adds a row, plays a bar, adds the next.
+ * A jump of three rows in one instant would be unplayable and, worse, would misrepresent the
+ * gesture: nothing in the quote says a swipe may add several lanes at once.
+ *
+ * A **decrease** happens in one change at the section's own start. That asymmetry is deliberate
+ * and it is the quote's own shape: it describes compression on a *missed* up slide and says
+ * nothing about a down slide, so contracting in one step at a section boundary is the reading
+ * that invents nothing. `docs/wireframe-mapping.md` records it as the open question it is.
+ *
+ * The first section always contributes a change at `0`, which `chart.ts` requires, and a section
+ * whose target equals the running count contributes none — a no-op change has no direction to
+ * swipe and `chart.ts` refuses it.
+ */
+function buildRowTimeline(meta) {
+  const barMs = meta.schema.samplesPerBar / SAMPLES_PER_MS;
+  const rows = [];
+  let current = null;
+
+  for (const section of meta.sections) {
+    const target = ROW_COUNT_BY_SECTION[section.name];
+    assert(
+      target !== undefined,
+      OUT_FILE,
+      `section ${section.name} has no row count — add it to ROW_COUNT_BY_SECTION beside the section's arrangement`,
+    );
+
+    if (current === null) {
+      rows.push({ timeMs: 0, count: target });
+      current = target;
+      continue;
+    }
+    if (target === current) continue;
+
+    if (target < current) {
+      rows.push({ timeMs: Math.round(section.startMs), count: target });
+      current = target;
+      continue;
+    }
+
+    // One row per bar, so every step is a single swipe a player can make.
+    const steps = target - current;
+    assert(
+      steps <= section.bars,
+      OUT_FILE,
+      `section ${section.name} wants ${steps} more rows but is only ${section.bars} bars long — ` +
+        'a swipe takes a bar, so the section cannot be climbed in full',
+    );
+    for (let step = 0; step < steps; step += 1) {
+      const timeMs = Math.round(section.startMs + step * barMs);
+      rows.push({ timeMs, count: current + 1 });
+      current += 1;
+    }
+  }
+
+  assert(rows.length > 0, OUT_FILE, 'the song has no sections, so there is no row timeline to derive');
+  assert(rows[0].timeMs === 0, OUT_FILE, `the row timeline must open at 0 ms; it opens at ${rows[0].timeMs} ms`);
+
+  // Strictly increasing and never a repeated count — the format's rule, asserted at the line that
+  // could break it rather than left to `--check`.
+  for (let index = 1; index < rows.length; index += 1) {
+    assert(
+      rows[index].timeMs > rows[index - 1].timeMs,
+      OUT_FILE,
+      `rows[${index}] at ${rows[index].timeMs} ms does not follow rows[${index - 1}] at ` +
+        `${rows[index - 1].timeMs} ms — the step and the next section start collided`,
+    );
+    assert(
+      rows[index].count !== rows[index - 1].count,
+      OUT_FILE,
+      `rows[${index}] repeats count ${rows[index].count}`,
+    );
+  }
+
+  return rows;
+}
 
 /** `round(sample / 44.1)` — the only place a time is converted. */
 const timeMsOf = sample => Math.round(sample / SAMPLES_PER_MS);
@@ -242,11 +376,24 @@ function buildSourceNotes(events, meta) {
  * Assign every note a lane, and break notes lane 0 without consuming occupancy.
  *
  * Pure and deterministic: `freeAt` starts at zero of the song, the pick is
- * "smallest free time, then lowest index", and nothing here reads a clock or a random
- * source. Throws rather than dropping a note when every lane is busy — a chart that
- * quietly lost notes would make the density report describe a different chart.
+ * "smallest free time, then lowest index", and nothing here reads a clock or a random source.
+ * Throws rather than dropping a note when every lane is busy — a chart that quietly lost notes
+ * would make the density report describe a different chart.
+ *
+ * # The row count is the lane count — schema v2
+ *
+ * A note may only author a lane that is **live at its own time**, so the search runs over
+ * `0 … rowCountAt(rows, note.timeMs) − 1` rather than over all six. That is not a restriction
+ * added for safety: it is what makes the chart say what it means. A note at 10 s in the
+ * three-row verse is authored `lane: 2` because three rows exist there, and the run folds it
+ * against the player's own count if they missed the slide that got them to three.
+ *
+ * `freeAt` stays sized to the **whole layout**, not to the section's count, and that is the
+ * point: occupancy is a property of the physical lane, so it survives a row change without being
+ * recomputed. Growing from three rows to four leaves the three lanes' busy times exactly where
+ * they were, and the new lane starts free.
  */
-function assignLanes(sources) {
+function assignLanes(sources, rows) {
   const freeAt = new Array(LANE_COUNT).fill(0);
   const notes = [];
 
@@ -262,16 +409,17 @@ function assignLanes(sources) {
       continue;
     }
 
+    const live = rowCountAt(rows, note.timeMs);
     let chosen = -1;
-    for (let lane = 0; lane < LANE_COUNT; lane += 1) {
+    for (let lane = 0; lane < live; lane += 1) {
       if (freeAt[lane] > note.timeMs) continue;
       if (chosen === -1 || freeAt[lane] < freeAt[chosen]) chosen = lane;
     }
     assert(
       chosen !== -1,
       OUT_FILE,
-      `no free lane at ${note.timeMs} ms (${note.type}); freeAt ${JSON.stringify(freeAt)} — ` +
-        'the minimum gap is too tight for this song',
+      `no free lane at ${note.timeMs} ms (${note.type}); ${live} rows are live and freeAt is ` +
+        `${JSON.stringify(freeAt.slice(0, live))} — the minimum gap is too tight for this song`,
     );
 
     note.lane = chosen;
@@ -295,9 +443,40 @@ function assignLanes(sources) {
  * generator's output before it becomes the file — so a mapping change fails here, on
  * the line that broke it, rather than later in a test that has to explain itself.
  */
-function assertChart(notes, meta) {
+function assertChart(notes, meta, rows) {
   const events = readJson(path.join(SONGS_DIR, `${SONG_ID}.events.json`));
   assert(notes.length > 0, OUT_FILE, 'the mapping produced no notes');
+
+  /*
+   * The row timeline's own contract, checked before anything depends on it: `chart.ts` requires a
+   * timeline that opens at 0, increases strictly, never repeats a count, and stays inside the
+   * song. A failed check here names the generator line that broke it rather than a load error.
+   */
+  assert(Array.isArray(rows) && rows.length > 0, OUT_FILE, 'the row timeline is empty');
+  assert(rows[0].timeMs === 0, OUT_FILE, `the row timeline opens at ${rows[0].timeMs} ms, not 0`);
+  for (const [index, change] of rows.entries()) {
+    assert(
+      Number.isInteger(change.count) && change.count >= ROW_COUNT_MIN && change.count <= LANE_COUNT,
+      OUT_FILE,
+      `rows[${index}] has count ${change.count}; a row count is an integer in ${ROW_COUNT_MIN}–${LANE_COUNT}`,
+    );
+    assert(
+      change.timeMs >= 0 && change.timeMs <= meta.schema.lengthMs,
+      OUT_FILE,
+      `rows[${index}] is at ${change.timeMs} ms, outside the song's ${meta.schema.lengthMs} ms`,
+    );
+    if (index === 0) continue;
+    assert(
+      change.timeMs > rows[index - 1].timeMs,
+      OUT_FILE,
+      `rows[${index}] is at ${change.timeMs} ms, not after rows[${index - 1}]'s ${rows[index - 1].timeMs} ms`,
+    );
+    assert(
+      change.count !== rows[index - 1].count,
+      OUT_FILE,
+      `rows[${index}] sets count ${change.count}, already the count from ${rows[index - 1].timeMs} ms`,
+    );
+  }
 
   // Strictly increasing, integer times — the format's own contract.
   for (let index = 1; index < notes.length; index += 1) {
@@ -398,13 +577,18 @@ function assertChart(notes, meta) {
  * slide, which is the format's own rule expressed twice — here as layout, and in
  * `parseChart` as validation.
  */
-function serialiseChart(header, notes) {
+function serialiseChart(header, rows, notes) {
   const noteLines = notes.map(note => {
     const lines = [`      "timeMs": ${note.timeMs}`, `      "lane": ${note.lane}`, `      "type": ${JSON.stringify(note.type)}`];
     if (note.durationMs !== undefined) lines.push(`      "durationMs": ${note.durationMs}`);
     if (note.slideDir !== undefined) lines.push(`      "slideDir": ${JSON.stringify(note.slideDir)}`);
     return `    {\n${lines.join(',\n')}\n    }`;
   });
+
+  // `rows` sits before `notes` and is always emitted, even when empty: `chart.ts` requires the
+  // key, and a header whose fields are in a fixed order is what makes `--check` a byte comparison
+  // rather than a semantic one.
+  const rowLines = rows.map(change => `    {\n      "timeMs": ${change.timeMs},\n      "count": ${change.count}\n    }`);
 
   return (
     '{\n' +
@@ -414,6 +598,9 @@ function serialiseChart(header, notes) {
     `  "level": ${header.level},\n` +
     `  "bpm": ${header.bpm},\n` +
     `  "offsetMs": ${header.offsetMs},\n` +
+    '  "rows": [\n' +
+    rowLines.join(',\n') +
+    '\n  ],\n' +
     '  "notes": [\n' +
     noteLines.join(',\n') +
     '\n  ]\n' +
@@ -510,9 +697,10 @@ function main(argv) {
   };
 
   const sources = buildSourceNotes(events.events, meta);
-  const notes = assignLanes(sources);
-  assertChart(notes, meta);
-  const text = serialiseChart(header, notes);
+  const rows = buildRowTimeline(meta);
+  const notes = assignLanes(sources, rows);
+  assertChart(notes, meta, rows);
+  const text = serialiseChart(header, rows, notes);
 
   if (check) {
     let committed;

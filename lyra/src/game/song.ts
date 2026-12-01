@@ -27,15 +27,24 @@
  * load, so it is a resolve-time transformation. The consequence is real and handled
  * below: a nonzero offset is the one way a note can leave the song after validation, so
  * the shifted times are checked again and a note pushed outside fails naming its index.
+ *
+ * # Rows: resolving against a history, not against a count
+ *
+ * Schema v2 makes the number of live lanes a function of time, and a player who misses an
+ * up/down slide keeps the count they had (`rows.ts`). So a note's lane is not a property of the
+ * chart alone: it depends on **which row changes the player actually claimed**.
+ *
+ * `resolveSong` therefore resolves every note against a `rowHistory`, defaulting to the chart's
+ * own timeline — i.e. "every change claimed", which is the un-compressed chart and the right
+ * default for a caller that is not a run (a test, a validator, a preview). `session.ts` passes
+ * the player's real history and re-resolves through the same `notesForRowHistory` whenever a
+ * swipe lands, so there is **one** fold in the codebase and the chart a player gets is a pure
+ * function of the changes they claimed.
  */
 
 import type { SongMeta } from '@/assets/types';
-import {
-  REFERENCE_LAYOUT,
-  hitTargetCentre,
-  type GameplayLayout,
-  type Lane,
-} from '@/game/geometry';
+import { REFERENCE_LAYOUT, type GameplayLayout } from '@/game/geometry';
+import { notesForRowHistory, type RelaneableNote, type RowChange } from '@/game/rows';
 import type { Chart, DifficultyId, NoteInstance, SongId } from '@/game/types';
 
 /**
@@ -105,6 +114,21 @@ export type ResolveSongInput = {
    * corner's hit area in the wrong place with no visible symptom.
    */
   layout?: GameplayLayout;
+  /**
+   * The row changes the **player** actually claimed — schema v2's compression.
+   *
+   * Optional, and the default is the chart's own timeline, i.e. "every change claimed", which is
+   * the un-compressed chart. That default is what keeps `resolveSong({meta, chart, travelMs})`
+   * meaning what it always did for a caller that is not a run, and what makes the compressed
+   * chart a *choice about the player* rather than about the chart.
+   *
+   * `session.ts` passes the real history and re-resolves through `rows.ts#notesForRowHistory` on
+   * every successful swipe, so the fold has one implementation and two callers.
+   *
+   * It is a history and not a count on purpose: a row count is a property of *time*, and a note
+   * authored at 30 s must fold against the rows live at 30 s, not against the rows live now.
+   */
+  rowHistory?: readonly RowChange[];
 };
 
 /**
@@ -127,26 +151,6 @@ function fail(message: string): never {
 }
 
 /**
- * The lane geometry for an authored lane index, from `layout`.
- *
- * A `break` note's `lane` is required by the record and ignored (`chart.ts`'s documented
- * wart): it is drawn at the layout's centre and its target is the centre, so its
- * `geometry` is never used to place it. But `NoteInstance.geometry` is not optional, and
- * `parseChart` deliberately exempts break from lane *validity*, so an authored
- * `lane: 9` on a break must not crash the resolver. Such a note gets lane 0's geometry —
- * a placeholder value, never drawn — rather than an error, because a break note's lane is
- * genuinely meaningless rather than wrong.
- *
- * The `?? layout.lanes[0]` fallback is also the thing that makes a *stale* lane range dangerous:
- * if the validator and the geometry ever disagreed about how many lanes exist, an out-of-range
- * lane would resolve here onto lane 0 instead of failing. That is why `chart.ts` derives its range
- * from `LANE_ORDER` rather than carrying a literal — see its header.
- */
-function laneGeometryFor(layout: GameplayLayout, lane: number): Lane {
-  return layout.lanes[lane] ?? layout.lanes[0];
-}
-
-/**
  * Resolve a validated chart into the playable payload.
  *
  * Throws if the chart's own `songId` disagrees with the `meta` passed in — that pair is
@@ -154,7 +158,13 @@ function laneGeometryFor(layout: GameplayLayout, lane: number): Lane {
  * make every note sit at the wrong time with no visible symptom. It also throws if the
  * author offset pushes a note (or a hold's end) outside the song.
  */
-export function resolveSong({ meta, chart, travelMs, layout = REFERENCE_LAYOUT }: ResolveSongInput): PlayableSong {
+export function resolveSong({
+  meta,
+  chart,
+  travelMs,
+  layout = REFERENCE_LAYOUT,
+  rowHistory,
+}: ResolveSongInput): PlayableSong {
   if (chart.songId !== (meta.song.split('/')[1] as SongId)) {
     fail(
       `chart is for ${JSON.stringify(chart.songId)} but the song meta is ${JSON.stringify(meta.song)} — ` +
@@ -168,7 +178,12 @@ export function resolveSong({ meta, chart, travelMs, layout = REFERENCE_LAYOUT }
   const lengthMs = meta.schema.lengthMs;
   const offsetMs = chart.offsetMs;
 
-  const notes: NoteInstance[] = chart.notes.map((note, index) => {
+  /*
+   * First pass: time, type and duration. No lane geometry yet, because a note's lane depends on
+   * the row count at *its own* instant and the history is applied in one place — `rows.ts`'s
+   * `notesForRowHistory` — rather than re-derived here.
+   */
+  const timed: RelaneableNote[] = chart.notes.map((note, index) => {
     const timeMs = note.timeMs + offsetMs;
 
     if (timeMs < 0 || timeMs > lengthMs) {
@@ -178,22 +193,7 @@ export function resolveSong({ meta, chart, travelMs, layout = REFERENCE_LAYOUT }
       );
     }
 
-    const geometry = laneGeometryFor(layout, note.lane);
-    const resolved: NoteInstance = {
-      index,
-      timeMs,
-      lane: note.lane,
-      type: note.type,
-      geometry,
-      // `target` is hoisted out of `geometry` so the hot path does no geometry: a break
-      // aims at the playfield centre, every lane note at its corner ring. Both come from
-      // `layout`, so on a device-width canvas the judge tests a touch against the corner
-      // that is actually drawn there.
-      target: note.type === 'break' ? layout.centre : hitTargetCentre(geometry),
-    };
-
-    if (note.slideDir !== undefined) resolved.slideDir = note.slideDir;
-
+    let endTimeMs: number | undefined;
     if (note.type === 'hold') {
       // `parseChart` guarantees a hold carries `durationMs`; the `?? 0` is for the type
       // checker, and the guard below is what catches a hand-built chart that skipped the
@@ -202,18 +202,40 @@ export function resolveSong({ meta, chart, travelMs, layout = REFERENCE_LAYOUT }
       if (!(durationMs > 0)) {
         fail(`note ${index} is a hold with no duration; a hold must last longer than 0 ms`);
       }
-      const endTimeMs = timeMs + durationMs;
+      endTimeMs = timeMs + durationMs;
       if (endTimeMs > lengthMs) {
         fail(
           `note ${index} is a hold ending at ${endTimeMs} ms after the chart offset ${offsetMs} ms, ` +
             `past the song's ${lengthMs} ms`,
         );
       }
-      resolved.endTimeMs = endTimeMs;
     }
 
-    return resolved;
+    // Built in one expression rather than assigned field by field: `RelaneableNote` is the
+    // session's `NoteInstance` shape, whose fields are readonly.
+    return {
+      index,
+      timeMs,
+      lane: note.lane,
+      type: note.type,
+      ...(endTimeMs === undefined ? {} : { endTimeMs }),
+      ...(note.slideDir === undefined ? {} : { slideDir: note.slideDir }),
+    };
   });
+
+  /*
+   * The offset is already applied above, so the history is shifted too — otherwise a nonzero
+   * `offsetMs` would fold each note against the rows live at the *authored* time rather than at
+   * the time the player hears it. The shift is a plain translation of every change's instant; a
+   * change pushed before 0 simply means "from the start", which is what it already was.
+   */
+  const authoredHistory = rowHistory ?? chart.rows;
+  const shiftedHistory: RowChange[] = authoredHistory.map(change => ({
+    timeMs: change.timeMs + offsetMs,
+    count: change.count,
+  }));
+
+  const notes: NoteInstance[] = notesForRowHistory(timed, shiftedHistory, layout.lanes, layout.centre);
 
   // `parseChart` rejects an empty chart, so a resolved song always has a first note. The
   // guard is here so a hand-built chart cannot produce a `-Infinity` countdown window.
