@@ -35,11 +35,31 @@
  * score's count-up are phase 8's, and this milestone's job is that the state is *legible* —
  * a label, a value, and a bar whose fill is proportional to a number.
  *
- * The pause button renders and opens `/pause` (milestone 7). Until then it was a plain
+ * The pause button renders and opens `/pause` (milestone 7). Before that it was a plain
  * `View`: a button that opened a route that was not there would have been worse than one
  * that was plainly inert, and `accessibilityState.disabled` said so to a screen reader.
+ *
+ * # The long press, and why the diagnostics toggle lives here — milestone 8
+ *
+ * The diagnostics overlay is toggled by a **long press** on this button, and that is a safety
+ * property rather than a shortcut: the overlay covers the playfield, so a single tap that
+ * opened it mid-song would be a way to lose a run to a stray thumb. A press held for
+ * `DIAGNOSTICS_LONG_PRESS_MS` cannot happen by accident, which is exactly what the milestone
+ * asks for. The short press is milestone 7's pause menu and is unaffected.
+ *
+ * The button at `{60,11,4,6}` sits between the top two corner hit targets and clear of both
+ * `HIT_RADIUS_DESIGN_PX = 80` radii, so a press starting here cannot be read as a lane gesture:
+ * `GameSurface` answers `onResponderTerminationRequest: false` for touches that begin on *it*,
+ * and a press that begins on this `Pressable` never reaches it in the first place.
+ *
+ * The two gestures share one target, so they must not both fire for one long press: some
+ * platforms deliver a press *after* a long press, and `longPressFiredRef` suppresses that
+ * following `onPress` rather than letting the overlay's opening gesture also open the menu.
+ * `diagnosticsEnabled` stays independent of `pauseEnabled` so a caller can wire either alone —
+ * the HUD is drawn by screens with no run to pause.
  */
 
+import { useRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { canvasRectToStage, pctRectToCanvas, type Pct, type Rect } from '@/game/geometry';
@@ -115,14 +135,46 @@ export type HudProps = HudState & {
   /** Design px → stage px, from `StageMetrics.scale`. */
   scale: number;
   /**
-   * Whether the pause button does anything. `false` this milestone — see the header — and
-   * milestone 7 flips it when `/pause` exists.
+   * Whether a short press on the pause button does anything. `false` this phase — see the
+   * header — and milestone 7 flips it when `/pause` exists.
    */
   pauseEnabled?: boolean;
   onPause?: () => void;
+  /**
+   * Whether the diagnostics overlay is currently open. Only changes the button's own
+   * accessibility state and its drawn tint — the toggle itself is the long press.
+   */
+  diagnosticsOpen?: boolean;
+  /**
+   * Long press on the pause button: open or close the diagnostics overlay.
+   *
+   * Absent means the long press is inert, and `accessibilityState` says so rather than
+   * advertising a gesture that does nothing.
+   */
+  onToggleDiagnostics?: () => void;
 };
 
-export function Hud({ score, combo, health, judgement, scale, pauseEnabled = false, onPause }: HudProps) {
+/**
+ * `Tuning choice:` how long the pause button must be held to open the diagnostics overlay.
+ *
+ * 600 ms against React Native's 500 ms default. The gesture's whole job is to be impossible
+ * to trigger while playing, and half a second is within range of a heavy tap on a moving
+ * screen; 600 ms is long enough that no one does it by accident and short enough that a
+ * deliberate press does not feel broken.
+ */
+export const DIAGNOSTICS_LONG_PRESS_MS = 600;
+
+export function Hud({
+  score,
+  combo,
+  health,
+  judgement,
+  scale,
+  pauseEnabled = false,
+  onPause,
+  diagnosticsOpen = false,
+  onToggleDiagnostics,
+}: HudProps) {
   const scoreLabel = stageStyle(HUD_PCT.scoreLabel, scale);
   const scoreValue = stageStyle(HUD_PCT.scoreValue, scale);
   const comboLabel = stageStyle(HUD_PCT.comboLabel, scale);
@@ -130,6 +182,15 @@ export function Hud({ score, combo, health, judgement, scale, pauseEnabled = fal
   const judgementText = stageStyle(HUD_PCT.judgementText, scale);
   const pauseButton = stageStyle(HUD_PCT.pauseButton, scale);
   const healthBar = stageStyle(HUD_PCT.healthBar, scale);
+
+  /*
+   * Set when a long press fired, so the press that some platforms emit *after* a long press
+   * does not also run `onPause`. Milestone 7 adds that handler; the guard is here now so the
+   * two cannot be wired up in the wrong order later. A ref, not state: it must not cause a
+   * render, and it is cleared on the next press-in.
+   */
+  const longPressFiredRef = useRef(false);
+  const diagnosticsEnabled = onToggleDiagnostics !== undefined;
 
   // Health is 0–100 and clamped here rather than trusted: a bar that drew past its own track
   // would be a visible bug at a failure, which is exactly when the screen must stay honest.
@@ -176,22 +237,56 @@ export function Hud({ score, combo, health, judgement, scale, pauseEnabled = fal
 
       {/*
        * The pause button: two short vertical bars, per the wireframe's description. A
-       * `Pressable` as of milestone 7 — `/pause` exists now, so the button opens it.
+       * `Pressable` as of milestone 7, because `/pause` exists now and the button opens it —
+       * and the same target carries milestone 8's long press, because `pointerEvents="none"`
+       * can deliver nothing and an overlay with no way to open it measures nothing.
        *
-       * `onPause` is optional and the press falls through to nothing when it is absent,
-       * rather than being required: the HUD is also drawn by screens that have no run to
-       * pause, and a required callback would make every one of them invent a no-op.
-       * `accessibilityState.disabled` follows `pauseEnabled`, so a caller that turns the
-       * button off says so to a screen reader instead of leaving a dead target.
+       * `onPause` and `onToggleDiagnostics` are both optional and each falls through to
+       * nothing when absent, rather than being required: the HUD is also drawn by screens
+       * that have no run to pause and no session to diagnose, and a required callback would
+       * make every one of them invent a no-op. `pointerEvents` and `disabled` follow whether
+       * *either* gesture is wired, so a caller that turns both off says so to a screen reader
+       * instead of leaving a dead target.
        */}
       <Pressable
-        style={[styles.pauseButton, pauseButton]}
-        pointerEvents={pauseEnabled ? 'auto' : 'none'}
-        onPress={pauseEnabled ? onPause : undefined}
+        style={({ pressed }) => [
+          styles.pauseButton,
+          pauseButton,
+          diagnosticsOpen && styles.pauseButtonOpen,
+          pressed && styles.pauseButtonPressed,
+        ]}
+        pointerEvents={pauseEnabled || diagnosticsEnabled ? 'auto' : 'none'}
         accessibilityRole="button"
         accessibilityLabel="Pause"
-        accessibilityHint="Opens the pause menu"
-        accessibilityState={{ disabled: !pauseEnabled }}
+        accessibilityHint={
+          diagnosticsEnabled
+            ? `Tap to pause; hold for ${DIAGNOSTICS_LONG_PRESS_MS} ms for diagnostics`
+            : 'Opens the pause menu'
+        }
+        accessibilityState={{ disabled: !pauseEnabled && !diagnosticsEnabled }}
+        disabled={!pauseEnabled && !diagnosticsEnabled}
+        onPressIn={() => {
+          longPressFiredRef.current = false;
+        }}
+        onLongPress={
+          onToggleDiagnostics === undefined
+            ? undefined
+            : () => {
+                longPressFiredRef.current = true;
+                onToggleDiagnostics();
+              }
+        }
+        onPress={
+          onPause === undefined || !pauseEnabled
+            ? undefined
+            : () => {
+                // A long press also delivers a press on some platforms; the overlay's opening
+                // gesture must not also open the pause menu.
+                if (longPressFiredRef.current) return;
+                onPause();
+              }
+        }
+        delayLongPress={DIAGNOSTICS_LONG_PRESS_MS}
         testID="hud-pause">
         <View style={styles.pauseBar} />
         <View style={styles.pauseBar} />
@@ -252,6 +347,13 @@ const styles = StyleSheet.create({
     height: '55%',
     backgroundColor: colors.textPrimary,
     borderRadius: 1,
+  },
+  /** The overlay is open: the border goes accent so the on-screen state is visible. */
+  pauseButtonOpen: {
+    borderColor: colors.accent,
+  },
+  pauseButtonPressed: {
+    opacity: 0.6,
   },
   healthTrack: {
     position: 'absolute',
