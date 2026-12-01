@@ -525,24 +525,12 @@ describe('targeting is nearest-first within the window', () => {
 /* Type rules                                                                 */
 /* -------------------------------------------------------------------------- */
 
-describe('flick needs outward motion', () => {
-  test('an outward flick is accepted', () => {
+describe('flick needs inward motion', () => {
+  test('an inward flick is accepted', () => {
     const flick = note({ type: 'flick', lane: 2 });
     const axis = outward(2);
-    const trail = straightTrail(
-      offset(flick.target, axis, -40),
-      flick.target,
-      1000,
-      40,
-    );
-    const result = claimNote([flick], sample(flick.target, 1000, 'move'), trail, NO_BREAK_SECTION);
-    assert.ok(result.claimed, 'an outward swipe at the target must claim the flick');
-  });
-
-  test('an inward flick is rejected, and says why', () => {
-    const flick = note({ type: 'flick', lane: 2 });
-    const axis = outward(2);
-    // Moving the opposite way, at the same speed, ending on the target.
+    // Landing on the target from *outside* it — i.e. sweeping back down the lane, toward the
+    // playfield's centre, which is the way the note's arrow points.
     const trail = straightTrail(
       offset(flick.target, axis, 40),
       flick.target,
@@ -550,25 +538,39 @@ describe('flick needs outward motion', () => {
       40,
     );
     const result = claimNote([flick], sample(flick.target, 1000, 'move'), trail, NO_BREAK_SECTION);
-    assert.equal(result.claimed, undefined);
-    assert.equal(rejectionFor(result), 'needs-outward-motion');
+    assert.ok(result.claimed, 'an inward swipe at the target must claim the flick');
   });
 
-  test('an outward but too-slow flick is rejected', () => {
+  test('an outward flick is rejected, and says why', () => {
     const flick = note({ type: 'flick', lane: 2 });
     const axis = outward(2);
-    // 40 px over 200 ms is 200 px/s, well under the threshold.
+    // Moving the opposite way, at the same speed, ending on the target.
     const trail = straightTrail(
       offset(flick.target, axis, -40),
       flick.target,
       1000,
+      40,
+    );
+    const result = claimNote([flick], sample(flick.target, 1000, 'move'), trail, NO_BREAK_SECTION);
+    assert.equal(result.claimed, undefined);
+    assert.equal(rejectionFor(result), 'needs-sustained-motion');
+  });
+
+  test('an inward but too-slow flick is rejected', () => {
+    const flick = note({ type: 'flick', lane: 2 });
+    const axis = outward(2);
+    // 40 px over 200 ms is 200 px/s, well under the threshold.
+    const trail = straightTrail(
+      offset(flick.target, axis, 40),
+      flick.target,
+      1000,
       200,
     );
-    const motion = measureMotion(trail, axis, GESTURE_SAMPLE_WINDOW_MS);
+    const motion = measureMotion(trail, { x: -axis.x, y: -axis.y }, GESTURE_SAMPLE_WINDOW_MS);
     assert.ok(motion.forwardSpeed < FLICK_MIN_SPEED_PX_PER_S);
     const result = claimNote([flick], sample(flick.target, 1000, 'move'), trail, NO_BREAK_SECTION);
     assert.equal(result.claimed, undefined);
-    assert.equal(rejectionFor(result), 'needs-outward-motion');
+    assert.equal(rejectionFor(result), 'needs-sustained-motion');
   });
 
   test('a flick with no trail at all is rejected rather than accepted', () => {
@@ -586,47 +588,51 @@ describe('flick needs outward motion', () => {
 
   test('all six lanes each measure along their own axis', () => {
     // Extended to six by the six-lane layout. The two edge lanes are the interesting entries: their
-    // axis is exactly `(∓1, 0)`, so for the first time an inward flick is a purely *horizontal*
-    // gesture in the wrong direction, and a sign error in `laneUnitOutward` would be invisible in
-    // the diagonal cases (where both components are non-zero and a flip looks like a different lane).
+    // axis is exactly `(∓1, 0)`, so for the first time a flick is a purely *horizontal* gesture, and
+    // a sign error in `laneUnitOutward` would be invisible in the diagonal cases (where both
+    // components are non-zero and a flip looks like a different lane).
+    //
+    // The accepted direction is `−axis` — inward, toward the centre — because that is the gesture
+    // the note's arrow asks for. So each lane is tested both ways: inward claimed, outward not.
     for (const laneIndex of [0, 1, 2, 3, 4, 5] as const) {
       const flick = note({ type: 'flick', lane: laneIndex, index: laneIndex });
       const axis = outward(laneIndex);
-      const trail = straightTrail(offset(flick.target, axis, -40), flick.target, 1000, 40);
+      const trail = straightTrail(offset(flick.target, axis, 40), flick.target, 1000, 40);
       const result = claimNote([flick], sample(flick.target, 1000, 'move'), trail, NO_BREAK_SECTION);
-      assert.ok(result.claimed, `lane ${laneIndex} rejected an outward flick`);
-      // And the inward version of the same lane is rejected.
-      const inward = straightTrail(offset(flick.target, axis, 40), flick.target, 1000, 40);
-      const rejected = claimNote([flick], sample(flick.target, 1000, 'move'), inward, NO_BREAK_SECTION);
-      assert.equal(rejected.claimed, undefined, `lane ${laneIndex} accepted an inward flick`);
+      assert.ok(result.claimed, `lane ${laneIndex} rejected an inward flick`);
+      // And the outward version of the same lane is rejected.
+      const outwardTrail = straightTrail(offset(flick.target, axis, -40), flick.target, 1000, 40);
+      const rejected = claimNote([flick], sample(flick.target, 1000, 'move'), outwardTrail, NO_BREAK_SECTION);
+      assert.equal(rejected.claimed, undefined, `lane ${laneIndex} accepted an outward flick`);
     }
 
     // The edge lanes' axes, stated exactly: the left lane's outward direction is `−x`, so a
-    // *rightward* flick on it is inward and must be rejected while a leftward one is accepted.
+    // *leftward* flick on it runs away from the centre and must be rejected, while a rightward
+    // one — toward the middle of the playfield — is accepted.
     assert.deepEqual(outward(4), { x: -1, y: 0 });
     assert.deepEqual(outward(5), { x: 1, y: 0 });
 
     const leftFlick = note({ type: 'flick', lane: 4, index: 0 });
-    const rightward = straightTrail(
-      offset(leftFlick.target, { x: 1, y: 0 }, -40),
-      leftFlick.target,
-      1000,
-      40,
-    );
-    assert.equal(
-      claimNote([leftFlick], sample(leftFlick.target, 1000, 'move'), rightward, NO_BREAK_SECTION).claimed,
-      undefined,
-      'a rightward swipe on the left lane is an inward flick and must not claim it',
-    );
     const leftward = straightTrail(
       offset(leftFlick.target, { x: -1, y: 0 }, -40),
       leftFlick.target,
       1000,
       40,
     );
-    assert.ok(
+    assert.equal(
       claimNote([leftFlick], sample(leftFlick.target, 1000, 'move'), leftward, NO_BREAK_SECTION).claimed,
-      'a leftward swipe on the left lane is an outward flick and must claim it',
+      undefined,
+      'a leftward swipe on the left lane is an outward flick and must not claim it',
+    );
+    const rightward = straightTrail(
+      offset(leftFlick.target, { x: 1, y: 0 }, -40),
+      leftFlick.target,
+      1000,
+      40,
+    );
+    assert.ok(
+      claimNote([leftFlick], sample(leftFlick.target, 1000, 'move'), rightward, NO_BREAK_SECTION).claimed,
+      'a rightward swipe on the left lane is an inward flick and must claim it',
     );
   });
 });

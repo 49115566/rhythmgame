@@ -44,7 +44,7 @@
 // phone screen where hue alone is unreliable:
 //
 //   tap    donut (annulus + core)        → rounded-square frame + diamond core
-//   flick  ring with an outward arrow     → solid outward-pointing triangle
+//   flick  ring with an inward arrow      → solid inward-pointing triangle
 //   slide  vertical chevron column        → horizontal chevron run + square terminal
 //   hold   thick capsule, star head       → thin capsule, diamond head
 //   break  five-point star                → six-point star
@@ -122,21 +122,28 @@ function defaultTap(p) {
   ];
 }
 
-// "Teal/cyan ring with a small white arrow pointing outward/right at its edge. Player flicks
-// toward the screen edge." The arrow crosses the ring rather than sitting inside it, so the
-// direction reads at a glance and at 40 % scale.
+// "Teal/cyan ring with a small white arrow pointing **inward** at its edge. Player flicks
+// toward the screen centre" — the project description's own words (§3.1's note table), and
+// the direction this art points. The arrow crosses the ring rather than sitting inside it, so
+// the direction reads at a glance and at 40 % scale.
+//
+// The arrow is drawn pointing **−x**: a note on any lane must be swiped *back along* its lane,
+// toward the playfield's centre, so the art's own forward direction is the lane's *inward*
+// axis. `lyra/src/render/layout.ts#spriteRotationOffsetDeg` turns it by 180° onto the lane for
+// exactly that reason, and `game/judgement.ts#acceptanceAxis` accepts motion along
+// `−laneUnitOutward`. All three state the same fact and have to move together.
 function defaultFlick(p) {
   return [
     circle(CENTRE, CENTRE, 78, { fill: 'none', stroke: p.ring, 'stroke-width': 24 }),
     svgPath(
       polygonPath([
-        [96, CENTRE - 11],
-        [176, CENTRE - 11],
-        [176, CENTRE - 25],
-        [232, CENTRE],
-        [176, CENTRE + 25],
-        [176, CENTRE + 11],
-        [96, CENTRE + 11],
+        [160, CENTRE - 11],
+        [80, CENTRE - 11],
+        [80, CENTRE - 25],
+        [24, CENTRE],
+        [80, CENTRE + 25],
+        [80, CENTRE + 11],
+        [160, CENTRE + 11],
       ]),
       { fill: p.arrow },
     ),
@@ -211,12 +218,12 @@ function primaryTap(p) {
   ];
 }
 
-// A solid outward-pointing triangle. No ring at all, so the shape difference from Default's
-// arrow-and-ring is total rather than incremental.
+// A solid triangle pointing **−x**, the inward direction (see `defaultFlick`). No ring at all,
+// so the shape difference from Default's arrow-and-ring is total rather than incremental.
 function primaryFlick(p) {
   return [
-    svgPath(polygonPath([[46, 54], [46, 202], [216, 128]]), { fill: p.ring }),
-    svgPath(polygonPath([[98, 96], [98, 160], [168, 128]]), { fill: p.inner }),
+    svgPath(polygonPath([[210, 54], [210, 202], [40, 128]]), { fill: p.ring }),
+    svgPath(polygonPath([[158, 96], [158, 160], [88, 128]]), { fill: p.inner }),
   ];
 }
 

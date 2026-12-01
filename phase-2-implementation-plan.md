@@ -337,7 +337,7 @@ and stay out of the way of text.
 **Note-skin atlas** (`tools/artgen/atlas.mjs`) — the load-bearing one. Two skins × all five note types from
 the legend in `01_gameplay_screen.json`:
 
-- **Default** — tap: concentric red/white donut; flick: teal ring with outward white arrow; slide: vertical gold
+- **Default** — tap: concentric red/white donut; flick: teal ring with inward white arrow; slide: vertical gold
   chevron chain with a gold star terminal; hold: purple capsule with a white star cap; break: large outlined
   star with a rainbow inner star.
 - **Primary** — the three-colour alternate §3.5 requires ("visually distinct in play, so the Shop has a

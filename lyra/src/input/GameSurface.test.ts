@@ -307,10 +307,10 @@ describe('a simulated input sequence reaches judgement correctly', () => {
      * `GameSurface` builds them (one event, two `changedTouches`), then handed to `claimNote`,
      * which is the reducer's targeting function.
      *
-     * A flick needs outward motion at or above `FLICK_MIN_SPEED_PX_PER_S` (900), measured over
-     * `GESTURE_SAMPLE_WINDOW_MS` (120). So each pointer gets a `down` 120 design px short of
-     * its target 120 ms before the beat and a `move` onto it on the beat: 120 px over 120 ms is
-     * 1000 px/s — a deliberate outward flick in the reducer's own units, rather than a number
+     * A flick needs inward motion at or above `FLICK_MIN_SPEED_PX_PER_S` (900), measured over
+     * `GESTURE_SAMPLE_WINDOW_MS` (120). So each pointer gets a `down` 120 design px *past* its
+     * target 120 ms before the beat and a `move` back onto it on the beat: 120 px over 120 ms is
+     * 1000 px/s — a deliberate inward flick in the reducer's own units, rather than a number
      * invented for the test.
      */
     const window = JUDGEMENT_WINDOWS.expert;
@@ -320,18 +320,19 @@ describe('a simulated input sequence reaches judgement correctly', () => {
     const performanceNowMs = 10_000;
     const songTimeAt = (performanceMs: number) => hitTimeMs + (performanceMs - performanceNowMs);
 
-    const inwardOf = (lane: Lane, distancePx: number): Point => {
+    const beyondTarget = (lane: Lane, distancePx: number): Point => {
       const axis = laneUnitOutward(lane);
-      // `distancePx` *back along the lane* from the target, i.e. toward the spawn box.
-      return { x: lane.to.x - axis.x * distancePx, y: lane.to.y - axis.y * distancePx };
+      // `distancePx` *forward along the lane* from the target, i.e. further from the centre —
+      // which is where a flick's finger has to start, because the swipe runs back inward.
+      return { x: lane.to.x + axis.x * distancePx, y: lane.to.y + axis.y * distancePx };
     };
 
-    // Both fingers land 120 ms early, 120 design px short of their targets.
+    // Both fingers land 120 ms early, 120 design px past their targets.
     const downs = samplesFromTouchEvent(
       {
         changedTouches: [
-          touch(1, inwardOf(LANES[0], 120), performanceNowMs - 120),
-          touch(2, inwardOf(LANES[3], 120), performanceNowMs - 120),
+          touch(1, beyondTarget(LANES[0], 120), performanceNowMs - 120),
+          touch(2, beyondTarget(LANES[3], 120), performanceNowMs - 120),
         ],
       },
       'down',
@@ -339,7 +340,7 @@ describe('a simulated input sequence reaches judgement correctly', () => {
     );
     assert.equal(downs.length, 2);
 
-    // Both sweep outward, arriving on the beat.
+    // Both sweep inward, arriving on the beat.
     const moves = samplesFromTouchEvent(
       {
         changedTouches: [

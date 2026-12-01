@@ -55,7 +55,7 @@ viewer respectively judge first.
 | `audio/songs/pixel-heart.m4a` | song-audio | 48.00 s | 1045545 | -14.1 LUFS · TP -1.3 dBTP |  |
 | `audio/songs/pixel-heart.meta.json` | song-meta | schema 1 · 5 sections | 2633 | — |  |
 | `img/atlas/note-skins.json` | atlas-map | schema 1 · 2 skins | 2783 | — |  |
-| `img/atlas/note-skins.png` | atlas | 1280×512 | 72823 | red (0° · 0.001) |  |
+| `img/atlas/note-skins.png` | atlas | 1280×512 | 72991 | red (0° · 0.001) |  |
 | `img/bg/bloom-theory.png` | background | 2400×1000 | 200168 | blue (249° · 0.692) |  |
 | `img/bg/neon-skyline.png` | background | 2400×1000 | 191324 | violet (257° · 0.714) |  |
 | `img/bg/overclock.png` | background | 2400×1000 | 208095 | blue (227° · 0.632) |  |
@@ -117,7 +117,7 @@ byte-checked with everything else, but they carry no verdict.
 
 | Figure | For | Size | Bytes |
 |---|---|---|---:|
-| `review/sheet-atlas.png` | sheet | 1280×512 | 73742 |
+| `review/sheet-atlas.png` | sheet | 1280×512 | 73692 |
 | `review/sheet-backgrounds.png` | sheet | 1140×486 | 250615 |
 | `review/sheet-icons.png` | sheet | 576×288 | 74974 |
 | `review/sheet-jackets.png` | sheet | 624×624 | 332096 |

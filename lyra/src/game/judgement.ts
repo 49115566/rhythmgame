@@ -190,10 +190,19 @@ function sampleAt(trail: PointerTrail, latest: PointerSample, windowMs: number):
 /** Which way a note's accepted movement runs, as a unit vector. */
 function acceptanceAxis(note: NoteInstance): Point {
   const outward = laneUnitOutward(note.geometry);
-  // `slideDir: 'inward'` is authored by the chart format and never used by the
-  // placeholder. A slide is the one type where the direction is a property of the note
-  // rather than of the gesture, so an inward slide accepts movement along
-  // `−laneUnitOutward`. A flick has no `slideDir`, so it is always outward.
+  // Two types take their direction from the note rather than from the lane, and they take it
+  // in opposite senses:
+  //
+  // - a **flick** is swept *inward*, toward the playfield's centre — back along the lane, i.e.
+  //   `−laneUnitOutward`. That is the gesture the blue note's arrow points at
+  //   (`tools/artgen/atlas.mjs`, turned onto the lane by `render/layout.ts`), so the rule and
+  //   the art say the same thing;
+  // - an **inward slide** is authored by the chart format (`slideDir: 'inward'`, never used by
+  //   the placeholder) and also runs against the lane's outward axis.
+  //
+  // A `slideDir: 'outward'` slide — the default and the only kind the placeholder charts —
+  // keeps the lane's own outward direction.
+  if (note.type === 'flick') return { x: -outward.x, y: -outward.y };
   if (note.type === 'slide' && note.slideDir === 'inward') {
     return { x: -outward.x, y: -outward.y };
   }
@@ -274,7 +283,7 @@ export type ClaimRejection =
   | 'out-of-window'
   | 'already-claimed'
   | 'needs-press'
-  | 'needs-outward-motion'
+  | 'needs-sustained-motion'
   | 'needs-sustained-slide'
   | 'break-outside-section';
 
@@ -314,11 +323,12 @@ export type ClaimOptions = {
  * Whether a pointer sample satisfies a note's **type** rule.
  *
  * `tap` has none. `hold` needs a `down` — a press, not a move that happens to pass
- * through the target. `flick` needs a `move` whose outward component exceeds
- * `FLICK_MIN_SPEED_PX_PER_S`. `slide` needs sustained movement along the note's axis:
- * fast enough, long enough, and not made of backtracking jitter. `break` needs the
- * section gate, which is checked separately because it depends on song time rather
- * than on the pointer.
+ * through the target. `flick` needs a `move` whose **inward** component — along
+ * `−laneUnitOutward`, back down the lane toward the centre — exceeds
+ * `FLICK_MIN_SPEED_PX_PER_S`; an outward swipe is the rejection, because it is the wrong way.
+ * `slide` needs sustained movement along the note's axis: fast enough, long enough, and not
+ * made of backtracking jitter. `break` needs the section gate, which is checked separately
+ * because it depends on song time rather than on the pointer.
  *
  * A missing trail is a rejection for the three motion types rather than a pass, so a
  * caller that forgot to record one cannot accidentally accept every flick.
@@ -335,13 +345,13 @@ function typeRuleRejection(
     return sample.phase === 'down' ? undefined : 'needs-press';
   }
 
-  if (!trail) return 'needs-outward-motion';
+  if (!trail) return 'needs-sustained-motion';
   const axis = acceptanceAxis(note);
   const windowMs = options.sampleWindowMs ?? GESTURE_SAMPLE_WINDOW_MS;
   const motion = measureMotion(trail, axis, windowMs);
 
   if (note.type === 'flick') {
-    return motion.forwardSpeed >= FLICK_MIN_SPEED_PX_PER_S ? undefined : 'needs-outward-motion';
+    return motion.forwardSpeed >= FLICK_MIN_SPEED_PX_PER_S ? undefined : 'needs-sustained-motion';
   }
 
   // slide: sustained, fast enough, and not jitter.
@@ -368,7 +378,7 @@ function typeRuleRejection(
  *    break.
  * 4. **break section** — a break touch before or after the song's break section is
  *    rejected even at dead centre.
- * 5. **type rule** — press / outward motion / sustained slide.
+ * 5. **type rule** — press / inward flick / sustained slide.
  *
  * Survivors are sorted by `|Δ|` ascending and the first is claimed, so a claimed note
  * is always the nearest survivor rather than the nearest note that then failed its
@@ -377,7 +387,7 @@ function typeRuleRejection(
  * Every rejection is returned alongside the claim so the diagnostics overlay
  * (milestone 8) can count *why* inputs were dropped. This is the only reason the
  * result is not just `NoteInstance | undefined` — and it is a real reason: "the flick
- * was inward" and "the finger was 90 px from the corner" are different tuning problems.
+ * was outward" and "the finger was 90 px from the corner" are different tuning problems.
  */
 export function claimNote(
   pending: readonly NoteInstance[],

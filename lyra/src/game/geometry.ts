@@ -786,9 +786,11 @@ export function laneLength(lane: Lane): number {
 /**
  * The unit vector pointing outward along the lane, `from` → `to`.
  *
- * This is the axis the flick and slide judgements dot a pointer's movement
- * against: a flick is outward when `dot(delta, laneUnitOutward(lane))` is
- * positive, a slide is a run of movement that stays outward.
+ * This is the axis the flick and slide judgements measure a pointer's movement against:
+ * a slide is outward when `dot(delta, laneUnitOutward(lane))` is positive, and a **flick is
+ * the opposite** — it is *inward*, so it needs a positive dot with `−laneUnitOutward`, back
+ * down the lane toward the playfield's centre. `judgement.ts#acceptanceAxis` is the one place
+ * that sign is decided; this function stays the lane's own outward axis.
  *
  * Normalized, so it carries no length. The four **corner** lanes are equal in length (see the
  * header), so a judgement measured against their axis is length-independent as well as

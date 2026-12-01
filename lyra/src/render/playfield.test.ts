@@ -450,7 +450,7 @@ describe('rotation', () => {
     );
   });
 
-  test('gives a slide its quarter turn and a flick none', () => {
+  test('gives a slide its quarter turn and a flick none, because the flick art points inward', () => {
     for (const lane of LANES) {
       const angle = laneAngleDeg(lane);
       // A slide's chevrons are drawn pointing −y (screen up); rotating −y by θ = angle + 90°
@@ -467,12 +467,22 @@ describe('rotation', () => {
       approx(turned.x, outward.x, 1e-12);
       approx(turned.y, outward.y, 1e-12);
 
-      // A flick's arrow is drawn pointing +x, so the lane angle alone turns it outward.
+      // A flick's arrow is drawn pointing −x, which already *is* the direction the player has to
+      // swipe (inward, back along the lane toward the centre), so the lane angle alone turns it
+      // onto the lane and it takes no extra offset. Asserted against the lane's negated unit
+      // vector rather than against a literal, so the art and
+      // `game/judgement.ts#acceptanceAxis` cannot drift apart: the arrow must ask for exactly
+      // the gesture the rule accepts.
       approx(spriteRotationDeg('flick', angle), angle);
       const flickRad = spriteRotationRad('flick', angle);
-      const arrow = { x: 1, y: 0 };
-      approx(arrow.x * Math.cos(flickRad) - arrow.y * Math.sin(flickRad), outward.x, 1e-12);
-      approx(arrow.x * Math.sin(flickRad) + arrow.y * Math.cos(flickRad), outward.y, 1e-12);
+      const arrow = { x: -1, y: 0 };
+      approx(arrow.x * Math.cos(flickRad) - arrow.y * Math.sin(flickRad), -outward.x, 1e-12);
+      approx(arrow.x * Math.sin(flickRad) + arrow.y * Math.cos(flickRad), -outward.y, 1e-12);
+
+      // And it is *not* the lane's outward direction — the whole point of the flip. A flick
+      // whose offset grew a half turn on top of the flipped art would cancel silently, so the
+      // difference from `tap` (which sits on the lane axis) is asserted to be zero.
+      approx(spriteRotationDeg('flick', angle) - spriteRotationDeg('tap', angle), 0);
     }
   });
 

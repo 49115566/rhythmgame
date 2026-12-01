@@ -203,7 +203,8 @@ wrong rect is a gameplay bug three phases later that nobody would notice today.
 **What to look for:**
 
 - **Does each of the five note types read at speed?** Play the tap SFX while looking at the tap cell.
-  The wireframes specify: tap = concentric red/white donut, flick = teal ring with a white arrow,
+  The wireframes specify: tap = concentric red/white donut, flick = teal ring with a white arrow
+  pointing **inward**, toward the centre (the direction the player swipes),
   slide = gold chevron chain ending in a star, hold = purple capsule with a white star cap, break =
   large outlined star with a rainbow inner star.
 - **Are the two skins distinct in shape as well as colour?** §3.5 requires "visually distinct in play, so
