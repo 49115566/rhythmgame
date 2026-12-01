@@ -120,7 +120,7 @@ in-app timing is unaffected — but note in §3 that the session ran over the tu
 
 The narrowest, safest measurement, and the one to run **first** in every session:
 
-1. Open `/dev/clock` (the phase-1 harness links it; `app/index.tsx`).
+1. Open `/dev/clock` — the app opens on `/`, whose diagnostics strip links it; `/spike` links it too.
 2. Tap **Tap to start**. The song plays; the screen samples the clock for as long as you leave it.
 3. Leave it for the **whole track** (~51 s). A distribution wants every sample, not the first ten
    seconds.
@@ -204,7 +204,7 @@ is the literal string `npm run doc:check` looks for in data cells, so do not rep
 **Two blocks, not one.** The gameplay diagnostics block (`/game`'s **Copy report**) carries only
 `song:`, `stage:` and `session:` — it has no device, OS or SDK lines, and adding them would mean this
 milestone editing milestone 8's `diagnostics.ts` for a fact it does not measure. The device facts come
-from **phase 1's harness block** (`/` → *Copy report*, `src/spike/SpikeReport.tsx`), which prints
+from **phase 1's harness block** (`/spike` → *Copy report*, `src/spike/SpikeReport.tsx`), which prints
 `device:`, `ios:`, `sdk:` and `expo go:` in the same session. The left column says which block or
 observation each row comes from, so nobody hunts for a line that does not exist.
 

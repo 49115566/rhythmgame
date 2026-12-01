@@ -58,7 +58,7 @@ import {
  *   success would cost the session its only output.
  *
  * Environment is passed **in as props** (`metrics`, `orientation`, `lock`,
- * `device`) rather than subscribed to here: `app/index.tsx` already measures and
+ * `device`) rather than subscribed to here: `app/spike/index.tsx` already measures and
  * polls them, and one subscription cannot disagree with itself.
  */
 
@@ -326,7 +326,7 @@ function audioIntervalLine(ms: number): string {
   return `audio ${ms.toFixed(1)} ms`;
 }
 
-/** Integers print as integers; fractional pixels keep one decimal. Mirrors `app/index.tsx`. */
+/** Integers print as integers; fractional pixels keep one decimal. Mirrors `app/spike/index.tsx`. */
 function fmt(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
 }

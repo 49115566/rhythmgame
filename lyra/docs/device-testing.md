@@ -97,7 +97,8 @@ fluency of the first load. Note in the attempt log that the session ran over the
 Easiest first, so confidence is high before the risky one. Every probe is independently recorded: a failure
 is recorded and the session **continues**, because one silent probe must not erase the others' evidence.
 
-1. **Harness** (`app/index.tsx`, the screen you land on). Read the device panel: model, model id, iOS
+1. **Harness** (`/spike`; the app opens on `/`, whose diagnostics strip links it, and `app/spike/index.tsx`
+   is the screen itself). Read the device panel: model, model id, iOS
    version and build, project SDK, Expo Go version. If the SDK is not 58, stop and use recovery row 1. Read
    the orientation panel's `lock` line: it should say `LANDSCAPE`.
 2. **Orientation** — no navigation; the panel on the harness **is** the probe. Rotate the phone all four
@@ -110,7 +111,8 @@ is recorded and the session **continues**, because one silent probe must not era
 
 Return from a probe with the iOS back gesture (swipe from the left screen edge — the Stack's default
 gesture). `/spike/haptics` also has an on-screen `‹ harness` button; `/spike/render` and `/spike/audio` do
-not, and that asymmetry is known and accepted for this phase.
+not, and that asymmetry is known and accepted for this phase. The harness itself carries a `‹ start` button
+back to `/`, because since phase 3 milestone 9 it is a pushed route rather than the landing screen.
 
 ### 2.5 Record, then copy the report
 

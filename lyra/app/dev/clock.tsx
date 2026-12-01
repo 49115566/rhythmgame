@@ -7,9 +7,10 @@ import {
   View,
   type GestureResponderEvent,
 } from 'react-native';
+import { router } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 
-import type { StageMetrics } from '@/ui/DesignStage';
+import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
 import { colors, fonts, type as typography } from '@/ui/theme';
 import { EMPTY_DISTRIBUTION, summarise, type DistributionSummary } from '@/game/clock';
 import type { AudioAnchorClockState, ClockRejectionKind } from '@/game/clock';
@@ -153,6 +154,47 @@ type TapProbe = {
 export type ClockDiagnosticProps = {
   metrics: StageMetrics;
 };
+
+/**
+ * The route itself. Phase 3, milestone 9.
+ *
+ * # Why this was missing, and why nothing caught it
+ *
+ * Milestone 2 wrote `ClockDiagnostic` as a **component** and `/dev/clock` as prose, but never a
+ * default export — so expo-router had nothing to render for `/dev/clock`. `expo export` does not
+ * fail on that (a file with no default export is simply not registered as a route), and
+ * `/dev/clock` was reached by typing a URL, which nobody did in this worktree. The consequence was
+ * the worst one available: the tuning session's **first and cheapest** step — the clock
+ * distribution that decides whether the phase can be called green at all — opened onto nothing.
+ *
+ * The wrapper is the same one every other route uses: `DesignStage` must be the root element of a
+ * screen because it measures the window itself, so the route cannot hand the component a
+ * pre-built stage. `ClockDiagnostic` keeps its own props and stays a plain component.
+ */
+export default function ClockRoute() {
+  return (
+    <DesignStage>
+      {metrics => (
+        <View style={styles.route}>
+          <ClockDiagnostic metrics={metrics} />
+          {/*
+           * The way out. `_layout.tsx` hides every header, so a route with no button of its own
+           * is a room with no door — and this screen is *first* in the milestone-9 session, so a
+           * person would be stuck here before measuring anything. Pinning it to the corner rather
+           * than into the two-column layout keeps it clear of the transport buttons.
+           */}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Back to the start screen"
+            onPress={() => router.replace('/')}
+            style={({ pressed }) => [styles.back, pressed && styles.buttonPressed]}>
+            <Text style={styles.backText}>‹ start</Text>
+          </Pressable>
+        </View>
+      )}
+    </DesignStage>
+  );
+}
 
 export function ClockDiagnostic({ metrics }: ClockDiagnosticProps) {
   /**
@@ -686,7 +728,7 @@ function ratio(value: number | null | undefined): string {
   return value.toFixed(4);
 }
 
-/** Integers print as integers; fractional pixels keep one decimal. Mirrors `app/index.tsx`. */
+/** Integers print as integers; fractional pixels keep one decimal. Mirrors `app/spike/index.tsx`. */
 function fmt(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
 }
@@ -696,6 +738,25 @@ function fmt(value: number): string {
 /* -------------------------------------------------------------------------- */
 
 const styles = StyleSheet.create({
+  /** The route's own box: the two-column body plus the corner exit. */
+  route: {
+    flex: 1,
+  },
+  back: {
+    position: 'absolute',
+    top: 4,
+    right: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 4,
+    backgroundColor: colors.surface,
+  },
+  backText: {
+    ...typography.label,
+    fontSize: 10,
+    letterSpacing: 0.6,
+    color: colors.textSecondary,
+  },
   content: {
     flex: 1,
     flexDirection: 'row',

@@ -10,7 +10,7 @@ export default function RootLayout() {
   // lock itself. LANDSCAPE, not LANDSCAPE_LEFT: milestone 7 rotates the phone
   // all four ways and the app must stay landscape through the 180° flip.
   //
-  // Failures are swallowed to a warn on purpose — `app/index.tsx` reads the
+  // Failures are swallowed to a warn on purpose — `app/spike/index.tsx` reads the
   // lock back with `getOrientationLockAsync()` and prints it, so a failed lock
   // shows up on screen as `DEFAULT` instead of disappearing into a log. Do not
   // export an error flag from a route file; expo-router owns those exports.
