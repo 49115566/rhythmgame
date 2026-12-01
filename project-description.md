@@ -61,12 +61,12 @@ Additional UI the documentation requires but does not draw:
 
 ### 3.2 Gameplay (the core)
 
-**Spreading Notes** as specified in the presentation: four lanes run outward from a central vanishing
-point (the playfield diamond in `01_gameplay_screen.json`, vanishing point at 50%/48%) to the four corners
-of the playfield, and notes travel **outward** along the lanes to fixed hit targets at those corners. This is
-the differentiator of the whole project — the presentation cites Peng & Lane's finding that Spreading Notes
-beat Falling Notes on both responsiveness and gameplay experience — so it must feel deliberate, not like
-falling notes with a tilt applied.
+**Spreading Notes** as specified in the presentation: four lanes radiate outward from a central vanishing
+point (the playfield diamond in `01_gameplay_screen.json`, vanishing point at 50%/48%), and notes travel
+**inward** along the lanes toward fixed hit targets near screen centre. This is the differentiator of the
+whole project — the presentation cites Peng & Lane's finding that Spreading Notes beat Falling Notes on
+both responsiveness and gameplay experience — so it must feel deliberate, not like falling notes with a
+tilt applied.
 
 Five note types, all playable (from the note-design legend in `01_gameplay_screen.json`):
 
@@ -74,7 +74,7 @@ Five note types, all playable (from the note-design legend in `01_gameplay_scree
 |---|---|---|---|
 | **Tap** | Concentric red/white donut ring | Tap the ring as it reaches the target | Touch within target radius |
 | **Hold** | Purple capsule with white star cap | Press and hold for the note's duration | Press + maintained contact |
-| **Flick** | Teal ring with white outward arrow | Swipe toward the screen edge | Touch + fast outward movement |
+| **Flick** | Teal ring with white inward arrow | Swipe toward screen centre | Touch + fast inward movement |
 | **Slide** | Vertical chain of gold chevrons ending in a gold star | Sweep along the chain direction | Touch + sustained directional movement |
 | **Break** | Large outlined star at screen centre, rainbow star inside | Special note; triggers the BREAK animation — "faint white star appears, center star expands to fill the outer rim" | Tap at centre in the break window |
 
@@ -295,37 +295,41 @@ Listen to and look at the output before moving on.
 ### 3. Gameplay core
 
 Implement the Spreading Notes engine: smoothed audio-derived clock, lane geometry from the wireframe
-vanishing point out to the playfield corners, all five note types with their gesture handling, judgement
-windows, scoring, combo, health bar, pause menu, countdown and song-clear outro. One placeholder chart on one
-song, playable on the phone, tuned until it feels right. This is where the audio-clock risk is retired.
+vanishing point, all five note types with their gesture handling, judgement windows, scoring, combo,
+health bar, pause menu, countdown and song-clear outro. One placeholder chart on one song, playable on the
+phone, tuned until it feels right. This is where the audio-clock risk is retired.
 
-### 4. Charts
+### 4. Phase 3 Polish
+
+Resolves failing phase 3 exit gate Makes gameplay space span phone width rather than be square Makes notes larger for visibility Makes hitbox match in size Makes gameplay look better without doing phase 8 work (e.g. making cooler looking lanes and diamond
+
+### 5. Charts
 
 Hand-author all 16 charts against the generated audio, then get `npm run charts:check` fully passing, with
 its report covering note counts, density, same-lane overlap and onset alignment. Play every chart to
 confirm the difficulty curve — Easy clearable by a first-time tester, Expert demanding.
 
-### 5. Menu screens
+### 6. Menu screens
 
 Build Start, Home, Song Select, Shop, Skin Detail pop-up, Customization and Settings to the wireframe
 `bounds_pct` layouts at neon production fidelity, with the vector mascot and pet, the DJ-disk carousel,
 animated transitions, and every annotated interaction working — including functional settings rows, the
 purchase flow with real coin deduction, equipping cosmetics, and the three-step Delete-account confirmation.
 
-### 6. Results, rewards and economy
+### 7. Results, rewards and economy
 
 Complete the post-song loop: Results with real judgement counts, grade SS–F, CLEAR/FC/AP stamp and the
 mascot-or-jacket swap honouring the Mascot setting; Rewards with animated XP bar, coins credited, and daily
 missions advancing from real play; persistence of profile, coins, purchases and equipped cosmetics across
 restarts.
 
-### 7. Surveys and telemetry
+### 8. Surveys and telemetry
 
 Add the local event log, the four-task Test Kit with automatic timing and SEQ presentation, the SUS
 questionnaire in Settings, and single-file JSON export through the iOS share sheet. Document the schema in
 `lyra/docs/telemetry-schema.md` and run one complete session end to end.
 
-### 8. Polish and device QA
+### 9. Polish and device QA
 
 Particles, hit effects, break supernova, combo punch, sound design, haptic tuning, accessibility labels,
 performance on-device, and edge cases (interruptions, backgrounding, insufficient coins, sold-out items).
