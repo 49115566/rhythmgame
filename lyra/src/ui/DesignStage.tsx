@@ -3,6 +3,8 @@ import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { DESIGN_CANVAS, DESIGN_STAGE_ASPECT } from '@/design/canvas';
+import { computeStageRect } from './stageMetrics';
+import type { Insets, StageMetrics, WindowSize } from './stageMetrics';
 import { colors } from './theme';
 
 /**
@@ -26,64 +28,18 @@ import { colors } from './theme';
 
 export { DESIGN_CANVAS, DESIGN_STAGE_ASPECT };
 
-export type Insets = {
-  top: number;
-  right: number;
-  bottom: number;
-  left: number;
-};
-
-export type WindowSize = {
-  width: number;
-  height: number;
-};
-
-export type StageMetrics = {
-  /** Stage width in screen pixels (dp). Always 16:10 with `stageHeight`. */
-  stageWidth: number;
-  /** Stage height in screen pixels (dp). Always 16:10 with `stageWidth`. */
-  stageHeight: number;
-  /** Design-px → screen-px. `screenPx = designPx * scale`. */
-  scale: number;
-  /** Window size the metrics were computed from, for on-screen readouts. */
-  windowWidth: number;
-  windowHeight: number;
-  /** The safe-area insets the available area was reduced by. */
-  insets: Insets;
-  /** Whether height or width was the binding constraint. */
-  constrainedBy: 'width' | 'height';
-};
-
 /**
- * The largest 16:10 rectangle inside the safe-area-adjusted area.
+ * The stage arithmetic now lives in `@/ui/stageMetrics`, a module with **no React Native
+ * import**, and is re-exported here so every existing `@/ui/DesignStage` importer keeps
+ * working.
  *
- * Pure geometry — no React, no React Native — so it is testable by hand and
- * reusable if a later phase needs stage metrics outside a component (e.g. to
- * convert `bounds_pct` before a layout pass).
- *
- * Values are floats and never rounded up: rounding up would push the stage past
- * the available area and cause clipping.
+ * It moved in milestone 6 for exactly the reason `@/design/canvas` moved in milestone 1:
+ * the input layer converts a touch's stage px into design px by dividing by
+ * `StageMetrics.scale`, and the test proving that round trip runs in Node — where a file
+ * importing `react-native` cannot be loaded. One definition, two doors.
  */
-export function computeStageRect(window: WindowSize, insets: Insets): StageMetrics {
-  const availableWidth = Math.max(0, window.width - insets.left - insets.right);
-  const availableHeight = Math.max(0, window.height - insets.top - insets.bottom);
-
-  const availableAspect = availableHeight > 0 ? availableWidth / availableHeight : 0;
-  const heightConstrained = availableAspect > DESIGN_STAGE_ASPECT;
-
-  const stageHeight = heightConstrained ? availableHeight : availableWidth / DESIGN_STAGE_ASPECT;
-  const stageWidth = heightConstrained ? availableHeight * DESIGN_STAGE_ASPECT : availableWidth;
-
-  return {
-    stageWidth,
-    stageHeight,
-    scale: stageWidth / DESIGN_CANVAS.width,
-    windowWidth: window.width,
-    windowHeight: window.height,
-    insets,
-    constrainedBy: heightConstrained ? 'height' : 'width',
-  };
-}
+export { computeStageRect };
+export type { Insets, StageMetrics, WindowSize };
 
 export type DesignStageProps = {
   /**

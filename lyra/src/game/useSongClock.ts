@@ -153,6 +153,20 @@ export type SongClock = {
    * not at the moment React last rendered.
    */
   readonly readSongTimeMs: () => number;
+  /**
+   * The same clock, asked about an arbitrary `performance.now()`-domain instant.
+   *
+   * This is what the input layer needs: a touch carries its own instant (its native
+   * timestamp converted into `performance.now()`'s domain by `@/input/mapping`), and
+   * judging at that instant rather than at handler entry is what makes a late handler
+   * harmless (decision 2). `clock.timeAt` is monotone, so a touch older than the last
+   * query cannot move time backwards.
+   *
+   * Floored at 0 for the same reason `readSongTimeMs` is: a negative song position is
+   * never meaningful, and the clock's own high-water mark would otherwise be seeded
+   * below zero.
+   */
+  readonly readSongTimeAt: (performanceMs: number) => number;
   /** The live status object, so a caller can show transport state. */
   readonly status: AudioStatus;
   /**
@@ -359,6 +373,18 @@ export function useSongClock(songId: SongId, options: UseSongClockOptions = {}):
   const readSongTimeMs = useCallback(() => Math.max(0, clock.timeAt(performance.now())), [clock]);
 
   /*
+   * The same read, for an instant the caller already has. The input layer converts a
+   * touch's native timestamp into `performance.now()`'s domain and asks for the song
+   * position *there*; judging at handler entry instead would charge every touch the
+   * JS thread's latency, which is exactly the error decision 2's conversion removes.
+   */
+  const readSongTimeAt = useCallback(
+    (performanceMs: number) =>
+      Math.max(0, clock.timeAt(Number.isFinite(performanceMs) ? performanceMs : performance.now())),
+    [clock],
+  );
+
+  /*
    * A render-time snapshot. `performance.now()` here is deliberate: `degraded` and
    * `anchorAgeMs` are *ages*, and an age computed from a remembered instant would report a
    * clock that looks younger than it is.
@@ -370,5 +396,5 @@ export function useSongClock(songId: SongId, options: UseSongClockOptions = {}):
    */
   const clockState = clock.state(performance.now());
 
-  return { player, songTime, readSongTimeMs, status, clockState };
+  return { player, songTime, readSongTimeMs, readSongTimeAt, status, clockState };
 }
