@@ -13,9 +13,9 @@ import { colors, type as typography } from '@/ui/theme';
  * element of a screen because it measures the window itself. So this file does
  * nothing but wrap the probe body in the stage and give the route an exit.
  *
- * The exit exists because a hidden header means no back button, and milestone 6
- * (which adds the harness rows in `app/index.tsx`) has not landed yet. It is
- * removed or left as harmless when the harness links here directly.
+ * The exit exists because a hidden header means no back button. It was added for
+ * phase 1's session and is still needed now that the harness is a pushed route at
+ * `/spike` rather than the landing screen.
  */
 export default function HapticsRoute() {
   return (
@@ -37,9 +37,10 @@ function BackToHarness() {
       accessibilityLabel="Back to the spike harness"
       onPress={() => {
         // A direct deep link has nothing to go back to, so replace rather than
-        // pop — an empty stack would leave the screen stuck.
+        // pop — an empty stack would leave the screen stuck. The harness moved
+        // from `/` to `/spike` in milestone 9; `/` is the start screen now.
         if (router.canGoBack()) router.back();
-        else router.replace('/');
+        else router.replace('/spike');
       }}
       style={({ pressed }) => [styles.back, pressed && styles.backPressed]}>
       <Text style={styles.backText}>‹ harness</Text>

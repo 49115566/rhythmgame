@@ -73,6 +73,20 @@ function SelectScreen({ metrics }: { metrics: StageMetrics }) {
         <Text style={styles.heading}>
           {song.meta.title} <Text style={styles.headingDim}>/ {song.meta.artist}</Text>
         </Text>
+        {/*
+         * A way back to the start screen: `_layout.tsx` hides every header, so this pushed route
+         * would otherwise be one-way, and Quit from the pause menu lands here as well — a player
+         * who wants the splash screen back has no gesture for it on `/game` either
+         * (`gestureEnabled: false`). `replace` rather than `push`: the start screen is a
+         * destination, not a step in a stack that may not exist after a deep link.
+         */}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Back to the start screen"
+          onPress={() => router.replace('/')}
+          style={({ pressed }) => [styles.home, pressed && styles.pressed]}>
+          <Text style={styles.homeText}>‹ start</Text>
+        </Pressable>
       </View>
 
       {/* The four jackets. A wrapping row rather than a carousel: phase 5 owns the motion. */}
@@ -169,6 +183,22 @@ const styles = StyleSheet.create({
   },
   header: {
     gap: 2,
+  },
+  home: {
+    alignSelf: 'flex-start',
+    marginTop: 2,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 5,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.stageBorder,
+    backgroundColor: colors.surface,
+  },
+  homeText: {
+    ...typography.label,
+    fontSize: 10,
+    letterSpacing: 0.6,
+    color: colors.textSecondary,
   },
   eyebrow: {
     ...typography.label,

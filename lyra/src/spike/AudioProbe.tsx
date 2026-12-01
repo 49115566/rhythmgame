@@ -81,7 +81,7 @@ export function readAudioInterval(): number {
 type StartStage = 'idle' | 'setting-mode' | 'creating' | 'playing' | 'failed';
 
 export type AudioProbeProps = {
-  /** Stage metrics from `DesignStage`'s render prop, per the `app/index.tsx` convention. */
+  /** Stage metrics from `DesignStage`'s render prop, per the `app/spike/index.tsx` convention. */
   metrics: StageMetrics;
 };
 
@@ -407,7 +407,7 @@ function summarise(samples: number[]): IntervalSummary {
   };
 }
 
-/** Integers print as integers; fractional pixels keep one decimal. Mirrors `app/index.tsx`. */
+/** Integers print as integers; fractional pixels keep one decimal. Mirrors `app/spike/index.tsx`. */
 function fmt(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
 }

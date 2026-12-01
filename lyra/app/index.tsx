@@ -1,579 +1,220 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { router } from 'expo-router';
-import * as ScreenOrientation from 'expo-screen-orientation';
-
-import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
-import { colors, fonts, type as typography } from '@/ui/theme';
-import { ATLAS_FRAME_COUNT, ATLAS_SIZE } from '@/assets/atlas';
-import {
-  BACKGROUNDS,
-  ICONS,
-  JACKETS,
-  NOTE_SKIN_ATLAS,
-  SFX,
-  SONGS,
-  TEXTURES,
-  WASHES,
-} from '@/assets/registry';
-import { readDeviceFacts, orUnknown, type DeviceFacts } from '@/spike/deviceFacts';
-import { SpikeReport } from '@/spike/SpikeReport';
-import { PROBE_LABELS, useProbeResults, type ProbeKey, type Verdict } from '@/spike/results';
-
 /**
- * The spike harness — phase 1, milestone 6.
+ * `/` — the start screen. Phase 3, milestone 9: **the way in.**
  *
- * Three jobs, in the order the session uses them:
+ * # Why this file changed hands
  *
- * 1. **Be the map.** Four rows: Render, Haptics and Audio link to their probe
- *    routes; Orientation is not a route — the panel below *is* the orientation
- *    probe, because "rotating the phone while the harness is up" is the test.
- *    Each row shows its live verdict from `src/spike/results.ts`, so a person can
- *    see what is still unrecorded from here.
- * 2. **Show the environment.** The device model and iOS version (`expo-device`),
- *    the project's SDK version and Expo Go's own version (`expo-constants`), the
- *    orientation lock, the window and the safe-area insets. The first ten
- *    seconds of the session are supposed to answer "is this the stack I built?",
- *    and an SDK or Expo Go mismatch has to be visible here rather than at the
- *    audio probe.
- * 3. **Hold the report.** `SpikeReport` on the right: four verdicts, four
- *    one-line notes, and one button that copies one plain-text block. That block
- *    is how the session's observation reaches the repository — the run has no
- *    mid-phase pause.
+ * Until this milestone `/` was the phase-1 spike harness, so the only way to reach a song was
+ * to type `/select` into the URL bar of Expo Go — and the tuning session (milestone 9) is
+ * supposed to be run by a person holding a phone, not by a person editing a URL. The harness
+ * now lives at `/spike` (it is *linked*, which is what it was always meant to be), and `/` is
+ * the screen the app opens on.
  *
- * Layout is a left/right split because landscape on an iPhone gives a stage of
- * roughly 600 × 380 pt; nothing that has to be watched while rotating the phone
- * may sit inside a scroll region, so the orientation panel is on the left above
- * the fold and only the verdict rows scroll.
+ * # What it is, and what it is not
  *
- * Milestone 2's readouts are lifted here rather than rewritten: `useOrientationReadout`
- * is the old `OrientationReadout` with its state hoisted, so the panel renders it
- * and `SpikeReport` receives the same strings. One subscription means the panel
- * and the copied block cannot disagree.
+ * `wireframes/06_start_screen.json` draws a splash: a logo lockup, a "Tap to start" prompt, and
+ * a settings affordance in the corner. This is that screen's *function* and not its art — a
+ * title, one prominent way in, and a diagnostic strip — because **phase 5 replaces this file**
+ * along with every other menu (the real start screen, the home menu, the carousel). The route
+ * path is chosen now so phase 5 inherits it rather than inventing a second one, exactly the
+ * bargain `app/select.tsx` describes for Song Select.
  *
- * No gameplay, no state beyond the session's own. `src/spike/` is disposable by
- * design (plan, scope guard).
+ * # The diagnostic strip is not decoration
+ *
+ * Milestone 9's session starts at `/dev/clock` and needs phase 1's harness block for the device
+ * facts (`docs/gameplay-tuning.md` §2.4, §3.1). Both are reachable from here, by name and with
+ * the reason written beside them, so the session never involves typing a path. They are drawn
+ * smaller and below the start button on purpose: they are instruments, not the game.
+ *
+ * # No audio
+ *
+ * `MENU_BGM` exists (phase 2), but iOS will not start an audio session before a gesture and this
+ * screen has none to give it — a `tap to start` that also had to *prime audio* would be two
+ * jobs for one press, and the audio the phase must not disturb is the song's. Menu music is
+ * phase 5's; the song's own audio starts at `/game`'s own gesture.
  */
 
-export default function Index() {
-  return (
-    <DesignStage>
-      {metrics => <Harness metrics={metrics} />}
-    </DesignStage>
-  );
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { router } from 'expo-router';
+
+import { WASHES } from '@/assets/registry';
+import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
+import { colors, fonts, type as typography } from '@/ui/theme';
+
+export default function StartRoute() {
+  return <DesignStage>{metrics => <StartScreen metrics={metrics} />}</DesignStage>;
 }
 
-function Harness({ metrics }: { metrics: StageMetrics }) {
-  const { orientation, lock } = useOrientationReadout();
-
-  // Read once: these values do not change while the app is running, so there is
-  // nothing to subscribe to. `expo-device` resolves its constants at import time,
-  // which makes this a property read rather than a native round trip.
-  const device = useMemo<DeviceFacts>(readDeviceFacts, []);
-  const [showDevice, setShowDevice] = useState(true);
-
+function StartScreen({ metrics }: { metrics: StageMetrics }) {
   return (
     <View style={styles.root}>
-      <View style={styles.left}>
-        <View style={styles.header}>
-          <Text style={styles.title}>lyra · device spike</Text>
-          <Text style={styles.subtitle}>phase 1 harness · one session · record every probe</Text>
-        </View>
+      {/*
+       * The menu wash, the same art family the results card sits on. `pointerEvents="none"` and
+       * low opacity so it is a backdrop rather than a second layer of UI — and so the wash can
+       * never eat the start press.
+       */}
+      <Image source={WASHES.stage} style={styles.wash} resizeMode="cover" />
 
-        {/*
-         * Above everything scrollable on purpose: the person watches this line
-         * while rotating the phone all four ways, and it must stay on screen.
-         */}
-        <OrientationPanel orientation={orientation} lock={lock} />
+      <View style={styles.content}>
+        <Text style={styles.brand}>lyra</Text>
+        <Text style={styles.tagline}>rhythm game · phase 3</Text>
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={showDevice ? 'Hide the device readout' : 'Show the device readout'}
-          onPress={() => setShowDevice(previous => !previous)}
-          style={styles.sectionToggle}>
-          <Text style={styles.sectionToggleText}>
-            {showDevice ? '▾' : '▸'} device readout
-          </Text>
+          accessibilityLabel="Tap to start: open Song Select"
+          accessibilityHint="Opens Song Select, where a song and difficulty are chosen"
+          onPress={() => router.push('/select')}
+          style={({ pressed }) => [styles.start, pressed && styles.pressed]}
+          testID="start">
+          <Text style={styles.startLabel}>tap to start</Text>
         </Pressable>
 
-        {showDevice ? <DeviceReadout device={device} metrics={metrics} /> : null}
-
-        <ScrollView
-          style={styles.rows}
-          contentContainerStyle={styles.rowsContent}
-          showsVerticalScrollIndicator={false}>
-          <ProbeRow probe="render" route="/spike/render" hint="Skia, then tap svg" />
-          <OrientationRow />
-          <ProbeRow probe="haptics" route="/spike/haptics" hint="six buttons, felt / not felt" />
-          <ProbeRow probe="audio" route="/spike/audio" hint="ringer switch OFF" />
-          <DevRouteRow
-            route="/dev/clock"
-            label="audio clock"
-            hint="phase 3 · status-interval distributions"
-          />
-          {/*
-           * The way into the phase-3 loop from app start.
-           *
-           * The same argument `DevRouteRow` gives for `/dev/clock`, applied to milestone 7's
-           * Song Select: without a row here, reaching a song means typing a URL — and Quit
-           * lands on `/select` but nothing starts there. Phase 5 replaces `/select` with the
-           * real carousel, and this row keeps working because the route path does not change.
-           */}
-          <DevRouteRow
-            route="/select"
-            label="song select"
-            hint="phase 3 · four songs × four medallions, one chart"
-          />
-        </ScrollView>
-      </View>
-
-      <View style={styles.right}>
-        <SpikeReport device={device} orientation={orientation} lock={lock} metrics={metrics} />
-      </View>
-    </View>
-  );
-}
-
-/* -------------------------------------------------------------------------- */
-/* Orientation — the probe that is not a route                                */
-/* -------------------------------------------------------------------------- */
-
-type OrientationReadoutState = { orientation: string; lock: string };
-
-/**
- * The lock, made visible rather than inferred.
- *
- * Queries the platform independently of `_layout.tsx`: if the lock there failed,
- * the lock line reads `DEFAULT` and the failure is on screen. That is why no
- * error flag has to be plumbed out of a route file.
- *
- * `OrientationLock` is a numeric enum in expo-screen-orientation 58.0.4
- * (verified against `ScreenOrientation.types.d.ts`), so the reverse map
- * `OrientationLock[5]` → `'LANDSCAPE'` exists. The `?? String(...)` fallback
- * keeps the readout honest if that ever changes.
- *
- * State is hoisted out of the old `OrientationReadout` component so the panel and
- * `SpikeReport` read one subscription — the copied block cannot report a lock the
- * screen is not showing.
- */
-function useOrientationReadout(): OrientationReadoutState {
-  const [orientation, setOrientation] = useState<string>('…');
-  const [lock, setLock] = useState<string>('…');
-
-  useEffect(() => {
-    let active = true;
-
-    const refresh = async () => {
-      const [currentOrientation, currentLock] = await Promise.all([
-        ScreenOrientation.getOrientationAsync(),
-        ScreenOrientation.getOrientationLockAsync(),
-      ]);
-      if (!active) return;
-      setOrientation(orientationName(currentOrientation));
-      setLock(lockName(currentLock));
-    };
-
-    refresh().catch(() => {
-      if (active) {
-        setOrientation('error');
-        setLock('error');
-      }
-    });
-
-    const subscription = ScreenOrientation.addOrientationChangeListener(event => {
-      setOrientation(orientationName(event.orientationInfo.orientation));
-      setLock(lockName(event.orientationLock));
-    });
-
-    // A rotation event is not guaranteed for a lock applied before mount, so
-    // poll the lock until it is unsubscribed.
-    const interval = setInterval(() => {
-      ScreenOrientation.getOrientationLockAsync()
-        .then(currentLock => {
-          if (active) setLock(lockName(currentLock));
-        })
-        .catch(() => {
-          if (active) setLock('error');
-        });
-    }, 1000);
-
-    return () => {
-      active = false;
-      clearInterval(interval);
-      subscription.remove();
-    };
-  }, []);
-
-  return { orientation, lock };
-}
-
-/**
- * The orientation probe's own panel: the test is rotating the phone while this
- * screen is up, so the panel states the pass condition next to the numbers that
- * decide it. `lock` must stay `LANDSCAPE` through all four rotations; the window
- * size changes on a 180° flip while the stage stays 16:10.
- */
-function OrientationPanel({ orientation, lock }: OrientationReadoutState) {
-  const locked = lock.startsWith('LANDSCAPE');
-  return (
-    <View style={[styles.panel, locked ? styles.panelOk : styles.panelBad]}>
-      <View style={styles.panelHeader}>
-        <Text style={styles.panelTitle}>orientation probe</Text>
-        <Text style={[styles.panelVerdict, locked ? styles.okText : styles.badText]}>
-          {lock === '…' ? 'reading…' : locked ? 'locked ✓' : `lock ${lock} ✗`}
+        {/*
+         * The one honest sentence about scope: this build ships a single chart, and saying so
+         * here means a person does not read Song Select's fifteen refusals as a bug. Phase 4
+         * authors the rest; phase 5 rewrites this line with the real start screen.
+         */}
+        <Text style={styles.note}>
+          one chart is playable in this build — Neon Skyline / Expert. Song Select lists all
+          sixteen pairs and says which ones it cannot open yet.
         </Text>
       </View>
-      <ReadoutRow label="orientation" value={orientation} />
-      <ReadoutRow label="lock" value={lock} />
-      <Text style={styles.panelHint}>
-        Rotate the phone all four ways. The lock must stay LANDSCAPE, the status bar must stay
-        hidden, and the 16:10 stage must letterbox with filled margins. Record pass/fail in the
-        report on the right.
-      </Text>
-    </View>
-  );
-}
 
-/* -------------------------------------------------------------------------- */
-/* Device readout                                                             */
-/* -------------------------------------------------------------------------- */
-
-function DeviceReadout({ device, metrics }: { device: DeviceFacts; metrics: StageMetrics }) {
-  return (
-    <View style={styles.panel}>
-      <View style={styles.panelHeader}>
-        <Text style={styles.panelTitle}>device</Text>
-        {device.isDevice ? null : <Text style={[styles.panelVerdict, styles.badText]}>simulator</Text>}
-      </View>
-      <ReadoutRow label="model" value={orUnknown(device.modelName)} />
-      <ReadoutRow label="model id" value={orUnknown(device.modelId)} />
-      <ReadoutRow
-        label="ios"
-        value={`${orUnknown(device.osVersion)}  (build ${orUnknown(device.osBuildId)})`}
-      />
-      <ReadoutRow label="sdk" value={orUnknown(device.sdkVersion)} />
-      <ReadoutRow
-        label="expo go"
-        value={
-          device.expoVersion === null
-            ? `not detected  (${device.executionEnvironment})`
-            : `${device.expoVersion}  (${device.executionEnvironment})`
-        }
-      />
-      <ReadoutRow label="window" value={`${fmt(metrics.windowWidth)} × ${fmt(metrics.windowHeight)}`} />
-      <ReadoutRow
-        label="stage"
-        value={`${fmt(metrics.stageWidth)} × ${fmt(metrics.stageHeight)}  (${metrics.scale.toFixed(3)}, ${metrics.constrainedBy}-bound)`}
-      />
-      <ReadoutRow
-        label="safe area"
-        value={`t ${fmt(metrics.insets.top)} · r ${fmt(metrics.insets.right)} · b ${fmt(metrics.insets.bottom)} · l ${fmt(metrics.insets.left)}`}
-      />
       {/*
-       * Phase 2 milestone 6's reachability anchor, not a feature.
-       *
-       * Metro only transforms and registers assets for modules reachable from
-       * `expo-router/entry`. A registry nothing imports would bundle to nothing,
-       * and `expo export` would then pass while proving nothing — so this screen
-       * imports `@/assets/registry` and prints the counts. Two things follow:
-       * the export's asset table is a real assertion, and the atlas module-load
-       * validator runs at app start (this panel rendering at all means the
-       * committed frame map agreed with `src/assets/types.ts`).
+       * The instruments. Named with their route and their reason, because the milestone-9
+       * session walks exactly these two paths and nothing else reachable from a menu is
+       * expected to be correct yet.
        */}
-      <ReadoutRow
-        label="media"
-        value={`${count(SONGS)} songs · ${count(JACKETS)} jackets · ${count(BACKGROUNDS)} bg`}
-      />
-      <ReadoutRow
-        label="ui art"
-        value={`${count(WASHES)} washes · ${count(ICONS)} icons · ${count(TEXTURES)} textures`}
-      />
-      <ReadoutRow label="audio fx" value={`${count(SFX)} sfx`} />
-      <ReadoutRow
-        label="atlas"
-        value={`${ATLAS_SIZE.width}×${ATLAS_SIZE.height} · ${ATLAS_FRAME_COUNT} frames · ${NOTE_SKIN_ATLAS.map.image}`}
-      />
+      <View style={styles.diagnostics} pointerEvents="box-none">
+        <Text style={styles.diagnosticsLabel}>diagnostics</Text>
+        <DiagLink route="/dev/clock" label="audio clock" hint="status-interval distributions" />
+        <DiagLink route="/spike" label="device spike" hint="device facts · phase 1 probes" />
+      </View>
+
+      <Text style={styles.footnote}>
+        phase 5 replaces this screen · stage {Math.round(metrics.stageWidth)} ×{' '}
+        {Math.round(metrics.stageHeight)}
+      </Text>
     </View>
   );
 }
 
-/** Entries in a registry record. Typed as an object so a tuple would not match. */
-function count(record: Record<string, unknown>): number {
-  return Object.keys(record).length;
-}
-
-/* -------------------------------------------------------------------------- */
-/* The four rows                                                              */
-/* -------------------------------------------------------------------------- */
-
-/**
- * A route row. Navigates, and shows the probe's live verdict so "not run" is
- * visible from the harness rather than only from the report.
- */
-function ProbeRow({ probe, route, hint }: { probe: ProbeKey; route: string; hint: string }) {
-  const result = useProbeResults()[probe];
-
+/** One instrument link. A `Pressable` with a hint rather than a bare label: it states its use. */
+function DiagLink({ route, label, hint }: { route: string; label: string; hint: string }) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`Open the ${PROBE_LABELS[probe]} probe`}
+      accessibilityLabel={`Open ${label}: ${hint}`}
       accessibilityHint={hint}
       onPress={() => router.push(route)}
-      style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
-      <Text style={styles.rowLabel}>{PROBE_LABELS[probe]}</Text>
-      <Text style={styles.rowHint} numberOfLines={1}>
+      style={({ pressed }) => [styles.diagLink, pressed && styles.pressed]}
+      testID={`diag-${label.replace(/\s+/g, '-')}`}>
+      <Text style={styles.diagLabel}>{label}</Text>
+      <Text style={styles.diagHint} numberOfLines={1}>
         {hint}
       </Text>
-      <VerdictBadge verdict={result.verdict} />
-      <Text style={styles.rowChevron}>›</Text>
     </Pressable>
   );
-}
-
-/**
- * The orientation row: not a link. There is no `/spike/orientation` route and
- * this milestone creates none — rotating the phone while the harness is up is
- * the test, and the panel above is the readout.
- */
-function OrientationRow() {
-  const result = useProbeResults().orientation;
-
-  return (
-    <View style={[styles.row, styles.rowStatic]}>
-      <Text style={styles.rowLabel}>{PROBE_LABELS.orientation}</Text>
-      <Text style={styles.rowHint} numberOfLines={1}>
-        here — rotate the phone
-      </Text>
-      <VerdictBadge verdict={result.verdict} />
-      <Text style={styles.rowChevron}>·</Text>
-    </View>
-  );
-}
-
-/**
- * A phase-3 diagnostic route — **the one edit this file is not asked to make.**
- *
- * Phase 3 milestone 2 declares four files and this is not one of them. It is here
- * for the reason `playable.ts` gives for being one beyond milestone 3's list: a
- * route nobody links to is a route nobody reaches. `/dev/clock` is reached by
- * typing a URL otherwise, and milestone 9's whole session starts by opening it on
- * a phone (phase-3 plan, milestone 9: "`/dev/clock` → song start …").
- *
- * Deliberately separate from `ProbeRow`: that one is typed to `ProbeKey` and shows
- * a phase-1 verdict. This route has no verdict to record — it produces a
- * distribution, and the verdict on it is milestone 9's. Adding "clock" as a fifth
- * `ProbeKey` would put a phase-3 measurement into phase 1's four-probe report,
- * which is the one thing `SpikeReport`'s `recorded: n of 4` must keep meaning.
- */
-function DevRouteRow({ route, label, hint }: { route: string; label: string; hint: string }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Open the ${label} diagnostic`}
-      accessibilityHint={hint}
-      onPress={() => router.push(route)}
-      style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
-      <Text style={styles.rowLabel}>{label}</Text>
-      <Text style={styles.rowHint} numberOfLines={1}>
-        {hint}
-      </Text>
-      <Text style={styles.rowChevron}>›</Text>
-    </Pressable>
-  );
-}
-
-function VerdictBadge({ verdict }: { verdict: Verdict }) {
-  const text = verdict === 'not-run' ? 'not run' : verdict;
-  return (
-    <Text style={[styles.badge, badgeStyle[verdict]]} numberOfLines={1}>
-      {text}
-    </Text>
-  );
-}
-
-/* -------------------------------------------------------------------------- */
-/* Shared bits                                                                */
-/* -------------------------------------------------------------------------- */
-
-function ReadoutRow({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.readoutRow}>
-      <Text style={styles.readoutLabel}>{label}</Text>
-      <Text style={styles.readoutValue} numberOfLines={1}>
-        {value}
-      </Text>
-    </View>
-  );
-}
-
-function orientationName(value: ScreenOrientation.Orientation): string {
-  return ScreenOrientation.Orientation[value] ?? String(value);
-}
-
-function lockName(value: ScreenOrientation.OrientationLock): string {
-  return ScreenOrientation.OrientationLock[value] ?? String(value);
-}
-
-/** Integers print as integers; fractional pixels keep one decimal. */
-function fmt(value: number): string {
-  return Number.isInteger(value) ? String(value) : value.toFixed(1);
 }
 
 const styles = StyleSheet.create({
   root: {
-    flex: 1,
-    flexDirection: 'row',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    gap: 14,
+    ...StyleSheet.absoluteFill,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  left: {
-    flex: 1,
-    gap: 6,
+  wash: {
+    ...StyleSheet.absoluteFill,
+    opacity: 0.5,
   },
-  right: {
-    flex: 1,
-    // A hairline divider instead of a border so the two halves read as one
-    // screen rather than two cards.
-    borderLeftWidth: StyleSheet.hairlineWidth,
-    borderLeftColor: colors.stageBorder,
-    paddingLeft: 14,
+  content: {
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 40,
   },
-  header: {
-    gap: 1,
-  },
-  title: {
+  brand: {
     ...typography.title,
-    fontSize: 18,
-  },
-  subtitle: {
-    ...typography.label,
-    fontSize: 10,
-    color: colors.textSecondary,
-  },
-  panel: {
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 6,
-    backgroundColor: colors.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'transparent',
-    gap: 3,
-  },
-  panelOk: {
-    borderColor: colors.accent,
-  },
-  panelBad: {
-    borderColor: '#FF6B6B',
-  },
-  panelHeader: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-  },
-  panelTitle: {
-    ...typography.label,
-    fontSize: 11,
-    letterSpacing: 0.8,
+    fontSize: 64,
+    letterSpacing: 10,
+    textTransform: 'lowercase',
     color: colors.textPrimary,
   },
-  panelVerdict: {
+  tagline: {
     ...typography.label,
-    fontSize: 10,
-    letterSpacing: 0.8,
-  },
-  panelHint: {
-    ...typography.label,
-    fontSize: 9,
-    lineHeight: 12,
-    color: colors.textSecondary,
-  },
-  okText: {
+    fontSize: 12,
+    letterSpacing: 4,
+    textTransform: 'uppercase',
     color: colors.accent,
   },
-  badText: {
-    color: '#FF6B6B',
+  start: {
+    marginTop: 18,
+    paddingHorizontal: 52,
+    paddingVertical: 14,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.accent,
+    backgroundColor: colors.accent,
   },
-  sectionToggle: {
-    paddingVertical: 1,
+  startLabel: {
+    ...typography.label,
+    fontFamily: fonts.mono,
+    fontSize: 17,
+    letterSpacing: 3,
+    textTransform: 'uppercase',
+    color: colors.background,
   },
-  sectionToggleText: {
+  note: {
     ...typography.label,
     fontSize: 10,
-    letterSpacing: 0.6,
+    lineHeight: 15,
+    maxWidth: 460,
+    textAlign: 'center',
     color: colors.textSecondary,
   },
-  readoutRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-  },
-  readoutLabel: {
-    ...typography.label,
-    fontSize: 10,
-    width: 68,
-  },
-  readoutValue: {
-    ...typography.readout,
-    fontFamily: fonts.mono,
-    fontSize: 11,
-    flexShrink: 1,
-  },
-  rows: {
-    flex: 1,
-  },
-  rowsContent: {
-    gap: 6,
-  },
-  row: {
+  /** Bottom-left, clear of the start button — an instrument tray, not a menu. */
+  diagnostics: {
+    position: 'absolute',
+    left: 16,
+    bottom: 14,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-    borderRadius: 6,
-    backgroundColor: colors.surface,
   },
-  rowStatic: {
-    backgroundColor: 'transparent',
+  diagnosticsLabel: {
+    ...typography.label,
+    fontSize: 9,
+    letterSpacing: 1.4,
+    textTransform: 'uppercase',
+    color: colors.textSecondary,
+  },
+  diagLink: {
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 6,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.stageBorder,
+    backgroundColor: 'rgba(21, 21, 31, 0.72)',
+    maxWidth: 220,
   },
-  rowPressed: {
-    opacity: 0.7,
-  },
-  rowLabel: {
-    ...typography.label,
-    fontSize: 12,
-    letterSpacing: 0.8,
+  diagLabel: {
+    ...typography.readout,
+    fontFamily: fonts.mono,
+    fontSize: 11,
     color: colors.textPrimary,
-    minWidth: 78,
   },
-  rowHint: {
+  diagHint: {
     ...typography.label,
     fontSize: 9,
     color: colors.textSecondary,
-    flexShrink: 1,
   },
-  rowChevron: {
-    ...typography.readout,
-    fontSize: 14,
-    color: colors.textSecondary,
-    marginLeft: 2,
-  },
-  badge: {
+  footnote: {
+    position: 'absolute',
+    right: 16,
+    bottom: 8,
     ...typography.label,
-    fontSize: 10,
-    letterSpacing: 0.8,
-    marginLeft: 'auto',
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: 3,
-    overflow: 'hidden',
+    fontSize: 9,
+    color: colors.textSecondary,
+  },
+  pressed: {
+    opacity: 0.7,
   },
 });
-
-const badgeStyle: Record<Verdict, object> = {
-  pass: { color: colors.background, backgroundColor: colors.accent },
-  fail: { color: colors.background, backgroundColor: '#FF6B6B' },
-  'not-run': { color: colors.textSecondary, backgroundColor: colors.background },
-};

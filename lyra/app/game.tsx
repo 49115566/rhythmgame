@@ -1236,7 +1236,14 @@ function Refusal({ title, message }: { title: string; message: string }) {
     <View style={styles.cardCentred}>
       <Text style={styles.title}>{title}</Text>
       <Text style={styles.message}>{message}</Text>
-      <DebugButton label="back" onPress={() => router.replace('/')} />
+      {/*
+       * Back to **Song Select**, not to the start screen. A refusal means "that pair has no
+       * chart", and Song Select is the screen that lists which pairs do — sending the player to
+       * the splash screen would make them press *tap to start* again to get back to the same
+       * decision. This was `'/'` while `/` was the harness; it is `/select` now that `/` is a
+       * start screen.
+       */}
+      <DebugButton label="song select" onPress={() => router.replace('/select')} />
     </View>
   );
 }
