@@ -56,6 +56,13 @@
 // `noteEnd + MIN_LANE_GAP_MS`. So no two notes in one lane are closer than the minimum
 // gap, and the placeholder is playable by construction rather than by luck.
 //
+// The lane list is the game's own six (`@/game/geometry#LANE_ORDER`): the four playfield
+// corners, then the playfield's left and right edge midpoints. The order matters and is
+// asserted against `LANE_ORDER` in `chart.test.ts` — the four corners keep indices 0–3 so this
+// regeneration re-laned the file without changing what any lane index means. The walk needed no
+// change to spread across six: "smallest free time, then lowest index" reaches every lane the
+// count allows, which is why lanes 4 and 5 stop being overflow and start being ordinary lanes.
+//
 // Break notes take `lane: 0` and **do not consume lane occupancy**: they are drawn at
 // `PLAYFIELD_CENTRE` and never travel a lane, which is the format's one documented wart
 // (`lyra/src/game/chart.ts`). The chart's own `lane` for a break is authored and
@@ -102,8 +109,20 @@ const MIN_LANE_GAP_MS = 250;
 /** A run of lead eighths this long becomes one slide note. Two is not a gesture. */
 const MIN_SLIDE_RUN = 3;
 
-const LANE_COUNT = 4;
-const LANE_ORDER_NAMES = ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight'];
+const LANE_COUNT = 6;
+/**
+ * `@/game/geometry#LANE_ORDER`, spelled out because this is a `.mjs` tool that does not go through
+ * the TypeScript path aliases. The order is load-bearing and must match exactly: the four corners
+ * first, then the two edge lanes, so a lane index means the same physical lane in the generator,
+ * in the committed file and in the game. `chart.test.ts` compares this list against `LANE_ORDER`
+ * so a drift is a red test rather than a chart whose lanes moved.
+ */
+const LANE_ORDER_NAMES = ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight', 'left', 'right'];
+assert(
+  LANE_ORDER_NAMES.length === LANE_COUNT,
+  OUT_FILE,
+  `LANE_ORDER_NAMES has ${LANE_ORDER_NAMES.length} names but LANE_COUNT is ${LANE_COUNT}`,
+);
 
 /** `round(sample / 44.1)` — the only place a time is converted. */
 const timeMsOf = sample => Math.round(sample / SAMPLES_PER_MS);

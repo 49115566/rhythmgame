@@ -61,12 +61,20 @@ Additional UI the documentation requires but does not draw:
 
 ### 3.2 Gameplay (the core)
 
-**Spreading Notes** as specified in the presentation: four lanes radiate outward from a central vanishing
+**Spreading Notes** as specified in the presentation: six lanes radiate outward from a central vanishing
 point (the playfield diamond in `01_gameplay_screen.json`, vanishing point at 50%/48%), and notes travel
-**inward** along the lanes toward fixed hit targets near screen centre. This is the differentiator of the
+**outward** along the lanes toward fixed hit targets near the playfield's edges — the four corners, plus the
+playfield's left and right edge midpoints. This is the differentiator of the
 whole project — the presentation cites Peng & Lane's finding that Spreading Notes beat Falling Notes on
 both responsiveness and gameplay experience — so it must feel deliberate, not like falling notes with a
 tilt applied.
+
+The sketch draws four lanes, one per playfield corner. The build ships **six**: the four corners, and two
+more along the playfield's horizontal axis aimed at its left and right edge midpoints. Left and right, not
+up and down — no lane aims at a top or bottom edge midpoint, so every target sits on the horizon line the
+thumbs rest on and none sits in the HUD's band. The two added lanes are appended to the lane order so a
+chart's `lane: 0–3` keeps meaning the corner lanes it always meant; `lyra/docs/wireframe-mapping.md`
+records the deviation.
 
 Five note types, all playable (from the note-design legend in `01_gameplay_screen.json`):
 
@@ -121,7 +129,7 @@ BPM, offset, and a note list of `{timeMs, lane, type, durationMs?, slideDir?}`.
 A **validator script** (`npm run charts:check`) enforces, per chart:
 
 1. Times are monotonically increasing and inside the audio's real duration.
-2. Lanes are 0–3 and valid for the note type (Flicks and Slides only on lanes the geometry supports).
+2. Lanes are 0–5 and valid for the note type (Flicks and Slides only on lanes the geometry supports).
 3. Each tap/hold onset falls within a tolerance window of a real transient in the generated audio.
 4. No two notes in the same lane overlap; hold durations do not collide with the next note.
 5. Density and max simultaneous-note count stay within a per-difficulty budget, so Easy is genuinely easy
