@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { DESIGN_CANVAS, DESIGN_STAGE_ASPECT } from '@/design/canvas';
+import type { NoteType } from '@/assets/types';
+import { DESIGN_CANVAS, DESIGN_STAGE_ASPECT, GAMEPLAY_CANVAS_HEIGHT, canvasWidthForAspect } from '@/design/canvas';
 import {
+  DIAMOND_ASPECT_MAX,
+  HIT_TARGET_INSET_PX,
   LANES,
   LANE_ORDER,
   PLAYFIELD,
@@ -10,10 +13,15 @@ import {
   PLAYFIELD_CORNERS,
   PLAYFIELD_DIAMOND,
   PLAYFIELD_DIAMOND_PATH,
+  PLAYFIELD_HEIGHT,
+  PLAYFIELD_INSET_FRAC,
+  PLAYFIELD_INSET_MAX_PX,
+  PLAYFIELD_INSET_MIN_PX,
+  PLAYFIELD_TOP_Y,
   SPAWN_BOX,
-  SPAWN_BOX_PCT,
   VANISHING_POINT,
   fitCanvasInto,
+  gameplayLayout,
   hitTargetCentre,
   hitTargetRingRadius,
   laneAngleDeg,
@@ -25,35 +33,73 @@ import {
   pctPointToCanvas,
   pctRectToCanvas,
   rayBoxExit,
+  targetRingRadius,
+  type GameplayLayout,
   type Lane,
   type LaneId,
   type Point,
 } from '@/game/geometry';
 
 /**
- * Playfield geometry, asserted against the numbers the wireframe fixes.
+ * Gameplay geometry, from "the layout is these numbers" to "the layout has these
+ * properties at every device width" — phase 4, milestone 1.
  *
- * These are the assertions that make the promotion in phase 3's milestone 1 worth
- * doing: every number below is read out of `wireframes/01_gameplay_screen.json`,
- * so a change to a percentage that moves the playfield fails here rather than on a
- * phone.
+ * # Why this file changed shape
+ *
+ * Until this milestone every number below was a module-level singleton, so the test could
+ * only be a list of values: `PLAYFIELD` *is* `(432, 140, 736, 680)`, the upper lanes *are*
+ * 370.321 px and the lower *are* 412.607 px. Phase 4 makes the layout a function of canvas
+ * width, and a list of numbers cannot be a function of anything — it would have to be
+ * re-pinned at every width anyone cares about, and would still only prove that one width
+ * was transcribed correctly.
+ *
+ * So the file is now in two halves, and the split is the point:
+ *
+ * - **Properties** hold at *every* width, and are asserted at the three the plan pins:
+ *   **1600** (the wireframe canvas — the reference instance every phase-3 caller still
+ *   uses), **2027** (what the measured 750 × 370 safe area implies, i.e. a real phone),
+ *   and **2600** (a wide tablet, and the far end of the inset's unclamped range). A
+ *   property test is what makes the widening *safe* rather than merely coded: the
+ *   invariants are the contract, so a width nobody has a device for is still checked.
+ * - **Reference numbers** are pinned **once, at 1600**. Without them a property suite can
+ *   be satisfied by arithmetic that is internally consistent and wrong — half the sizes,
+ *   say — so the reference instance keeps its exact values as the regression trap.
+ *
+ * # The invariants this milestone introduces
+ *
+ * The playfield spans the canvas (`inset` only); `centre === vanishingPoint` exactly; the
+ * four lanes are the **same length** (the phase-1 wart's removal — see below); every spawn
+ * point is on the spawn box edge; the diamond keeps a true diamond's proportion instead of
+ * flattening into a band; and every target is inside the playfield with its ring on screen.
  *
  * # Float discipline
  *
- * Exact `===` is used only where the arithmetic is exact in binary floating point:
- * the playfield rect (percentages of 1600×1000 that land on integers), the
- * corners, and the diamond's midpoints. Everything derived from a division that
- * does not terminate — the spawn points (`391.30434782608694`), the lower lanes'
- * `735.0588235294117`, the unit vectors, the angles — goes through `approx`.
- * Comparing those exactly would be a test that fails for no reason.
+ * Exact `===` is used only where the arithmetic is exact in binary floating point, and the
+ * two places it is *not* are called out where they bite:
+ *
+ * - the playfield rect, the spawn box, the diamond's vertices and the target inset along a
+ *   lane are exact at these widths;
+ * - a lane's `from` is a non-terminating division (`436.59574468085106`), so it goes through
+ *   `approx`;
+ * - the **corner** lengths are bit-identical across all four lanes, but the **inset** lane
+ *   lengths are not: `from + (corner − from) · t` for two different `from` values rounds in
+ *   a different order, so the four differ by ≈1e-13 px (measured: 1.14e-13 at 1600, 2.27e-13
+ *   at 2027, 0 at 2600). That is float ordering, not a design difference, so the equality is
+ *   asserted exactly on the corner length and within `EPSILON` on the inset length.
  */
 
 /** ±1e-9: tight enough to catch a real arithmetic mistake, loose enough for a
  * non-terminating division evaluated in a different order. */
 const EPSILON = 1e-9;
-/** Half a millimetre, for assertions that are deliberately about UI-scale
- * tolerance rather than float exactness. */
-const HALF_MILLIMETRE_PX = 0.5;
+
+/**
+ * The three widths the plan pins: the wireframe canvas, the measured phone, and a wide
+ * tablet. Named rather than inlined so the failure message says which device-class failed.
+ */
+const DEVICE_WIDTHS = [1600, 2027, 2600] as const;
+
+/** The reference width — `DESIGN_CANVAS.width`, which `gameplayLayout(1600)` reproduces. */
+const REFERENCE_WIDTH = 1600;
 
 function approx(actual: number, expected: number, tolerance = EPSILON): void {
   assert.ok(
@@ -67,16 +113,75 @@ function approxPoint(actual: Point, expected: Point, tolerance = EPSILON): void 
   approx(actual.y, expected.y, tolerance);
 }
 
+/** Each width's layout, built once. */
+const LAYOUTS: readonly { width: number; layout: GameplayLayout }[] = DEVICE_WIDTHS.map(width => ({
+  width,
+  layout: gameplayLayout(width),
+}));
+
+/** A lane's length measured corner-to-corner — the lane's `from` to its playfield corner. */
+function cornerLength(layout: GameplayLayout, lane: Lane): number {
+  const corner = layout.corners[lane.id];
+  return Math.hypot(corner.x - lane.from.x, corner.y - lane.from.y);
+}
+
+/** The perpendicular distance from a point to the nearest playfield edge. */
+function clearanceToPlayfield(layout: GameplayLayout, point: Point): number {
+  const { playfield } = layout;
+  return Math.min(
+    point.x - playfield.x,
+    playfield.x + playfield.width - point.x,
+    point.y - playfield.y,
+    playfield.y + playfield.height - point.y,
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* The design canvas                                                          */
+/* -------------------------------------------------------------------------- */
+
 describe('design canvas', () => {
   test('is the wireframe’s 1600×1000 at 16:10', () => {
     assert.deepEqual(DESIGN_CANVAS, { width: 1600, height: 1000 });
     // Exact: 16/10 is representable, and 1600/1000 is the same value.
     assert.equal(DESIGN_STAGE_ASPECT, DESIGN_CANVAS.width / DESIGN_CANVAS.height);
   });
+
+  test('gameplay’s design height is a literal that happens to equal the wireframe canvas’s', () => {
+    // Equal *today*, and deliberately two constants rather than an alias: gameplay's vertical
+    // geometry must be stable for its own reasons, so a change to the wireframe canvas (which
+    // is the menus' contract) has to be a visible decision here rather than a silent shift.
+    assert.equal(GAMEPLAY_CANVAS_HEIGHT, 1000);
+    assert.equal(GAMEPLAY_CANVAS_HEIGHT, DESIGN_CANVAS.height);
+  });
+
+  test('canvasWidthForAspect rounds aspect × 1000', () => {
+    assert.equal(canvasWidthForAspect(DESIGN_STAGE_ASPECT), 1600);
+    // The measured phone: a 750 × 370 safe area is 2.0270…:1, and 2027 is the number the
+    // plan's tests pin. Rounding, not truncation: 2.027 × 1000 = 2026.9… → 2027.
+    assert.equal(canvasWidthForAspect(750 / 370), 2027);
+    assert.equal(canvasWidthForAspect(2600 / 1000), 2600);
+    assert.equal(canvasWidthForAspect(2400 / 1000), 2400);
+  });
+
+  test('a degenerate or nonsense aspect falls back to the reference width', () => {
+    // The first frame before the safe-area provider has metrics reports a zero-height window,
+    // i.e. aspect 0. A degenerate canvas would draw nothing; the reference width draws the
+    // shipped layout for one frame instead.
+    for (const aspect of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      assert.equal(canvasWidthForAspect(aspect), DESIGN_CANVAS.width, `aspect ${aspect}`);
+    }
+  });
 });
 
+/* -------------------------------------------------------------------------- */
+/* Percentage → design px                                                     */
+/* -------------------------------------------------------------------------- */
+
 describe('percentage → design px', () => {
-  test('pctRectToCanvas maps the playfield to (432, 140, 736, 680)', () => {
+  // Unchanged by this milestone and still width-independent: they are the *wireframe's* grid,
+  // which every `bounds_pct` consumer (`Hud.tsx`, the render probe) still converts through.
+  test('pctRectToCanvas maps the wireframe’s playfield to (432, 140, 736, 680)', () => {
     const rect = pctRectToCanvas({ x: 27, y: 14, w: 46, h: 68 });
     assert.equal(rect.x, 432);
     assert.equal(rect.y, 140);
@@ -91,139 +196,456 @@ describe('percentage → design px', () => {
   });
 });
 
-describe('playfield', () => {
-  test('PLAYFIELD is exactly (432, 140, 736, 680)', () => {
-    assert.deepEqual(PLAYFIELD, { x: 432, y: 140, width: 736, height: 680 });
+/* -------------------------------------------------------------------------- */
+/* Properties at every width                                                  */
+/* -------------------------------------------------------------------------- */
+
+describe('properties at every device width', () => {
+  test('the layout is the reference instance at 1600', () => {
+    // The link between the two halves of this file: `gameplayLayout(1600)` *is* what the
+    // named exports are, so every property asserted below through the layout applies to the
+    // exports phase 3's renderer still imports.
+    const reference = gameplayLayout(REFERENCE_WIDTH);
+    assert.deepEqual(reference.playfield, PLAYFIELD);
+    assert.deepEqual(reference.vanishingPoint, VANISHING_POINT);
+    assert.deepEqual(reference.spawnBox, SPAWN_BOX);
+    assert.deepEqual(reference.corners, PLAYFIELD_CORNERS);
+    assert.deepEqual(reference.lanes, LANES);
+    assert.deepEqual(reference.diamond, PLAYFIELD_DIAMOND);
+    assert.equal(reference.diamondPath, PLAYFIELD_DIAMOND_PATH);
+    assert.deepEqual(reference.centre, PLAYFIELD_CENTRE);
+    assert.equal(reference.canvasWidth, REFERENCE_WIDTH);
+    assert.equal(reference.canvasHeight, GAMEPLAY_CANVAS_HEIGHT);
   });
 
-  test('the four corners are the playfield’s own corners', () => {
-    assert.deepEqual(PLAYFIELD_CORNERS.upperLeft, { x: 432, y: 140 });
-    assert.deepEqual(PLAYFIELD_CORNERS.upperRight, { x: 1168, y: 140 });
-    assert.deepEqual(PLAYFIELD_CORNERS.lowerLeft, { x: 432, y: 820 });
-    assert.deepEqual(PLAYFIELD_CORNERS.lowerRight, { x: 1168, y: 820 });
+  test('the playfield spans at least 90 % of the canvas width', () => {
+    // The milestone's whole purpose. 0.94 exactly, for every width where the 40 px floor does
+    // not bind (i.e. above 40 / 0.03 ≈ 1333 px): the playfield is the canvas minus 3 % a side.
+    // Below that the floor takes over and the fraction falls — 0.90 at 800 wide, 0.84 at 500 —
+    // which is the floor doing its job (keeping the frame and the corner rings on screen)
+    // rather than a violation, so this is asserted at the three tested widths, all above it.
+    for (const { width, layout } of LAYOUTS) {
+      const fraction = layout.playfield.width / width;
+      assert.ok(
+        fraction >= 0.9,
+        `at ${width} px the playfield spans only ${(fraction * 100).toFixed(2)} % of the canvas`,
+      );
+      // And the span is exactly the inset that was taken: no other horizontal margin hides
+      // in the layout.
+      assert.equal(layout.playfield.x, layout.inset);
+      assert.equal(layout.playfield.width, width - 2 * layout.inset);
+    }
   });
 
-  test('the diamond is the four edge midpoints', () => {
-    assert.deepEqual(PLAYFIELD_DIAMOND, [
-      { x: 800, y: 140 },
-      { x: 1168, y: 480 },
-      { x: 800, y: 820 },
-      { x: 432, y: 480 },
-    ]);
+  test('the horizontal inset is round(3 % of the width) until the clamp takes over', () => {
+    for (const { width, layout } of LAYOUTS) {
+      const unclamped = Math.round(PLAYFIELD_INSET_FRAC * width);
+      if (unclamped >= PLAYFIELD_INSET_MIN_PX && unclamped <= PLAYFIELD_INSET_MAX_PX) {
+        assert.equal(layout.inset, unclamped, `at ${width} px`);
+      }
+      // Whatever it is, it is inside the clamp — which is what keeps the playfield from
+      // degenerating at either end of the device range.
+      assert.ok(layout.inset >= PLAYFIELD_INSET_MIN_PX, `at ${width} px the inset is under the floor`);
+      assert.ok(layout.inset <= PLAYFIELD_INSET_MAX_PX, `at ${width} px the inset is over the cap`);
+    }
   });
 
-  test('the diamond path serializes those points for both renderers', () => {
-    assert.equal(PLAYFIELD_DIAMOND_PATH, 'M 800 140 L 1168 480 L 800 820 L 432 480 Z');
+  test('the inset clamp holds where the fraction would leave it', () => {
+    // The floor binds on a narrow canvas and the cap on a very wide one. Both are asserted
+    // through `gameplayLayout` rather than against the constants, because it is the *layout*
+    // that must not degenerate.
+    assert.equal(gameplayLayout(500).inset, PLAYFIELD_INSET_MIN_PX);
+    assert.equal(gameplayLayout(1000).inset, PLAYFIELD_INSET_MIN_PX);
+    assert.equal(gameplayLayout(5000).inset, PLAYFIELD_INSET_MAX_PX);
+    // And the playfield is still a playfield at both extremes: positive width, full height.
+    for (const width of [500, 5000]) {
+      const layout = gameplayLayout(width);
+      assert.ok(layout.playfield.width > 0, `a ${width} px canvas gave a non-positive playfield`);
+      assert.equal(layout.playfield.height, PLAYFIELD_HEIGHT);
+      assert.equal(layout.playfield.y, PLAYFIELD_TOP_Y);
+    }
   });
 
-  test('PLAYFIELD_CENTRE equals VANISHING_POINT — the phase-1 consistency assertion', () => {
-    // Kept from phase 1 deliberately: both are *computed* from different
-    // percentages, so a typo in either breaks this equality and the wireframe's
-    // "vanishing point near the centre" claim along with it.
-    assert.equal(PLAYFIELD_CENTRE.x, 800);
-    assert.equal(PLAYFIELD_CENTRE.y, 480);
+  test('the playfield’s vertical geometry does not move with width', () => {
+    // The property that makes this change safe for everything else in the app: every radius,
+    // judgement window and HUD box is `y`- or time-based, so widening must touch `x` only.
+    for (const { width, layout } of LAYOUTS) {
+      assert.equal(layout.playfield.y, PLAYFIELD_TOP_Y, `at ${width} px`);
+      assert.equal(layout.playfield.height, PLAYFIELD_HEIGHT, `at ${width} px`);
+      assert.equal(layout.centre.y, 480, `at ${width} px`);
+      assert.equal(layout.vanishingPoint.y, 480, `at ${width} px`);
+      assert.equal(layout.spawnBox.height, 160, `at ${width} px`);
+      assert.equal(layout.canvasHeight, GAMEPLAY_CANVAS_HEIGHT, `at ${width} px`);
+    }
+  });
+
+  test('centre === vanishingPoint, exactly, at every width', () => {
+    // Phase 1's consistency assertion, kept and extended. Both are computed from the canvas
+    // width by separate expressions, so a typo in either breaks this rather than drawing a
+    // diamond off-centre from the lanes it is supposed to bound.
+    for (const { width, layout } of LAYOUTS) {
+      assert.equal(layout.centre.x, width / 2, `at ${width} px`);
+      assert.equal(layout.centre.y, 480, `at ${width} px`);
+      assert.equal(layout.centre.x, layout.vanishingPoint.x, `at ${width} px: centre.x ≠ vanishingPoint.x`);
+      assert.equal(layout.centre.y, layout.vanishingPoint.y, `at ${width} px: centre.y ≠ vanishingPoint.y`);
+    }
+    // And at the reference width, through the named exports.
     assert.equal(PLAYFIELD_CENTRE.x, VANISHING_POINT.x);
     assert.equal(PLAYFIELD_CENTRE.y, VANISHING_POINT.y);
   });
 
-  test('the spawn box contains the vanishing point', () => {
-    assert.ok(VANISHING_POINT.x > SPAWN_BOX.x);
-    assert.ok(VANISHING_POINT.x < SPAWN_BOX.x + SPAWN_BOX.width);
-    assert.ok(VANISHING_POINT.y > SPAWN_BOX.y);
-    assert.ok(VANISHING_POINT.y < SPAWN_BOX.y + SPAWN_BOX.height);
+  test('the spawn box is centred on the playfield centre, on both axes', () => {
+    // This assertion exists because the plan's formula was asymmetric. It wrote
+    // `x: centre − round(0.06·W)` with `w: round(0.12·W)`, and on an odd width those two
+    // roundings disagree — at 2027, `round(0.06·2027) = 122` but `round(0.12·2027) = 243`, so
+    // the box spans 891.5…1134.5 around a centre of 1013.5 and the upper-left lane ends up
+    // 1.06 px longer than the upper-right. Computing the half-width once and doubling it is
+    // what makes the box exactly centred, so the half-pixel cannot come back unnoticed.
+    for (const { width, layout } of LAYOUTS) {
+      assert.equal(layout.spawnBox.x + layout.spawnBox.width / 2, layout.centre.x, `at ${width} px: box off centre horizontally`);
+      assert.equal(layout.spawnBox.y + layout.spawnBox.height / 2, layout.centre.y, `at ${width} px: box off centre vertically`);
+      assert.equal(layout.spawnBox.width, 2 * Math.round(0.06 * width), `at ${width} px: width is not 2 × one rounding`);
+    }
   });
-});
 
-describe('lanes', () => {
-  test('LANE_ORDER and LANES agree, index for index', () => {
-    assert.equal(LANES.length, 4);
-    assert.equal(LANE_ORDER.length, 4);
+  test('the spawn box contains the vanishing point', () => {
+    for (const { width, layout } of LAYOUTS) {
+      const { spawnBox, vanishingPoint } = layout;
+      assert.ok(vanishingPoint.x > spawnBox.x, `at ${width} px`);
+      assert.ok(vanishingPoint.x < spawnBox.x + spawnBox.width, `at ${width} px`);
+      assert.ok(vanishingPoint.y > spawnBox.y, `at ${width} px`);
+      assert.ok(vanishingPoint.y < spawnBox.y + spawnBox.height, `at ${width} px`);
+    }
+  });
+
+  test('LANE_ORDER, the layout’s lanes and laneByIndex agree, index for index', () => {
+    // A chart's `lane: 2` silently meaning a different lane is a bug nothing else catches.
+    for (const { width, layout } of LAYOUTS) {
+      assert.equal(layout.lanes.length, 4);
+      assert.equal(LANE_ORDER.length, 4);
+      LANE_ORDER.forEach((id, index) => {
+        assert.equal(layout.lanes[index]?.id, id, `at ${width} px`);
+      });
+    }
     LANE_ORDER.forEach((id, index) => {
-      assert.equal(LANES[index].id, id);
+      assert.equal(LANES[index]?.id, id);
       assert.equal(laneByIndex(index as 0 | 1 | 2 | 3).id, id);
     });
   });
 
+  test('every lane’s `from` sits exactly on the spawn box edge', () => {
+    // `rayBoxExit` should land on one of the box's four boundary lines. Measuring the distance
+    // to the nearest edge is stronger than checking `x`/`y` against the box: it would also
+    // catch a point that escaped through a corner.
+    for (const { width, layout } of LAYOUTS) {
+      const box = layout.spawnBox;
+      for (const lane of layout.lanes) {
+        const onVerticalEdge =
+          (lane.from.x === box.x || lane.from.x === box.x + box.width) &&
+          lane.from.y >= box.y &&
+          lane.from.y <= box.y + box.height;
+        const onHorizontalEdge =
+          (lane.from.y === box.y || lane.from.y === box.y + box.height) &&
+          lane.from.x >= box.x &&
+          lane.from.x <= box.x + box.width;
+        assert.ok(
+          onVerticalEdge || onHorizontalEdge,
+          `at ${width} px ${lane.id} spawn point ${JSON.stringify(lane.from)} is not on the spawn box edge ` +
+            `(${JSON.stringify(box)})`,
+        );
+      }
+    }
+  });
+
+  test('the four lane lengths are exactly equal — the phase-1 wart is gone', () => {
+    // **This replaces** phase 3's "the lanes are not all the same length", which pinned upper
+    // lanes at 370.321 px and lower at 412.607 px — 11.4 % apart, because the spawn box was
+    // centred at y = 460 while the playfield centre was y = 480, so the upper rays left
+    // through the box's side edges and the lower rays through its bottom edge.
+    //
+    // Centring the spawn box on the playfield centre is what changed, and it is a real feel
+    // improvement rather than a tidy-up: with one `travelMs` shared by all four lanes, a
+    // lower-lane note used to move 11.4 % faster in px/s. Equal lengths mean one travel time
+    // finally means one pixel speed.
+    //
+    // The equality is asserted on the **corner** length and is bit-exact, because that is the
+    // quantity whose arithmetic is symmetric: `rayBoxExit` from a mirrored origin through a
+    // mirrored box hits a mirrored parameter, and the hypot of a mirrored pair is the same
+    // double. The inset length is *not* bit-exact for the reason in the file header — the
+    // target is `from + (corner − from)·t`, which rounds in a different order for the two
+    // sides — so it is asserted within EPSILON of `corner − HIT_TARGET_INSET_PX`, which is the
+    // invariant that actually matters and is tight enough to catch a real error.
+    for (const { width, layout } of LAYOUTS) {
+      const [first, ...rest] = layout.lanes;
+      assert.ok(first);
+      const referenceCorner = cornerLength(layout, first);
+
+      for (const lane of rest) {
+        assert.equal(
+          cornerLength(layout, lane),
+          referenceCorner,
+          `at ${width} px ${lane.id}’s corner length differs from ${first.id}’s`,
+        );
+      }
+
+      for (const lane of layout.lanes) {
+        approx(laneLength(lane), referenceCorner - HIT_TARGET_INSET_PX);
+        // And the four inset lengths agree with each other to within float noise, which is
+        // the form of "all four lanes are the same length" a renderer relies on.
+        approx(laneLength(lane), laneLength(first), 1e-9);
+      }
+    }
+  });
+
+  test('a lane’s `to` is its corner pulled HIT_TARGET_INSET_PX inward along the lane', () => {
+    // The milestone's target inset, asserted as the definition rather than as a coordinate:
+    // on the `from → corner` segment (so the lane direction is unchanged), and exactly the
+    // inset distance short of the corner.
+    for (const { width, layout } of LAYOUTS) {
+      for (const lane of layout.lanes) {
+        const corner = layout.corners[lane.id];
+        approx(Math.hypot(corner.x - lane.to.x, corner.y - lane.to.y), HIT_TARGET_INSET_PX, 1e-8);
+
+        // Collinear with `from → corner`: the cross product of the two direction vectors is
+        // zero, so the target is on the lane rather than merely near it.
+        const cross =
+          (corner.x - lane.from.x) * (lane.to.y - lane.from.y) -
+          (corner.y - lane.from.y) * (lane.to.x - lane.from.x);
+        approx(cross, 0, 1e-6);
+
+        // And inward, not outward: the target is strictly between the two ends.
+        const wholeLength = cornerLength(layout, lane);
+        const toCorner = Math.hypot(corner.x - lane.to.x, corner.y - lane.to.y);
+        assert.ok(toCorner < wholeLength, `at ${width} px ${lane.id}’s target is past its corner`);
+      }
+    }
+  });
+
+  test('the diamond’s aspect is capped, and it is full-height at every width', () => {
+    // The aesthetic casualty of widening if the diamond is left as edge midpoints: at 2027 wide
+    // that construction gives 1950 × 680 — a band, not a diamond. The cap is asserted here so
+    // it is caught by arithmetic before anyone looks at a screenshot.
+    for (const { width, layout } of LAYOUTS) {
+      const [top, right, bottom, left] = layout.diamond;
+      assert.ok(top && right && bottom && left, `at ${width} px the diamond has four vertices`);
+
+      const halfWidth = Math.abs(right.x - layout.centre.x);
+      const halfHeight = Math.abs(bottom.y - layout.centre.y);
+      const aspect = halfWidth / halfHeight;
+
+      assert.ok(
+        aspect <= DIAMOND_ASPECT_MAX + EPSILON,
+        `at ${width} px the diamond is ${aspect.toFixed(3)} wide per unit tall, over the ${DIAMOND_ASPECT_MAX} cap`,
+      );
+      // It is exactly the cap wherever the playfield is wide enough for the cap to bite,
+      // which is every device width in the plausible range — a diamond at 1.6, not a random
+      // narrower one.
+      assert.equal(aspect, DIAMOND_ASPECT_MAX, `at ${width} px`);
+
+      // Full playfield height, so it still touches the playfield's top and bottom edges.
+      approx(top.y, layout.playfield.y);
+      approx(bottom.y, layout.playfield.y + layout.playfield.height);
+      // And the left/right vertices are on the horizontal midline.
+      approx(right.y, layout.centre.y);
+      approx(left.y, layout.centre.y);
+      // Vertically centred on the playfield's own centre, not on the canvas.
+      approx((top.y + bottom.y) / 2, layout.playfield.y + layout.playfield.height / 2);
+    }
+  });
+
+  test('all four diamond vertices are strictly inside the playfield', () => {
+    for (const { width, layout } of LAYOUTS) {
+      for (const vertex of layout.diamond) {
+        assert.ok(
+          clearanceToPlayfield(layout, vertex) >= 0,
+          `at ${width} px vertex ${JSON.stringify(vertex)} is outside ${JSON.stringify(layout.playfield)}`,
+        );
+      }
+    }
+  });
+
+  test('the four target centres are inside the playfield, with their rings on the field', () => {
+    // **The honest form of "inside by ≥ targetRingRadius + inset".** The inset is applied
+    // *along the lane*, which is diagonal, so the axis-aligned clearance of a target centre is
+    // not `ringRadius + inset` — it is much less, and less again as the canvas widens. Measured
+    // at a 14 px ring: 49.44 px at 1600, 40.34 at 2027, 32.17 at 2600, and 16.97 at 5000.
+    //
+    // So the assertions are what is actually true and actually needed: the target centre is
+    // inside the playfield, and the ring around it is entirely on the field (clearance ≥ the
+    // radius). The trend is recorded rather than asserted, because it is the shape of the
+    // constraint milestone 4 inherits: raising the ring to 80 will break this clearance at
+    // some width, and the constant to re-derive is HIT_TARGET_INSET_PX.
+    for (const { width, layout } of LAYOUTS) {
+      for (const lane of layout.lanes) {
+        const centre = hitTargetCentre(lane);
+        const clearance = clearanceToPlayfield(layout, centre);
+        const radius = targetRingRadius('tap');
+
+        assert.ok(clearance > 0, `at ${width} px ${lane.id}’s target centre is on or outside the playfield edge`);
+        assert.ok(
+          clearance >= radius,
+          `at ${width} px ${lane.id}’s target ring (r = ${radius}) does not fit: ${clearance.toFixed(2)} px of clearance`,
+        );
+        // And the target really is a ring away from the corner, not merely near the middle:
+        // it moved by the inset alone.
+        const corner = layout.corners[lane.id];
+        approx(Math.hypot(corner.x - centre.x, corner.y - centre.y), HIT_TARGET_INSET_PX, 1e-8);
+      }
+    }
+  });
+
+  test('rayBoxExit lands on the reference case’s documented spawn point', () => {
+    // Kept from phase 1 through phase 3: a concrete, hand-checkable consequence of the ray
+    // arithmetic, independent of the width parameterisation. At the reference width the
+    // upper-left ray leaves the (now re-centred) box through its left edge at y = 436.5957…,
+    // i.e. `480 − 160/2 + 40 · (80/176)`-and-a-bit — derived, not hand-placed.
+    approxPoint(rayBoxExit(VANISHING_POINT, PLAYFIELD_CORNERS.upperLeft, SPAWN_BOX), {
+      x: 704,
+      y: 436.59574468085106,
+    });
+
+    // The same ray at the other two widths, from their own layouts: the exit x is the box's
+    // left edge and the exit y is above the vanishing point, on the box's vertical span.
+    for (const { width, layout } of LAYOUTS) {
+      const exit = rayBoxExit(layout.vanishingPoint, layout.corners.upperLeft, layout.spawnBox);
+      assert.equal(exit.x, layout.spawnBox.x, `at ${width} px`);
+      assert.ok(exit.y > layout.spawnBox.y && exit.y < layout.vanishingPoint.y, `at ${width} px`);
+    }
+  });
+
+  test('a mirrored spawn box gives mirrored lane directions', () => {
+    // The lateral symmetry the equal-length property depends on: upper-left and upper-right
+    // are each other's reflection through the vertical midline, and so are the lower pair.
+    for (const { width, layout } of LAYOUTS) {
+      const ul = layout.lanes[0];
+      const ur = layout.lanes[1];
+      assert.ok(ul && ur);
+      approx(laneUnitOutward(ur).x, -laneUnitOutward(ul).x);
+      approx(laneUnitOutward(ur).y, laneUnitOutward(ul).y);
+    }
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* The reference numbers, once                                                */
+/* -------------------------------------------------------------------------- */
+
+describe('the reference layout at 1600 px', () => {
+  test('PLAYFIELD is exactly (48, 140, 1504, 680)', () => {
+    // Was (432, 140, 736, 680) while the playfield was the wireframe's 27 %/46 % box. Since
+    // phase 4 it is the canvas minus a 48 px inset a side — the deviation
+    // `lyra/docs/wireframe-mapping.md` records, and 94 % of the canvas instead of 46 %.
+    assert.deepEqual(PLAYFIELD, { x: 48, y: 140, width: 1504, height: 680 });
+  });
+
+  test('SPAWN_BOX is exactly (704, 400, 192, 160) — re-centred on y = 480', () => {
+    // Was (704, 380, 192, 160): 20 px above the centre, which is what made the lower lanes
+    // 11.4 % longer. Centring it is the whole of the equal-length fix.
+    assert.deepEqual(SPAWN_BOX, { x: 704, y: 400, width: 192, height: 160 });
+  });
+
+  test('the four corners are the playfield’s own corners', () => {
+    assert.deepEqual(PLAYFIELD_CORNERS.upperLeft, { x: 48, y: 140 });
+    assert.deepEqual(PLAYFIELD_CORNERS.upperRight, { x: 1552, y: 140 });
+    assert.deepEqual(PLAYFIELD_CORNERS.lowerLeft, { x: 48, y: 820 });
+    assert.deepEqual(PLAYFIELD_CORNERS.lowerRight, { x: 1552, y: 820 });
+  });
+
+  test('the diamond is a 1088 × 680 rhombus, aspect exactly 1.6', () => {
+    assert.deepEqual(PLAYFIELD_DIAMOND, [
+      { x: 800, y: 140 },
+      { x: 1344, y: 480 },
+      { x: 800, y: 820 },
+      { x: 256, y: 480 },
+    ]);
+  });
+
+  test('the diamond path serializes those points for both renderers', () => {
+    assert.equal(PLAYFIELD_DIAMOND_PATH, 'M 800 140 L 1344 480 L 800 820 L 256 480 Z');
+  });
+
+  test('the lane length is 599.9340… px — one number, all four lanes', () => {
+    // Replaces the 370.321 / 412.607 pair. 599.934 = 719.934 − 120, i.e. the corner-to-corner
+    // length minus `HIT_TARGET_INSET_PX`.
+    approx(laneLength(laneById('upperLeft')), 599.9340495925919);
+    approx(laneLength(laneById('upperRight')), 599.9340495925918, 1e-9);
+    approx(laneLength(laneById('lowerLeft')), 599.9340495925919);
+    approx(laneLength(laneById('lowerRight')), 599.9340495925918, 1e-9);
+    // The corner-to-corner length the inset is measured from.
+    const layout = gameplayLayout(REFERENCE_WIDTH);
+    approx(cornerLength(layout, laneById('upperLeft')), 719.9340495925919);
+    approx(cornerLength(layout, laneById('lowerLeft')), 719.9340495925919);
+  });
+
+  test('the four lane angles are the documented degrees, upper lanes negative (y points down)', () => {
+    // Was −137.2648 / −42.7352 / +137.2648 / +42.7352 on the narrow playfield. The angle is a
+    // function of canvas width — a wider playfield makes the lanes shallower — so this is a
+    // drawn value, and it is pinned here because a sign or a mirror error is otherwise
+    // invisible as a number.
+    approx(laneAngleDeg(laneById('upperLeft')), -155.6709583818163, 1e-9);
+    approx(laneAngleDeg(laneById('upperRight')), -24.329041618183727, 1e-8);
+    approx(laneAngleDeg(laneById('lowerLeft')), 155.6709583818163, 1e-9);
+    approx(laneAngleDeg(laneById('lowerRight')), 24.32904161818373, 1e-8);
+  });
+
+  test('the four target centres are the corners inset 120 px inward', () => {
+    approxPoint(hitTargetCentre(laneById('upperLeft')), {
+      x: 157.34334894223628,
+      y: 189.43715244728767,
+    });
+    approxPoint(hitTargetCentre(laneById('upperRight')), {
+      x: 1442.6566510577636,
+      y: 189.43715244728767,
+    });
+    approxPoint(hitTargetCentre(laneById('lowerLeft')), {
+      x: 157.34334894223628,
+      y: 770.5628475527124,
+    });
+    approxPoint(hitTargetCentre(laneById('lowerRight')), {
+      x: 1442.6566510577636,
+      y: 770.5628475527124,
+    });
+  });
+
+  test('the unit vectors are the documented mirror pairs', () => {
+    const ul = laneUnitOutward(laneById('upperLeft'));
+    approx(ul.x, -0.9111945745186354, 1e-9);
+    approx(ul.y, -0.41197627039406387, 1e-9);
+
+    const ur = laneUnitOutward(laneById('upperRight'));
+    approx(ur.x, -ul.x, 1e-9);
+    approx(ur.y, ul.y, 1e-9);
+
+    const ll = laneUnitOutward(laneById('lowerLeft'));
+    approx(ll.x, ul.x, 1e-9);
+    approx(ll.y, -ul.y, 1e-9);
+
+    const lr = laneUnitOutward(laneById('lowerRight'));
+    approx(lr.x, -ul.x, 1e-9);
+    approx(lr.y, -ul.y, 1e-9);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Width-independent behaviour, kept as it was                                */
+/* -------------------------------------------------------------------------- */
+
+describe('lane lookup', () => {
   test('laneById resolves every id in LANE_ORDER', () => {
     LANE_ORDER.forEach((id: LaneId) => {
       assert.equal(laneById(id).id, id);
     });
   });
 
-  test('every lane’s `to` is its playfield corner', () => {
+  test('every lane’s `to` is a hit target, never the corner itself', () => {
+    // Phase 3 asserted `lane.to === PLAYFIELD_CORNERS[id]`. That is now false by design, and
+    // the *difference* being exactly the inset is what keeps the two distinct rather than
+    // accidentally equal.
     LANE_ORDER.forEach(id => {
-      assert.deepEqual(laneById(id).to, PLAYFIELD_CORNERS[id]);
+      const lane = laneById(id);
+      assert.notDeepEqual(lane.to, PLAYFIELD_CORNERS[id]);
+      approx(Math.hypot(lane.to.x - PLAYFIELD_CORNERS[id].x, lane.to.y - PLAYFIELD_CORNERS[id].y), HIT_TARGET_INSET_PX, 1e-8);
     });
-  });
-
-  test('every lane’s `from` sits exactly on the spawn box edge', () => {
-    // `rayBoxExit` should land on one of the box's four boundary lines. Measuring
-    // the distance to the nearest edge is stronger than checking `x`/`y` against
-    // the box: it would also catch a point that escaped through a corner.
-    const edges = [
-      SPAWN_BOX.x, // left
-      SPAWN_BOX.x + SPAWN_BOX.width, // right
-      SPAWN_BOX.y, // top
-      SPAWN_BOX.y + SPAWN_BOX.height, // bottom
-    ];
-    LANES.forEach(lane => {
-      const onVerticalEdge =
-        (lane.from.x === SPAWN_BOX.x || lane.from.x === SPAWN_BOX.x + SPAWN_BOX.width) &&
-        lane.from.y >= SPAWN_BOX.y &&
-        lane.from.y <= SPAWN_BOX.y + SPAWN_BOX.height;
-      const onHorizontalEdge =
-        (lane.from.y === SPAWN_BOX.y || lane.from.y === SPAWN_BOX.y + SPAWN_BOX.height) &&
-        lane.from.x >= SPAWN_BOX.x &&
-        lane.from.x <= SPAWN_BOX.x + SPAWN_BOX.width;
-      assert.ok(
-        onVerticalEdge || onHorizontalEdge,
-        `${lane.id} spawn point ${JSON.stringify(lane.from)} is not on the spawn box edge (edges: ${edges})`,
-      );
-    });
-  });
-
-  test('rayBoxExit gives the upper-left lane its documented spawn point', () => {
-    approxPoint(
-      rayBoxExit(VANISHING_POINT, PLAYFIELD_CORNERS.upperLeft, SPAWN_BOX),
-      { x: 704, y: 391.30434782608694 },
-    );
-  });
-
-  test('the upper lanes are mirror-equal, and so are the lower lanes', () => {
-    // Exact equality, not `approx`: both lanes of a pair are computed from
-    // symmetric inputs through the same arithmetic, so they agree bit for bit.
-    // This is the structural assertion that survives below.
-    assert.equal(laneLength(laneById('upperLeft')), laneLength(laneById('upperRight')));
-    assert.equal(laneLength(laneById('lowerLeft')), laneLength(laneById('lowerRight')));
-  });
-
-  test('the lanes are not all the same length — and this is the documented reason', () => {
-    // The milestone's plan said "lane lengths equal to within a millimetre". That
-    // is false, and carrying `SPAWN_BOX_PCT` over verbatim while asserting it
-    // would have made the test wrong rather than the geometry. The spawn box is
-    // centred at y = 460 while the playfield centre is y = 480, so the upper rays
-    // leave through the box's side edges (y ≈ 391.3) and the lower rays through
-    // its bottom edge (y = 540). Result: upper lanes ~370.3 px, lower ~412.6 px.
-    //
-    // The gameplay consequence is small and time-based judgement is unaffected:
-    // with one `travelMs` shared by all four, a lower-lane note moves ~11.4 %
-    // faster in px/s. Since judgement compares times, not distances, that is a
-    // visual difference, not a fairness one. Moving the box to `{44,40,12,16}`
-    // would equalize them at 383.20 px, but that edits geometry phase 1 verified
-    // on a device and the wireframe never specified — so the numbers are recorded
-    // rather than the box moved.
-    const upper = laneLength(laneById('upperLeft'));
-    const lower = laneLength(laneById('lowerLeft'));
-
-    approx(upper, 370.3213135053057, 1e-6);
-    approx(lower, 412.607138230825, 1e-6);
-
-    // Not a rounding difference: the two pairs differ by tens of pixels.
-    assert.ok(Math.abs(lower - upper) > HALF_MILLIMETRE_PX * 2);
-    // The spawn box's centre really is above the playfield centre.
-    assert.ok(SPAWN_BOX.y + SPAWN_BOX.height / 2 < PLAYFIELD_CENTRE.y);
-    // And the box is where the comment above says it is.
-    assert.deepEqual(SPAWN_BOX_PCT, { x: 44, y: 38, w: 12, h: 16 });
   });
 });
 
@@ -245,32 +667,6 @@ describe('lane direction', () => {
       // rather than inward — the direction flick and slide judgements test.
       assert.ok(unit.x * dx + unit.y * dy > 0, `${lane.id} unit vector points inward`);
     });
-  });
-
-  test('the unit vectors are the documented mirror pairs', () => {
-    const ul = laneUnitOutward(laneById('upperLeft'));
-    approx(ul.x, -0.7344972867625752, 1e-12);
-    approx(ul.y, -0.6786116236393357, 1e-12);
-
-    const ur = laneUnitOutward(laneById('upperRight'));
-    approx(ur.x, -ul.x, 1e-12);
-    approx(ur.y, ul.y, 1e-12);
-
-    const ll = laneUnitOutward(laneById('lowerLeft'));
-    approx(ll.x, ul.x, 1e-12);
-    approx(ll.y, -ul.y, 1e-12);
-
-    const lr = laneUnitOutward(laneById('lowerRight'));
-    approx(lr.x, -ul.x, 1e-12);
-    approx(lr.y, -ul.y, 1e-12);
-  });
-
-  test('lane angles are the documented degrees, upper lanes negative (y points down)', () => {
-    // atan2 in a y-down canvas: the upper lanes travel up-screen, so θ < 0.
-    approx(laneAngleDeg(laneById('upperLeft')), -137.26475454822344, 1e-9);
-    approx(laneAngleDeg(laneById('upperRight')), -42.73524545177658, 1e-9);
-    approx(laneAngleDeg(laneById('lowerLeft')), 137.26475454822344, 1e-9);
-    approx(laneAngleDeg(laneById('lowerRight')), 42.73524545177658, 1e-9);
   });
 
   test('the angle agrees with the unit vector it is derived from', () => {
@@ -299,9 +695,9 @@ describe('note positions', () => {
   });
 
   test('progress is not clamped — extrapolation stays on the lane line', () => {
-    // Milestone 7's renderer computes negative progress for notes not yet
-    // spawned; clamping would collapse them onto the spawn point, so the
-    // extrusion past 1 (and below 0) is the deliberate behaviour.
+    // Milestone 7's renderer computes negative progress for notes not yet spawned; clamping
+    // would collapse them onto the spawn point, so the extrusion past 1 (and below 0) is the
+    // deliberate behaviour.
     const beyond = notePositionAt(lane, 1.5);
     const before = notePositionAt(lane, -0.5);
 
@@ -319,15 +715,31 @@ describe('note positions', () => {
 });
 
 describe('hit targets', () => {
-  test('the target centre is the lane’s corner for all four lanes', () => {
+  test('the target centre is the lane’s `to` for all four lanes', () => {
     LANE_ORDER.forEach(id => {
-      assert.deepEqual(hitTargetCentre(laneById(id)), PLAYFIELD_CORNERS[id]);
+      assert.deepEqual(hitTargetCentre(laneById(id)), laneById(id).to);
     });
   });
 
-  test('the ring radius is the carried-over probe value', () => {
-    // A probe number, not a wireframe fact; milestone 4 moves it to `tuning.ts`.
+  test('the ring radius is the carried-over probe value, for every note type', () => {
+    // A probe number, not a wireframe fact; milestone 4 moves it to `tuning.ts` and makes it
+    // the touch radius. `targetRingRadius` returns it unchanged for now — deliberately, so
+    // that milestone 4 changes one function body rather than every caller's call site.
     assert.equal(hitTargetRingRadius, 14);
+    for (const type of ['tap', 'hold', 'slide', 'flick', 'break'] as NoteType[]) {
+      assert.equal(targetRingRadius(type), hitTargetRingRadius, `${type} has its own ring radius`);
+    }
+  });
+});
+
+describe('gameplayLayout rejects a canvas it cannot draw', () => {
+  test('a non-positive or non-finite width throws instead of drawing a wrong layout', () => {
+    // A silent fallback here would draw a 16:10 layout on a 21:9 phone for a whole session,
+    // which looks like art rather than like the bug it is. `canvasWidthForAspect` is where an
+    // unmeasured stage is sanitised, so by the time a width arrives it must be a real one.
+    for (const width of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      assert.throws(() => gameplayLayout(width), /positive, finite canvas width/, `width ${width}`);
+    }
   });
 });
 

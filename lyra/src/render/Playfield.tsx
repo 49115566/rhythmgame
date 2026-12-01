@@ -196,9 +196,10 @@ export function Playfield({
  * One lane ray, shortened at its outer end.
  *
  * The shortening is applied to the lane's own `from` → `to` vector rather than to an axis,
- * because the four lanes have four different directions and two different lengths — see
- * `geometry.ts#laneLength`. A ray measured in a fixed pixel length would end at a different
- * fraction of each lane.
+ * because the four lanes have four different directions — see `geometry.ts#laneLength`. Their
+ * lengths are equal since phase 4 centred the spawn box, but a fixed-pixel ray would still end
+ * at a different fraction of each lane, because each travels a different distance on each
+ * axis.
  */
 function LaneRay({ lane }: { lane: Lane }) {
   const end = {

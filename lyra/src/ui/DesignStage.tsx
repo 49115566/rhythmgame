@@ -48,6 +48,16 @@ export type DesignStageProps = {
    * helper) need those numbers without measuring a second time.
    */
   children: (metrics: StageMetrics) => React.ReactNode;
+  /**
+   * The stage's aspect ratio — **optional, defaulting to `DESIGN_STAGE_ASPECT`**.
+   *
+   * Additive on purpose: fourteen files import this component, every screen but gameplay
+   * wants the wireframe's 16:10, and a required prop would have made the width job a
+   * fourteen-file refactor. Gameplay passes its own landscape aspect so its canvas spans the
+   * phone rather than letterboxing (phase 4, decision 1); the menus pass nothing and are
+   * unchanged. See `@/ui/stageMetrics#computeStageRect`, which the value is forwarded to.
+   */
+  aspect?: number;
 };
 
 /**
@@ -64,10 +74,10 @@ export type DesignStageProps = {
  * else should capture stage metrics once at mount; read them from the render
  * prop each render.
  */
-export function DesignStage({ children }: DesignStageProps) {
+export function DesignStage({ children, aspect }: DesignStageProps) {
   const window = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const metrics = computeStageRect(window, insets);
+  const metrics = computeStageRect(window, insets, aspect);
 
   return (
     <View style={styles.letterbox}>
