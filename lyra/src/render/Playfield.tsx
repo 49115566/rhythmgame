@@ -1,0 +1,219 @@
+/**
+ * The playfield's static art — phase 3, milestone 5.
+ *
+ * The song background, the four lane rays, the diamond, and the five targets (four corner
+ * rings plus the break target at the playfield's centre). Everything here is drawn from
+ * `@/game/geometry`, which is the layout contract: this file makes **no** geometry
+ * decisions, it only turns the contract into Skia nodes. That is the milestone's own
+ * framing — "§3.2's geometry is already exact in `geometry.ts`; this milestone only draws
+ * it" — and it is what keeps the probe's numbers and the game's numbers identical.
+ *
+ * # The background bleed
+ *
+ * `project-description.md` §3.8: the stage is a fixed 16:10 crop of a wider screen, and
+ * background art extends past the stage rather than being letterboxed into it. The shipped
+ * art is 2400×1000 against the 1600×1000 canvas, so `fit="cover"` into the stage's rect
+ * crops 400 px per side and nothing is distorted — which *is* the bleed. Using
+ * `fit="contain"` here would letterbox 1600×667 of art into a 1000-tall stage and leave
+ * bands, so the fit is not a detail.
+ *
+ * # Brightness, and why it is a black rect
+ *
+ * The settings row is "Background brightness" (`project-description.md` §3.5) and phase 5
+ * owns the slider; this milestone gives it its first consumer by reading a default of 50.
+ * Skia's paint has `opacity`, not a brightness multiply, and a `ColorMatrix` filter is
+ * available — but a translucent black over the art is exactly a brightness reduction for a
+ * dark neon background, is one node, and cannot tint. The formula is
+ * `overlayOpacity = 1 − brightness/100`, so 100 is untouched art and 0 is black.
+ *
+ * # What this file does not draw
+ *
+ * Notes (`NoteSprite.tsx`), the HUD (`Hud.tsx`), and the break star's *expansion* — the
+ * wireframe's `A_BREAK` describes the centre star growing to fill the rim, which is a
+ * judgement animation and belongs to phase 8 with the judgement pop.
+ */
+
+import { Image, Line, Path, Rect, Circle, Group, useImage } from '@shopify/react-native-skia';
+
+import type { AssetModule } from '@/assets/types';
+import {
+  LANES,
+  PLAYFIELD_CENTRE,
+  PLAYFIELD_DIAMOND_PATH,
+  hitTargetCentre,
+  hitTargetRingRadius,
+  type Lane,
+} from '@/game/geometry';
+
+/**
+ * The default background brightness, 0–100.
+ *
+ * `Tuning choice:` as a *value* — §3.5 names the row and fixes no default — but the plan's
+ * assumption is 50 and phase 5's slider replaces this constant with a stored setting. It
+ * lives here rather than in `tuning.ts` for that reason: it is not a gameplay number and
+ * milestone 9's document is about judgement and feel. When phase 5 adds the settings store
+ * this becomes the slider's initial value, so the constant is exported for it to import.
+ */
+export const BACKGROUND_BRIGHTNESS_DEFAULT = 50;
+
+/**
+ * The drawn rings' stroke width, design px. `Wireframe fact:` the wireframe's playfield
+ * stroke is `3` (`01_gameplay_screen.json`, `layout.playfield.style.stroke_width_px`), and
+ * the probe drew the targets to match at 3.
+ */
+export const PLAYFIELD_STROKE_PX = 3;
+
+/**
+ * `Tuning choice:` how strongly the lane rays sit against the background art.
+ *
+ * Lower than the diamond and the targets on purpose: the lanes are guides, the targets are
+ * where the player aims. 0.28 is the phase-1 probe's value, which was looked at on a device
+ * against a plain background, so it is a starting point rather than a measurement.
+ */
+export const LANE_RAY_OPACITY = 0.28;
+
+/**
+ * `Tuning choice:` how far along each lane its ray is drawn.
+ *
+ * The lane runs from the spawn box's edge to the corner target, which is where a note
+ * travels — but drawing the whole ray puts a bright line *under* every incoming note. The
+ * ray therefore stops short of the ring, and 0.92 is far enough out to read as "this lane
+ * ends at that target" while leaving the target's own ring legible.
+ */
+export const LANE_RAY_END_FRACTION = 0.92;
+
+/** The wireframe's pencil-graphite idiom, restated for a dark stage. */
+const PALETTE = {
+  lane: '#5EE0C0',
+  diamond: '#F2F2F7',
+  target: '#F2F2F7',
+  breakTarget: '#FFD166',
+} as const;
+
+export type PlayfieldProps = {
+  /** `BACKGROUNDS[songId]` — the 2400×1000 art, bled to fill the stage. */
+  background: AssetModule;
+  /**
+   * Background brightness, 0–100. Defaulted rather than required so a caller that has no
+   * setting yet — which is every caller this milestone — reads as the default.
+   */
+  brightness?: number;
+  /**
+   * The stage size in design px. Always 1600×1000, passed rather than imported so the
+   * background's `cover` rect and the stage's clip cannot disagree if §3.8 ever moves.
+   */
+  width: number;
+  height: number;
+};
+
+/** The background brightness formula: 100 is untouched, 0 is black. */
+export function brightnessOverlayOpacity(brightness: number): number {
+  const clamped = brightness < 0 ? 0 : brightness > 100 ? 100 : brightness;
+  return 1 - clamped / 100;
+}
+
+export function Playfield({
+  background,
+  brightness = BACKGROUND_BRIGHTNESS_DEFAULT,
+  width,
+  height,
+}: PlayfieldProps) {
+  const overlayOpacity = brightnessOverlayOpacity(brightness);
+
+  /*
+   * The background is a bundled PNG, so it has to be decoded into an `SkImage` before Skia
+   * can draw it. `useImage` is the only route from a `require()` handle to one, and it
+   * returns null for the first frames — which is why the art is conditional rather than
+   * assumed. Loading it here rather than in the route keeps the prop a plain asset handle and
+   * keeps the decode beside the only node that needs it.
+   */
+  const art = useImage(background);
+
+  return (
+    <Group>
+      {/*
+       * The art, bled to fill. `fit="cover"` against the stage's own rect: a 2400×1000
+       * source into 1600×1000 crops 400 px per side, which is §3.8's bleed rather than a
+       * distortion.
+       */}
+      {art === null ? null : (
+        <Image image={art} fit="cover" x={0} y={0} width={width} height={height} />
+      )}
+      {overlayOpacity > 0 ? (
+        <Rect x={0} y={0} width={width} height={height} color="#000000" opacity={overlayOpacity} />
+      ) : null}
+
+      {/* The four lane rays, spawn point → almost the corner target. */}
+      {LANES.map(lane => (
+        <LaneRay key={`lane-${lane.id}`} lane={lane} />
+      ))}
+
+      {/* The diamond: the playfield's four edge midpoints, one committed path string. */}
+      <Path
+        path={PLAYFIELD_DIAMOND_PATH}
+        color={PALETTE.diamond}
+        strokeWidth={PLAYFIELD_STROKE_PX}
+        style="stroke"
+        opacity={0.55}
+      />
+
+      {/* The four corner hit targets, as rings. */}
+      {LANES.map(lane => {
+        const centre = hitTargetCentre(lane);
+        return (
+          <Circle
+            key={`target-${lane.id}`}
+            cx={centre.x}
+            cy={centre.y}
+            r={hitTargetRingRadius}
+            color={PALETTE.target}
+            strokeWidth={PLAYFIELD_STROKE_PX}
+            style="stroke"
+            opacity={0.75}
+          />
+        );
+      })}
+
+      {/*
+       * The break target at the playfield's centre. Drawn as a second, larger ring around
+       * where the break note lands: `A_BREAK` calls it the largest object on the field and
+       * the break's own art is a star that expands to fill this rim in phase 8.
+       */}
+      <Circle
+        cx={PLAYFIELD_CENTRE.x}
+        cy={PLAYFIELD_CENTRE.y}
+        r={hitTargetRingRadius * 2.4}
+        color={PALETTE.breakTarget}
+        strokeWidth={PLAYFIELD_STROKE_PX}
+        style="stroke"
+        opacity={0.5}
+      />
+    </Group>
+  );
+}
+
+/**
+ * One lane ray, shortened at its outer end.
+ *
+ * The shortening is applied to the lane's own `from` → `to` vector rather than to an axis,
+ * because the four lanes have four different directions and two different lengths — see
+ * `geometry.ts#laneLength`. A ray measured in a fixed pixel length would end at a different
+ * fraction of each lane.
+ */
+function LaneRay({ lane }: { lane: Lane }) {
+  const end = {
+    x: lane.from.x + (lane.to.x - lane.from.x) * LANE_RAY_END_FRACTION,
+    y: lane.from.y + (lane.to.y - lane.from.y) * LANE_RAY_END_FRACTION,
+  };
+
+  return (
+    <Line
+      p1={lane.from}
+      p2={end}
+      color={PALETTE.lane}
+      strokeWidth={PLAYFIELD_STROKE_PX}
+      style="stroke"
+      opacity={LANE_RAY_OPACITY}
+    />
+  );
+}
