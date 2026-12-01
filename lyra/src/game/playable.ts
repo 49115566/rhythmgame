@@ -34,13 +34,15 @@
  *
  * # Every pair without a chart has a named refusal
  *
- * This phase ships one chart, so fifteen of the sixteen song × difficulty pairs have
- * none. `loadPlayableSong` throws `MissingChartError` for those rather than returning
+ * This phase ships two charts now — Neon Skyline Easy (hand-authored) and Neon Skyline Expert (the
+ * phase 3 placeholder) — so fourteen of the sixteen song × difficulty pairs have none.
+ * `loadPlayableSong` throws `MissingChartError` for those rather than returning
  * `undefined`, because milestone 7's stand-in Song Select draws all sixteen buttons: the
  * moment a player taps Bloom Theory, the honest result is a named error the caller can
  * turn into "not in this build", not a blank gameplay screen.
  */
 
+import neonSkylineEasy from '../../charts/neon-skyline/neon-skyline.easy.json';
 import placeholderNeonSkylineExpert from '../../charts/placeholder/neon-skyline.expert.json';
 
 import { SONGS } from '@/assets/registry';
@@ -53,16 +55,19 @@ import type { Chart } from '@/game/types';
 /**
  * The chart files this build ships, keyed the way the app asks for them.
  *
- * One entry today. Phase 4 fills the record with the 16 hand-authored charts at
- * `lyra/charts/` — which is also the point at which `placeholder/` should be dropped
- * from it, so the placeholder cannot quietly outlive the phase that made it.
+ * Two entries today: Neon Skyline Easy and Neon Skyline Expert. Phase 4 fills the record with the
+ * 16 hand-authored charts at `lyra/charts/` — which is also the point at which `placeholder/` should
+ * be dropped from it, so the placeholder cannot quietly outlive the phase that made it.
  *
  * Deliberately `Partial`: a missing pair is the normal state of this phase, not an
  * anomaly, and `Record<…, Chart>` would make "Bloom Theory Expert" a `typecheck` failure
  * for a build that is supposed to say so at run time instead.
  */
 const CHART_SOURCES: Record<SongId, Partial<Record<DifficultyId, unknown>>> = {
-  'neon-skyline': { expert: placeholderNeonSkylineExpert },
+  // Easy is a hand-authored chart (`tools/charts/schedules/neon-skyline.easy.mjs`); expert is still
+  // phase 3's generated placeholder. They coexist deliberately until milestone 8 deletes the
+  // placeholder, so the same song is playable at two tiers while the other fourteen are authored.
+  'neon-skyline': { easy: neonSkylineEasy, expert: placeholderNeonSkylineExpert },
   'bloom-theory': {},
   overclock: {},
   'pixel-heart': {},
