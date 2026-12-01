@@ -62,7 +62,7 @@
 import { useRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { canvasRectToStage, pctRectToCanvas, type Pct, type Rect } from '@/game/geometry';
+import { canvasRectToStage, pctRectToCanvas, type Pct, type Rect, type Size } from '@/game/geometry';
 import { formatScore } from '@/game/handoff';
 import { colors, fonts } from '@/ui/theme';
 
@@ -114,8 +114,12 @@ const HUD_LABELS = {
  * and drops *every* HUD element at the stage's top-left corner. The mapping is explicit here so
  * that failure cannot happen silently.
  */
-function stageStyle(pct: Pct, scale: number): { left: number; top: number; width: number; height: number } {
-  const rect: Rect = canvasRectToStage(pctRectToCanvas(pct), scale);
+function stageStyle(
+  pct: Pct,
+  canvas: Size,
+  scale: number,
+): { left: number; top: number; width: number; height: number } {
+  const rect: Rect = canvasRectToStage(pctRectToCanvas(pct, canvas), scale);
   return { left: rect.x, top: rect.y, width: rect.width, height: rect.height };
 }
 
@@ -132,6 +136,16 @@ export type HudState = {
 export const INITIAL_HUD_STATE: HudState = { score: 0, combo: 0, health: 100, judgement: null };
 
 export type HudProps = HudState & {
+  /**
+   * The design canvas the `bounds_pct` values are a percentage **of** — `StageMetrics.canvas`.
+   *
+   * Gameplay's canvas is as wide as the device (phase 4, decision 1), so this is not
+   * `DESIGN_CANVAS` on a non-16:10 stage. The percentages are unchanged — a percentage is a
+   * percentage — but converting them through the fixed 1600-wide canvas while the playfield
+   * spans 2027 would place every HUD box ~27 % too far left, which is the "does the background
+   * actually span the phone" bug in its least obvious form.
+   */
+  canvas: Size;
   /** Design px → stage px, from `StageMetrics.scale`. */
   scale: number;
   /**
@@ -169,19 +183,20 @@ export function Hud({
   combo,
   health,
   judgement,
+  canvas,
   scale,
   pauseEnabled = false,
   onPause,
   diagnosticsOpen = false,
   onToggleDiagnostics,
 }: HudProps) {
-  const scoreLabel = stageStyle(HUD_PCT.scoreLabel, scale);
-  const scoreValue = stageStyle(HUD_PCT.scoreValue, scale);
-  const comboLabel = stageStyle(HUD_PCT.comboLabel, scale);
-  const comboValue = stageStyle(HUD_PCT.comboValue, scale);
-  const judgementText = stageStyle(HUD_PCT.judgementText, scale);
-  const pauseButton = stageStyle(HUD_PCT.pauseButton, scale);
-  const healthBar = stageStyle(HUD_PCT.healthBar, scale);
+  const scoreLabel = stageStyle(HUD_PCT.scoreLabel, canvas, scale);
+  const scoreValue = stageStyle(HUD_PCT.scoreValue, canvas, scale);
+  const comboLabel = stageStyle(HUD_PCT.comboLabel, canvas, scale);
+  const comboValue = stageStyle(HUD_PCT.comboValue, canvas, scale);
+  const judgementText = stageStyle(HUD_PCT.judgementText, canvas, scale);
+  const pauseButton = stageStyle(HUD_PCT.pauseButton, canvas, scale);
+  const healthBar = stageStyle(HUD_PCT.healthBar, canvas, scale);
 
   /*
    * Set when a long press fired, so the press that some platforms emit *after* a long press

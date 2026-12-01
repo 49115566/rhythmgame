@@ -30,7 +30,12 @@
  */
 
 import type { SongMeta } from '@/assets/types';
-import { LANES, PLAYFIELD_CENTRE, hitTargetCentre, type Lane } from '@/game/geometry';
+import {
+  REFERENCE_LAYOUT,
+  hitTargetCentre,
+  type GameplayLayout,
+  type Lane,
+} from '@/game/geometry';
 import type { Chart, DifficultyId, NoteInstance, SongId } from '@/game/types';
 
 /**
@@ -88,6 +93,18 @@ export type ResolveSongInput = {
   chart: Chart;
   /** `tuning.ts`'s `travelMs` for the current note speed — passed in, not derived here. */
   travelMs: number;
+  /**
+   * The layout to resolve against — **optional, defaulting to the reference instance**.
+   *
+   * This is the one argument that makes the resolver width-aware, and it is optional on
+   * purpose (phase 4's plan, decision 2): `resolveSong({meta, chart, travelMs})` keeps
+   * meaning exactly what it meant in phase 3, so `chart.test.ts` and `session.test.ts` need
+   * no change and their assertions stay true. `game.tsx` passes the device layout, because
+   * `NoteInstance.target` is baked at resolve time and `judgement.ts#claimNote` tests a
+   * touch against it — a device-width canvas with a reference-width target would put every
+   * corner's hit area in the wrong place with no visible symptom.
+   */
+  layout?: GameplayLayout;
 };
 
 /**
@@ -110,18 +127,18 @@ function fail(message: string): never {
 }
 
 /**
- * The lane geometry for an authored lane index.
+ * The lane geometry for an authored lane index, from `layout`.
  *
  * A `break` note's `lane` is required by the record and ignored (`chart.ts`'s documented
- * wart): it is drawn at `PLAYFIELD_CENTRE` and its target is the centre, so its
+ * wart): it is drawn at the layout's centre and its target is the centre, so its
  * `geometry` is never used to place it. But `NoteInstance.geometry` is not optional, and
  * `parseChart` deliberately exempts break from lane *validity*, so an authored
  * `lane: 9` on a break must not crash the resolver. Such a note gets lane 0's geometry —
  * a placeholder value, never drawn — rather than an error, because a break note's lane is
  * genuinely meaningless rather than wrong.
  */
-function laneGeometryFor(lane: number): Lane {
-  return LANES[lane] ?? LANES[0];
+function laneGeometryFor(layout: GameplayLayout, lane: number): Lane {
+  return layout.lanes[lane] ?? layout.lanes[0];
 }
 
 /**
@@ -132,7 +149,7 @@ function laneGeometryFor(lane: number): Lane {
  * make every note sit at the wrong time with no visible symptom. It also throws if the
  * author offset pushes a note (or a hold's end) outside the song.
  */
-export function resolveSong({ meta, chart, travelMs }: ResolveSongInput): PlayableSong {
+export function resolveSong({ meta, chart, travelMs, layout = REFERENCE_LAYOUT }: ResolveSongInput): PlayableSong {
   if (chart.songId !== (meta.song.split('/')[1] as SongId)) {
     fail(
       `chart is for ${JSON.stringify(chart.songId)} but the song meta is ${JSON.stringify(meta.song)} — ` +
@@ -156,7 +173,7 @@ export function resolveSong({ meta, chart, travelMs }: ResolveSongInput): Playab
       );
     }
 
-    const geometry = laneGeometryFor(note.lane);
+    const geometry = laneGeometryFor(layout, note.lane);
     const resolved: NoteInstance = {
       index,
       timeMs,
@@ -164,8 +181,10 @@ export function resolveSong({ meta, chart, travelMs }: ResolveSongInput): Playab
       type: note.type,
       geometry,
       // `target` is hoisted out of `geometry` so the hot path does no geometry: a break
-      // aims at the playfield centre, every lane note at its corner ring.
-      target: note.type === 'break' ? PLAYFIELD_CENTRE : hitTargetCentre(geometry),
+      // aims at the playfield centre, every lane note at its corner ring. Both come from
+      // `layout`, so on a device-width canvas the judge tests a touch against the corner
+      // that is actually drawn there.
+      target: note.type === 'break' ? layout.centre : hitTargetCentre(geometry),
     };
 
     if (note.slideDir !== undefined) resolved.slideDir = note.slideDir;

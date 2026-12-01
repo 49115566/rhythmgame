@@ -46,6 +46,7 @@ import placeholderNeonSkylineExpert from '../../charts/placeholder/neon-skyline.
 import { SONGS } from '@/assets/registry';
 import type { AssetModule, DifficultyId, SongId } from '@/assets/types';
 import { parseChart } from '@/game/chart';
+import type { GameplayLayout } from '@/game/geometry';
 import { chartTimingOf, resolveSong, type PlayableSong } from '@/game/song';
 import type { Chart } from '@/game/types';
 
@@ -136,14 +137,23 @@ export function chartFor(songId: SongId, difficulty: DifficultyId): Chart | unde
  *
  * `travelMs` comes from the note-speed setting through `tuning.ts` (milestone 4); this
  * module does not derive it, for the same reason `song.ts` does not.
+ *
+ * `layout` is optional and forwarded straight to `resolveSong`, so a caller that does not
+ * know the canvas width gets the reference layout and every phase-3 call site keeps
+ * working. `game.tsx` passes `gameplayLayout(metrics.canvas.width)`.
  */
-export function loadPlayableSong(songId: SongId, difficulty: DifficultyId, travelMs: number): LoadedSong {
+export function loadPlayableSong(
+  songId: SongId,
+  difficulty: DifficultyId,
+  travelMs: number,
+  layout?: GameplayLayout,
+): LoadedSong {
   const chart = chartFor(songId, difficulty);
   if (chart === undefined) throw new MissingChartError(songId, difficulty);
 
   const song = SONGS[songId];
   return {
     audio: song.audio,
-    ...resolveSong({ meta: song.meta, chart, travelMs }),
+    ...resolveSong({ meta: song.meta, chart, travelMs, layout }),
   };
 }

@@ -36,14 +36,7 @@
 import { Image, Line, Path, Rect, Circle, Group, useImage } from '@shopify/react-native-skia';
 
 import type { AssetModule } from '@/assets/types';
-import {
-  LANES,
-  PLAYFIELD_CENTRE,
-  PLAYFIELD_DIAMOND_PATH,
-  hitTargetCentre,
-  hitTargetRingRadius,
-  type Lane,
-} from '@/game/geometry';
+import { hitTargetCentre, hitTargetRingRadius, type GameplayLayout, type Lane } from '@/game/geometry';
 
 /**
  * The default background brightness, 0–100.
@@ -99,11 +92,15 @@ export type PlayfieldProps = {
    */
   brightness?: number;
   /**
-   * The stage size in design px. Always 1600×1000, passed rather than imported so the
-   * background's `cover` rect and the stage's clip cannot disagree if §3.8 ever moves.
+   * The gameplay layout to draw — **the device's**, not the reference one.
+   *
+   * A prop rather than an import since phase 4's milestone 2: the playfield's `x` depends on
+   * the canvas width, so importing `LANES`/`PLAYFIELD_*` would draw a 1600-wide playfield on a
+   * 2027-wide screen. The layout carries its own `canvasWidth`/`canvasHeight`, which is what the
+   * background's `cover` rect and the brightness overlay are sized from — so the art cannot
+   * disagree with the lanes about how big the canvas is.
    */
-  width: number;
-  height: number;
+  layout: GameplayLayout;
 };
 
 /** The background brightness formula: 100 is untouched, 0 is black. */
@@ -112,12 +109,7 @@ export function brightnessOverlayOpacity(brightness: number): number {
   return 1 - clamped / 100;
 }
 
-export function Playfield({
-  background,
-  brightness = BACKGROUND_BRIGHTNESS_DEFAULT,
-  width,
-  height,
-}: PlayfieldProps) {
+export function Playfield({ background, brightness = BACKGROUND_BRIGHTNESS_DEFAULT, layout }: PlayfieldProps) {
   const overlayOpacity = brightnessOverlayOpacity(brightness);
 
   /*
@@ -132,33 +124,49 @@ export function Playfield({
   return (
     <Group>
       {/*
-       * The art, bled to fill. `fit="cover"` against the stage's own rect: a 2400×1000
-       * source into 1600×1000 crops 400 px per side, which is §3.8's bleed rather than a
-       * distortion.
+       * The art, bled to fill. `fit="cover"` against the canvas's own rect: a 2400×1000
+       * source into a 2027×1000 canvas crops ~187 px per side, which is §3.8's bleed rather
+       * than a distortion — and on a canvas wider than 2400 design px it would crop nothing
+       * and scale up instead, still without letterboxing. The rect is the layout's canvas, not
+       * the wireframe's, so the art covers exactly what the lanes are drawn on.
        */}
       {art === null ? null : (
-        <Image image={art} fit="cover" x={0} y={0} width={width} height={height} />
+        <Image
+          image={art}
+          fit="cover"
+          x={0}
+          y={0}
+          width={layout.canvasWidth}
+          height={layout.canvasHeight}
+        />
       )}
       {overlayOpacity > 0 ? (
-        <Rect x={0} y={0} width={width} height={height} color="#000000" opacity={overlayOpacity} />
+        <Rect
+          x={0}
+          y={0}
+          width={layout.canvasWidth}
+          height={layout.canvasHeight}
+          color="#000000"
+          opacity={overlayOpacity}
+        />
       ) : null}
 
       {/* The four lane rays, spawn point → almost the corner target. */}
-      {LANES.map(lane => (
+      {layout.lanes.map(lane => (
         <LaneRay key={`lane-${lane.id}`} lane={lane} />
       ))}
 
-      {/* The diamond: the playfield's four edge midpoints, one committed path string. */}
+      {/* The diamond: a fixed-proportion rhombus, one committed path string per layout. */}
       <Path
-        path={PLAYFIELD_DIAMOND_PATH}
+        path={layout.diamondPath}
         color={PALETTE.diamond}
         strokeWidth={PLAYFIELD_STROKE_PX}
         style="stroke"
         opacity={0.55}
       />
 
-      {/* The four corner hit targets, as rings. */}
-      {LANES.map(lane => {
+      {/* The four corner hit targets, as rings, at each lane's own inset target. */}
+      {layout.lanes.map(lane => {
         const centre = hitTargetCentre(lane);
         return (
           <Circle
@@ -180,8 +188,8 @@ export function Playfield({
        * the break's own art is a star that expands to fill this rim in phase 8.
        */}
       <Circle
-        cx={PLAYFIELD_CENTRE.x}
-        cy={PLAYFIELD_CENTRE.y}
+        cx={layout.centre.x}
+        cy={layout.centre.y}
         r={hitTargetRingRadius * 2.4}
         color={PALETTE.breakTarget}
         strokeWidth={PLAYFIELD_STROKE_PX}
@@ -200,6 +208,12 @@ export function Playfield({
  * lengths are equal since phase 4 centred the spawn box, but a fixed-pixel ray would still end
  * at a different fraction of each lane, because each travels a different distance on each
  * axis.
+ *
+ * Since phase 4's milestone 2 a lane's `to` is the *inset* hit target, `HIT_TARGET_INSET_PX`
+ * inside the corner, so a ray ending at 0.92 leaves `0.08 × laneLength + 120` px before the
+ * corner — ≈48 px at the reference width, not the ≈34 px it was when `to` was the corner
+ * itself. It still reads as "this lane ends at that target" and the ring stays legible; the
+ * number did not need to change, only its description.
  */
 function LaneRay({ lane }: { lane: Lane }) {
   const end = {

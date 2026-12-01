@@ -118,7 +118,8 @@
  */
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, router, useIsFocused } from 'expo-router';
 import { Canvas, Group } from '@shopify/react-native-skia';
 import { useKeepAwake } from 'expo-keep-awake';
@@ -127,9 +128,9 @@ import type { SharedValue } from 'react-native-reanimated';
 import { BACKGROUNDS } from '@/assets/registry';
 import { DIFFICULTY_IDS, SONG_IDS, type DifficultyId, type SongId } from '@/assets/types';
 import { RENDER_BACKEND } from '@/config/renderBackend';
-import { DESIGN_CANVAS } from '@/design/canvas';
 import { countdownLabelFor, countdownProgress, isStalled, showOutroCard } from '@/game/countdown';
 import { beatMsFor, SessionDiagnostics, type JudgedTimingSample } from '@/game/diagnostics';
+import { gameplayLayout, type GameplayLayout } from '@/game/geometry';
 import { formatScore } from '@/game/handoff';
 import { loadPlayableSong, MissingChartError, type LoadedSong } from '@/game/playable';
 import { advanceTo, endSession, input, pause, resume, start, type GameplayState } from '@/game/session';
@@ -143,6 +144,7 @@ import { Hud, type HudState } from '@/render/Hud';
 import { NoteSprite, useNoteSkinImage } from '@/render/NoteSprite';
 import { BACKGROUND_BRIGHTNESS_DEFAULT, Playfield } from '@/render/Playfield';
 import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
+import { deviceAspect } from '@/ui/stageMetrics';
 import { colors, fonts, type as typography } from '@/ui/theme';
 
 /**
@@ -186,14 +188,25 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | und
 }
 
 /**
- * What the route resolved to: a song to draw, or the reason it cannot.
+ * What the route's params name: a pair to play, or the reason they cannot be read.
  *
  * A discriminated union rather than a thrown error out of the component, because
  * `loadPlayableSong` throws `MissingChartError` for fifteen of this build's sixteen pairs and
  * that is the *normal* state of the phase, not an exceptional one. Milestone 7's Song Select
  * draws all sixteen buttons, so this is the shape that turns a refusal into "not in this build"
  * rather than a red box.
+ *
+ * The pair is kept *unresolved* here rather than loaded, for one reason: the resolve needs the
+ * canvas width, and the width only exists inside `DesignStage`'s render prop. Resolving in
+ * `GameRoute` was what made the playfield a 16:10 square — it baked `NoteInstance.target` for
+ * a 1600-wide canvas before anything had measured the phone.
  */
+type RouteTarget =
+  | { kind: 'pair'; songId: SongId; difficulty: DifficultyId }
+  | { kind: 'missing'; message: string }
+  | { kind: 'unknown-param'; message: string };
+
+/** What a resolved target becomes: a song to draw, or the reason it cannot be. */
 type Resolved =
   | { kind: 'ready'; tune: LoadedSong }
   | { kind: 'missing'; message: string }
@@ -201,8 +214,10 @@ type Resolved =
 
 export default function GameRoute() {
   const params = useLocalSearchParams<{ song?: string; difficulty?: string }>();
+  const window = useWindowDimensions();
+  const insets = useSafeAreaInsets();
 
-  const resolved = useMemo<Resolved>(() => {
+  const target = useMemo<RouteTarget>(() => {
     // A present-but-unknown param is refused by name. An absent one takes the default, which
     // is what makes `/game` reachable by hand while there is no Song Select to come from.
     const songParam = params.song;
@@ -223,30 +238,87 @@ export default function GameRoute() {
       };
     }
 
-    const songId = oneOf(songParam, SONG_IDS) ?? DEFAULT_SONG_ID;
-    const difficulty = oneOf(difficultyParam, DIFFICULTY_IDS) ?? DEFAULT_DIFFICULTY;
+    return {
+      kind: 'pair',
+      songId: oneOf(songParam, SONG_IDS) ?? DEFAULT_SONG_ID,
+      difficulty: oneOf(difficultyParam, DIFFICULTY_IDS) ?? DEFAULT_DIFFICULTY,
+    };
+  }, [params.song, params.difficulty]);
+
+  /*
+   * The stage asks for the safe area's own aspect rather than the wireframe's 16:10.
+   *
+   * `deviceAspect` is a pure function of the window and its insets — the same two numbers
+   * `DesignStage` measures itself, through the same helper `computeStageRect` compares
+   * against — so the stage and the canvas cannot disagree about how much screen there is.
+   * `DesignStage` clips to the safe area, so `stageWidth × stageHeight` being the whole
+   * available rectangle is exactly right: the 16:10 letterbox disappears instead of moving
+   * somewhere else. The menus pass no aspect and keep the wireframe's shape.
+   *
+   * Passing these measurements *and* `DesignStage` measuring them again is deliberate: the
+   * alternative is a second copy of the inset subtraction in this file, which is the drift
+   * `stageMetrics.ts` exists to prevent.
+   */
+  const aspect = deviceAspect(window, insets);
+
+  return (
+    <DesignStage aspect={aspect}>
+      {metrics => <GameStage metrics={metrics} target={target} />}
+    </DesignStage>
+  );
+}
+
+/**
+ * Resolve the song against the **device** layout, then play it.
+ *
+ * `layout` is memoised on the canvas width alone, which is what keeps `NoteLayer`'s and
+ * `NoteSprite`'s `memo` premises intact: a fresh layout object every render would defeat both
+ * wrappers and re-walk 116 sprites per frame, the exact cost `NoteLayer`'s header warns about.
+ *
+ * The width is a dependency of the *resolve* as well as of the layout, and that is correct
+ * rather than incidental: `NoteInstance.target` is baked at resolve time, so a width change
+ * has to re-resolve for the judge to test touches against the corners that are drawn. It is a
+ * re-resolve, not a remount — `GameSession` is keyed on the song pair and the generation, so
+ * the note cursor and the clock survive; the one visible cost is a single frame's worth of
+ * work when the safe-area insets arrive.
+ */
+function GameStage({ metrics, target }: { metrics: StageMetrics; target: RouteTarget }) {
+  const layout = useMemo<GameplayLayout>(
+    () => gameplayLayout(metrics.canvas.width),
+    [metrics.canvas.width],
+  );
+
+  const resolved = useMemo<Resolved>(() => {
+    if (target.kind !== 'pair') {
+      return {
+        kind: target.kind === 'missing' ? 'missing' : 'unknown-param',
+        message: target.message,
+      };
+    }
 
     try {
       // The note speed is the settings default (phase 5 owns the slider); `tuning.ts` owns the
       // formula, so `travelMs` has exactly one spelling in the app.
-      return { kind: 'ready', tune: loadPlayableSong(songId, difficulty, travelMsFor(NOTE_SPEED_DEFAULT)) };
+      return {
+        kind: 'ready',
+        tune: loadPlayableSong(
+          target.songId,
+          target.difficulty,
+          travelMsFor(NOTE_SPEED_DEFAULT),
+          layout,
+        ),
+      };
     } catch (error) {
       if (error instanceof MissingChartError) return { kind: 'missing', message: error.message };
       throw error;
     }
-  }, [params.song, params.difficulty]);
+  }, [target, layout]);
 
-  return (
-    <DesignStage>{metrics => <GameStage metrics={metrics} resolved={resolved} />}</DesignStage>
-  );
-}
-
-function GameStage({ metrics, resolved }: { metrics: StageMetrics; resolved: Resolved }) {
   if (resolved.kind !== 'ready') {
     return <Refusal title={resolved.kind === 'missing' ? 'not in this build' : 'unknown route'} message={resolved.message} />;
   }
 
-  return <Playable song={resolved.tune} metrics={metrics} />;
+  return <Playable song={resolved.tune} layout={layout} metrics={metrics} />;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -273,7 +345,15 @@ const STALL_WATCHDOG_MS = 250;
  * which releases the player and starts a clean clock; a second `play()` on an existing player
  * would leave the clock's anchor and the audio's position disagreeing.
  */
-function Playable({ song, metrics }: { song: LoadedSong; metrics: StageMetrics }) {
+function Playable({
+  song,
+  layout,
+  metrics,
+}: {
+  song: LoadedSong;
+  layout: GameplayLayout;
+  metrics: StageMetrics;
+}) {
   const [armed, setArmed] = useState(false);
   const [generation, setGeneration] = useState(0);
 
@@ -313,6 +393,7 @@ function Playable({ song, metrics }: { song: LoadedSong; metrics: StageMetrics }
     <GameSession
       key={`${song.songId}/${song.difficulty}/${generation}`}
       song={song}
+      layout={layout}
       metrics={metrics}
       diagnostics={diagnostics}
       onRestart={restart}
@@ -330,12 +411,14 @@ function Playable({ song, metrics }: { song: LoadedSong; metrics: StageMetrics }
  */
 function GameSession({
   song,
+  layout,
   metrics,
   diagnostics,
   onRestart,
   onStop,
 }: {
   song: LoadedSong;
+  layout: GameplayLayout;
   metrics: StageMetrics;
   diagnostics: SessionDiagnostics;
   onRestart: () => void;
@@ -370,6 +453,25 @@ function GameSession({
   );
 
   const clock = useSongClock(song.songId, { onIngest });
+
+  /*
+   * The song the *run* was built from, frozen at mount.
+   *
+   * `useState`'s initializer below captures `song.notes`, and it only runs once — so if the
+   * song is re-resolved while this component is mounted (a change in `metrics.canvas.width`
+   * re-resolves it, because `NoteInstance.target` is baked at resolve time), the state would
+   * keep the old targets while the renderer drew the new geometry. That is a silent
+   * judgement mismatch: the player aims at the ring that is drawn and the reducer tests a
+   * different point.
+   *
+   * Freezing the drawn notes to the run's own song makes the two agree by construction. In
+   * practice the width is already settled before this component mounts — `Playable` only
+   * mounts it on the priming tap, which is long after the safe-area insets arrive — so this
+   * is a guard against a class of bug rather than an observed path. Only the *notes* need
+   * freezing: every other field the render reads (`travelMs`, the two windows, the pair) is
+   * width-independent.
+   */
+  const runSong = useRef(song).current;
 
   /*
    * The run. Built once per mount from the resolved chart.
@@ -932,25 +1034,30 @@ function GameSession({
   return (
     <View style={StyleSheet.absoluteFill}>
       {/*
-       * The canvas at the stage's exact size. §3.8's stage is already 16:10, so the canvas needs
-       * no letterboxing: one `scale` group maps design px to stage px, and nothing inside the
-       * canvas deals in stage coordinates. That is the same trick the probe used, and it is what
-       * keeps every number in `geometry.ts` and `layout.ts` a design-px number.
+       * The canvas at the stage's exact size — which, because the stage asks for the safe
+       * area's own aspect, is now the whole safe area rather than a 16:10 rectangle inside
+       * it. One `scale` group maps design px to stage px, and nothing inside the canvas deals
+       * in stage coordinates. That is the same trick the probe used, and it is what keeps every
+       * number in `geometry.ts` and `layout.ts` a design-px number.
+       *
+       * The playfield's own rect is `metrics.canvas` — as wide as the device — not
+       * `DESIGN_CANVAS`. Using the wireframe canvas here is what would leave a 400 px band of
+       * nothing on each side of the art: `fit="cover"` would bleed correctly but the lanes,
+       * diamond and targets would still be built for 1600.
        */}
       <Canvas style={{ width: metrics.stageWidth, height: metrics.stageHeight }}>
         <Group transform={[{ scale: metrics.scale }]}>
           <Playfield
             background={BACKGROUNDS[song.songId]}
             brightness={BACKGROUND_BRIGHTNESS_DEFAULT}
-            width={DESIGN_CANVAS.width}
-            height={DESIGN_CANVAS.height}
+            layout={layout}
           />
           {/*
            * While calibrating there is no chart, so no notes are drawn. The playfield's
            * background, lanes and corner targets stay — they are the tap target — and a note
            * flying past unjudged would read as a missed note the player was never meant to hit.
            */}
-          {calibrating ? null : <NoteLayer song={song} songTime={clock.songTime} />}
+          {calibrating ? null : <NoteLayer song={runSong} songTime={clock.songTime} />}
         </Group>
       </Canvas>
 
@@ -995,6 +1102,7 @@ function GameSession({
       {calibrating ? null : (
         <Hud
           {...hud}
+          canvas={metrics.canvas}
           scale={metrics.scale}
           pauseEnabled={state.status === 'countdown' || state.status === 'playing'}
           onPause={openPauseMenu}
