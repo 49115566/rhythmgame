@@ -69,10 +69,12 @@
  */
 
 import { applyHealth, initialHealth } from './health';
+import type { Point } from './geometry';
 import {
   appendPointerSample,
   claimNote,
   isExpired,
+  isWithinWindow,
   judgementFor,
   type BreakWindow,
   type PointerSample,
@@ -92,14 +94,37 @@ import {
   HOLD_MIN_SUSTAIN_MS,
   HOLD_TAIL_TOLERANCE_MS,
   MISS_GRACE_MS,
+  hitRadiusPxFor,
   judgementWindowsFor,
   type JudgementWindows,
 } from './tuning';
-import type { DifficultyId, GameplayResult, Judgement, NoteInstance, SongId } from './types';
+import type { DifficultyId, GameplayResult, Judgement, NoteInstance, NoteType, SongId } from './types';
 import { JUDGEMENTS } from './types';
 
 /** The run's in-flight status — the milestone's "outcome", plus the paused state. */
 export type GameplayStatus = 'countdown' | 'playing' | 'cleared' | 'failed' | 'paused';
+
+/**
+ * One judged note's timing, recorded for the diagnostics overlay — phase 3, milestone 8.
+ *
+ * `deltaMs = inputTimeMs − note.timeMs`, so it is **signed**: negative is early, positive
+ * is late. The sign is the whole point. A distribution of `|Δ|` says how wide the scatter
+ * is; the *mean* of the signed values says which way the player is biased, and those are
+ * different findings with different fixes (phase-3 plan decision 2: a systematic sign is
+ * output latency — the Offset setting — while a wide spread is jitter).
+ *
+ * A note the clock auto-missed contributes nothing here: there was no input, so inventing
+ * a delta for it would drag the mean toward "early" by exactly the amount the player
+ * never played. That is why `resolveNote` takes the input's instant as an optional
+ * argument and why this is `undefined` after an auto-miss.
+ */
+export type JudgedTiming = {
+  readonly noteIndex: number;
+  readonly type: NoteType;
+  readonly judgement: Judgement;
+  /** Signed: `inputTimeMs − note.timeMs`. Negative is early. */
+  readonly deltaMs: number;
+};
 
 /** Everything a run is configured with. Fixed for the run; `restart` reuses it. */
 export type SessionConfig = {
@@ -167,6 +192,26 @@ export type GameplayState = {
   readonly lastJudgement?: Judgement;
   /** The note index `lastJudgement` belongs to, so a caller can tell a re-render from a new hit. */
   readonly lastJudgedIndex?: number;
+  /**
+   * The signed timing of the newest judgement an **input** produced — milestone 8.
+   *
+   * Present only when an input caused the judgement. An auto-miss has no input, so it
+   * carries no delta, and a caller that wants "how is the player timed" must not read a
+   * zero for one; `undefined` says "there is nothing to measure here" honestly.
+   *
+   * A hold attributes this to its **head's press**, never to the instant its tail
+   * resolved: the tail is a time, not an input, and scoring a hold at its tail would make
+   * every hold read uniformly early.
+   */
+  readonly lastJudgedTiming?: JudgedTiming;
+  /**
+   * How many inputs arrived to find their note already auto-missed — the JS-thread number.
+   *
+   * A cumulative count, not a flag, because the diagnostics overlay sums it across a
+   * restart and a single "yes, once" would lose how often it happened. The detection is
+   * in `input()` and is described there; it never changes a judgement.
+   */
+  readonly lateInputCount: number;
 };
 
 /** What a caller supplies to build a run. Windows and the grace default from `tuning`. */
@@ -215,6 +260,7 @@ export function start(init: SessionInit): GameplayState {
     holdPointers: {},
     trails: {},
     finishedAtMs: undefined,
+    lateInputCount: 0,
   };
 }
 
@@ -298,7 +344,23 @@ function releaseAt(
   const holdPointers = { ...state.holdPointers };
   delete holdPointers[hold.pointerId];
 
-  return resolveNote({ ...state, openHolds, holdPointers }, note, verdict, undefined);
+  /*
+   * The press's instant, not the release's: a hold's timing is when its *head* was hit,
+   * and the release is the tail. Scoring at the release would make every hold read
+   * uniformly late by its duration — 1.2 s on the placeholder's holds — which would swamp
+   * the session mean and make the Offset recommendation nonsense.
+   *
+   * True for `pause`'s settlement as well as a real release: the pause settles a hold at
+   * the instant it is paused, and that instant is not an input at all, so the only honest
+   * delta is still the head's.
+   */
+  return resolveNote(
+    { ...state, openHolds, holdPointers },
+    note,
+    verdict,
+    undefined,
+    hold.pressTimeMs,
+  );
 }
 
 /**
@@ -344,12 +406,32 @@ function resolveNote(
   note: NoteInstance,
   judgement: Judgement,
   wallClockMs: number | undefined,
+  inputTimeMs?: number,
 ): GameplayState {
   const comboBefore = state.combo;
   const scored = noteScore(judgement, comboBefore, note.type === 'break');
   const keepsCombo = judgement === 'perfect' || judgement === 'great' || judgement === 'good';
   const combo = keepsCombo ? comboBefore + 1 : 0;
   const applied = applyHealth(state.health, judgement);
+
+  /*
+   * The diagnostics delta, and only when an input caused this judgement.
+   *
+   * `inputTimeMs` is the *press* for a hold at either of its three endpoints: the tail's
+   * resolve instant is a time, not an input, so scoring a hold at its tail would make
+   * every hold read uniformly early. An auto-miss passes nothing, and `undefined` is the
+   * honest answer — a delta invented for a note nobody played would bias the mean toward
+   * "early" by exactly the amount the player never played.
+   */
+  const timing: JudgedTiming | undefined =
+    inputTimeMs === undefined || !Number.isFinite(inputTimeMs)
+      ? undefined
+      : {
+          noteIndex: note.index,
+          type: note.type,
+          judgement,
+          deltaMs: inputTimeMs - note.timeMs,
+        };
 
   const next: GameplayState = {
     ...state,
@@ -363,6 +445,10 @@ function resolveNote(
     // keys iterate in index order rather than in arrival order — see the field's comment.
     lastJudgement: judgement,
     lastJudgedIndex: note.index,
+    // The diagnostics' one timing. Set by the same statement so the two cannot disagree
+    // about which note is newest; an auto-miss clears it rather than leaving the previous
+    // note's delta looking like this one's.
+    lastJudgedTiming: timing,
   };
 
   return applied.depleted ? fail(next, wallClockMs) : next;
@@ -473,7 +559,8 @@ export function input(state: GameplayState, sample: PointerSample, wallClockMs?:
     breakSection: withTrail.config.breakSection,
     claimed: judged,
   });
-  if (!claimed) return withTrail;
+  const lateInput = withTrail.lateInputCount + lateInputArrivals(withTrail, sample);
+  if (!claimed) return { ...withTrail, lateInputCount: lateInput };
 
   const verdict = judgementFor(claimed.timeMs, sample.timeMs, withTrail.config.windows);
 
@@ -485,10 +572,80 @@ export function input(state: GameplayState, sample: PointerSample, wallClockMs?:
       [claimed.index]: { pointerId: sample.pointerId, headJudgement: verdict, pressTimeMs: sample.timeMs },
     };
     const holdPointers = { ...withTrail.holdPointers, [sample.pointerId]: claimed.index };
-    return { ...withTrail, openHolds, holdPointers };
+    return { ...withTrail, openHolds, holdPointers, lateInputCount: lateInput };
   }
 
-  return resolveNote(withTrail, claimed, verdict, wallClockMs);
+  return resolveNote(
+    { ...withTrail, lateInputCount: lateInput },
+    claimed,
+    verdict,
+    wallClockMs,
+    sample.timeMs,
+  );
+}
+
+/**
+ * Whether this input arrived to find the note it was aimed at **already Missed** — the
+ * diagnostics overlay's JS-thread number (milestone 8).
+ *
+ * Returns 0 or 1: the count is over *inputs*, not over notes. An input can be near two
+ * missed notes at once (consecutive notes are 178 ms apart against a ±160 ms window) and
+ * it is still one late input.
+ *
+ * # How "already Missed" is detected, and why it is not `claimNote`'s rejection list
+ *
+ * `pendingNotes` filters judged notes out, so a note the clock auto-missed never reaches
+ * `claimNote` and can never produce an `already-claimed` rejection. The only way to see
+ * it is to ask the state directly: **for each note already judged `miss`, could this
+ * input's own instant have claimed it if it had arrived on time?** If yes, the input was
+ * in the right place at the right time and the *note* had already been taken away by the
+ * clock — which is precisely "the JS thread delivered this too late".
+ *
+ * Only `down` samples are asked. A `move` is the flick and slide stream at ~100 Hz and
+ * asking it this question would count one late gesture dozens of times; a press is the
+ * one edge that unambiguously means "I am hitting this note".
+ *
+ * # It changes no judgement
+ *
+ * The function reads `judgements`, `config` and the sample, and returns a number. Nothing
+ * about what the input claimed, what tier it earned or whether the run failed depends on
+ * it — the overlay prints it and the tuning pass reads it, and that is all.
+ */
+function lateInputArrivals(state: GameplayState, sample: PointerSample): number {
+  if (sample.phase !== 'down') return 0;
+  const { windows } = state.config;
+
+  /*
+   * All three tests a claim needs, in `claimNote`'s own order and with its own rules: the
+   * instant is inside the window (plus the grace), the finger is inside the touch radius,
+   * and — for a break — the song is inside the break section. Without the radius test any
+   * press anywhere on the screen shortly after a miss would be counted as a late input to
+   * it, and the number would grow with how much the player's hands wandered.
+   */
+  for (const note of state.config.notes) {
+    if (state.judgements[note.index] !== 'miss') continue;
+    if (!isWithinWindow(note.timeMs, sample.timeMs, windows, state.config.missGraceMs)) continue;
+    if (pointDistance(sample.point, note.target) > hitRadiusPxFor(note.type)) continue;
+
+    if (note.type === 'break') {
+      const section = state.config.breakSection;
+      if (!section || sample.timeMs < section.startMs || sample.timeMs > section.endMs) continue;
+    }
+
+    return 1;
+  }
+  return 0;
+}
+
+/**
+ * Euclidean distance between two design-px points.
+ *
+ * Three lines, local, rather than exported from `geometry.ts`: `judgement.ts` keeps the
+ * same helper private for the same reason, and widening another milestone's module to
+ * share three lines of arithmetic is a change that file's header does not ask for.
+ */
+function pointDistance(a: Point, b: Point): number {
+  return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
 /**
@@ -612,8 +769,15 @@ export function advanceTo(
       const holdPointers = { ...next.holdPointers };
       delete holdPointers[open.pointerId];
       // The pointer is still down at the tail: contact was kept, so the head's tier
-      // stands. "Contact maintained" is exactly "no release was seen".
-      next = resolveNote({ ...next, openHolds, holdPointers }, event.note, open.headJudgement, wallClockMs);
+      // stands. "Contact maintained" is exactly "no release was seen". The diagnostics
+      // delta is the head's press for the reason `releaseHold` gives.
+      next = resolveNote(
+        { ...next, openHolds, holdPointers },
+        event.note,
+        open.headJudgement,
+        wallClockMs,
+        open.pressTimeMs,
+      );
       continue;
     }
 

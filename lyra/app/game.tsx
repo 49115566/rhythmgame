@@ -94,11 +94,27 @@
  *
  * # What this milestone deliberately does not do
  *
- * No haptics and no tap SFX (phase 8). No diagnostics overlay or calibration (milestone 8).
- * No tuning changes (milestone 9). Milestone 6's failure card is gone: a failure now
- * **routes to `/results`** immediately, which is what the milestone mandates, and the cost
- * is that "retry from the failure card" no longer exists — Results offers Continue to Song
- * Select, and Restart is one pause away from the next run.
+ * No haptics and no tap SFX (phase 8). No tuning changes (milestone 9). Milestone 6's failure
+ * card is gone: a failure now **routes to `/results`** immediately, which is what the milestone
+ * mandates, and the cost is that "retry from the failure card" no longer exists — Results offers
+ * Continue to Song Select, and Restart is one pause away from the next run.
+ *
+ * # The diagnostics overlay — milestone 8
+ *
+ * A long press on the pause button opens `DevOverlay`, which is where the tuning session reads
+ * every number `docs/gameplay-tuning.md` records and copies them off the phone as text. The
+ * short press stays milestone 7's pause menu, so the two gestures share one target and
+ * `Hud.tsx` suppresses the press that follows a long press. Three wiring decisions here are
+ * load-bearing and are explained at their own sites:
+ *
+ * - the accumulator lives in `Playable`, so a restart does not throw away a session's clock
+ *   evidence (`Playable`'s comment);
+ * - opening the overlay pauses the run and the audio, and the **stall watchdog is suppressed
+ *   while it is open** — otherwise the deliberately paused audio would raise a "stalled" card
+ *   over the panel within a second (`stallHandledRef`'s effect);
+ * - a calibration pass leaves the reducer `paused` and sends its touches to the accumulator
+ *   through the real input pipeline, so "no chart" is literal and the measured pipeline is the
+ *   one that judges notes (`onSample`).
  */
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -113,14 +129,16 @@ import { DIFFICULTY_IDS, SONG_IDS, type DifficultyId, type SongId } from '@/asse
 import { RENDER_BACKEND } from '@/config/renderBackend';
 import { DESIGN_CANVAS } from '@/design/canvas';
 import { countdownLabelFor, countdownProgress, isStalled, showOutroCard } from '@/game/countdown';
+import { beatMsFor, SessionDiagnostics, type JudgedTimingSample } from '@/game/diagnostics';
 import { formatScore } from '@/game/handoff';
 import { loadPlayableSong, MissingChartError, type LoadedSong } from '@/game/playable';
 import { advanceTo, endSession, input, pause, resume, start, type GameplayState } from '@/game/session';
 import { clearRun, pending, publish, recordResult, subscribe, take } from '@/game/sessionStore';
-import { NOTE_SPEED_DEFAULT, travelMsFor } from '@/game/tuning';
+import { NOTE_SPEED_DEFAULT, judgementWindowsFor, travelMsFor } from '@/game/tuning';
 import type { Judgement } from '@/game/types';
-import { useSongClock } from '@/game/useSongClock';
+import { useSongClock, type ClockIngestObservation } from '@/game/useSongClock';
 import { GameSurface } from '@/input/GameSurface';
+import { DevOverlay } from '@/render/DevOverlay';
 import { Hud, type HudState } from '@/render/Hud';
 import { NoteSprite, useNoteSkinImage } from '@/render/NoteSprite';
 import { BACKGROUND_BRIGHTNESS_DEFAULT, Playfield } from '@/render/Playfield';
@@ -259,14 +277,31 @@ function Playable({ song, metrics }: { song: LoadedSong; metrics: StageMetrics }
   const [armed, setArmed] = useState(false);
   const [generation, setGeneration] = useState(0);
 
+  /*
+   * The diagnostics accumulator, created once per route visit rather than once per run.
+   *
+   * That is what lets a retry keep the evidence the session exists to gather: the clock's
+   * distributions and the calibration pass belong to the *session*, while the timing deltas
+   * belong to a run and are cleared by `beginRun`. A fresh accumulator per mount would throw
+   * away a full song's clock numbers every time the player restarted — and on a phase whose
+   * one job is to produce those numbers, that is the difference between a measurement and a
+   * memory.
+   */
+  const diagnosticsRef = useRef<SessionDiagnostics | null>(null);
+  if (diagnosticsRef.current === null) diagnosticsRef.current = new SessionDiagnostics();
+  const diagnostics = diagnosticsRef.current;
+
   const prime = useCallback(() => {
     setArmed(true);
     setGeneration(previous => previous + 1);
   }, []);
 
   const restart = useCallback(() => {
+    // A new run inside the same session: the per-run deltas start clean, the clock's evidence
+    // does not.
+    diagnostics.beginRun();
     setGeneration(previous => previous + 1);
-  }, []);
+  }, [diagnostics]);
 
   const stop = useCallback(() => setArmed(false), []);
 
@@ -279,6 +314,7 @@ function Playable({ song, metrics }: { song: LoadedSong; metrics: StageMetrics }
       key={`${song.songId}/${song.difficulty}/${generation}`}
       song={song}
       metrics={metrics}
+      diagnostics={diagnostics}
       onRestart={restart}
       onStop={stop}
     />
@@ -295,11 +331,13 @@ function Playable({ song, metrics }: { song: LoadedSong; metrics: StageMetrics }
 function GameSession({
   song,
   metrics,
+  diagnostics,
   onRestart,
   onStop,
 }: {
   song: LoadedSong;
   metrics: StageMetrics;
+  diagnostics: SessionDiagnostics;
   onRestart: () => void;
   onStop: () => void;
 }) {
@@ -314,7 +352,24 @@ function GameSession({
    */
   useKeepAwake();
 
-  const clock = useSongClock(song.songId);
+  /*
+   * The clock, with the diagnostics' status observer attached.
+   *
+   * `onIngest` is the hook's own out-of-band door, put there by milestone 2 for exactly this.
+   * It receives the interval and the **honest** anchor error (the residual against the previous
+   * anchor, computed before the ingest), so the overlay never has to re-derive a number the
+   * bridge already measured — and never has the chance to derive a different one.
+   *
+   * The observer is a plain ref write into the accumulator, no state: this runs ~31 times a
+   * second and a `setState` here would re-render the route on every status update, which is the
+   * exact perturbation `/dev/clock`'s header warns about.
+   */
+  const onIngest = useCallback(
+    (observation: ClockIngestObservation) => diagnostics.onClock(observation),
+    [diagnostics],
+  );
+
+  const clock = useSongClock(song.songId, { onIngest });
 
   /*
    * The run. Built once per mount from the resolved chart.
@@ -336,6 +391,38 @@ function GameSession({
 
   /** Why the run cannot proceed for a reason that is not a pause. */
   const [playbackFailed, setPlaybackFailed] = useState(false);
+
+  /*
+   * The diagnostics overlay, and the calibration pass it can run.
+   *
+   * `overlayOpen` is the panel; `calibrating` is the 30-second pass. They are separate because
+   * the two need different overlays: the panel covers the playfield (the run is paused and there
+   * is nothing to touch), while the pass must leave the playfield tappable so its touches go
+   * through the real input pipeline. `DevOverlay` renders a slim strip in that second case.
+   */
+  const [overlayOpen, setOverlayOpen] = useState(false);
+  const [calibrating, setCalibrating] = useState(false);
+
+  /*
+   * Feed the reducer's own observations to the accumulator, one effect per concern.
+   *
+   * `lastJudgedTiming` is `undefined` after an auto-miss, so "nothing to report" and "a note was
+   * judged at 0 ms" stay distinguishable. The effect is keyed on the object identity, which
+   * changes exactly when `resolveNote` runs, so this fires once per judgement.
+   *
+   * `lateInputCount` is a running total in the reducer and a running total here, so it is handed
+   * over on every change rather than incremented: an increment on a re-render would double-count.
+   */
+  const lastJudgedTiming = state.lastJudgedTiming;
+  useEffect(() => {
+    if (lastJudgedTiming === undefined) return;
+    diagnostics.onJudged(lastJudgedTiming satisfies JudgedTimingSample);
+  }, [diagnostics, lastJudgedTiming]);
+
+  useEffect(() => {
+    diagnostics.observeLateMisses(state.lateInputCount);
+  }, [diagnostics, state.lateInputCount]);
+
 
   /*
    * `clockState` is a render snapshot, so the tick needs the freshest one rather than the
@@ -495,10 +582,31 @@ function GameSession({
 
   const stalled = isStalled({ anchorAgeMs: clock.clockState.anchorAgeMs, status: state.status });
 
-  /** A touch, reduced. Samples are judged by `input`; the surface decides nothing. */
-  const onSample = useCallback((sample: Parameters<typeof input>[1]) => {
-    setState(previous => input(previous, sample, Date.now()));
-  }, []);
+  /**
+   * A touch, reduced.
+   *
+   * Two destinations, and which one depends on what the app is doing:
+   *
+   * - **A calibration pass**: every `down` is a tap on the beat, timed by the same pipeline that
+   *   judges notes (the native timestamp converted by `mapping.ts`). Scoring it here rather
+   *   than at a `Pressable` is the point of the whole mode — the offset is a correction to
+   *   *judged* notes, so the thing calibrated has to be the path that judges them.
+   * - **Otherwise**: the reducer, which is the only thing that decides what a touch means.
+   *
+   * The reducer is not called while calibrating. It is `paused`, so `input()` would record the
+   * trail and judge nothing — but not calling it at all is the stronger statement, and it keeps
+   * a calibration tap out of the trails the next real run would inherit.
+   */
+  const onSample = useCallback(
+    (sample: Parameters<typeof input>[1]) => {
+      if (calibrating) {
+        if (sample.phase === 'down') diagnostics.addCalibrationTap(sample.timeMs);
+        return;
+      }
+      setState(previous => input(previous, sample, Date.now()));
+    },
+    [calibrating, diagnostics],
+  );
 
   /* ---------------------------------------------------------------------- */
   /* Pause, resume, restart, quit                                            */
@@ -552,6 +660,99 @@ function GameSession({
   }, [clock]);
 
   /**
+   * Whether the overlay or a calibration pass is what paused the run, so closing resumes only a
+   * run this screen froze — never one the player paused deliberately.
+   */
+  const overlayPausedRunRef = useRef(false);
+
+  /**
+   * Close the panel, resuming the run through `resumeRun` — milestone 7's single re-anchoring
+   * path, not a second one. That matters more here than anywhere else: the panel can be open for
+   * a minute while a report is read, and the naive `player.play()` would leave the run to
+   * extrapolate across the whole of it. `resumeRun` is what closes the tick's gate and the
+   * renderer's on the first post-resume sample.
+   *
+   * A run that was already over (`cleared`/`failed`) is not resumed: the panel is reachable then
+   * — a person may want to copy the report at the end — but there is nothing to resume.
+   */
+  const closeOverlay = useCallback(() => {
+    setOverlayOpen(false);
+    setCalibrating(false);
+
+    const wasPausedByUs = overlayPausedRunRef.current;
+    overlayPausedRunRef.current = false;
+    if (!wasPausedByUs) return;
+    if (statusRef.current !== 'paused') return;
+    resumeRun();
+  }, [resumeRun]);
+
+  /**
+   * Open or close the overlay — the pause button's long press.
+   *
+   * Opening **pauses the run and the audio**, so the person can read the panel and set the
+   * gesture verdicts while the song is not running on underneath, and so the numbers freeze at
+   * the moment they asked to look.
+   */
+  const toggleOverlay = useCallback(() => {
+    if (overlayOpen) {
+      closeOverlay();
+      return;
+    }
+
+    setOverlayOpen(true);
+    setCalibrating(false);
+    if (statusRef.current === 'playing' || statusRef.current === 'countdown') {
+      overlayPausedRunRef.current = true;
+      pauseRun();
+    }
+  }, [overlayOpen, closeOverlay, pauseRun]);
+
+  /**
+   * Start a calibration pass: pause the reducer, play the audio, tap on the beat.
+   *
+   * The reducer stays `paused` and that is the whole trick — `input()` judges nothing while
+   * paused and `advanceTo` skips a paused run, so **no chart is needed and no note can be
+   * missed** while a pass runs. The audio plays (it is what the person taps along to), and the
+   * accumulator scores each tap against the song's own beat grid.
+   *
+   * The pass starts at the song's current position rather than seeking to 0: the person pressed
+   * the button where the song happened to be, and re-seeking would cost the audio session the
+   * re-acquisition the clock handles but which there is no reason to incur.
+   */
+  const startCalibration = useCallback(() => {
+    const startSongMs = clock.readSongTimeMs();
+    diagnostics.startCalibration({
+      beatMs: beatMsFor(song.meta.schema),
+      maxDistanceMs: judgementWindowsFor(song.difficulty).bad,
+      startSongMs,
+    });
+    setCalibrating(true);
+    setState(current => pause(current));
+    overlayPausedRunRef.current = true;
+    try {
+      clock.player.play();
+    } catch (error) {
+      console.warn('[lyra] could not start audio for calibration', error);
+    }
+  }, [clock.player, clock.readSongTimeMs, diagnostics, song.difficulty, song.meta.schema]);
+
+  /**
+   * End a pass and fall back into the panel: the measurement is frozen so it can be read and
+   * copied, and the audio stops with the run it was playing over. Resuming is the panel's job,
+   * through `closeOverlay`.
+   */
+  const stopCalibration = useCallback(() => {
+    diagnostics.stopCalibration(clock.readSongTimeMs());
+    setCalibrating(false);
+    setOverlayOpen(true);
+    try {
+      clock.player.pause();
+    } catch (error) {
+      console.warn('[lyra] could not pause audio after calibration', error);
+    }
+  }, [clock.player, clock.readSongTimeMs, diagnostics]);
+
+  /**
    * Open the pause menu from the HUD: pause first, then navigate.
    *
    * Pausing the reducer before the push is what makes the menu honest — the run is already
@@ -577,6 +778,23 @@ function GameSession({
    * this; `openPauseMenu`'s own guard is the belt to that brace.
    */
   useEffect(() => {
+    /*
+     * The gate that makes the overlay reachable at all — phase-3 plan risk, milestone 8.
+     *
+     * Opening the overlay pauses the audio, and `useSongClock` stops ingesting while the player
+     * is not playing (`status.playing` is false), so `anchorAgeMs` grows past the 1 s threshold
+     * and `isStalled` would report a stall. Without this guard, opening the overlay would drop
+     * the "PAUSED — AUDIO STALLED" interruption card over the overlay itself, latch the notice,
+     * and the panel would be unusable within a second of being opened.
+     *
+     * `isStalled` itself is not weakened: a real stall while playing is exactly what it is for.
+     * It is the *interpretation* of a deliberately paused session that is wrong here, so the
+     * suppression lives at the one place that interpretation is made.
+     */
+    if (overlayOpen || calibrating) {
+      stallHandledRef.current = false;
+      return;
+    }
     if (!stalled) {
       stallHandledRef.current = false;
       return;
@@ -585,7 +803,7 @@ function GameSession({
     stallHandledRef.current = true;
 
     openPauseMenu();
-  }, [stalled, openPauseMenu]);
+  }, [stalled, openPauseMenu, overlayOpen, calibrating]);
 
   /**
    * Leave the screen entirely — the Quit path.
@@ -727,7 +945,12 @@ function GameSession({
             width={DESIGN_CANVAS.width}
             height={DESIGN_CANVAS.height}
           />
-          <NoteLayer song={song} songTime={clock.songTime} />
+          {/*
+           * While calibrating there is no chart, so no notes are drawn. The playfield's
+           * background, lanes and corner targets stay — they are the tap target — and a note
+           * flying past unjudged would read as a missed note the player was never meant to hit.
+           */}
+          {calibrating ? null : <NoteLayer song={song} songTime={clock.songTime} />}
         </Group>
       </Canvas>
 
@@ -747,8 +970,14 @@ function GameSession({
        * The surface holds no state worth preserving — its pointer registry is responder
        * bookkeeping, and a run resumes with no finger down (the reducer settled every open hold
        * at the pause instant, and its trails were dropped with the samples).
+       *
+       * **Except during a calibration pass**, which is deliberately paused: the pass measures
+       * taps through this surface, so unmounting it would leave the mode with nothing to
+       * measure. That exception cannot reintroduce the hazard above — `onSample` routes a
+       * calibration tap to the accumulator and never to `input`, so the trail is not recorded
+       * and the reducer is not consulted at all.
        */}
-      {state.status === 'paused' ? null : (
+      {state.status === 'paused' && !calibrating ? null : (
         <GameSurface scale={metrics.scale} songTimeAt={clock.readSongTimeAt} onSample={onSample} />
       )}
 
@@ -756,17 +985,44 @@ function GameSession({
        * The HUD is RN views over the canvas, positioned in stage px from the wireframe's
        * `bounds_pct` — see `Hud.tsx` for why it is not Skia text.
        *
-       * The pause button is live as of milestone 7: `pauseEnabled` is true while there is a
-       * run to pause, and its press pauses the reducer, pauses the audio and opens `/pause`.
-       * Once the run is over the button is disabled rather than opening a menu with nothing
-       * to resume.
+       * The pause button carries both gestures and each is wired here: the short press is
+       * milestone 7's menu (`pauseEnabled` while there is a run to pause, and disabled once the
+       * run is over rather than opening a menu with nothing to resume), and the long press is
+       * milestone 8's diagnostics overlay. `Hud.tsx` owns why a long press, and suppresses the
+       * press that follows one so the two cannot both fire. The HUD is hidden while calibrating
+       * so the corner targets stay tappable and visible.
        */}
-      <Hud
-        {...hud}
-        scale={metrics.scale}
-        pauseEnabled={state.status === 'countdown' || state.status === 'playing'}
-        onPause={openPauseMenu}
-      />
+      {calibrating ? null : (
+        <Hud
+          {...hud}
+          scale={metrics.scale}
+          pauseEnabled={state.status === 'countdown' || state.status === 'playing'}
+          onPause={openPauseMenu}
+          diagnosticsOpen={overlayOpen}
+          onToggleDiagnostics={toggleOverlay}
+        />
+      )}
+
+      {/*
+       * The diagnostics overlay, above every card: a person may want to copy the report after the
+       * run has cleared or failed, and a panel underneath the SONG CLEAR card would be
+       * unreachable exactly then. `DevOverlay` renders a slim top strip while calibrating, so the
+       * playfield underneath stays tappable.
+       */}
+      {overlayOpen || calibrating ? (
+        <DevOverlay
+          metrics={metrics}
+          diagnostics={diagnostics}
+          songId={song.songId}
+          difficulty={song.difficulty}
+          readSongTimeMs={clock.readSongTimeMs}
+          badWindowMs={judgementWindowsFor(song.difficulty).bad}
+          calibrating={calibrating}
+          onStartCalibration={startCalibration}
+          onStopCalibration={stopCalibration}
+          onClose={closeOverlay}
+        />
+      ) : null}
 
       {/* The countdown, over the pre-roll. `pointerEvents="none"` so it never eats a touch. */}
       {countdownWord === null ? null : (

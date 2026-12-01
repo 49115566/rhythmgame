@@ -1172,3 +1172,158 @@ describe('session.ts and sessionStore.ts stay importable by node --test', () => 
     }
   });
 });
+
+/* -------------------------------------------------------------------------- */
+/* The diagnostics observations                                               */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Milestone 8 adds two additive fields to the state — `lastJudgedTiming` and
+ * `lateInputCount` — and these tests are the reducer's half of the overlay's evidence.
+ *
+ * The rules they pin are the ones that would quietly corrupt the tuning numbers:
+ *
+ * - the delta is **signed** (`input − note`), so a late input is positive;
+ * - an **auto-miss carries no delta**, because inventing one would pull the mean toward
+ *   "early" by exactly the amount the player never played;
+ * - a **hold's delta is its head's press**, not its tail's resolve instant, or every
+ *   hold would read uniformly early;
+ * - `lateInputCount` counts inputs that found their note already missed, and nothing
+ *   else.
+ */
+describe('the diagnostics observations', () => {
+  test('a judged note records the signed delta, positive when late', () => {
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+
+    state = input(state, tap(FOUR_TAPS[0].target, FOUR_TAPS[0].timeMs));
+    assert.deepEqual(state.lastJudgedTiming, {
+      noteIndex: 0,
+      type: 'tap',
+      judgement: 'perfect',
+      deltaMs: 0,
+    });
+
+    // 50 ms after the note: Great, and the delta keeps the sign.
+    state = input(state, tap(FOUR_TAPS[1].target, FOUR_TAPS[1].timeMs + 50));
+    assert.equal(state.lastJudgedTiming?.deltaMs, 50);
+    assert.equal(state.lastJudgedTiming?.judgement, 'great');
+
+    // 20 ms before the next: still a hit, and the delta is negative.
+    state = input(state, tap(FOUR_TAPS[2].target, FOUR_TAPS[2].timeMs - 20));
+    assert.equal(state.lastJudgedTiming?.deltaMs, -20);
+  });
+
+  test('an auto-miss records no delta, and clears the previous note’s', () => {
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+    state = input(state, tap(FOUR_TAPS[0].target, FOUR_TAPS[0].timeMs));
+    assert.equal(state.lastJudgedTiming?.noteIndex, 0);
+
+    // Notes 1 and 2 expire with no input; the last one filed is a miss with nothing to
+    // measure. Leaving note 0's delta in place would attribute it to note 2.
+    state = playTo(state, FOUR_TAPS[2].timeMs + 400);
+    assert.equal(state.lastJudgement, 'miss');
+    assert.equal(state.lastJudgedTiming, undefined);
+  });
+
+  test('a hold’s delta is its head’s press, not its tail’s resolve instant', () => {
+    const hold = note(0, { type: 'hold', lane: 0, timeMs: 1000, durationMs: 1200 });
+
+    // Pressed 10 ms late, contact kept to the tail.
+    let state = playTo(session({ notes: [hold] }), 0);
+    state = input(state, down(hold.target, hold.timeMs + 10, 1));
+    assert.equal(state.lastJudgedTiming, undefined, 'an open hold has no verdict yet');
+
+    state = advanceTo(state, (hold.endTimeMs ?? 0) + 10);
+    assert.equal(state.lastJudgement, 'perfect');
+    assert.equal(
+      state.lastJudgedTiming?.deltaMs,
+      10,
+      'the press, not endTimeMs + 10 − timeMs (which would be 1210)',
+    );
+  });
+
+  test('a hold released early keeps the press’s delta, not the release’s', () => {
+    const hold = note(0, { type: 'hold', lane: 0, timeMs: 1000, durationMs: 1200 });
+
+    let state = playTo(session({ notes: [hold] }), 0);
+    state = input(state, down(hold.target, hold.timeMs - 5, 1));
+    state = input(state, up(hold.target, 1500, 1));
+
+    assert.equal(state.lastJudgement, 'great', 'downgraded one tier');
+    assert.equal(state.lastJudgedTiming?.deltaMs, -5);
+  });
+
+  test('a note judged late by an input still records its delta', () => {
+    // 200 ms late on Expert is past the Bad window (160) but inside the grace, so the
+    // input wins the race with the clock and is judged `miss` — with a delta, because an
+    // input really did arrive.
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+    state = input(state, tap(FOUR_TAPS[0].target, FOUR_TAPS[0].timeMs + 200));
+
+    assert.equal(state.lastJudgement, 'miss');
+    assert.equal(state.lastJudgedTiming?.deltaMs, 200);
+  });
+
+  test('lateInputCount starts at zero and stays zero for inputs that were on time', () => {
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+    assert.equal(state.lateInputCount, 0);
+
+    state = input(state, tap(FOUR_TAPS[0].target, FOUR_TAPS[0].timeMs));
+    assert.equal(state.lateInputCount, 0);
+  });
+
+  test('lateInputCount counts an input that arrived after its note was missed', () => {
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+
+    // Let note 0 expire: `bad + grace` = 160 + 40 = 200 ms after its time.
+    state = playTo(state, FOUR_TAPS[0].timeMs + 400);
+    assert.equal(state.judgements[0], 'miss');
+    assert.equal(state.lateInputCount, 0, 'the expiry itself is not a late input');
+
+    // A press lands where that note was, at an instant that would have claimed it had it
+    // arrived on time. The note is already gone; the input was late.
+    state = input(state, tap(FOUR_TAPS[0].target, FOUR_TAPS[0].timeMs + 150));
+    assert.equal(state.lateInputCount, 1);
+  });
+
+  test('lateInputCount does not count a press near nothing', () => {
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+    state = playTo(state, FOUR_TAPS[0].timeMs + 400);
+
+    // Far from every missed note, and far from every pending one.
+    state = input(state, tap({ x: 0, y: 0 }, FOUR_TAPS[0].timeMs + 150));
+    assert.equal(state.lateInputCount, 0);
+  });
+
+  test('a move stream does not multiply the late-input count', () => {
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+    state = playTo(state, FOUR_TAPS[0].timeMs + 400);
+
+    // A flick's move samples arrive at ~100 Hz; counting each one would report a hundred
+    // late inputs for a single late gesture.
+    for (let step = 0; step < 5; step += 1) {
+      state = input(state, move(FOUR_TAPS[0].target, FOUR_TAPS[0].timeMs + 150 + step));
+    }
+    assert.equal(state.lateInputCount, 0);
+
+    state = input(state, tap(FOUR_TAPS[0].target, FOUR_TAPS[0].timeMs + 150));
+    assert.equal(state.lateInputCount, 1);
+  });
+
+  test('the observation fields change no judgement, score or count', () => {
+    /*
+     * The load-bearing claim: milestone 8 observes the reducer and does not touch it. A
+     * run played identically must produce the same card whether or not the new fields
+     * exist — and the counting invariant is the strongest statement of that.
+     */
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+    state = input(state, tap(FOUR_TAPS[0].target, FOUR_TAPS[0].timeMs + 30));
+    state = input(state, tap(FOUR_TAPS[1].target, FOUR_TAPS[1].timeMs - 10));
+    state = playTo(state, 6000);
+
+    assert.equal(state.status, 'cleared');
+    assert.equal(countedTotal(state), FOUR_TAPS.length);
+    assert.equal(judgedCount(state), FOUR_TAPS.length);
+    assert.equal(result(state).noteCount, FOUR_TAPS.length);
+  });
+});
