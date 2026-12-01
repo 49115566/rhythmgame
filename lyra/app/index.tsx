@@ -5,6 +5,17 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 
 import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
 import { colors, fonts, type as typography } from '@/ui/theme';
+import { ATLAS_FRAME_COUNT, ATLAS_SIZE } from '@/assets/atlas';
+import {
+  BACKGROUNDS,
+  ICONS,
+  JACKETS,
+  NOTE_SKIN_ATLAS,
+  SFX,
+  SONGS,
+  TEXTURES,
+  WASHES,
+} from '@/assets/registry';
 import { readDeviceFacts, orUnknown, type DeviceFacts } from '@/spike/deviceFacts';
 import { SpikeReport } from '@/spike/SpikeReport';
 import { PROBE_LABELS, useProbeResults, type ProbeKey, type Verdict } from '@/spike/results';
@@ -240,8 +251,37 @@ function DeviceReadout({ device, metrics }: { device: DeviceFacts; metrics: Stag
         label="safe area"
         value={`t ${fmt(metrics.insets.top)} · r ${fmt(metrics.insets.right)} · b ${fmt(metrics.insets.bottom)} · l ${fmt(metrics.insets.left)}`}
       />
+      {/*
+       * Phase 2 milestone 6's reachability anchor, not a feature.
+       *
+       * Metro only transforms and registers assets for modules reachable from
+       * `expo-router/entry`. A registry nothing imports would bundle to nothing,
+       * and `expo export` would then pass while proving nothing — so this screen
+       * imports `@/assets/registry` and prints the counts. Two things follow:
+       * the export's asset table is a real assertion, and the atlas module-load
+       * validator runs at app start (this panel rendering at all means the
+       * committed frame map agreed with `src/assets/types.ts`).
+       */}
+      <ReadoutRow
+        label="media"
+        value={`${count(SONGS)} songs · ${count(JACKETS)} jackets · ${count(BACKGROUNDS)} bg`}
+      />
+      <ReadoutRow
+        label="ui art"
+        value={`${count(WASHES)} washes · ${count(ICONS)} icons · ${count(TEXTURES)} textures`}
+      />
+      <ReadoutRow label="audio fx" value={`${count(SFX)} sfx`} />
+      <ReadoutRow
+        label="atlas"
+        value={`${ATLAS_SIZE.width}×${ATLAS_SIZE.height} · ${ATLAS_FRAME_COUNT} frames · ${NOTE_SKIN_ATLAS.map.image}`}
+      />
     </View>
   );
+}
+
+/** Entries in a registry record. Typed as an object so a tuple would not match. */
+function count(record: Record<string, unknown>): number {
+  return Object.keys(record).length;
 }
 
 /* -------------------------------------------------------------------------- */

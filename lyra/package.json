@@ -12,7 +12,8 @@
     "spike:tone": "node scripts/gen-spike-tone.mjs",
     "assets:build": "node ../tools/build-assets.mjs",
     "assets:check": "node ../tools/build-assets.mjs --check",
-    "assets:clean": "node ../tools/build-assets.mjs --clean"
+    "assets:clean": "node ../tools/build-assets.mjs --clean",
+    "bundle:check": "node scripts/check-bundle-assets.mjs"
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
