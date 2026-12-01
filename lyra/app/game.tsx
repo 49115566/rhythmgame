@@ -143,6 +143,7 @@ import { DevOverlay } from '@/render/DevOverlay';
 import { Hud, type HudState } from '@/render/Hud';
 import { NoteSprite, useNoteSkinImage } from '@/render/NoteSprite';
 import { BACKGROUND_BRIGHTNESS_DEFAULT, Playfield } from '@/render/Playfield';
+import { SONG_PALETTE } from '@/render/songPalette';
 import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
 import { deviceAspect } from '@/ui/stageMetrics';
 import { colors, fonts, type as typography } from '@/ui/theme';
@@ -1051,6 +1052,7 @@ function GameSession({
             background={BACKGROUNDS[song.songId]}
             brightness={BACKGROUND_BRIGHTNESS_DEFAULT}
             layout={layout}
+            palette={SONG_PALETTE[song.songId]}
           />
           {/*
            * While calibrating there is no chart, so no notes are drawn. The playfield's

@@ -11,9 +11,12 @@
  * - where a note sits at a given song time (`songTimeToProgress`, `noteScaleAt`),
  * - whether it is drawn at all (`alphaAt`, the cull bounds),
  * - which way its art has to be turned (`spriteRotationDeg`),
- * - how long a hold's stretched body is (`holdBodyLengthPx`, `holdStretchBandPx`).
+ * - how long a hold's stretched body is (`holdBodyLengthPx`, `holdStretchBandPx`),
+ * - where the playfield's static surface goes — the rails' three bands, the diamond's vertex
+ *   ticks and each target's corner bracket (`railSpan`, `railBandWidths`,
+ *   `diamondVertexTicks`, `bracketArc`, phase 4 milestone 5).
  *
- * `NoteSprite.tsx` is then a translation of these into Skia nodes, and
+ * `NoteSprite.tsx` and `Playfield.tsx` are then translations of these into Skia nodes, and
  * `playfield.test.ts` checks the arithmetic without eyes — which is the milestone's
  * own definition of what is checkable.
  *
@@ -23,6 +26,12 @@
  * contract) and `@/assets/types` (types only). No React, no React Native, no Skia — the
  * same reachability rule `geometry.ts` and `clock.ts` follow, and `playfield.test.ts`
  * asserts it by reading this file's source.
+ *
+ * That rule is also why `PLAYFIELD_STROKE_PX` and `LANE_RAY_END_FRACTION` live here rather
+ * than in `Playfield.tsx`, where phase 3 first defined them: the milestone-5 assertions have
+ * to check the rails against the stroke and the fraction, and a test cannot import a component
+ * that pulls in Skia. `Playfield.tsx` re-exports both, so their public names and their values
+ * are unchanged; only the module that owns the number moved, into the one Node can load.
  *
  * # Three functions are worklets, on purpose
  *
@@ -55,7 +64,7 @@
 
 import type { NoteType } from '@/assets/types';
 import { DESIGN_CANVAS } from '@/design/canvas';
-import { notePositionAt, type Lane, type Point, type Rect } from '@/game/geometry';
+import { laneLength, notePositionAt, type Lane, type Point, type Rect } from '@/game/geometry';
 // `SlideDir` lives in `@/game/types`, not `@/assets/types` — it is the chart's vocabulary
 // (which way a slide runs) rather than the art pipeline's, and `types.ts` says so. A
 // type-only import, so this file stays importable by `node --test`.
@@ -465,6 +474,328 @@ export function holdBodyGeometry(args: {
       slice: args.slice,
       bodySourceLength,
     }),
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* The playfield's static surface — phase 4, milestone 5                      */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The playfield rectangle's corner radius, design px.
+ *
+ * `Wireframe fact:`, not a choice — `01_gameplay_screen.json` gives the playfield element
+ * `style: { stroke: "dark graphite pencil", stroke_width_px: 3, fill: "none",
+ * corner_radius_px: 12 }`, and milestone 5 draws exactly that rectangle for the first time.
+ * It lives here rather than in `Playfield.tsx` because the rectangle's *shape* is geometry and
+ * the drawing is a translation of it, the same split as everything else in this file.
+ */
+export const PLAYFIELD_CORNER_RADIUS_PX = 12;
+
+/**
+ * The playfield rectangle's stroke width, design px — the wireframe's `3`.
+ *
+ * Moved here from `Playfield.tsx` in milestone 5, value and meaning unchanged: it is the
+ * *wireframe's* stroke, so the rails' 2 px core is a separate constant (`RAIL_CORE_PX`) rather
+ * than a re-pointing of this one. `Playfield.tsx` re-exports it, so the public name is the same
+ * and the brightness consumer and phase 8's tuning still read one definition.
+ *
+ * The targets' rings, the diamond and the bracket all stroke at this width too, which is why
+ * the bracket's radius has to clear `ringRadius + PLAYFIELD_STROKE_PX / 2` rather than merely
+ * `ringRadius`.
+ */
+export const PLAYFIELD_STROKE_PX = 3;
+
+/**
+ * How strongly the lane rails sit against the background art — unchanged from phase 3.
+ *
+ * Applied **once**, as a `Group` opacity around all three bands, so the constant keeps meaning
+ * "how strongly the lane sits against the background" while `RAIL_BAND_OPACITY` carries the
+ * bands' weighting *within* that. Applied per band instead, the bands' ratios would be
+ * multiplied by a number that is not about them, and moving this dial would change the
+ * picture's contrast ratios as well as its weight.
+ */
+export const LANE_RAY_OPACITY = 0.28;
+
+/**
+ * `Tuning choice:` how far along each lane its rail is drawn — unchanged from phase 3.
+ *
+ * The lane runs from the spawn box's edge to the inset corner target, which is where a note
+ * travels — but drawing the whole rail puts a bright line *under* every incoming note. The rail
+ * therefore stops short of the ring, and 0.92 is far enough out to read as "this lane ends at
+ * that target" while leaving the target's own ring legible.
+ *
+ * # What the 0.92 does and does not buy — corrected in phase 4, milestone 5
+ *
+ * The gap it leaves is `(1 − 0.92) × |to − from|`, measured to the **target centre**, because
+ * since milestone 2 a lane's `to` *is* the inset target. Phase 3's comment in `Playfield.tsx`
+ * claimed `0.08 × laneLength + targetInset` — the distance to the *corner*, which nothing draws
+ * — and concluded the ring sat clear of the rail. It does not: at the reference width the gap is
+ * 42.0 px against an 80 px ring, so the ring's footprint contains the rail's last 38 px. The
+ * rail therefore *leads into* its target rather than stopping outside it, which is the picture
+ * milestone 5 draws and asserts (`playfield.test.ts`, "the rail leads into its target").
+ *
+ * The fraction is not re-derived: the milestone keeps it, and moving it would trade a rail that
+ * visibly points at its target for one that stops in open space. Both properties the assertion
+ * states are recorded with the width at which each expires.
+ */
+export const LANE_RAY_END_FRACTION = 0.92;
+
+/**
+ * The bright core of a lane rail, design px.
+ *
+ * `Tuning choice:` the milestone names the number (a 2 px core) and it is deliberately *not*
+ * `PLAYFIELD_STROKE_PX`: the wireframe's 3 px is the playfield rectangle's stroke, and a rail
+ * that matched it would read as a second frame line rather than as a guide. The halo and glow
+ * widths are derived from this by `railBandWidths`, so the three bands can never disagree about
+ * what they are scaling.
+ */
+export const RAIL_CORE_PX = 2;
+
+/**
+ * The three rail bands' widths, as multiples of the core.
+ *
+ * 7× core is a 14 px halo — 7 px either side of the rail's line — which is the number the
+ * "rails stay on the canvas" margin is measured against. 3× is the 6 px mid glow: wide enough to
+ * be seen over the background art, narrow enough that the core still reads as the rail's edge.
+ *
+ * They are stacked as three strokes rather than one stroke with a blur, for the reason recorded
+ * in `Playfield.tsx`'s header: `tools/lib/svg.mjs#blurViaStrokes` is this project's own
+ * established way to fake a bloom without filter support, and this is that idea one layer down.
+ */
+export const RAIL_HALO_MULTIPLE = 7;
+export const RAIL_GLOW_MULTIPLE = 3;
+
+/**
+ * The bands' opacities, **relative** to the group that `LANE_RAY_OPACITY` is applied to.
+ *
+ * Each is a fraction of the lane's own weight, not of the canvas: the halo is a fifth of the
+ * glow and the glow a little over half the core, so the three nest as one soft band around one
+ * bright line instead of reading as three parallel lines. The core is 1 — the rail at full
+ * `LANE_RAY_OPACITY` is exactly the single line phase 3 drew, which is what makes this
+ * milestone a change of *art* rather than a change of lane brightness.
+ */
+export const RAIL_BAND_OPACITY = { halo: 0.22, glow: 0.55, core: 1 } as const;
+
+/** The rail's three widths in design px, widest first. */
+export type RailBandWidths = { halo: number; glow: number; core: number };
+
+/**
+ * The three rail bands' stroke widths for a core of `corePx`.
+ *
+ * A function of the core rather than three constants, so the bands are in a fixed ratio to each
+ * other by construction: changing `RAIL_CORE_PX` rescales the halo and glow with it, and there
+ * is no second place to forget. `playfield.test.ts` asserts the ordering (halo > glow > core)
+ * and the relative opacities' ordering, which are the two properties a reader assumes.
+ */
+export function railBandWidths(corePx: number = RAIL_CORE_PX): RailBandWidths {
+  return {
+    halo: corePx * RAIL_HALO_MULTIPLE,
+    glow: corePx * RAIL_GLOW_MULTIPLE,
+    core: corePx,
+  };
+}
+
+/** One rail, as the segment that is actually drawn. */
+export type RailSpan = {
+  /** The lane's spawn point — the rail's `wash` end. */
+  start: Point;
+  /** `LANE_RAY_END_FRACTION` along `from → to` — the rail's `glow` end. */
+  end: Point;
+  /** Drawn length, design px. */
+  length: number;
+  /** From `end` to the target centre: how far the rail stops short of the point a note is hit. */
+  endGapToTarget: number;
+};
+
+/**
+ * The segment one lane's rail is drawn along — the single definition the component and the
+ * test both use.
+ *
+ * The shortening is applied to the lane's own `from → to` vector rather than to an axis, because
+ * the four lanes have four different directions — see `geometry.ts#laneLength`. Their lengths
+ * are equal since phase 4 centred the spawn box, but a fixed-pixel rail would still end at a
+ * different fraction of each lane, because each travels a different distance on each axis.
+ *
+ * Returning `endGapToTarget` rather than leaving the caller to subtract is what makes the
+ * milestone's rail/target property checkable without the test re-deriving the fraction: a test
+ * that recomputed `0.92` itself would pass while the renderer drew something else.
+ */
+export function railSpan(lane: Lane): RailSpan {
+  const end: Point = {
+    x: lane.from.x + (lane.to.x - lane.from.x) * LANE_RAY_END_FRACTION,
+    y: lane.from.y + (lane.to.y - lane.from.y) * LANE_RAY_END_FRACTION,
+  };
+  return {
+    start: lane.from,
+    end,
+    length: laneLength(lane) * LANE_RAY_END_FRACTION,
+    endGapToTarget: Math.hypot(end.x - lane.to.x, end.y - lane.to.y),
+  };
+}
+
+/**
+ * `Tuning choice:` how long each of the diamond's four vertex ticks is, design px.
+ *
+ * The diamond's top and bottom vertices sit exactly on the playfield's top and bottom edges
+ * (`y = 140` and `y = 820`), so a tick pointing **outward** at either would leave the playfield
+ * and land in the HUD's zone. All four therefore point **inward**, and 22 px keeps the tick
+ * inside the diamond while staying visible against a 3 px stroke: the top and bottom ticks end
+ * 22 px from the playfield edge, and the left and right ones have 230 px or more to spare.
+ */
+export const DIAMOND_TICK_PX = 22;
+
+/** One diamond vertex tick: where it starts and where it points. */
+export type DiamondTick = {
+  /** The diamond vertex the tick sits on. */
+  vertex: Point;
+  /** The tick's inner end — `DIAMOND_TICK_PX` from the vertex, toward the diamond's centre. */
+  tip: Point;
+};
+
+/**
+ * A short tick at each of the diamond's four vertices, all pointing inward.
+ *
+ * The direction is **toward the diamond's own centre**, not along an edge or along the lane:
+ * a vertex's inward bisector is the one direction that can never leave the shape, so no
+ * per-vertex clamping is needed and the four ticks are uniform by construction. `lengthPx` is
+ * an argument rather than the constant so the test can probe the bound — a tick longer than the
+ * diamond's half-height would overshoot the centre, and that is worth being able to state.
+ *
+ * `diamond` is `layout.diamond`: four points, top → right → bottom → left.
+ */
+export function diamondVertexTicks(diamond: readonly Point[], lengthPx: number = DIAMOND_TICK_PX): DiamondTick[] {
+  if (diamond.length < 3) return [];
+
+  // The diamond's centre is the mean of its vertices — exact for a rhombus, and it does not
+  // need the playfield's centre, which keeps this function a property of the shape alone.
+  const centre: Point = {
+    x: diamond.reduce((sum, point) => sum + point.x, 0) / diamond.length,
+    y: diamond.reduce((sum, point) => sum + point.y, 0) / diamond.length,
+  };
+
+  return diamond.map(vertex => {
+    const dx = centre.x - vertex.x;
+    const dy = centre.y - vertex.y;
+    const distance = Math.hypot(dx, dy);
+    // A degenerate diamond (all vertices equal) has no inward direction to point in;
+    // a zero-length tick is drawn as nothing rather than as a `NaN` coordinate.
+    if (!(distance > 0)) return { vertex, tip: { x: vertex.x, y: vertex.y } };
+    return {
+      vertex,
+      tip: { x: vertex.x + (dx / distance) * lengthPx, y: vertex.y + (dy / distance) * lengthPx },
+    };
+  });
+}
+
+/**
+ * `Tuning choice:` how far outside its ring a target's corner bracket sits, design px.
+ *
+ * 12 is chosen against the stroke, not against the eye: the bracket's radius is
+ * `ringRadius + 12`, and the two strokes together occupy `PLAYFIELD_STROKE_PX` (3), so the
+ * bracket's inner edge clears the ring's outer edge by 12 − 3 = 9 px at every radius. It is also
+ * close enough to read as belonging to the target rather than as part of the playfield frame.
+ */
+export const BRACKET_GAP_PX = 12;
+
+/**
+ * `Tuning choice:` the half-angle of the bracket's arc, degrees.
+ *
+ * The bracket opens **toward the playfield's centre** — the direction the target faces — and
+ * that direction is what makes the angle safe rather than the angle being the largest that fits.
+ * Measured from the committed geometry, the bracket's worst endpoint sits 63.5 px inside the
+ * playfield at 1600 and 57.2 px at 2600, the tightest of the swept widths; opening the same arc
+ * *outward*, away from the centre, is what fails, at 1.2 px inside at 35° and outside the
+ * playfield at 40°. So 30° is a taste choice with a real margin behind it, and the inward
+ * direction is the load-bearing half of the decision.
+ *
+ * A bracket is a corner mark, not a frame: 60° of arc reads as a mark at one point of the ring
+ * (a quarter would read as a second ring segment), which is why it is not widened toward the
+ * limit the margin would allow.
+ */
+export const BRACKET_HALF_ANGLE_DEG = 30;
+
+/**
+ * How many straight segments approximate the bracket's arc.
+ *
+ * A bracket is 60° of a 92 px circle — 96 px of arc. Sixteen segments make each one 6 px, well
+ * under the 3 px stroke, so the polygon is indistinguishable from the arc it stands for at any
+ * render scale and needs no arc primitive: the path string is built here, where the test can
+ * read it, rather than by a Skia call the test cannot reach.
+ */
+export const BRACKET_SEGMENTS = 16;
+
+/** A target's corner bracket: the arc's radius, its ends, and the path that draws it. */
+export type BracketArc = {
+  /** Radius from the target centre — always `ringRadius + gapPx`. */
+  radius: number;
+  /** The arc's ends, first then second, in radian angles about the target centre. */
+  startAngleRad: number;
+  endAngleRad: number;
+  start: Point;
+  end: Point;
+  /** The arc as an SVG path string — an open, stroked run of `BRACKET_SEGMENTS` short lines. */
+  path: string;
+};
+
+/**
+ * The corner bracket for one target: an arc of `2 × halfAngleDeg` at `ringRadius + gapPx`,
+ * centred on the direction from the target toward `face` (the playfield's centre).
+ *
+ * # Why the ring radius is an argument and not an import
+ *
+ * `ringRadius` is a parameter because this function's contract is "an arc outside a circle of
+ * radius `ringRadius`" — a fact about two strokes, not about the game's tuning. Importing
+ * `geometry.ts#targetRingRadius` would put a gameplay number inside a drawing primitive that has
+ * no opinion about it, and would make the function untestable at a radius the game does not use.
+ * The caller passes `targetRingRadius('tap')`, so one radius per target stays in the one place
+ * that already owns it.
+ *
+ * The guarantee the test relies on is therefore by construction: `radius = ringRadius + gapPx`
+ * with `gapPx ≥ PLAYFIELD_STROKE_PX` means the bracket's inner stroke edge is strictly outside
+ * the ring's outer stroke edge, at any radius.
+ */
+export function bracketArc(args: {
+  /** The target's centre — a corner target's `hitTargetCentre`. */
+  target: Point;
+  /** The point the bracket opens toward: the playfield's centre, in the drawing. */
+  face: Point;
+  /** The ring radius the bracket must sit outside of. */
+  ringRadius: number;
+  gapPx?: number;
+  halfAngleDeg?: number;
+  segments?: number;
+}): BracketArc {
+  const gapPx = args.gapPx ?? BRACKET_GAP_PX;
+  const halfAngleDeg = args.halfAngleDeg ?? BRACKET_HALF_ANGLE_DEG;
+  const segments = args.segments ?? BRACKET_SEGMENTS;
+  const radius = args.ringRadius + gapPx;
+
+  const centreAngle = Math.atan2(args.face.y - args.target.y, args.face.x - args.target.x);
+  const halfAngleRad = (halfAngleDeg * Math.PI) / 180;
+  const startAngleRad = centreAngle - halfAngleRad;
+  const endAngleRad = centreAngle + halfAngleRad;
+
+  const points: Point[] = [];
+  for (let step = 0; step <= segments; step += 1) {
+    const angleRad = startAngleRad + ((endAngleRad - startAngleRad) * step) / segments;
+    points.push({
+      x: args.target.x + radius * Math.cos(angleRad),
+      y: args.target.y + radius * Math.sin(angleRad),
+    });
+  }
+
+  const path = points
+    .map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`)
+    .join(' ');
+
+  return {
+    radius,
+    startAngleRad,
+    endAngleRad,
+    start: points[0],
+    end: points[points.length - 1],
+    path,
   };
 }
 

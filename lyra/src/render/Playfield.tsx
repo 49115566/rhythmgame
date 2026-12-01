@@ -1,12 +1,13 @@
 /**
- * The playfield's static art — phase 3, milestone 5.
+ * The playfield's static art — phase 3, milestone 5; production art in phase 4, milestone 5.
  *
- * The song background, the four lane rays, the diamond, and the five targets (four corner
- * rings plus the break target at the playfield's centre). Everything here is drawn from
- * `@/game/geometry`, which is the layout contract: this file makes **no** geometry
- * decisions, it only turns the contract into Skia nodes. That is the milestone's own
- * framing — "§3.2's geometry is already exact in `geometry.ts`; this milestone only draws
- * it" — and it is what keeps the probe's numbers and the game's numbers identical.
+ * The song background, the playfield rectangle, the four lane rails, the diamond, and the five
+ * targets (four corner rings plus the break target at the playfield's centre). Everything here is
+ * drawn from `@/game/geometry` and `@/render/layout`, which are the layout contract and its
+ * drawing arithmetic: this file makes **no** geometry decisions and **no** arithmetic ones, it
+ * only turns them into Skia nodes. That is the milestone's own framing — "§3.2's geometry is
+ * already exact in `geometry.ts`; this milestone only draws it" — and it is what keeps the
+ * probe's numbers and the game's numbers identical.
  *
  * # The background bleed
  *
@@ -44,12 +45,70 @@
  * you can see" literally true, and what lets the break rim be the exact shape `A_BREAK`'s
  * expansion fills. The large radii are also why `geometry.ts` derives `layout.targetInset`:
  * an 80 px disc at a corner would otherwise hang off the playfield.
+ *
+ * # The Skia primitives this milestone chose — record kept here and in the mapping doc
+ *
+ * The plan recorded two capabilities as *assumed*, because the worktree had no `node_modules`
+ * to check them against, and nominated a fallback for each. Both were resolved in favour of the
+ * cheaper path, and these are the two decisions a reader needs:
+ *
+ * - **The halo is three stacked strokes, not `BlurMask`.** `@shopify/react-native-skia@2.14.0`
+ *   does ship `Blur` (a mask filter) and `BlurMask`, so the blur was available — but the
+ *   stacked-stroke idiom is the one this repository already uses in its own raster pipeline
+ *   (`tools/lib/svg.mjs#blurViaStrokes`: the same silhouette at increasing widths and low
+ *   opacity), and it has two advantages here beyond needing no filter support. It is
+ *   **deterministic in a gradient**: a mask-filter blur of a gradient-stroked line bleeds the
+ *   gradient's alpha in a way that depends on the device's filter implementation, while three
+ *   strokes each carry the same gradient definition and cannot disagree about it. And it is
+ *   **three nodes whose widths are arithmetic** (`railBandWidths`), so `playfield.test.ts` can
+ *   state the halo's half-width — which is exactly what the "rails stay on the canvas" and "rail
+ *   leads into its target" margins are measured against. A blurred stroke's effective width is
+ *   a rendering property the test could not see.
+ * - **The gradients are `LinearGradient` as a shape's child**, which is the idiom the package
+ *   documents (`<Line><LinearGradient start end colors /></Line>`): the shader replaces the
+ *   shape's paint, so one gradient definition drives all three rail strokes and the direction
+ *   cannot drift between them. The rail runs `wash` → `glow` along its own `from → to` vector,
+ *   and the diamond `#F2F2F7` → the song's `glow`. `PALETTE.lane` is kept as the rails' fallback
+ *   colour — the shape's own `color` is what would paint if a gradient silently failed — rather
+ *   than deleted the moment a gradient arrived.
+ *
+ * The bracket is drawn from a **path string built in `layout.ts`** (`bracketArc().path`): an
+ * arc is 60° of a 92 px circle, and sixteen short lines are indistinguishable from the arc at a
+ * 3 px stroke while being arithmetic a Node test can read. No arc primitive is relied on.
+ *
+ * # Static, and the scope guard that keeps it so
+ *
+ * Nothing in this file — or in `songPalette.ts` — takes `songTime`, a `Judgement`, or the
+ * diagnostics accumulator as an input, and nothing imports a clock. Beat-synced lane glow,
+ * particles, judgement pop and the break's expansion are phase 8's. `playfield.test.ts` asserts
+ * that by reading this file's source with comments stripped, so the guard is checkable rather
+ * than promised.
  */
 
-import { Image, Line, Path, Rect, Circle, Group, useImage } from '@shopify/react-native-skia';
+import { Image, Line, Path, Rect, Circle, Group, LinearGradient, RoundedRect, useImage } from '@shopify/react-native-skia';
 
 import type { AssetModule } from '@/assets/types';
 import { hitTargetCentre, targetRingRadius, type GameplayLayout, type Lane } from '@/game/geometry';
+import {
+  LANE_RAY_OPACITY,
+  PLAYFIELD_CORNER_RADIUS_PX,
+  PLAYFIELD_STROKE_PX,
+  RAIL_BAND_OPACITY,
+  bracketArc,
+  diamondVertexTicks,
+  railBandWidths,
+  railSpan,
+} from '@/render/layout';
+import type { SongPalette } from '@/render/songPalette';
+
+/*
+ * `PLAYFIELD_STROKE_PX`, `LANE_RAY_OPACITY`, `LANE_RAY_END_FRACTION` and
+ * `BACKGROUND_BRIGHTNESS_DEFAULT` keep their names, their meanings and their values. The first
+ * three moved to `@/render/layout` in phase 4's milestone 5 because the milestone's assertions
+ * have to measure the rails against them and a test cannot import a module that pulls in Skia;
+ * they are re-exported here so `app/game.tsx` and phase 8 read the same names they always did.
+ */
+export { LANE_RAY_OPACITY, LANE_RAY_END_FRACTION, PLAYFIELD_STROKE_PX } from '@/render/layout';
 
 /**
  * The default background brightness, 0–100.
@@ -63,37 +122,20 @@ import { hitTargetCentre, targetRingRadius, type GameplayLayout, type Lane } fro
 export const BACKGROUND_BRIGHTNESS_DEFAULT = 50;
 
 /**
- * The drawn rings' stroke width, design px. `Wireframe fact:` the wireframe's playfield
- * stroke is `3` (`01_gameplay_screen.json`, `layout.playfield.style.stroke_width_px`), and
- * the probe drew the targets to match at 3.
- */
-export const PLAYFIELD_STROKE_PX = 3;
-
-/**
- * `Tuning choice:` how strongly the lane rays sit against the background art.
+ * The wireframe's pencil-graphite idiom, restated for a dark stage.
  *
- * Lower than the diamond and the targets on purpose: the lanes are guides, the targets are
- * where the player aims. 0.28 is the phase-1 probe's value, which was looked at on a device
- * against a plain background, so it is a starting point rather than a measurement.
- */
-export const LANE_RAY_OPACITY = 0.28;
-
-/**
- * `Tuning choice:` how far along each lane its ray is drawn.
+ * These are **structure**, not song identity: the playfield rectangle, the diamond, the target
+ * rings and the ticks are the same colour on every song, so the song's own `glow` and `wash`
+ * (from `songPalette.ts`) are what read as that song. None of these three has a row in
+ * `tools/artgen/palettes.mjs`, which is why they are not mirrored there — see `songPalette.ts`.
  *
- * The lane runs from the spawn box's edge to the corner target, which is where a note
- * travels — but drawing the whole ray puts a bright line *under* every incoming note. The
- * ray therefore stops short of the ring, and 0.92 is far enough out to read as "this lane
- * ends at that target" while leaving the target's own ring legible.
+ * `lane` is kept as the rails' fallback colour, so a shape always has a paint of its own and a
+ * gradient that failed to mount would draw phase 3's line rather than nothing.
  */
-export const LANE_RAY_END_FRACTION = 0.92;
-
-/** The wireframe's pencil-graphite idiom, restated for a dark stage. */
 const PALETTE = {
   lane: '#5EE0C0',
   diamond: '#F2F2F7',
   target: '#F2F2F7',
-  breakTarget: '#FFD166',
 } as const;
 
 export type PlayfieldProps = {
@@ -114,6 +156,15 @@ export type PlayfieldProps = {
    * disagree with the lanes about how big the canvas is.
    */
   layout: GameplayLayout;
+  /**
+   * The song's colours — `SONG_PALETTE[songId]` from `@/render/songPalette`.
+   *
+   * **Required, not defaulted**, and deliberately so: there is exactly one call site, and a
+   * default would silently draw one song's colours on another — a bug that looks like art. Taking
+   * the resolved palette rather than a `songId` also keeps this component from importing the
+   * palette table, so the drawing depends on two colours rather than on the registry.
+   */
+  palette: SongPalette;
 };
 
 /** The background brightness formula: 100 is untouched, 0 is black. */
@@ -122,8 +173,14 @@ export function brightnessOverlayOpacity(brightness: number): number {
   return 1 - clamped / 100;
 }
 
-export function Playfield({ background, brightness = BACKGROUND_BRIGHTNESS_DEFAULT, layout }: PlayfieldProps) {
+export function Playfield({
+  background,
+  brightness = BACKGROUND_BRIGHTNESS_DEFAULT,
+  layout,
+  palette,
+}: PlayfieldProps) {
   const overlayOpacity = brightnessOverlayOpacity(brightness);
+  const bands = railBandWidths();
 
   /*
    * The background is a bundled PNG, so it has to be decoded into an `SkImage` before Skia
@@ -164,34 +221,113 @@ export function Playfield({ background, brightness = BACKGROUND_BRIGHTNESS_DEFAU
         />
       ) : null}
 
-      {/* The four lane rays, spawn point → almost the corner target. */}
+      {/*
+       * The playfield rectangle — `Wireframe fact:` the element `01_gameplay_screen.json` gives a
+       * `corner_radius_px` of 12 and the wireframe's own 3 px stroke. Phase 4's milestone 5 is the
+       * first time it is drawn; before it the wide playfield had no frame at all, so the field's
+       * edge was wherever the background's contrast happened to fall.
+       *
+       * Drawn **under** the rails and the diamond: it is the field's edge, so a lane that runs to
+       * a corner target must cross it rather than be clipped by it, and the diamond's top and
+       * bottom vertices sit exactly *on* the top and bottom edges — inverting the order would put
+       * the frame's stroke over the diamond's points.
+       */}
+      <RoundedRect
+        x={layout.playfield.x}
+        y={layout.playfield.y}
+        width={layout.playfield.width}
+        height={layout.playfield.height}
+        r={PLAYFIELD_CORNER_RADIUS_PX}
+        color={PALETTE.target}
+        style="stroke"
+        strokeWidth={PLAYFIELD_STROKE_PX}
+        opacity={0.4}
+      />
+
+      {/*
+       * The four lane rails — three stacked strokes each, widest and faintest first, so the
+       * halo sits under the glow and the glow under the core.
+       *
+       * `LANE_RAY_OPACITY` is applied once, here, rather than on each band: the constant means
+       * "how strongly the lane sits against the background", and `RAIL_BAND_OPACITY` carries the
+       * weighting *within* that. Applied per band, moving the lane dial would change the bands'
+       * ratios too.
+       *
+       * The gradient is defined once per lane and handed to all three strokes, because they share
+       * one `start`/`end`: three definitions would be three chances for the direction to drift.
+       */}
       {layout.lanes.map(lane => (
-        <LaneRay key={`lane-${lane.id}`} lane={lane} />
+        <LaneRail key={`lane-${lane.id}`} lane={lane} palette={palette} bands={bands} />
       ))}
 
-      {/* The diamond: a fixed-proportion rhombus, one committed path string per layout. */}
+      {/*
+       * The diamond: a fixed-proportion rhombus, one committed path string per layout, stroked
+       * with a two-colour gradient from the neutral structure colour to the song's glow. The
+       * neutral end is what keeps the diamond reading as *structure* — it shares the playfield
+       * rectangle's colour at its top vertex and gains the song's identity toward its right and
+       * left points. A `wash → glow` gradient was the alternative and was rejected: it would make
+       * the diamond the same hue as the rails, and the diamond is the thing a player's eye should
+       * find first.
+       */}
       <Path
         path={layout.diamondPath}
         color={PALETTE.diamond}
         strokeWidth={PLAYFIELD_STROKE_PX}
         style="stroke"
-        opacity={0.55}
-      />
+        opacity={0.55}>
+        <LinearGradient
+          start={layout.diamond[0]}
+          end={layout.diamond[1]}
+          colors={[PALETTE.diamond, palette.glow]}
+        />
+      </Path>
 
-      {/* The four corner hit targets, as rings, at each lane's own inset target. */}
+      {/* A short tick at each vertex, pointing inward — see `layout.ts#diamondVertexTicks`. */}
+      {diamondVertexTicks(layout.diamond).map(tick => (
+        <Line
+          key={`tick-${tick.vertex.x}-${tick.vertex.y}`}
+          p1={tick.vertex}
+          p2={tick.tip}
+          color={PALETTE.diamond}
+          strokeWidth={PLAYFIELD_STROKE_PX}
+          style="stroke"
+          opacity={0.7}
+        />
+      ))}
+
+      {/*
+       * The four corner hit targets, as rings, at each lane's own inset target — plus a corner
+       * bracket just outside each ring. The bracket is a corner mark, not a second ring: it is
+       * 60° of an arc at `ringRadius + BRACKET_GAP_PX`, so its inner stroke edge clears the ring's
+       * outer edge by `BRACKET_GAP_PX − PLAYFIELD_STROKE_PX` — `layout.ts#bracketArc` states why
+       * that is by construction rather than by a measured number here.
+       */}
       {layout.lanes.map(lane => {
         const centre = hitTargetCentre(lane);
+        const bracket = bracketArc({
+          target: centre,
+          face: layout.centre,
+          ringRadius: targetRingRadius('tap'),
+        });
         return (
-          <Circle
-            key={`target-${lane.id}`}
-            cx={centre.x}
-            cy={centre.y}
-            r={targetRingRadius('tap')}
-            color={PALETTE.target}
-            strokeWidth={PLAYFIELD_STROKE_PX}
-            style="stroke"
-            opacity={0.75}
-          />
+          <Group key={`target-${lane.id}`}>
+            <Circle
+              cx={centre.x}
+              cy={centre.y}
+              r={targetRingRadius('tap')}
+              color={PALETTE.target}
+              strokeWidth={PLAYFIELD_STROKE_PX}
+              style="stroke"
+              opacity={0.75}
+            />
+            <Path
+              path={bracket.path}
+              color={PALETTE.target}
+              strokeWidth={PLAYFIELD_STROKE_PX}
+              style="stroke"
+              opacity={0.6}
+            />
+          </Group>
         );
       })}
 
@@ -205,12 +341,16 @@ export function Playfield({ background, brightness = BACKGROUND_BRIGHTNESS_DEFAU
        * it is the largest thing on the field, and it should read as the rim the phase-8
        * expansion fills rather than as a solid disc competing with the notes. The expansion
        * itself is phase 8's; this milestone owns the static rim.
+       *
+       * In the song's `glow` since phase 4's milestone 5 — the one target that is the song's
+       * colour rather than the neutral structural one, because a break is the field's centrepiece
+       * and the rim is the largest single mark of the song's identity on screen.
        */}
       <Circle
         cx={layout.centre.x}
         cy={layout.centre.y}
         r={targetRingRadius('break')}
-        color={PALETTE.breakTarget}
+        color={palette.glow}
         strokeWidth={PLAYFIELD_STROKE_PX}
         style="stroke"
         opacity={0.35}
@@ -220,35 +360,45 @@ export function Playfield({ background, brightness = BACKGROUND_BRIGHTNESS_DEFAU
 }
 
 /**
- * One lane ray, shortened at its outer end.
+ * One lane rail: three stacked strokes along a single segment, all sharing one gradient.
  *
- * The shortening is applied to the lane's own `from` → `to` vector rather than to an axis,
- * because the four lanes have four different directions — see `geometry.ts#laneLength`. Their
- * lengths are equal since phase 4 centred the spawn box, but a fixed-pixel ray would still end
- * at a different fraction of each lane, because each travels a different distance on each
- * axis.
+ * The shortening is `layout.ts#railSpan`'s, not this file's: the segment's `end`,
+ * `endGapToTarget` and length are the numbers `playfield.test.ts` asserts against, so re-deriving
+ * `LANE_RAY_END_FRACTION` here would let the drawing and the test disagree while both looked
+ * right.
  *
- * Since phase 4's milestone 2 a lane's `to` is the *inset* hit target, `layout.targetInset`
- * inside the corner, so a ray ending at 0.92 leaves `0.08 × laneLength + targetInset` px before
- * the corner — ≈237 px at the reference width (0.08 × 524.93 + 195), not the ≈34 px it was when
- * `to` was the corner itself. It still reads as "this lane ends at that target", and the gap is
- * now large enough to hold the 80 px ring milestone 4 draws there without the ray running under
- * it; the number did not need to change, only its description.
+ * The bands are drawn widest first because Skia composes in document order: the halo must be
+ * underneath the glow, and the glow underneath the core, or the faint outer band would paint over
+ * the bright line it is meant to surround.
  */
-function LaneRay({ lane }: { lane: Lane }) {
-  const end = {
-    x: lane.from.x + (lane.to.x - lane.from.x) * LANE_RAY_END_FRACTION,
-    y: lane.from.y + (lane.to.y - lane.from.y) * LANE_RAY_END_FRACTION,
-  };
+function LaneRail({
+  lane,
+  palette,
+  bands,
+}: {
+  lane: Lane;
+  palette: SongPalette;
+  bands: ReturnType<typeof railBandWidths>;
+}) {
+  const span = railSpan(lane);
+
+  const stroke = (width: number, opacity: number) => (
+    <Line
+      p1={span.start}
+      p2={span.end}
+      color={PALETTE.lane}
+      strokeWidth={width}
+      style="stroke"
+      opacity={opacity}>
+      <LinearGradient start={span.start} end={span.end} colors={[palette.wash, palette.glow]} />
+    </Line>
+  );
 
   return (
-    <Line
-      p1={lane.from}
-      p2={end}
-      color={PALETTE.lane}
-      strokeWidth={PLAYFIELD_STROKE_PX}
-      style="stroke"
-      opacity={LANE_RAY_OPACITY}
-    />
+    <Group opacity={LANE_RAY_OPACITY}>
+      {stroke(bands.halo, RAIL_BAND_OPACITY.halo)}
+      {stroke(bands.glow, RAIL_BAND_OPACITY.glow)}
+      {stroke(bands.core, RAIL_BAND_OPACITY.core)}
+    </Group>
   );
 }
