@@ -110,17 +110,38 @@ export const ALPHA_RAMP_PROGRESS = 0.08;
  * the target so a missed note keeps travelling outward instead of vanishing at the ring
  * it failed to hit — the milestone asks for exactly that.
  *
- * **1.2 is thin since phase 4's milestone 1, and deliberately unchanged here.** The lane is
- * now 599.93 px at the reference width with its `to` inset 120 px from the playfield corner,
- * so progress 1.2 travels `0.2 × 599.93 = 119.99` px past the target — i.e. essentially onto
- * the corner at `x = 48`, leaving ~15 px of slack for the largest frame (measured:
- * `default/break` at progress 1.2). It passes at 1600, which is what `playfield.test.ts`
- * asserts. Milestone 2 extends that sweep to a device-width canvas, where the same 1.2 does
- * *not* fit; the fix there is this bound or `HIT_TARGET_INSET_PX`, not a hand-placed
- * exception. Re-deriving it here would be taking milestone 2's decision.
+ * # Why 1.15 rather than phase 3's 1.2 — phase 4, milestone 2
+ *
+ * The overshoot past the target is `(bound − 1) × laneLength`, and `laneLength` grows with
+ * the canvas width (599.934 px at the reference width, 816.218 at 2166) while the corner's
+ * distance from the canvas edge does not. So a *fraction* of the lane stops being a safe
+ * distance the moment the playfield spans the device:
+ *
+ * | canvas width | overshoot at 1.2 | largest frame's left edge at 1.2 | last safe bound |
+ * |---|---|---|---|
+ * | 1600 (reference) | 119.99 px | 16.57 | 1.229 |
+ * | 2027 (measured phone) | 152.36 px | 0.15 | 1.200 |
+ * | 2166 (a 19.5:9 canvas) | 163.24 px | **−6.09** | 1.192 |
+ * | 2600 | 197.30 px | **−25.74** | 1.173 |
+ *
+ * The largest frame at these bounds is `primary/tap` — a 194 px frame at `NOTE_SCALE_AT_TARGET`
+ * — not the break, because a break is drawn stationary at the layout centre and never
+ * travels a lane. At 1.15 the worst clearance across every frame, lane and skin is
+ * 44.74 px at the reference width, 36.84 at 2027, 33.43 at 2166 and 22.57 at 2600 (all
+ * measured, worst case `primary/tap` at the bound), so the widest tested canvas still has
+ * 0.023 of progress — 23 px of travel — before it reaches its own 1.173 limit. The sweep in
+ * `playfield.test.ts` is the authority for that claim.
+ *
+ * 1.15 keeps the phase-3 requirement — a missed note still travels past the ring for a
+ * visible stretch rather than vanishing on it — while stopping short of the canvas edge on
+ * every width the layout supports. The alternative fix, raising `HIT_TARGET_INSET_PX`, was
+ * rejected: it would need ≥ 128 px at 2166 and ≥ 144 at 2600, i.e. a *wider* inset than the
+ * layout's own 120, which is the "playfield stops spanning the device" regression the inset
+ * clamp exists to prevent. Moving this bound is a one-constant change; widening the inset
+ * would have moved the geometry milestone 1 owns.
  */
 export const CULL_MIN_PROGRESS = 0;
-export const CULL_MAX_PROGRESS = 1.2;
+export const CULL_MAX_PROGRESS = 1.15;
 
 /**
  * How far a note has travelled along its lane, as a fraction of the lane.
@@ -474,13 +495,21 @@ export function spriteBoundsAt(
   return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 }
 
-/** Whether a design-px rect is fully inside the 1600×1000 canvas. Half a pixel of slack
- * for the floats `rayBoxExit` produces. */
-export function rectInsideCanvas(rect: Rect, slackPx = 0.5): boolean {
+/**
+ * Whether a design-px rect is fully inside a `canvasWidth` × 1000 canvas. Half a pixel of
+ * slack for the floats `rayBoxExit` produces.
+ *
+ * `canvasWidth` is required since phase 4 milestone 2, and deliberately **not** defaulted:
+ * gameplay's canvas is as wide as the device, so a caller that forgot to pass a width would
+ * silently be checked against 1600 and would pass while a note was drawn off a 2027-wide
+ * screen. Every call site has the number it needs — a layout's `canvasWidth`, or the width
+ * the sweep is iterating.
+ */
+export function rectInsideCanvas(rect: Rect, canvasWidth: number, slackPx = 0.5): boolean {
   return (
     rect.x >= -slackPx &&
     rect.y >= -slackPx &&
-    rect.x + rect.width <= DESIGN_CANVAS.width + slackPx &&
+    rect.x + rect.width <= canvasWidth + slackPx &&
     rect.y + rect.height <= DESIGN_CANVAS.height + slackPx
   );
 }

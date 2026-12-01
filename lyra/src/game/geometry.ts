@@ -61,21 +61,31 @@ export type Pct = { x: number; y: number; w: number; h: number };
 /** A `*_pct` point from the wireframe: percentage of the canvas, per axis. */
 export type PointPct = { x: number; y: number };
 
-/** Percentage box → design px on the **reference** 1600×1000 canvas. */
-export function pctRectToCanvas(rect: Pct): Rect {
+/**
+ * Percentage box → design px on `canvas`, which defaults to the **reference**
+ * 1600×1000 canvas.
+ *
+ * The `canvas` parameter is phase 4 milestone 2's, and it is what makes a `bounds_pct` a
+ * percentage *of something* rather than a percentage of 1600: gameplay's canvas is as wide
+ * as the device, so the HUD's boxes have to be measured against `StageMetrics.canvas`
+ * instead of the wireframe's. The percentages themselves do not change — that is the whole
+ * point — only the canvas they are applied to. Existing callers pass nothing and are
+ * unchanged.
+ */
+export function pctRectToCanvas(rect: Pct, canvas: Size = DESIGN_CANVAS): Rect {
   return {
-    x: (rect.x / 100) * DESIGN_CANVAS.width,
-    y: (rect.y / 100) * DESIGN_CANVAS.height,
-    width: (rect.w / 100) * DESIGN_CANVAS.width,
-    height: (rect.h / 100) * DESIGN_CANVAS.height,
+    x: (rect.x / 100) * canvas.width,
+    y: (rect.y / 100) * canvas.height,
+    width: (rect.w / 100) * canvas.width,
+    height: (rect.h / 100) * canvas.height,
   };
 }
 
-/** Percentage point → design px on the **reference** 1600×1000 canvas. */
-export function pctPointToCanvas(point: PointPct): Point {
+/** Percentage point → design px on `canvas`, defaulting to the **reference** canvas. */
+export function pctPointToCanvas(point: PointPct, canvas: Size = DESIGN_CANVAS): Point {
   return {
-    x: (point.x / 100) * DESIGN_CANVAS.width,
-    y: (point.y / 100) * DESIGN_CANVAS.height,
+    x: (point.x / 100) * canvas.width,
+    y: (point.y / 100) * canvas.height,
   };
 }
 
@@ -434,6 +444,18 @@ export function gameplayLayout(canvasWidth: number): GameplayLayout {
  * Milestone 2 threads a device layout through them instead.
  */
 const reference: GameplayLayout = gameplayLayout(DESIGN_CANVAS.width);
+
+/**
+ * The reference instance itself, `gameplayLayout(1600)` — **the default layout**.
+ *
+ * The named exports below are its fields, which is what keeps phase 3's imports working.
+ * Exporting the instance as well is milestone 2's: `song.ts` needs a layout to default its
+ * optional `layout` argument to, and `gameplayLayout(DESIGN_CANVAS.width)` at that call site
+ * would be a *second* reference instance — structurally equal, but not the same object, so
+ * it would be the second spelling of "the reference layout" and could drift the moment one
+ * width argument changed. One instance, one name.
+ */
+export const REFERENCE_LAYOUT: GameplayLayout = reference;
 
 /*
  * A note on the wireframe's own numbers, kept as prose because they no longer describe the

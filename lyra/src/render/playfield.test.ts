@@ -30,7 +30,15 @@ import { describe, test } from 'node:test';
 
 import { ATLAS_MAP, ATLAS_SIZE, frameFor } from '@/assets/atlas';
 import { NOTE_TYPES, SKIN_IDS } from '@/assets/types';
-import { LANES, laneAngleDeg, laneLength, laneUnitOutward, hitTargetCentre } from '@/game/geometry';
+import {
+  LANES,
+  gameplayLayout,
+  hitTargetCentre,
+  laneAngleDeg,
+  laneLength,
+  laneUnitOutward,
+  type Lane,
+} from '@/game/geometry';
 import {
   ALPHA_RAMP_PROGRESS,
   CULL_MAX_PROGRESS,
@@ -72,6 +80,38 @@ const SOURCE_SCALE = NOTE_CELL_DESIGN_PX / CELL_SIZE;
 
 /** The default note speed's travel, `travelMsFor(11)` — the chart's own number. */
 const TRAVEL_MS = 16000 / 11;
+
+/**
+ * The canvas widths the sprite sweep covers.
+ *
+ * - **1600** — `gameplayLayout(1600)` is the reference instance, i.e. the layout every phase-3
+ *   assertion in this file was written against. It stays as that regression pin.
+ * - **2027** — what the measured 750 × 370 safe area implies for a real phone
+ *   (`geometry.test.ts` pins the same three numbers, and its comment derives this one).
+ * - **2166** — a 19.5:9 canvas, which is the aspect the shipping iPhone actually reports.
+ *
+ * 2027 is not enough on its own: at `CULL_MAX_PROGRESS = 1.2` the widest frame cleared the edge
+ * by 0.15 px there and was 6.09 px *outside* at 2166, because the overshoot past the target is a
+ * fraction of a lane and the lane grows with the canvas. Two widths of {1600, 2027} would have
+ * gone green on a build that clips a note on the phone. 2166 is here to make that visible, and
+ * the bound in `layout.ts` was re-derived until all three passed.
+ */
+const SWEEP_CANVAS_WIDTHS = [1600, 2027, 2166] as const;
+
+/**
+ * `CULL_MIN_PROGRESS` → `CULL_MAX_PROGRESS` in 1 % steps, plus the exact endpoints.
+ *
+ * A function rather than a constant because it is evaluated per lane in the sweep above only
+ * conceptually — the value never changes, but building it next to the loop that documents why it
+ * spans the *cull bound* keeps the two from drifting apart if the bound moves.
+ */
+function sweepProgresses(): number[] {
+  const progresses: number[] = [CULL_MIN_PROGRESS, CULL_MAX_PROGRESS];
+  for (let step = 0; step <= 100; step += 1) {
+    progresses.push(CULL_MIN_PROGRESS + ((CULL_MAX_PROGRESS - CULL_MIN_PROGRESS) * step) / 100);
+  }
+  return progresses;
+}
 
 function approx(actual: number, expected: number, tolerance = EPSILON): void {
   assert.ok(
@@ -282,34 +322,72 @@ describe('sprites stay on the canvas', () => {
     }
   });
 
-  test('the destination rect is inside the stage for every lane, frame and progress', () => {
-    // Deliberately every frame of every type, not one representative: a break's 208×199 ink
-    // is the largest and a slide's rotation is the one that sticks out furthest, so the
-    // bound is only meaningful if it holds for all ten.
+  test('the destination rect is inside the canvas for every lane, frame and progress, at every width', () => {
+    // Deliberately every frame of every type, not one representative: `primary/tap`'s 194 px
+    // frame and `default/break`'s 208 px ink are the largest, and a slide's rotation is the one
+    // that sticks out furthest, so the bound is only meaningful if it holds for all ten.
+    //
+    // # Three widths, because two would have hidden the bug
+    //
+    // Phase 4's milestone 2 put the playfield on a device-width canvas, and the overshoot past
+    // the target is `(CULL_MAX_PROGRESS − 1) × laneLength` — a *fraction* of a lane that grows
+    // with the width, against an inset that does not. At 1.2 the worst frame's left edge was
+    // 0.15 px inside the canvas at 2027 and **6.09 px outside** at 2166, a real 19.5:9 canvas.
+    // A sweep of {1600, 2027} would therefore have gone green while the phone the build ships
+    // on clipped a note, so 2166 is here as the width that makes the failure visible.
+    // `layout.ts#CULL_MAX_PROGRESS` records the table; this loop is its authority.
     let checked = 0;
-    for (const lane of LANES) {
-      for (const skin of SKIN_IDS) {
-        for (const type of NOTE_TYPES) {
-          const frame = frameFor(skin, type);
-          for (const slideDir of type === 'slide' ? (['outward', 'inward'] as const) : ([undefined] as const)) {
-            const rotation = spriteRotationRad(type, laneAngleDeg(lane), slideDir);
 
-            // 0 → the cull bound in 1 % steps, plus the exact endpoints.
-            const progresses: number[] = [CULL_MIN_PROGRESS, CULL_MAX_PROGRESS];
-            for (let step = 0; step <= 100; step += 1) {
-              progresses.push(CULL_MIN_PROGRESS + ((CULL_MAX_PROGRESS - CULL_MIN_PROGRESS) * step) / 100);
-            }
+    for (const width of SWEEP_CANVAS_WIDTHS) {
+      const layout = gameplayLayout(width);
 
-            for (const progress of progresses) {
-              const bounds = spriteBoundsAt(lane, progress, frame, SOURCE_SCALE, rotation);
-              assert.ok(
-                rectInsideCanvas(bounds),
-                `${lane.id} ${skin}/${type}${slideDir ? `/${slideDir}` : ''} at progress ${progress} ` +
-                  `is outside the canvas: ${JSON.stringify(bounds)}`,
-              );
-              checked += 1;
+      // The notes that travel a lane. A break is *not* one of them — see below.
+      for (const lane of layout.lanes) {
+        for (const skin of SKIN_IDS) {
+          for (const type of NOTE_TYPES) {
+            if (type === 'break') continue;
+            const frame = frameFor(skin, type);
+            for (const slideDir of type === 'slide' ? (['outward', 'inward'] as const) : ([undefined] as const)) {
+              const rotation = spriteRotationRad(type, laneAngleDeg(lane), slideDir);
+
+              for (const progress of sweepProgresses()) {
+                const bounds = spriteBoundsAt(lane, progress, frame, SOURCE_SCALE, rotation);
+                assert.ok(
+                  rectInsideCanvas(bounds, width),
+                  `${width}px canvas: ${lane.id} ${skin}/${type}${slideDir ? `/${slideDir}` : ''} ` +
+                    `at progress ${progress} is outside the canvas: ${JSON.stringify(bounds)}`,
+                );
+                checked += 1;
+              }
             }
           }
+        }
+      }
+
+      /*
+       * A break, modelled the way `song.ts` and `NoteSprite.tsx` actually draw it.
+       *
+       * `song.ts` gives a break `target = layout.centre` and lane 0's geometry as an inert
+       * placeholder, and `NoteSprite` draws it from `note.target` to `note.target` at rotation
+       * 0. So it is **stationary at the centre**, not travelling each of four lanes — sweeping
+       * it over the lanes, as this test used to, modelled a picture the renderer cannot
+       * produce. At 1600 the error was invisible (a break's y does not move either way); at
+       * 2027 the wrong model put its ink at x = −1.71 px, i.e. a red test caused by the test.
+       *
+       * Its *size* does still depend on progress (`noteScaleAt`), so the sweep covers every
+       * progress rather than one placement: the largest ink is at the cull bound.
+       */
+      const breakLane: Lane = { id: 'upperLeft', from: layout.centre, to: layout.centre };
+      for (const skin of SKIN_IDS) {
+        const frame = frameFor(skin, 'break');
+        for (const progress of sweepProgresses()) {
+          const bounds = spriteBoundsAt(breakLane, progress, frame, SOURCE_SCALE, 0);
+          assert.ok(
+            rectInsideCanvas(bounds, width),
+            `${width}px canvas: break ${skin} at progress ${progress} is outside the canvas: ` +
+              JSON.stringify(bounds),
+          );
+          checked += 1;
         }
       }
     }

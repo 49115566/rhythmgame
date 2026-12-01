@@ -56,6 +56,54 @@ export type StageMetrics = {
 };
 
 /**
+ * The safe-area-adjusted area a stage has to fit inside, in screen px (dp).
+ *
+ * Split out so the ratio below is written once: `computeStageRect` needs the two sides, and
+ * the device-aspect accessor needs their quotient. Every value is already floored at 0, so
+ * a first frame with no measurements yet reports a zero-sized area rather than a negative
+ * one.
+ */
+function availableArea(window: WindowSize, insets: Insets): { width: number; height: number } {
+  return {
+    width: Math.max(0, window.width - insets.left - insets.right),
+    height: Math.max(0, window.height - insets.top - insets.bottom),
+  };
+}
+
+/**
+ * The safe area's own aspect ratio, or `0` for an area that has not been measured yet.
+ *
+ * This is the number `computeStageRect` compares a requested `aspect` against, exposed since
+ * phase 4 milestone 2 because gameplay wants to *be* the safe area: passing this value as the
+ * stage's `aspect` makes `stageWidth × stageHeight` the whole available rectangle, which is
+ * exactly what removes the 16:10 letterbox and lets the playfield span the phone.
+ *
+ * It exists as a function rather than as a second copy of the subtraction in `game.tsx` for
+ * the reason this codebase keeps giving: the clamp-and-subtract arithmetic has one home, so a
+ * route cannot disagree with `DesignStage` about how much screen there is.
+ */
+export function availableAspect(window: WindowSize, insets: Insets): number {
+  const area = availableArea(window, insets);
+  return area.height > 0 ? area.width / area.height : 0;
+}
+
+/**
+ * The aspect a **device-filling** stage should ask for: the safe area's own shape, falling
+ * back to `DESIGN_STAGE_ASPECT` while the window or its insets are still unmeasured.
+ *
+ * The fallback is what keeps the first frame drawing the shipped 16:10 stage instead of a
+ * degenerate one. `useSafeAreaInsets()` can report zeros before its provider has metrics, and
+ * `availableAspect` legitimately returns `0` then; feeding that straight to
+ * `computeStageRect` would make `stageHeight = availableWidth / 0 = Infinity`. One frame of
+ * 16:10, corrected as soon as the insets arrive, is the same self-correcting behaviour
+ * `DesignStage`'s own comment documents.
+ */
+export function deviceAspect(window: WindowSize, insets: Insets): number {
+  const aspect = availableAspect(window, insets);
+  return aspect > 0 ? aspect : DESIGN_STAGE_ASPECT;
+}
+
+/**
  * The largest `aspect`-shaped rectangle inside the safe-area-adjusted area.
  *
  * `aspect` defaults to `DESIGN_STAGE_ASPECT` (16:10), which is every screen but gameplay:
@@ -79,11 +127,12 @@ export type StageMetrics = {
  * available area and cause clipping.
  */
 export function computeStageRect(window: WindowSize, insets: Insets, aspect: number = DESIGN_STAGE_ASPECT): StageMetrics {
-  const availableWidth = Math.max(0, window.width - insets.left - insets.right);
-  const availableHeight = Math.max(0, window.height - insets.top - insets.bottom);
+  const available = availableArea(window, insets);
+  const availableWidth = available.width;
+  const availableHeight = available.height;
 
-  const availableAspect = availableHeight > 0 ? availableWidth / availableHeight : 0;
-  const heightConstrained = availableAspect > aspect;
+  const windowAspect = availableHeight > 0 ? availableWidth / availableHeight : 0;
+  const heightConstrained = windowAspect > aspect;
 
   const stageHeight = heightConstrained ? availableHeight : availableWidth / aspect;
   const stageWidth = heightConstrained ? availableHeight * aspect : availableWidth;

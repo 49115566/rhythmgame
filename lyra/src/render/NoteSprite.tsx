@@ -53,7 +53,7 @@ import { Group, Image, select, useImage, type SkImage } from '@shopify/react-nat
 import { ATLAS_MAP, frameFor } from '@/assets/atlas';
 import { NOTE_SKIN_ATLAS } from '@/assets/registry';
 import type { SkinId } from '@/assets/types';
-import { PLAYFIELD_CENTRE, laneAngleDeg, laneLength } from '@/game/geometry';
+import { laneAngleDeg, laneLength } from '@/game/geometry';
 import type { NoteInstance } from '@/game/types';
 import {
   NOTE_CELL_DESIGN_PX,
@@ -107,12 +107,16 @@ export type NoteSpriteProps = {
 export function NoteSprite({ note, image, songTime, travelMs }: NoteSpriteProps) {
   /*
    * A break is drawn at the playfield's centre, not on its lane. `song.ts` hoists
-   * `target: PLAYFIELD_CENTRE` for exactly this reason and leaves `geometry` as lane 0's —
+   * `target: layout.centre` for exactly this reason and leaves `geometry` as lane 0's —
    * a placeholder that must never be drawn, or a break would fly down the upper-left lane.
+   *
+   * `note.target` rather than a layout prop: it *is* the centre for a break, hoisted at
+   * resolve time, so taking it here keeps the prop surface at four stable primitives and
+   * cannot disagree with the layout the song was resolved against.
    */
   const isBreak = note.type === 'break';
-  const from = isBreak ? PLAYFIELD_CENTRE : note.geometry.from;
-  const to = isBreak ? PLAYFIELD_CENTRE : note.geometry.to;
+  const from = isBreak ? note.target : note.geometry.from;
+  const to = isBreak ? note.target : note.geometry.to;
 
   const frame = frameFor(NOTE_SKIN_ID, note.type);
 
