@@ -3,16 +3,35 @@
 The method for settling phase 3's timing risk, the tables the single device session fills, and the
 retirement criterion the phase is judged against.
 
-**Status:** the method is complete and the instrument exists; **no measurement has been recorded yet.**
-Every cell that needs a device session reads `TBD` or `not recorded`, and those two strings are
-deliberate — milestone 9's closing gate greps for exactly them, so a prettier placeholder would silently
-disable the gate rather than satisfy it. Nothing in this document is a result until the session replaces
-those strings with numbers.
+**Status:** the method is complete, the instrument exists, and the closing gate is a script
+(`npm run doc:check`) — but **no measurement has been recorded yet**, so the gate is open and the phase
+is not green. Every **data cell** that needs a device session still reads `TBD` or `not recorded`. Those
+two strings are deliberate and are exactly what the checker looks for: a `TBD` is a cell nobody measured,
+so replacing one with a dash, an estimate, or a prettier word would not satisfy the gate — it would hide
+it. Nothing in this document is a result until the session replaces those cells with numbers.
 
 Related: `project-description.md` §5.1 risks 1–2 (§3.2 for the Offset and Note Speed settings),
 `phase-3-implementation-plan.md` decisions 2 and 3 and milestones 8–9, `docs/device-testing.md` (phase
 1's session, whose report style §6 reuses and whose §8 recorded the 32.6 ms point measurement this
 document turns into a distribution), and `lyra/src/game/tuning.ts` (the values §7 tables).
+
+### Milestone 9, as of this commit
+
+Milestone 9 built the **gate** and the **procedure**; it did **not** run the session, because the
+session needs a physical iPhone and this work ran without one. What that means, stated plainly so the
+next reader is not misled:
+
+- **No number here is invented.** Every cell a phone must produce is still a placeholder, and the gate
+  reports them rather than hiding them.
+- **`tuning.ts` and `clock.ts` are unchanged.** With no calibration, no distribution and no per-gesture
+  delta, there is no evidence that any constant should move — and a tuning pass that edits a constant
+  without evidence is the one thing this document exists to prevent.
+- **The phase is not green.** `npm run doc:check` exits non-zero on this document, by design.
+- **What milestone 9 did deliver:** the run order (§2.4–§2.6), the attempt log (§2.8), a per-row source
+  for every fact (§3), and the closing gate as a script with a two-directional self-test (§10).
+
+The next step is a person with a phone: run §2, paste the two blocks into §3, and `npm run doc:check`
+is what says the phase may be called green.
 
 ---
 
@@ -158,28 +177,54 @@ recommendation is just as valid and must not be "corrected" to zero.
 The recommendation is two effects in one number. Do not record it as "the audio latency" until the touch
 timestamp offset has been measured; §5 says why.
 
+### 2.8 Attempt log
+
+One row per attempt, in order. §1's "on the date in the attempt log" and §9's "Recorded by / at" both
+point here, and the reason it exists is that a session that fails halfway is still evidence: an attempt
+that produced no distributions because the clock stalled is a finding about the clock, and the next
+attempt needs to know it happened rather than rediscovering it.
+
+| # | Date and time | Route(s) run | Outcome (completed / abandoned, and why) | Report block pasted into |
+|---|---|---|---|---|
+| 1 | TBD | TBD | TBD | TBD |
+
+A second attempt gets a second row and its own §3–§5 transcription; if the two disagree, record both and
+say which one §8's verdict is based on, rather than averaging them.
+
 ---
 
 ## 3. Measurement table
 
-Transcribe from the report block. `TBD` means *not yet measured by a device session* — it is the
-literal string the closing gate looks for, so do not replace it with a dash.
+Transcribe from the block named in each section's **Source** column — there are two blocks and they
+carry different facts (§3.1). `TBD` in a **Value** cell means *not yet measured by a device session*; it
+is the literal string `npm run doc:check` looks for in data cells, so do not replace it with a dash.
 
 ### 3.1 Session environment
 
-| Fact | Value |
-|---|---|
-| Date and time (from the report block's `session:` line) | TBD |
-| Device model (model id) | TBD |
-| iOS version (build) | TBD |
-| Expo Go version · execution environment | TBD |
-| Project SDK version | TBD |
-| Stage · scale · bound | TBD |
-| Ringer switch at the session | TBD |
-| Low Power Mode at the session | TBD |
-| Network (LAN or tunnel) | TBD |
-| **Audio output route** (speaker / wired / Bluetooth / AirPlay) | TBD |
-| Which route was used (A `/dev/clock`, B `/game`, or both) | TBD |
+**Two blocks, not one.** The gameplay diagnostics block (`/game`'s **Copy report**) carries only
+`song:`, `stage:` and `session:` — it has no device, OS or SDK lines, and adding them would mean this
+milestone editing milestone 8's `diagnostics.ts` for a fact it does not measure. The device facts come
+from **phase 1's harness block** (`/` → *Copy report*, `src/spike/SpikeReport.tsx`), which prints
+`device:`, `ios:`, `sdk:` and `expo go:` in the same session. The left column says which block or
+observation each row comes from, so nobody hunts for a line that does not exist.
+
+| Fact | Source | Value |
+|---|---|---|
+| Date and time | `session:` line of either block | TBD |
+| Device model (name · model id) | phase-1 harness block, `device:` line | TBD |
+| iOS version (build) | phase-1 harness block, `ios:` line | TBD |
+| Expo Go version · execution environment | phase-1 harness block, `expo go:` line | TBD |
+| Project SDK version | phase-1 harness block, `sdk:` line | TBD |
+| Stage · scale · bound | phase-1 harness block, `stage:` line (the gameplay block has stage size only, no scale) | TBD |
+| Ringer switch at the session | observed — §2.2 item 3 | TBD |
+| Low Power Mode at the session | observed — §2.2 item 4 | TBD |
+| Network (LAN or tunnel) | observed — §2.3 | TBD |
+| **Audio output route** (speaker / wired / Bluetooth / AirPlay) | observed — §2.2 | TBD |
+| Which route was used (A `/dev/clock`, B `/game`, or both) | observed | TBD |
+
+If phase 1's harness block is not copied, the device facts are missing rather than inferred: record them
+from the phone's own Settings → General → About, and say so in the Value column, because a model id typed
+from memory is not the same claim as one the app printed.
 
 ### 3.2 Status interval · ms
 
@@ -207,14 +252,21 @@ the signed mean is kept separate because a systematic sign is output latency, no
 
 ### 3.4 Clock health
 
-| Fact | Value |
-|---|---|
-| Status updates received | TBD |
-| Accepted samples | TBD |
-| Rejected: duplicate / non-monotone / backwards / invalid | TBD |
-| `degraded` observed during the song (yes/no, and roughly when) | TBD |
+| Fact | Source | Value |
+|---|---|---|
+| Status updates received | either block (`clock updates:` / `status updates:`) | TBD |
+| Accepted samples | either block | TBD |
+| Rejected: duplicate / non-monotone / backwards / invalid | either block (`rejected samples:` / `rejected:`) | TBD |
+| `degraded` observed during the song (yes/no, and roughly when) | **`/dev/clock` block only**, `clock: rate … · degraded …` line | TBD |
+
+**`degraded` has to come from `/dev/clock`.** It is time-based and event-less, so the gameplay block does
+not print it at all (`diagnostics.ts` does not track it); only `/dev/clock` polls the clock's own state
+for it at 4 Hz. A `false` there means "not degraded at the instant of the 4 Hz sample", which is the
+honest reading: a sub-250 ms stall between samples is invisible to a 4 Hz poll. Run §2.4 for this row.
 
 ### 3.5 Judgement timing · the player's bias
+
+All five rows come from the **gameplay block** (`/game` → **Copy report**), not `/dev/clock`.
 
 | Fact | Value |
 |---|---|
@@ -358,6 +410,19 @@ Three things to know while using it:
 
 Every value the tuning pass may move, all in `src/game/tuning.ts` unless the row says otherwise. The
 **Current** column is this commit's value; the **Tuned** column is empty until the session fills it.
+
+What to write in **Tuned**, and nothing else:
+
+| If the session… | Write | Because |
+|---|---|---|
+| moved the constant | the new number | and say in the row's section why it moved, with the figure that forced it |
+| measured and left it alone | `unchanged` | a measurement that found the value right is still a measurement |
+| never exercised it (an easier tier, or §7.6) | `unchanged — not exercised by the Expert session` | it is a statement about what the session did, not a claim that the value is right |
+
+An easier tier's windows cannot be tuned from an Expert-only session: the session's deltas say nothing
+about how a Normal chart feels. `unchanged — not exercised` is the honest cell for those rows, and it is
+deliberately not the same claim as `unchanged`.
+
 `Wireframe fact:` values are not tunable — they come from `wireframes/*.json` or the description, and
 changing one would break a deliverable.
 
@@ -439,7 +504,8 @@ makes the game less forgiving of a genuinely late handler, so leaving it is also
 ### 7.6 Scoring and health (listed for completeness; not this session's target)
 
 The session does not measure these, and a tuning pass should not move them without a reason this
-document can state.
+document can state. Every row here is filled `unchanged — not exercised by the Expert session`, per §7's
+vocabulary, and that is what keeps the no-placeholder gate satisfiable without inventing a score.
 
 | Constant | Current | Kind | Tuned |
 |---|---|---|---|
@@ -525,7 +591,7 @@ the last rung, and it is an evaluation rather than a commitment.
 | Which rung was chosen | TBD |
 | Why (the figures that forced it) | TBD |
 | What it costs (milestones, or a phase re-plan) | TBD |
-| Recorded by / at | TBD |
+| Recorded by / at (the attempt-log row in §2.8) | TBD |
 
 If the criterion **was** met, fill this table with `not applicable — the criterion was met` and the
 figures beside it, rather than leaving it blank; a blank reads as "nobody decided", which is a different
@@ -538,13 +604,35 @@ thing from "no decision was needed".
 This document is the method. **Milestone 9 is the session that fills it**, and its closing gate is
 machine-checkable so the phase cannot be closed on a person's word:
 
-- no `TBD` and no `not recorded` remain anywhere in this file;
-- §3.2, §3.3 and §3.5 carry numbers;
-- §4 has one row per gesture with a `PASS` or `FAIL` (or a `NOT-RUN` with a stated reason) and its
-  evidence;
-- §8 carries either **met** or **not met** with the actual p95 and max beside it;
+```sh
+cd lyra && npm run doc:check     # the gate below, as a script
+cd lyra && npm run doc:check -- --self-test   # proves the checker passes a filled doc and fails an empty one
+```
+
+The checker (`scripts/check-tuning-doc.mjs`) enforces, and exits non-zero until every one holds:
+
+- no **data cell** in any table is a placeholder (`TBD`, `not recorded`);
+- §3.2 carries six numbers, §3.3 five, §3.5 the five rows it names;
+- §4 has one row per gesture — `tap`, `hold`, `flick`, `slide`, `break` — each with a `PASS`/`FAIL`/
+  `NOT-RUN` verdict and non-empty evidence, and a `NOT-RUN` with a stated reason;
+- §5 carries a numeric mean delta and recommendation in both passes;
+- §8 carries p95 and max as figures, `met`/`not met` against each bound, a session verdict, and a phase
+  verdict line with the figures beside it;
+- §9 names a rung (`a`/`b`/`c`) — or `not applicable` when the criterion was met;
 - and the full headless gate passes one more time (`npm run deps:check`, `npm run typecheck`, `npm test`,
   `npx expo-doctor`, `npx expo export --platform ios`).
 
-Until then, this document is a method with its evidence columns open — which is what milestone 8 owns
-and what it is honest for it to leave behind.
+**Why it reads cells and not the whole file.** An earlier draft of this gate said "the file contains no
+`TBD` and no `not recorded`". That can never pass: the document has to tell the person what an unfilled
+cell looks like, so the instructions — including the sentence defining the gate — contain both strings,
+and a whole-file search could only be satisfied by deleting the gate's own definition. Reading table
+**data cells** lets the prose say "a cell reading `TBD` is unfilled" while only a cell that still *is* a
+placeholder fails. `--self-test` pins that distinction: a filled fixture must pass, an unfilled one must
+fail, and prose naming the placeholders must not fail.
+
+**The honest state as of this commit:** the checker **fails**, by design, and the phase is **not green**.
+The method, the instrument and the gate are complete; the measurement needs a phone, and no number in
+this document was invented to close the gate. Until a session fills §3–§5 and §8, this document is a
+method with its evidence columns open — which is what milestone 8 owns and what it is honest to leave
+behind.
+

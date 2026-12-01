@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test \"src/**/*.test.ts\"",
     "deps:check": "node scripts/check-deps.mjs",
+    "doc:check": "node scripts/check-tuning-doc.mjs",
     "spike:tone": "node scripts/gen-spike-tone.mjs",
     "assets:build": "node ../tools/build-assets.mjs",
     "assets:check": "node ../tools/build-assets.mjs --check",
