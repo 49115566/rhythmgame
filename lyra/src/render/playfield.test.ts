@@ -203,10 +203,14 @@ describe('rotation', () => {
     const degrees = spriteRotationDeg('tap', laneAngleDeg(lane));
     approx(spriteRotationRad('tap', laneAngleDeg(lane)), (degrees * Math.PI) / 180);
 
-    // The conversion is the whole point. Upper-left is −137.2648°, i.e. −2.3957 rad; passing
-    // the degree value straight to `processTransform3d` would feed −137.26 into `Math.sin`,
-    // which is not a small error in orientation but a completely different one.
-    approx(spriteRotationRad('tap', laneAngleDeg(lane)), (-137.2648 * Math.PI) / 180, 1e-4);
+    // The conversion is the whole point. Passing the degree value straight to
+    // `processTransform3d` would feed a number in the −180…180 range into `Math.sin`, which is
+    // not a small error in orientation but a completely different one. The expected value is
+    // *derived from the lane* rather than written out: since phase 4's milestone 1 the lane
+    // angle is a function of canvas width (the reference lane is −155.671°, it was −137.2648°
+    // on phase 3's narrower playfield), so any literal here would go stale the moment the
+    // playfield's width changed — which is exactly what happened.
+    approx(spriteRotationRad('tap', laneAngleDeg(lane)), (laneAngleDeg(lane) * Math.PI) / 180, 1e-4);
     assert.ok(
       Math.abs(spriteRotationRad('tap', laneAngleDeg(lane)) - degrees) > 100,
       'a degrees value must not be usable as a radians value by accident',

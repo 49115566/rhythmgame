@@ -108,9 +108,16 @@ export const ALPHA_RAMP_PROGRESS = 0.08;
  * `0` is the spawn point and `1` the hit target. The lower bound is 0 rather than a
  * negative number because a note has not entered the field yet; the upper bound is past
  * the target so a missed note keeps travelling outward instead of vanishing at the ring
- * it failed to hit — the milestone asks for exactly that, and 1.2 is as far as the
- * outermost lane's extrapolation stays inside the 1600×1000 canvas with the largest
- * frame drawn (`playfield.test.ts` asserts the bound).
+ * it failed to hit — the milestone asks for exactly that.
+ *
+ * **1.2 is thin since phase 4's milestone 1, and deliberately unchanged here.** The lane is
+ * now 599.93 px at the reference width with its `to` inset 120 px from the playfield corner,
+ * so progress 1.2 travels `0.2 × 599.93 = 119.99` px past the target — i.e. essentially onto
+ * the corner at `x = 48`, leaving ~15 px of slack for the largest frame (measured:
+ * `default/break` at progress 1.2). It passes at 1600, which is what `playfield.test.ts`
+ * asserts. Milestone 2 extends that sweep to a device-width canvas, where the same 1.2 does
+ * *not* fit; the fix there is this bound or `HIT_TARGET_INSET_PX`, not a hand-placed
+ * exception. Re-deriving it here would be taking milestone 2's decision.
  */
 export const CULL_MIN_PROGRESS = 0;
 export const CULL_MAX_PROGRESS = 1.2;

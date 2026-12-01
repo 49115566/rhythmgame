@@ -1,4 +1,5 @@
-import { DESIGN_CANVAS } from '@/design/canvas';
+import type { NoteType } from '@/assets/types';
+import { DESIGN_CANVAS, GAMEPLAY_CANVAS_HEIGHT } from '@/design/canvas';
 
 /**
  * Playfield geometry, from percentages to pixels — **the gameplay module**.
@@ -9,24 +10,46 @@ import { DESIGN_CANVAS } from '@/design/canvas';
  * tempo, radii) in `src/spike/playfield.ts`, which now re-exports this module so
  * `RenderProbe` never had to change an import.
  *
- * Every number this module returns is read out of
- * `wireframes/01_gameplay_screen.json` — it is the layout contract.
+ * # The layout is a function of canvas width — phase 4, milestone 1
  *
- * Two coordinate spaces, deliberately kept apart:
+ * `gameplayLayout(canvasWidth)` builds the whole layout for a given canvas width, and
+ * **`gameplayLayout(1600)` is the reference instance**: the named exports below
+ * (`PLAYFIELD`, `LANES`, …) are its fields, so every phase-3 caller keeps its import and
+ * keeps working with the reference values.
  *
- * - **Design px** — the wireframe's own 1600×1000 canvas. `bounds_pct` maps
- *   here by simple percentage arithmetic, and this is the space both renderers
- *   are handed. Skia reaches it with a scale `Group`, `react-native-svg` with a
- *   `viewBox`, so *neither* backend re-implements scaling and the two draw
- *   byte-identical coordinates.
- * - **Stage px** — the on-screen 16:10 stage that `DesignStage` measures. Only
- *   `canvasRectToStage` / `canvasPointToStage` cross into it, and only a caller
- *   that needs screen pixels (hit testing) should.
+ * The vertical geometry is a design constant (`y = 140`, `y = 820`, `y = 480`, the spawn
+ * box's 160 px height) and only `x` depends on the width. That is what makes a wide canvas
+ * safe: `tuning.ts`'s radii, the judgement windows, the HUD's vertical boxes and every
+ * timing value are `y`- or time-based and are untouched by width. Phase 4's decision 1.
  *
- * Pure functions and constants: no React, no React Native, no renderer. The one
- * import is `DESIGN_CANVAS` from `@/design/canvas`, so 1600×1000 has exactly one
- * definition in the app — and that module has no React Native import either,
- * which is what lets `geometry.test.ts` run under `node --test` via `tsx`.
+ * # The four lanes are the same length — the phase-1 wart is gone
+ *
+ * Until this milestone the spawn box was centred at `y = 460` while the playfield centre
+ * was `y = 480`, so the upper rays left through the box's side edges and the lower rays
+ * through its bottom edge: upper lanes 370.321 px, lower 412.607 px, **11.4 % apart**. The
+ * box is now centred on the playfield centre, all four rays leave through a side edge
+ * symmetrically, and the four corner-to-corner lane lengths are bit-for-bit equal. (The
+ * *inset* lengths, `from` → target, differ by ≈1e-13 px because
+ * `from + (corner − from)·t` rounds in a different order for two different `from` values —
+ * float ordering, not a design difference; `geometry.test.ts` states both precisely.)
+ * `geometry.test.ts` asserts the equality and records what changed.
+ *
+ * # Two coordinate spaces, deliberately kept apart
+ *
+ * - **Design px** — the gameplay canvas: 1000 tall, as wide as the device. `bounds_pct`
+ *   maps here by simple percentage arithmetic, and this is the space both renderers are
+ *   handed. Skia reaches it with a scale `Group`, `react-native-svg` with a `viewBox`, so
+ *   *neither* backend re-implements scaling and the two draw byte-identical coordinates.
+ * - **Stage px** — the on-screen stage that `DesignStage` measures. Only
+ *   `canvasRectToStage` / `canvasPointToStage` cross into it, and only a caller that needs
+ *   screen pixels (hit testing) should.
+ *
+ * Pure functions and constants: no React, no React Native, no renderer. The imports are
+ * `DESIGN_CANVAS` from `@/design/canvas` (the reference width) and `NoteType` as a *type*
+ * from `@/assets/types`, both of which Node can load — which is what lets
+ * `geometry.test.ts` run under `node --test` via `tsx`. `@/design/canvas` is where 1600 has
+ * exactly one definition in the app; the type import is erased at compile time, so it
+ * reaches nothing at run time.
  */
 
 export type Point = { x: number; y: number };
@@ -38,7 +61,7 @@ export type Pct = { x: number; y: number; w: number; h: number };
 /** A `*_pct` point from the wireframe: percentage of the canvas, per axis. */
 export type PointPct = { x: number; y: number };
 
-/** Percentage box → design px on the 1600×1000 canvas. */
+/** Percentage box → design px on the **reference** 1600×1000 canvas. */
 export function pctRectToCanvas(rect: Pct): Rect {
   return {
     x: (rect.x / 100) * DESIGN_CANVAS.width,
@@ -48,7 +71,7 @@ export function pctRectToCanvas(rect: Pct): Rect {
   };
 }
 
-/** Percentage point → design px on the 1600×1000 canvas. */
+/** Percentage point → design px on the **reference** 1600×1000 canvas. */
 export function pctPointToCanvas(point: PointPct): Point {
   return {
     x: (point.x / 100) * DESIGN_CANVAS.width,
@@ -80,9 +103,13 @@ export type CanvasFit = {
 };
 
 /**
- * Fit the 1600×1000 canvas inside an arbitrary box, centred — the same
- * letterboxing `DesignStage` does for the window, for any smaller box (the
- * render probe's canvas column, and phase 3's playfield host).
+ * Fit the **reference** 1600×1000 canvas inside an arbitrary box, centred — the
+ * letterboxing `DesignStage` does for a 16:10 stage, for any smaller box (the render
+ * probe's canvas column, and phase 3's playfield host).
+ *
+ * Reference-width on purpose: this is the *probe's* framing, where both backends draw the
+ * wireframe's own canvas. Gameplay's device-width canvas does not go through it —
+ * `stageMetrics.ts#computeStageRect` fits the stage and `gameplayLayout` builds the canvas.
  *
  * A degenerate box (first frame, before `onLayout` reports) yields `scale: 0`,
  * which draws nothing rather than drawing at the wrong size for one frame.
@@ -99,88 +126,175 @@ export function fitCanvasInto(box: Size): CanvasFit {
   };
 }
 
-/**
- * `layout.playfield` — the wireframe's own values, copied rather than parsed at
- * runtime so a change to the JSON is a visible change here.
- *
- * `vanishing_point_pct` is read as **canvas-relative** (`{50, 48}` → `800, 480`),
- * not playfield-relative (which would be y = 14 + 0.48 × 68 ≈ 46.6 %, i.e.
- * 466.4 px). Two reasons: phase 1's own instruction was "percent-of-1600×1000
- * in", and the JSON describes the point as "near the screen center". The
- * difference is 13.6 px and both readings draw a diamond; phase 3 does not
- * re-litigate it without a wireframe change.
- */
-export const PLAYFIELD_PCT: Pct = { x: 27, y: 14, w: 46, h: 68 };
-export const VANISHING_POINT_PCT: PointPct = { x: 50, y: 48 };
+/* -------------------------------------------------------------------------- */
+/* The layout's numbers                                                       */
+/* -------------------------------------------------------------------------- */
 
 /**
- * The box the four lanes emerge from — **a deliberate central box, not a
- * wireframe box**.
+ * `Tuning choice:` the playfield's horizontal inset as a fraction of canvas width.
  *
- * Phase 1's comment claimed this was `elements[id=hit_targets].bounds_pct`. It is
- * not: `wireframes/01_gameplay_screen.json` gives `hit_targets` the whole
- * playfield `{27,14,46,68}`, with the description "implied by lane ends; fixed
- * targets at the four playfield corners". `LAYOUT` has no `spawn_box` entry at
- * all. These values are a drawing choice — a box around the vanishing point that
- * hides where the lane rays would converge to a point — and the hit targets are
- * the playfield corners, not box edges.
- *
- * Note the consequence, which is real: this box is centred at y = 460 while the
- * playfield centre is y = 480, so the upper rays leave through the box's side
- * edges and the lower rays through its bottom edge. Upper lanes are therefore
- * ~370.3 px and lower lanes ~412.6 px. See `laneLength`.
+ * Replaces the wireframe's `27 %` left edge / `46 %` width. The playfield is no longer a
+ * box inside the canvas — it *is* the canvas minus this inset — so 0.03 keeps a visible
+ * margin at every device width instead of the 36 %-of-screen square phase 3 shipped.
+ * Wireframe fidelity is traded consciously: phase 4's own instruction is that gameplay
+ * spans the phone, and `lyra/docs/wireframe-mapping.md` records the deviation.
  */
-export const SPAWN_BOX_PCT: Pct = { x: 44, y: 38, w: 12, h: 16 };
-
-/** `{432, 140, 736, 680}` design px. */
-export const PLAYFIELD: Rect = pctRectToCanvas(PLAYFIELD_PCT);
-/** `(800, 480)` design px. */
-export const VANISHING_POINT: Point = pctPointToCanvas(VANISHING_POINT_PCT);
-/** `{704, 380, 192, 160}` design px — contains the vanishing point. */
-export const SPAWN_BOX: Rect = pctRectToCanvas(SPAWN_BOX_PCT);
-
-/** The four corners the lane rays run toward. */
-export const PLAYFIELD_CORNERS = {
-  upperLeft: { x: PLAYFIELD.x, y: PLAYFIELD.y },
-  upperRight: { x: PLAYFIELD.x + PLAYFIELD.width, y: PLAYFIELD.y },
-  lowerLeft: { x: PLAYFIELD.x, y: PLAYFIELD.y + PLAYFIELD.height },
-  lowerRight: { x: PLAYFIELD.x + PLAYFIELD.width, y: PLAYFIELD.y + PLAYFIELD.height },
-} as const;
+export const PLAYFIELD_INSET_FRAC = 0.03;
 
 /**
- * The diamond: the playfield's four edge midpoints —
- * `(800,140) (1168,480) (800,820) (432,480)`.
+ * The clamp on that inset, in design px.
+ *
+ * Both bounds exist to stop the fraction degenerating at the ends of the plausible range:
+ *
+ * - **min 40** — at a narrow canvas the 3 % shrinks toward nothing and the playfield would
+ *   touch the canvas edge, so the frame and the corner targets would be clipped. It binds
+ *   below `40 / 0.03 ≈ 1333` px wide.
+ * - **max 120** — on a very wide canvas 3 % grows without limit and the playfield would
+ *   stop spanning the device, which is the entire point of the change. It binds above
+ *   `120 / 0.03 = 4000` px wide.
+ *
+ * Between those two widths — which includes every phone, tablet and the three widths the
+ * tests pin (1600, 2027, 2600) — the fraction is what applies.
  */
-export const PLAYFIELD_DIAMOND: readonly Point[] = [
-  { x: PLAYFIELD.x + PLAYFIELD.width / 2, y: PLAYFIELD.y },
-  { x: PLAYFIELD.x + PLAYFIELD.width, y: PLAYFIELD.y + PLAYFIELD.height / 2 },
-  { x: PLAYFIELD.x + PLAYFIELD.width / 2, y: PLAYFIELD.y + PLAYFIELD.height },
-  { x: PLAYFIELD.x, y: PLAYFIELD.y + PLAYFIELD.height / 2 },
-];
+export const PLAYFIELD_INSET_MIN_PX = 40;
+export const PLAYFIELD_INSET_MAX_PX = 120;
+
+/** The playfield's top edge, design px. Unchanged from the wireframe: widening moves `x` only. */
+export const PLAYFIELD_TOP_Y = 140;
+/** The playfield's height, design px. Unchanged: the vertical extent must not move with width. */
+export const PLAYFIELD_HEIGHT = 680;
 
 /**
- * The diamond as an SVG path string — `M 800 140 L 1168 480 L 800 820 L 432 480 Z`.
+ * The playfield centre's `y`, design px — and the vanishing point's, and the spawn box's.
  *
- * Both renderers accept this exact string (Skia's `Path` takes a path string,
- * `react-native-svg`'s `Path` takes the same), so the two backends share one
- * serialization of one shape rather than each assembling its own. Points remain
- * exported separately for callers that need coordinates.
+ * `140 + 680 / 2 = 480`, which is the wireframe's `vanishing_point_pct.y` of 48 %. It is a
+ * literal here rather than a sum of the two above so the centre and the vanishing point can
+ * each be written as `(canvasWidth / 2, STAGE_CENTRE_Y)` — the structural equality phase 1's
+ * consistency assertion depends on.
  */
-export const PLAYFIELD_DIAMOND_PATH: string =
-  PLAYFIELD_DIAMOND.map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`).join(' ') +
-  ' Z';
+export const STAGE_CENTRE_Y = 480;
+
+/** The spawn box's height, design px. Unchanged from the wireframe's `h: 16`. */
+export const SPAWN_BOX_HEIGHT = 160;
 
 /**
- * The diamond's centre, `(800, 480)` — **equal to `VANISHING_POINT`**.
+ * The spawn box's half-width as a fraction of canvas width — `0.06 × W` each side.
  *
- * That is a free consistency assertion on the wireframe, which is why both are
- * computed here instead of one being hard-coded from the other: a typo in
- * either percentage breaks the equality. `geometry.test.ts` keeps phase 1's
- * assertion that the two are the same point.
+ * **One rounding, then doubled.** The plan's formula was `x: centre − round(0.06·W)` with
+ * `w: round(0.12·W)`, and those two roundings disagree on odd widths: at W = 2027,
+ * `round(0.06·2027) = 122` but `round(0.12·2027) = 243`, so the box spans 891.5…1134.5
+ * around a canvas centre of 1013.5 and is **half a pixel off centre** — which makes the
+ * upper-left lane 1.06 px longer than the upper-right and reintroduces, as a rounding, the
+ * very asymmetry this milestone removes. Computing `halfWidth` once and using `2 × halfWidth`
+ * makes the box exactly centred by construction, and `geometry.test.ts` asserts it.
  */
-export const PLAYFIELD_CENTRE: Point = {
-  x: PLAYFIELD.x + PLAYFIELD.width / 2,
-  y: PLAYFIELD.y + PLAYFIELD.height / 2,
+export const SPAWN_BOX_HALF_WIDTH_FRAC = 0.06;
+
+/**
+ * `Tuning choice:` how far **inward** along its lane a hit target sits from its playfield
+ * corner, in design px.
+ *
+ * A target exactly at the corner draws its ring half outside the playfield, and at a ring
+ * radius large enough to be a touch target it would draw *off the canvas* — at the widest
+ * playfield the corner is only `PLAYFIELD_INSET_MIN_PX` from the edge. So the target moves
+ * inward along its own lane, which changes no angle (the inset point is on the `from → corner`
+ * segment) and no timing (judgement is time-based), i.e. it is visual only.
+ *
+ * 120 is sized for **this milestone's** 14 px ring, with a wide margin. Milestone 4 raises the
+ * ring to the touch radius (80) and re-derives this constant; the clearance invariant in
+ * `geometry.test.ts` is the authority, not the number. Note the measured axis-aligned
+ * clearance of a target centre shrinks as the canvas widens — 49.44 px at 1600, 40.34 at 2027,
+ * 32.17 at 2600 — because the inset is along the lane, not axis-aligned. That trend is why
+ * milestone 4 must re-derive rather than merely enlarge.
+ */
+export const HIT_TARGET_INSET_PX = 120;
+
+/**
+ * The diamond's widest permitted aspect ratio, `halfWidth / halfHeight`.
+ *
+ * The wireframe's diamond is the playfield's four **edge midpoints**, which at 1600 × a
+ * 1504 × 680 playfield gives a 1504 × 680 rhombus — an aspect of 2.21, already a band rather
+ * than a diamond, and on a device-width playfield it degenerates further. The diamond is
+ * therefore a **fixed-proportion rhombus**: full playfield height (so it still touches
+ * `y = 140` and `y = 820`) with its half-width capped at `1.6 × halfHeight`. 1.6 is the
+ * proportion the wireframe actually drew (736 × 680 is 1.08…, and the 16:10 stage's own
+ * diamond is 1.6 at the cap) — it reads as a diamond at every width instead of flattening.
+ */
+export const DIAMOND_ASPECT_MAX = 1.6;
+
+/** Smallest-first clamp — the one arithmetic this file needs twice. */
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Lanes                                                                      */
+/* -------------------------------------------------------------------------- */
+
+export type LaneId = 'upperLeft' | 'upperRight' | 'lowerLeft' | 'lowerRight';
+
+/**
+ * One of the four lanes: the wireframe's "four lane lines radiate from the
+ * central vanishing area toward the four corners of the playfield", plus the
+ * spawn point where the lane leaves the spawn box.
+ *
+ * `from` is the spawn point, just outside the vanishing point; `to` is the hit target —
+ * **the playfield corner pulled `HIT_TARGET_INSET_PX` inward along the lane**, not the
+ * corner itself (the corners remain on the layout as `corners`). Notes travel `from` → `to`,
+ * so progress `1` is where a note is judged, which is what the renderer's cull and the
+ * input layer's target both mean by "the target".
+ */
+export type Lane = { id: LaneId; from: Point; to: Point };
+
+/**
+ * A lane as a number, for charts and arrays. `0–3` in `LANE_ORDER` order, which
+ * is also the layout's own lane order — so `LANES[chartNote.lane]` is the lane that note
+ * travels down, with no lookup function on the hot path.
+ */
+export type LaneIndex = 0 | 1 | 2 | 3;
+
+/**
+ * `LaneIndex` → `LaneId`. The order is the wireframe's own reading order
+ * (upper row left-to-right, then lower row), and it must stay identical to the
+ * order `gameplayLayout` builds `lanes` in — `geometry.test.ts` asserts exactly that,
+ * because a chart's `lane: 2` silently meaning a different lane is a bug nothing else
+ * would catch.
+ */
+export const LANE_ORDER = ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight'] as const;
+
+/* -------------------------------------------------------------------------- */
+/* The layout, as a function of canvas width                                  */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Everything gameplay's geometry consists of, for one canvas width — phase 4, milestone 1.
+ *
+ * `corners` and `lanes` are both carried on purpose: a lane's `to` is the *hit target*, inset
+ * from the corner, while the corner is still the thing the diamond and the lane rays are
+ * built from. Conflating them is exactly the bug this milestone's inset would otherwise
+ * introduce in milestone 2's renderer.
+ */
+export type GameplayLayout = {
+  /** The canvas this layout is for: as wide as the device, `GAMEPLAY_CANVAS_HEIGHT` tall. */
+  canvasWidth: number;
+  canvasHeight: number;
+  /** The clamped horizontal inset the playfield is drawn inside. */
+  inset: number;
+  playfield: Rect;
+  /** `(canvasWidth / 2, 480)` — inside the spawn box, where the lane rays converge. */
+  vanishingPoint: Point;
+  /** `(canvasWidth / 2, 480)` — equal to `vanishingPoint` by construction. */
+  centre: Point;
+  /** The box the four lanes emerge from, centred on `centre` on both axes. */
+  spawnBox: Rect;
+  /** The playfield's four corners — where the lane rays run toward, before the target inset. */
+  corners: Record<LaneId, Point>;
+  /** `LANE_ORDER` order, index for index. Each `to` is the inset hit target. */
+  lanes: readonly Lane[];
+  /** The fixed-proportion rhombus: four points, top → right → bottom → left. */
+  diamond: readonly Point[];
+  /** `diamond` as the SVG path string both renderers accept. */
+  diamondPath: string;
 };
 
 /**
@@ -188,8 +302,9 @@ export const PLAYFIELD_CENTRE: Point = {
  *
  * The vanishing point sits inside the spawn box, so every lane ray crosses the
  * box exactly once: take the smallest positive parameter of the four axis
- * boundary crossings. For the upper-left lane this is `(704, 391.3)` — the point
- * the notes there emerge from, derived rather than hand-placed.
+ * boundary crossings. For the reference layout's upper-left lane this is
+ * `(704, 436.5957…)` — the point the notes there emerge from, derived rather than
+ * hand-placed.
  */
 export function rayBoxExit(origin: Point, target: Point, box: Rect): Point {
   const dx = target.x - origin.x;
@@ -205,38 +320,176 @@ export function rayBoxExit(origin: Point, target: Point, box: Rect): Point {
   return { x: origin.x + dx * t, y: origin.y + dy * t };
 }
 
-export type LaneId = 'upperLeft' | 'upperRight' | 'lowerLeft' | 'lowerRight';
-
 /**
- * One of the four lanes: the wireframe's "four lane lines radiate from the
- * central vanishing area toward the four corners of the playfield", plus the
- * spawn point where the lane leaves the spawn box.
+ * Build the whole gameplay layout for a canvas `canvasWidth` design px wide.
  *
- * `from` is the spawn point, just outside the vanishing point; `to` is the fixed
- * hit target at the playfield corner. Notes travel `from` → `to`.
+ * The arithmetic, in one place so a regression is a red test rather than a phone screenshot:
+ *
+ * ```
+ * inset      = clamp(round(0.03 × W), 40, 120)
+ * playfield  = { x: inset, y: 140, w: W − 2·inset, h: 680 }
+ * centre     = vanishingPoint = { W / 2, 480 }
+ * spawnBox   = { x: centre.x − halfW, y: 400, w: 2·halfW, h: 160 }   halfW = round(0.06·W)
+ * lanes      = rayBoxExit(centre, corner, spawnBox) → corner, shortened by 120 at the corner end
+ * diamond    = full playfield height, half-width capped at 1.6 × halfHeight
+ * ```
+ *
+ * `canvasWidth` must be a positive, finite number: a stage that has not been measured yet
+ * reports a degenerate size, and `canvasWidthForAspect` in `@/design/canvas` is the function
+ * that turns such an aspect into the reference width. Substituting a fallback *here* would
+ * draw a 16:10 layout on a 21:9 phone for a whole session and look like art rather than
+ * like the bug it is, so this throws instead.
  */
-export type Lane = { id: LaneId; from: Point; to: Point };
+export function gameplayLayout(canvasWidth: number): GameplayLayout {
+  if (!Number.isFinite(canvasWidth) || canvasWidth <= 0) {
+    throw new Error(
+      `[geometry] gameplayLayout needs a positive, finite canvas width; got ${canvasWidth}. ` +
+        'Use canvasWidthForAspect() from @/design/canvas to sanitise an unmeasured stage.',
+    );
+  }
+
+  const inset = clamp(
+    Math.round(PLAYFIELD_INSET_FRAC * canvasWidth),
+    PLAYFIELD_INSET_MIN_PX,
+    PLAYFIELD_INSET_MAX_PX,
+  );
+
+  const playfield: Rect = {
+    x: inset,
+    y: PLAYFIELD_TOP_Y,
+    width: canvasWidth - 2 * inset,
+    height: PLAYFIELD_HEIGHT,
+  };
+
+  // Two separate expressions, not one aliased to the other: phase 1's consistency assertion
+  // is that the vanishing point *is* the playfield's centre, and computing both from the same
+  // inputs is what makes a typo in either a red test rather than a drawn diamond off-centre.
+  const centre: Point = { x: canvasWidth / 2, y: STAGE_CENTRE_Y };
+  const vanishingPoint: Point = { x: canvasWidth / 2, y: STAGE_CENTRE_Y };
+
+  const halfWidth = Math.round(SPAWN_BOX_HALF_WIDTH_FRAC * canvasWidth);
+  const spawnBox: Rect = {
+    x: centre.x - halfWidth,
+    y: centre.y - SPAWN_BOX_HEIGHT / 2,
+    width: 2 * halfWidth,
+    height: SPAWN_BOX_HEIGHT,
+  };
+
+  const corners: Record<LaneId, Point> = {
+    upperLeft: { x: playfield.x, y: playfield.y },
+    upperRight: { x: playfield.x + playfield.width, y: playfield.y },
+    lowerLeft: { x: playfield.x, y: playfield.y + playfield.height },
+    lowerRight: { x: playfield.x + playfield.width, y: playfield.y + playfield.height },
+  };
+
+  // The lane's `to` is the *hit target*: the corner pulled inward `HIT_TARGET_INSET_PX` along
+  // the lane. Doing it here rather than in `hitTargetCentre` is what keeps `notePositionAt`
+  // and `spritePositionAt` honest — progress 1 is where the player hits, so a renderer that
+  // extrapolates past 1 travels past the target rather than past a corner nothing draws.
+  const lanes: readonly Lane[] = LANE_ORDER.map(id => {
+    const corner = corners[id];
+    const from = rayBoxExit(vanishingPoint, corner, spawnBox);
+    const dx = corner.x - from.x;
+    const dy = corner.y - from.y;
+    const length = Math.hypot(dx, dy);
+    const scale = (length - HIT_TARGET_INSET_PX) / length;
+    return { id, from, to: { x: from.x + dx * scale, y: from.y + dy * scale } };
+  });
+
+  // Full playfield height, width capped: the vertices stay on the playfield's midlines and its
+  // top and bottom edges, so the diamond never leaves the playfield at any width.
+  const halfHeight = playfield.height / 2;
+  const diamondHalfWidth = Math.min(playfield.width / 2, DIAMOND_ASPECT_MAX * halfHeight);
+  const diamond: readonly Point[] = [
+    { x: centre.x, y: playfield.y },
+    { x: centre.x + diamondHalfWidth, y: centre.y },
+    { x: centre.x, y: playfield.y + playfield.height },
+    { x: centre.x - diamondHalfWidth, y: centre.y },
+  ];
+
+  const diamondPath =
+    diamond.map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`).join(' ') + ' Z';
+
+  return {
+    canvasWidth,
+    canvasHeight: GAMEPLAY_CANVAS_HEIGHT,
+    inset,
+    playfield,
+    vanishingPoint,
+    centre,
+    spawnBox,
+    corners,
+    lanes,
+    diamond,
+    diamondPath,
+  };
+}
 
 /**
- * A lane as a number, for charts and arrays. `0–3` in `LANE_ORDER` order, which
- * is also `LANES`' own order — so `LANES[chartNote.lane]` is the lane that note
- * travels down, with no lookup function on the hot path.
+ * The reference instance, `gameplayLayout(1600)` — **what every existing export is**.
+ *
+ * 1600 is `DESIGN_CANVAS.width`, the wireframe canvas. Keeping the named exports backed by
+ * one instance is what makes this milestone a refactor rather than a fifteen-file rewrite:
+ * phase 3's renderer, HUD, resolver and tests all keep importing the names they always did.
+ * Milestone 2 threads a device layout through them instead.
  */
-export type LaneIndex = 0 | 1 | 2 | 3;
+const reference: GameplayLayout = gameplayLayout(DESIGN_CANVAS.width);
+
+/*
+ * A note on the wireframe's own numbers, kept as prose because they no longer describe the
+ * layout: `layout.playfield` was `{27, 14, 46, 68}`, and `vanishing_point_pct` was `{50, 48}`
+ * (read **canvas-relative**, `{50,48}` → `800, 480`,
+ * which is why the live centre is `y = 480` rather than a playfield-relative 466.4).
+ *
+ * They are recorded here as prose rather than as `*_PCT` constants on purpose. Since phase 4
+ * the playfield is the canvas minus `PLAYFIELD_INSET_FRAC`, so a `PLAYFIELD_PCT` naming the
+ * live layout would be a constant that lies — the class of trap this phase exists to remove —
+ * and nothing outside this module ever read them. The deviation they describe is recorded in
+ * `lyra/docs/wireframe-mapping.md` (milestone 2) and asserted as documentation in
+ * `geometry.test.ts`. The spawn box's `{44, 38, 12, 16}` is likewise prose now: it was never a
+ * wireframe box at all (`LAYOUT` has no `spawn_box` entry; `elements[id=hit_targets]` is the
+ * whole playfield), and the live box is centred on `centre` so that all four lane lengths are
+ * equal — see `SPAWN_BOX_HALF_WIDTH_FRAC`.
+ */
+
+/** `{48, 140, 1504, 680}` design px at the reference width. */
+export const PLAYFIELD: Rect = reference.playfield;
+/** `(800, 480)` design px at the reference width. */
+export const VANISHING_POINT: Point = reference.vanishingPoint;
+/** `{704, 400, 192, 160}` design px — contains the vanishing point, centred on it. */
+export const SPAWN_BOX: Rect = reference.spawnBox;
+
+/** The four corners the lane rays run toward, at the reference width. */
+export const PLAYFIELD_CORNERS = reference.corners;
 
 /**
- * `LaneIndex` → `LaneId`. The order is the wireframe's own reading order
- * (upper row left-to-right, then lower row), and it must stay identical to the
- * order `LANES` is built in — `geometry.test.ts` asserts exactly that, because
- * a chart's `lane: 2` silently meaning a different lane is a bug nothing else
- * would catch.
+ * The diamond at the reference width:
+ * `(800,140) (1344,480) (800,820) (256,480)` — a 1088 × 680 rhombus, aspect exactly 1.6.
  */
-export const LANE_ORDER = ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight'] as const;
+export const PLAYFIELD_DIAMOND: readonly Point[] = reference.diamond;
 
-export const LANES: readonly Lane[] = LANE_ORDER.map(id => {
-  const to = PLAYFIELD_CORNERS[id];
-  return { id, from: rayBoxExit(VANISHING_POINT, to, SPAWN_BOX), to };
-});
+/**
+ * The diamond as an SVG path string — `M 800 140 L 1344 480 L 800 820 L 256 480 Z`.
+ *
+ * Both renderers accept this exact string (Skia's `Path` takes a path string,
+ * `react-native-svg`'s `Path` takes the same), so the two backends share one
+ * serialization of one shape rather than each assembling its own. Points remain
+ * exported separately for callers that need coordinates.
+ */
+export const PLAYFIELD_DIAMOND_PATH: string = reference.diamondPath;
+
+/**
+ * The diamond's centre, `(800, 480)` — **equal to `VANISHING_POINT`**.
+ *
+ * That is a free consistency assertion, which is why `gameplayLayout` computes both from the
+ * canvas width instead of one being copied from the other: a typo in either breaks the
+ * equality. `geometry.test.ts` keeps phase 1's assertion that the two are the same point, and
+ * extends it to every tested width.
+ */
+export const PLAYFIELD_CENTRE: Point = reference.centre;
+
+/** The four lanes at the reference width, `LANE_ORDER` order. */
+export const LANES: readonly Lane[] = reference.lanes;
 
 export function laneById(id: LaneId): Lane {
   const lane = LANES.find(candidate => candidate.id === id);
@@ -250,7 +503,7 @@ export function laneByIndex(index: LaneIndex): Lane {
   return LANES[index];
 }
 
-/** Design-px length of a lane, `from` → `to`. */
+/** Design-px length of a lane, `from` → `to` — the distance a note actually travels. */
 export function laneLength(lane: Lane): number {
   return Math.hypot(lane.to.x - lane.from.x, lane.to.y - lane.from.y);
 }
@@ -262,10 +515,9 @@ export function laneLength(lane: Lane): number {
  * against: a flick is outward when `dot(delta, laneUnitOutward(lane))` is
  * positive, a slide is a run of movement that stays outward.
  *
- * Note the four lanes are *not* the same length (see `laneLength`), but this is
- * normalized, so a judgement measured against it is length-independent — which
- * is what keeps an upper and a lower lane feeling the same despite the ~11 %
- * speed difference at one `travelMs`.
+ * Normalized, so it carries no length. Since this milestone the four lanes *are* the same
+ * length (see the header), so a judgement measured against this axis is length-independent
+ * as well as direction-correct — one `travelMs` now means one pixel speed on every lane.
  */
 export function laneUnitOutward(lane: Lane): Point {
   const length = laneLength(lane);
@@ -277,14 +529,16 @@ export function laneUnitOutward(lane: Lane): Point {
  * onto its lane.
  *
  * Convention: `atan2(dy, dx)` in **degrees in the design canvas, where y points
- * down**, and it is *not* wrapped to `0–360`. So upper-left is −137.2648°,
- * upper-right −42.7352°, lower-left +137.2648°, lower-right +42.7352° — the
- * upper two are negative because they travel up-screen.
+ * down**, and it is *not* wrapped to `0–360`. So at the reference width upper-left is
+ * −155.6710°, upper-right −24.3290°, lower-left +155.6710°, lower-right +24.3290° — the
+ * upper two are negative because they travel up-screen. (Before this milestone's wider
+ * playfield the pair was −137.2648° / −42.7352°; the angle is a function of the canvas
+ * width, so it is a drawn value, not a constant.)
  *
  * Two things a renderer must not assume: this is the lane axis, not any given
  * sprite's own forward direction. The atlas draws flick art pointing +x and
  * slide chevrons pointing −y (screen up), so each note type needs its own
- * constant offset on top of this angle. Milestone 7 owns that.
+ * constant offset on top of this angle — `render/layout.ts` owns that.
  */
 export function laneAngleDeg(lane: Lane): number {
   return (Math.atan2(lane.to.y - lane.from.y, lane.to.x - lane.from.x) * 180) / Math.PI;
@@ -309,10 +563,13 @@ export function notePositionAt(lane: Lane, progress: number): Point {
 }
 
 /**
- * The centre of a lane's hit target. Today that is exactly the lane's `to` — the
- * playfield corner — but it is a named function because milestone 4's judgement
- * targets this, and a later shift (e.g. pulling the ring inside the corner so it
- * is fully on screen) should change one place rather than every caller.
+ * The centre of a lane's hit target — exactly the lane's `to`.
+ *
+ * Since phase 4's milestone 1 that is **the playfield corner inset by
+ * `HIT_TARGET_INSET_PX` along the lane**, not the corner itself. The inset is applied once,
+ * in `gameplayLayout`, so there is one definition of where a target is; this function stays
+ * the named accessor because milestone 4's judgement work targets it and a later shift
+ * should change one place rather than every caller.
  */
 export function hitTargetCentre(lane: Lane): Point {
   return { x: lane.to.x, y: lane.to.y };
@@ -328,3 +585,21 @@ export function hitTargetCentre(lane: Lane): Point {
  * and the drawn ring can be kept deliberately equal or deliberately different.
  */
 export const hitTargetRingRadius = 14;
+
+/**
+ * The drawn radius of a target's ring, per note type — **14 for every type in this
+ * milestone**.
+ *
+ * The function exists now, returning `hitTargetRingRadius` unchanged, because phase 4's
+ * decision 4 makes the drawn ring equal the radius judgement tests
+ * (`hitRadiusPxFor(type)` — 80 for the corners, 170 for a break). Making that a *function of
+ * the note type* is a shape change and belongs here, where the layout lives; making it
+ * return 80 is milestone 4's behaviour change, where `tuning.ts` is the source of truth.
+ *
+ * Deliberately not falling back to a per-type table yet: a caller must already ask per type
+ * so milestone 4 changes this body and nothing else. `judgement.test.ts`'s own `14` stays
+ * correct until then.
+ */
+export function targetRingRadius(_type: NoteType): number {
+  return hitTargetRingRadius;
+}

@@ -392,8 +392,10 @@ describe('targeting is nearest-first within the window', () => {
   });
 
   test('a sample between two corner targets claims neither', () => {
-    // The vertical midline between the two upper corners is 736/2 = 368 px from each,
-    // far outside both radii — so a touch in the middle of the top edge is a miss.
+    // The vertical midline between the two upper targets is 642.66 px from each — the
+    // playfield's 752 px half-width minus the 120 px target inset (it was 368 px before phase
+    // 4 widened the playfield), far outside both radii — so a touch in the middle of the top
+    // edge is a miss.
     const between = { x: PLAYFIELD_CENTRE.x, y: LANES[0].to.y };
     const upperLeft = note({ lane: 0, index: 0 });
     const upperRight = note({ lane: 1, index: 1 });
