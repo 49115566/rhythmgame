@@ -32,7 +32,7 @@
 // songs make this slow, the answer is a measured experiment, not a flag that quietly
 // changes the bytes.
 
-import { existsSync, mkdirSync, renameSync, rmSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, rmSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -68,6 +68,33 @@ import { backgroundSteps } from './artgen/backgrounds.mjs';
 import { washSteps } from './artgen/washes.mjs';
 import { atlasStep } from './artgen/atlas.mjs';
 import { iconSteps } from './artgen/icons.mjs';
+import { reviewSteps } from './review/steps.mjs';
+import {
+  buildRows,
+  assertReviewCoverage,
+} from './review/rows.mjs';
+import {
+  REVIEW_JSON_PATH,
+  REVIEW_MD_PATH,
+  applyVerdicts,
+  assertCommittedCoverage,
+  assertCommittedVerdictsBlank,
+  assertDocumentsFresh,
+  assertEvidencePresent,
+  readCommitted,
+  readVerdictsFromJson,
+  readVerdictsFromMarkdown,
+  renderJson,
+  renderMarkdown,
+} from './review/documents.mjs';
+import {
+  ALLOWED_BUILTINS,
+  NAMESPACE_CONTROL,
+  OFFLINE_CLAIM,
+  assertOfflineScan,
+  nodeModulesAbsent,
+  scanTree,
+} from './lib/offline.mjs';
 import {
   assertDecodedSeam,
   assertGenreDistinctness,
@@ -132,6 +159,14 @@ const STEPS = [
   ...washSteps(),
   atlasStep(),
   ...iconSteps(),
+  // Milestone 7: the review packet. Fourteen steps — five waveforms, five spectrograms and four
+  // contact sheets — in the identical self-delivering shape, so `--check` re-renders them into a
+  // scratch tree and byte-compares them like everything else, and `--clean` deletes exactly them.
+  //
+  // Their `kind` starts with `review-` and that prefix is load-bearing: the packet's coverage rule
+  // is "every manifest output whose kind does not start with review-", because a spectrogram is
+  // the evidence for judging a song rather than a thing to be judged. See `tools/review/rows.mjs`.
+  ...reviewSteps(),
 ];
 
 // The songs the cross-asset checks (onset alignment and genre distinctness) run over.
@@ -150,13 +185,25 @@ Options:
   --clean            delete only this pipeline's declared outputs, then exit
   --check            re-render every step into a temp directory and byte-compare
                      against the committed manifest and the files on disk
+  --review           after building, write lyra/assets/review/{review.json,review.md}
+                     from the delivered bytes, carrying any hand-written verdicts forward
+  --review-check     verify the committed packet: coverage, freshness, evidence present.
+                     Re-renders nothing and writes nothing; exits non-zero on a finding
+  --require-blank-verdicts
+                     with --review-check: fail if any verdict cell is filled. This is the
+                     milestone's gate ("no verdict silently pre-filled") and stops being
+                     the right check the moment a person starts judging
+  --offline          run the static offline guard before anything else: scan every
+                     tools/**/*.mjs for a non-relative import or a network identifier,
+                     and require lyra/node_modules/ to be absent. Combinable with
+                     --check, --review and --review-check
   --only <id>        build just this step; repeatable, or comma-separated
   --jobs <n>         accepted and forced to 1 (sequential by design: determinism
                      before speed)
   --help             print this text
 
 Step ids:
-${STEPS.map(step => `  ${step.id.padEnd(24)} ${declaredPaths(step).join(', ')}`).join('\n')}
+${STEPS.map(step => `  ${step.id.padEnd(34)} ${declaredPaths(step).join(', ')}`).join('\n')}
 `;
 
 function usageError(message) {
@@ -166,7 +213,16 @@ function usageError(message) {
 }
 
 function parseArgs(argv) {
-  const options = { mode: 'build', only: [], jobs: null, help: false };
+  const options = {
+    mode: 'build',
+    only: [],
+    jobs: null,
+    help: false,
+    offline: false,
+    review: false,
+    reviewCheck: false,
+    requireBlankVerdicts: false,
+  };
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -182,6 +238,26 @@ function parseArgs(argv) {
     if (arg === '--check') {
       if (options.mode !== 'build') usageError('--check cannot be combined with another mode');
       options.mode = 'check';
+      continue;
+    }
+    // `--review` is a *post-build* step rather than a mode of its own: it measures the bytes the
+    // build just delivered, so it has to run after one. `--review-check` is the opposite — it
+    // re-renders nothing and writes nothing, so it is its own mode and is cheap.
+    if (arg === '--review') {
+      options.review = true;
+      continue;
+    }
+    if (arg === '--review-check') {
+      if (options.mode !== 'build') usageError(`--review-check cannot be combined with ${options.mode}`);
+      options.mode = 'review-check';
+      continue;
+    }
+    if (arg === '--require-blank-verdicts') {
+      options.requireBlankVerdicts = true;
+      continue;
+    }
+    if (arg === '--offline') {
+      options.offline = true;
       continue;
     }
     if (arg === '--only') {
@@ -637,13 +713,19 @@ function buildSteps(steps, { tempDir }) {
       // atlas is 9% ink" at all.
       const alpha = summary.inkCoverage === undefined ? '' : `  ink ${summary.inkCoverage.toFixed(3)}`;
       const frames = summary.frameCount === undefined ? '' : `  ${summary.frameCount} frames`;
+      // `hfEnergy` and `colours` are optional too. A review figure does not measure them: the
+      // high-frequency figure exists to answer "will this art compete with the note lane", and a
+      // spectrogram is *supposed* to be busy, so measuring it would only produce a number nobody
+      // would ever gate on. Guarded exactly like the fields above, which is the pattern this
+      // branch already established for a raster kind whose summary differs.
+      const hf = summary.hfEnergy === undefined ? '' : `  hf ${summary.hfEnergy.toFixed(4)}`;
+      const colours = summary.colours === undefined ? '' : `  ${summary.colours} colours`;
       const totalRasterBytes = result.outputs.reduce((sum, output) => sum + output.bytes, 0);
       console.log(
-        `✓ ${step.id.padEnd(20)} ${result.outputs.map(output => output.path).join(', ').padEnd(30)} ` +
+        `✓ ${step.id.padEnd(34)} ${result.outputs.map(output => output.path).join(', ').padEnd(34)} ` +
           `${bytes(totalRasterBytes).padStart(9)}  ` +
           `png ${summary.width}×${summary.height}  mid ${summary.mean.toFixed(3)}  ` +
-          `sd ${summary.standardDeviation.toFixed(3)}  hf ${summary.hfEnergy.toFixed(4)}  ` +
-          `${summary.colours} colours${alpha}${frames}${playfield}${brightness}`,
+          `sd ${summary.standardDeviation.toFixed(3)}${hf}${colours}${alpha}${frames}${playfield}${brightness}`,
       );
       continue;
     }
@@ -745,6 +827,187 @@ function safeReadManifest() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// The offline guard
+// ---------------------------------------------------------------------------
+
+// Runs both halves of the substitute for a network namespace, and prints what each one proves.
+// Called before any tool preflight, so a finding about the source is reported before a machine
+// without ffmpeg says something about ffmpeg.
+//
+// The wording of the claim is the honest one: this is a substitute and a caveat, not a proof.
+// `OFFLINE_CLAIM` holds the three sentences and the documentation quotes the same list, so a
+// build log and `asset-pipeline.md` cannot drift into different claims.
+function runOfflineGuard() {
+  const started = Date.now();
+
+  // Half (a): the static scan. `scanTree` returns the report rather than throwing, so the summary
+  // can be printed even when it is about to fail — a reader wants to know the scan ran and over
+  // how many files before they read the finding.
+  const scan = scanTree(TOOLS_DIR, { root: REPO_ROOT });
+  console.log(
+    `\noffline guard — static scan: ${scan.fileCount} module(s), ${scan.relativeCount} relative import(s), ` +
+      `builtins ${scan.builtinsUsed.join(', ') || 'none'}`,
+  );
+  assertOfflineScan(scan);
+  console.log(
+    `✓ scan clean — 0 non-relative imports, 0 network identifiers ` +
+      `(allowlist: ${ALLOWED_BUILTINS.join(', ')})`,
+  );
+  // The negative control, named in the output so a reader can check it themselves rather than
+  // taking the scan's word for it.
+  console.log(
+    `  negative control: ${NAMESPACE_CONTROL.file} carries ${NAMESPACE_CONTROL.contains} and the scan is blind to it`,
+  );
+
+  // Half (b): no packages. If the pipeline imported one, this process would not have started.
+  const modulesDir = path.join(REPO_ROOT, 'lyra/node_modules');
+  const absent = nodeModulesAbsent(modulesDir);
+  if (!absent) {
+    throw new AssetAssertionError(
+      'lyra/node_modules',
+      'is present, so this run cannot claim "the build needs no package" — remove it (or use a clean ' +
+        'checkout) and re-run. `npm install` is required for the app (milestone 6), never for asset generation',
+    );
+  }
+  console.log(`✓ lyra/node_modules/ is absent — the build needs no package and no registry`);
+
+  console.log('\nwhat this proves:');
+  for (const line of OFFLINE_CLAIM.proves) console.log(`  · ${line}`);
+  console.log('what it does not prove, stated rather than glossed:');
+  for (const line of OFFLINE_CLAIM.doesNotProve) console.log(`  · ${line}`);
+  console.log(`the remaining proof is a person's, and it is documented as an instruction: ${OFFLINE_CLAIM.humanProof}`);
+  console.log(`guard took ${((Date.now() - started) / 1000).toFixed(2)} s`);
+
+  return scan;
+}
+
+// ---------------------------------------------------------------------------
+// The review packet
+// ---------------------------------------------------------------------------
+
+const REVIEW_JSON_FILE = path.join(ASSETS_DIR, REVIEW_JSON_PATH);
+const REVIEW_MD_FILE = path.join(ASSETS_DIR, REVIEW_MD_PATH);
+const REVIEW_GENERATOR = 'node tools/build-assets.mjs --review';
+
+// Reads the committed documents, merges their verdicts into `rows`, and renders both documents.
+// Pure with respect to disk apart from the two reads, so `--review` (write) and `--review-check`
+// (compare) can share it and the check compares exactly what the writer would emit.
+function prepareReview({ manifest, rows, warn }) {
+  const committedJson = readCommitted(REVIEW_JSON_FILE);
+  const committedMarkdown = readCommitted(REVIEW_MD_FILE);
+
+  const jsonVerdicts = readVerdictsFromJson(committedJson, { warn });
+  const mdVerdicts = readVerdictsFromMarkdown(committedMarkdown);
+  const merged = applyVerdicts(rows, { jsonVerdicts, mdVerdicts, warn });
+
+  const coverage = assertReviewCoverage({ rows, manifest });
+
+  return {
+    coverage,
+    merged,
+    json: renderJson({ manifest, rows }),
+    markdown: renderMarkdown({ manifest, rows, coverage, generatedBy: REVIEW_GENERATOR }),
+    committedJson,
+    committedMarkdown,
+  };
+}
+
+// `--review`: measure the delivered bytes, merge the human verdicts, write both documents.
+//
+// The documents are written unconditionally, including when their text is unchanged, because
+// `writeFileSync` of identical bytes leaves the file untouched on every filesystem that matters
+// and the alternative — a "changed?" test — is a second source of truth about the merge.
+function runReviewPass({ manifest, warn = message => console.log(`note: ${message}`) }) {
+  const started = Date.now();
+  const built = buildRows({ manifest, assetsDir: ASSETS_DIR, measureAudio: true });
+  const prepared = prepareReview({ manifest, rows: built.rows, warn });
+
+  writeFileSync(REVIEW_JSON_FILE, prepared.json);
+  writeFileSync(REVIEW_MD_FILE, prepared.markdown);
+
+  console.log(
+    `\nreview packet — ${built.totals.reviewable} asset(s) under review, ${built.totals.evidence} evidence figure(s), ` +
+      `${built.totals.outputs} row(s) total`,
+  );
+  console.log(`  rule: ${prepared.coverage.rule}`);
+  if (prepared.merged.carried > 0) {
+    console.log(
+      `  carried ${prepared.merged.carried} verdict(s) forward from the committed documents; ` +
+        `${prepared.merged.blank} cell(s) still blank`,
+    );
+  } else {
+    console.log(`  ${prepared.merged.blank} verdict cell(s) blank — the aesthetic judgement is a person's, and is not made here`);
+  }
+  console.log(
+    `✓ ${relativeToRepo(REVIEW_JSON_FILE)} — ${bytes(statSync(REVIEW_JSON_FILE).size)}, ` +
+      `${bytes(built.totals.bytes)} of assets measured from disk`,
+  );
+  console.log(`✓ ${relativeToRepo(REVIEW_MD_FILE)} — ${bytes(statSync(REVIEW_MD_FILE).size)}`);
+  console.log(`review pass took ${((Date.now() - started) / 1000).toFixed(1)} s`);
+  return built;
+}
+
+// `--review-check`: verify the committed packet without writing anything.
+//
+// Four findings, each with its own name in the output so a failure says which claim broke:
+//
+//   coverage   every manifest output (except the evidence) is named exactly once
+//   figures    every review figure a row names exists on disk
+//   freshness  both documents are byte-for-byte what `--review` would write now
+//   verdicts   (only with --require-blank-verdicts) no cell is pre-filled
+//
+// The freshness pass measures the songs in full — the same `measureSong` pass `--review` runs,
+// ~3 s each — because that is the only way "byte-for-byte what `--review` would write" can be
+// true. An earlier version of this mode skipped it to save ~20 s, and the check then reported
+// both documents as stale on a packet that was correct: the regenerated text had no song
+// sections because the rows had no `audio`. A freshness check that regenerates *different* text
+// than the writer is measuring itself, not the packet, so it pays the cost.
+function runReviewCheck(options) {
+  if (!existsSync(MANIFEST_FILE)) {
+    console.error(`✗ ${relativeToRepo(MANIFEST_FILE)}: manifest is missing — run \`npm run assets:build\` first`);
+    return 1;
+  }
+  const manifest = safeReadManifest();
+  const started = Date.now();
+
+  const built = buildRows({ manifest, assetsDir: ASSETS_DIR, measureAudio: true });
+  const prepared = prepareReview({ manifest, rows: built.rows, warn: message => console.log(`note: ${message}`) });
+
+  // The two gates that read the *committed document* run before the freshness comparison, so a
+  // missing row and a pre-filled verdict are each reported by the check that names them rather
+  // than by "the file differs from what --review would write". Same input, sharper finding.
+  const committedJsonText = readCommitted(REVIEW_JSON_FILE);
+  const committedCoverage = assertCommittedCoverage({ text: committedJsonText, manifest });
+  console.log(
+    `✓ coverage — every one of the ${committedCoverage.covered} manifest output(s) is named exactly once in ` +
+      `${relativeToRepo(REVIEW_JSON_FILE)}`,
+  );
+
+  assertEvidencePresent({ rows: built.rows, assetsDir: ASSETS_DIR, exists: existsSync });
+  console.log(`✓ figures — all ${built.totals.evidence} evidence figure(s) named in the packet are on disk`);
+
+  if (options.requireBlankVerdicts) {
+    const blank = assertCommittedVerdictsBlank({ text: committedJsonText });
+    console.log(`✓ verdicts — all ${blank.checked} verdict cell(s) are blank; none was silently pre-filled`);
+  }
+
+  assertDocumentsFresh({
+    json: { path: REVIEW_JSON_PATH, committed: prepared.committedJson, regenerated: prepared.json },
+    markdown: { path: REVIEW_MD_PATH, committed: prepared.committedMarkdown, regenerated: prepared.markdown },
+  });
+  console.log(`✓ freshness — both documents are byte-identical to what --review would write now`);
+
+  if (!options.requireBlankVerdicts) {
+    console.log(
+      `· verdicts — not checked (${prepared.merged.carried} filled); pass --require-blank-verdicts to gate on blankness`,
+    );
+  }
+
+  console.log(`\nreview check passed in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+  return 0;
+}
+
 function runBuild(options) {
   const steps = selectSteps(options.only);
   if (options.jobs !== null && options.jobs !== 1) {
@@ -753,6 +1016,10 @@ function runBuild(options) {
 
   requireTools(['ffmpeg', 'ffprobe']);
   requireRasterTools(['rsvg-convert', 'convert']);
+  // `montage` is only needed by the review steps, but a build that includes them preflights it
+  // with the rest: discovering a missing binary half-way through a 35-step build is worse than
+  // discovering it before the first step runs.
+  requireRasterTools(['montage']);
 
   const previousText = existsSync(MANIFEST_FILE) ? readFileSync(MANIFEST_FILE, 'utf8') : null;
   const freshlyBuilt = buildSteps(steps, { tempDir: TMP_DIR });
@@ -771,6 +1038,11 @@ function runBuild(options) {
   // The temp WAVs are already gone; this removes the directory bones too, so a build
   // leaves the tree exactly as it found it apart from the declared outputs.
   if (options.only.length === 0) rmSync(TMP_DIR, { recursive: true, force: true });
+
+  // The packet is measured from what the build just delivered, so it runs last. A partial build
+  // still measures the whole tree — the rows are the manifest's outputs, not this run's — which is
+  // what makes `--only ... --review` leave a consistent packet rather than a partial one.
+  if (options.review) runReviewPass({ manifest });
   return 0;
 }
 
@@ -1047,11 +1319,31 @@ function main() {
     return 0;
   }
 
+  // The guard runs before any mode reads, writes or preflights anything, because it is a claim
+  // about the source rather than about an asset: if it fails, nothing else this run says is
+  // worth reading. `--clean` is exempt — deleting files cannot make a network call, and a clean
+  // that a scan could refuse is useful exactly when the tree is in an odd state.
+  if (options.offline) {
+    if (options.mode === 'clean') {
+      console.log('note: --offline with --clean only runs the guard; nothing else about a clean can be offline-gated');
+    } else {
+      runOfflineGuard();
+    }
+  }
+
   if (options.mode === 'clean') {
     if (options.only.length > 0) usageError('--clean cleans every declared output; it cannot be limited with --only');
     return runClean();
   }
-  if (options.mode === 'check') return runCheck(options);
+  if (options.mode === 'review-check') {
+    if (options.only.length > 0) usageError('--review-check reads the whole packet; it cannot be limited with --only');
+    return runReviewCheck(options);
+  }
+  if (options.mode === 'check') {
+    if (options.requireBlankVerdicts) usageError('--require-blank-verdicts belongs with --review-check');
+    return runCheck(options);
+  }
+  if (options.requireBlankVerdicts) usageError('--require-blank-verdicts belongs with --review-check');
   return runBuild(options);
 }
 
