@@ -360,6 +360,7 @@ This route is what closes the gap `device-testing.md` §8 names: phase 1 has a p
 the distribution.
 
 **Files:** lyra/src/game/clock.ts, lyra/src/game/clock.test.ts, lyra/src/game/useSongClock.ts, lyra/app/dev/clock.tsx
+**Tier:** none
 
 ### 3. Chart format, validation and the generated placeholder chart
 
