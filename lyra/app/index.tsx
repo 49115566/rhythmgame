@@ -106,6 +106,11 @@ function Harness({ metrics }: { metrics: StageMetrics }) {
           <OrientationRow />
           <ProbeRow probe="haptics" route="/spike/haptics" hint="six buttons, felt / not felt" />
           <ProbeRow probe="audio" route="/spike/audio" hint="ringer switch OFF" />
+          <DevRouteRow
+            route="/dev/clock"
+            label="audio clock"
+            hint="phase 3 · status-interval distributions"
+          />
         </ScrollView>
       </View>
 
@@ -329,6 +334,38 @@ function OrientationRow() {
       <VerdictBadge verdict={result.verdict} />
       <Text style={styles.rowChevron}>·</Text>
     </View>
+  );
+}
+
+/**
+ * A phase-3 diagnostic route — **the one edit this file is not asked to make.**
+ *
+ * Phase 3 milestone 2 declares four files and this is not one of them. It is here
+ * for the reason `playable.ts` gives for being one beyond milestone 3's list: a
+ * route nobody links to is a route nobody reaches. `/dev/clock` is reached by
+ * typing a URL otherwise, and milestone 9's whole session starts by opening it on
+ * a phone (phase-3 plan, milestone 9: "`/dev/clock` → song start …").
+ *
+ * Deliberately separate from `ProbeRow`: that one is typed to `ProbeKey` and shows
+ * a phase-1 verdict. This route has no verdict to record — it produces a
+ * distribution, and the verdict on it is milestone 9's. Adding "clock" as a fifth
+ * `ProbeKey` would put a phase-3 measurement into phase 1's four-probe report,
+ * which is the one thing `SpikeReport`'s `recorded: n of 4` must keep meaning.
+ */
+function DevRouteRow({ route, label, hint }: { route: string; label: string; hint: string }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Open the ${label} diagnostic`}
+      accessibilityHint={hint}
+      onPress={() => router.push(route)}
+      style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
+      <Text style={styles.rowLabel}>{label}</Text>
+      <Text style={styles.rowHint} numberOfLines={1}>
+        {hint}
+      </Text>
+      <Text style={styles.rowChevron}>›</Text>
+    </Pressable>
   );
 }
 
