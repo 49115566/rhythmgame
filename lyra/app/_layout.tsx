@@ -24,7 +24,17 @@ export default function RootLayout() {
     <SafeAreaProvider>
       {/* Runtime twin of `app.json`'s `statusBar.hidden`: config alone is not proof. */}
       <StatusBar hidden />
-      <Stack screenOptions={{ headerShown: false }} />
+      {/*
+       * `gestureEnabled: false` on `/game` only, for one concrete reason: iOS's
+       * interactive back-swipe starts at the screen edge, and three of the four hit
+       * targets are near corners — so a flick or slide on the leftmost lanes would
+       * otherwise be stolen by navigation mid-song (phase-3 plan risk 5). The cost is
+       * that `/game` has no system back gesture, which is why the route keeps its own
+       * back affordance until milestone 7 lands Quit.
+       */}
+      <Stack screenOptions={{ headerShown: false }}>
+        <Stack.Screen name="game" options={{ gestureEnabled: false }} />
+      </Stack>
     </SafeAreaProvider>
   );
 }

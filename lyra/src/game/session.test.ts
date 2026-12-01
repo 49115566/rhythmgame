@@ -32,7 +32,7 @@ import { describe, test } from 'node:test';
 
 import type { SongMeta } from '@/assets/types';
 import { parseChart } from '@/game/chart';
-import { LANES, PLAYFIELD_CENTRE, hitTargetCentre, type Point } from '@/game/geometry';
+import { LANES, PLAYFIELD_CENTRE, hitTargetCentre, laneUnitOutward, type Point } from '@/game/geometry';
 import {
   advanceTo,
   countedTotal,
@@ -52,6 +52,8 @@ import type { PointerSample } from '@/game/judgement';
 import { HOLD_TAIL_TOLERANCE_MS, travelMsFor } from '@/game/tuning';
 import type { NoteInstance, SlideDir } from '@/game/types';
 import type { NoteType } from '@/assets/types';
+import { designPointToStage, sampleFromTouch } from '@/input/mapping';
+import { computeStageRect } from '@/ui/stageMetrics';
 
 /* -------------------------------------------------------------------------- */
 /* Fixtures                                                                   */
@@ -609,6 +611,92 @@ describe('result()', () => {
 });
 
 /* -------------------------------------------------------------------------- */
+/* The HUD's newest judgement                                                 */
+/* -------------------------------------------------------------------------- */
+
+describe('lastJudgement names the newest resolved note, not the highest index', () => {
+  test('it is absent until something is judged, then tracks each verdict', () => {
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+    assert.equal(state.lastJudgement, undefined);
+    assert.equal(state.lastJudgedIndex, undefined);
+
+    state = input(state, tap(FOUR_TAPS[0].target, FOUR_TAPS[0].timeMs));
+    assert.equal(state.lastJudgement, 'perfect');
+    assert.equal(state.lastJudgedIndex, 0);
+
+    // Note 1, 50 ms late: Great. The HUD must say Great, not the earlier Perfect.
+    state = input(state, tap(FOUR_TAPS[1].target, FOUR_TAPS[1].timeMs + 50));
+    assert.equal(state.lastJudgement, 'great');
+    assert.equal(state.lastJudgedIndex, 1);
+  });
+
+  test('a hold resolved at its tail is newest even though its index is lower', () => {
+    /*
+     * The reason this field exists at all. `judgements` is keyed by note index, and a record's
+     * numeric keys iterate in ascending order — so a hold opened at index 0 and resolved at its
+     * tail *after* a tap at index 1 would report index 1 as "last" if it were derived from the
+     * record. It is not derived; `resolveNote` sets it.
+     */
+    const hold = note(0, { type: 'hold', lane: 0, timeMs: 1000, durationMs: 1200 });
+    const tapNote = note(1, { type: 'tap', lane: 3, timeMs: 1400 });
+
+    let state = playTo(session({ notes: [hold, tapNote] }), 0);
+    state = input(state, down(hold.target, hold.timeMs, 1));
+    // The hold is open, so nothing has resolved for it yet.
+    assert.equal(state.lastJudgement, undefined);
+
+    // A *second* pointer taps lane 3 — pointer 1 is sustaining the hold and cannot claim
+    // anything else (risk 6), so using it here would make the tap a no-op and the test would
+    // pass for the wrong reason.
+    state = input(state, tap(tapNote.target, tapNote.timeMs, 2));
+    assert.equal(state.lastJudgedIndex, 1, 'the tap is the newest so far');
+
+    // The hold's tail resolves at 2200 — after the tap — and becomes the newest.
+    state = advanceTo(state, (hold.endTimeMs ?? 0) + 10);
+    assert.equal(state.lastJudgement, 'perfect');
+    assert.equal(state.lastJudgedIndex, 0, 'the hold’s low index is the newest judgement');
+  });
+
+  test('an early release records the downgraded verdict, not the head’s', () => {
+    const hold = note(0, { type: 'hold', lane: 0, timeMs: 1000, durationMs: 1200 });
+    let state = playTo(session({ notes: [hold] }), 0);
+    state = input(state, down(hold.target, hold.timeMs, 1));
+    state = input(state, up(hold.target, 1500, 1));
+    assert.equal(state.lastJudgement, 'great', 'Perfect → Great, and the HUD must show Great');
+  });
+
+  test('a miss recorded by expiry becomes the newest judgement', () => {
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+    state = input(state, tap(FOUR_TAPS[0].target, FOUR_TAPS[0].timeMs));
+    // Notes 1, 2 and 3 all expire; the last one to be filed is the newest.
+    state = playTo(state, FOUR_TAPS[3].timeMs + 400);
+    assert.equal(state.lastJudgement, 'miss');
+    assert.equal(state.lastJudgedIndex, 3);
+  });
+
+  test('a mass miss at failure still leaves a coherent newest judgement', () => {
+    const notes = Array.from({ length: 20 }, (_, index) => note(index, { timeMs: 1000 + index * 400 }));
+    let state = playTo(session({ notes }), 0);
+    state = playTo(state, 12000);
+
+    assert.equal(state.status, 'failed');
+    // `fail()` writes the remaining notes as misses directly rather than through `resolveNote`,
+    // so the field holds the last verdict the reducer actually resolved — a miss either way,
+    // and never `undefined` on a run whose every note is judged.
+    assert.equal(state.lastJudgement, 'miss');
+    assert.equal(countedTotal(state), notes.length);
+  });
+
+  test('input after a failure does not move the newest judgement', () => {
+    const notes = Array.from({ length: 20 }, (_, index) => note(index, { timeMs: 1000 + index * 400 }));
+    const failed = playTo(playTo(session({ notes }), 0), 12000);
+    const touched = input(failed, tap(notes[0].target, 20000));
+    assert.equal(touched.lastJudgement, failed.lastJudgement);
+    assert.equal(touched.lastJudgedIndex, failed.lastJudgedIndex);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
 /* The counting invariants                                                    */
 /* -------------------------------------------------------------------------- */
 
@@ -719,6 +807,112 @@ describe('the counting invariants hold for every sequence', () => {
     state = playTo(state, 60_000);
     assert.equal(countedTotal(state), FOUR_TAPS.length);
     assert.equal(state.counts.miss, FOUR_TAPS.length);
+  });
+
+  test('a flawless run through mapping.ts samples clears the real placeholder chart', () => {
+    /*
+     * The milestone's playable-loop test, end to end and pure: the committed chart, resolved
+     * the way the app resolves it, played by samples manufactured by the *input layer's own
+     * conversion functions* rather than by hand-built `PointerSample`s.
+     *
+     * That is the point of the test. `session.test.ts`'s other runs prove the reducer; this one
+     * proves the seam between the surface and the reducer — that a touch at a target's **stage**
+     * position, converted with a real stage scale and real touch timestamps, lands inside the
+     * radius and the window judgement uses. A broken `scale` direction, or a timestamp
+     * conversion that never fires, breaks this test and no other.
+     *
+     * Every note is played, with the gesture its own type needs, because the chart is 116 notes
+     * and the health bar only survives ~13 misses: a run that only hit the taps would fail on
+     * health and would be testing the failure path instead of the playable one. Each gesture is
+     * the *minimum* one `judgement.ts` accepts, built from the note's own lane axis — 120 design
+     * px over 120 ms is 1000 px/s, which clears the flick's 900 and the slide's 250 plus its
+     * 60 ms sustain.
+     */
+    const meta = JSON.parse(
+      readFileSync(new URL('../../assets/audio/songs/neon-skyline.meta.json', import.meta.url), 'utf8'),
+    ) as SongMeta;
+    const chart = parseChart(
+      JSON.parse(readFileSync(new URL('../../charts/placeholder/neon-skyline.expert.json', import.meta.url), 'utf8')),
+      chartTimingOf(meta),
+    );
+    const song = resolveSong({ meta, chart, travelMs: travelMsFor(11) });
+
+    let state = session({
+      notes: song.notes,
+      breakSection: meta.breakSection === null ? null : { startMs: meta.breakSection.startMs, endMs: meta.breakSection.endMs },
+      countdownEndMs: song.countdownWindow.endMs,
+    });
+
+    // A real stage: an iPhone 13 in landscape, through the app's own measurement function.
+    const scale = computeStageRect(
+      { width: 844, height: 390 },
+      { top: 0, right: 47, bottom: 21, left: 47 },
+    ).scale;
+
+    /** One touch, converted exactly as `GameSurface` converts it: stage px in, a sample out. */
+    const sampleAt = (pointerId: number, design: Point, timeMs: number, phase: 'down' | 'move'): PointerSample => {
+      const stage = designPointToStage(design, scale);
+      const sample = sampleFromTouch(
+        { identifier: pointerId, locationX: stage.x, locationY: stage.y, timestamp: timeMs },
+        phase,
+        { scale, performanceNowMs: timeMs, offsetMs: 0, songTimeAt: value => value },
+      );
+      assert.ok(sample !== null, `no sample at ${timeMs} ms`);
+      return sample;
+    };
+
+    // The countdown ends where the chart says, and play begins.
+    state = advanceTo(state, song.countdownWindow.endMs, 1_000_000);
+    assert.equal(state.status, 'playing');
+
+    let pointerId = 100;
+    let clockMs = song.countdownWindow.endMs;
+
+    for (const note of song.notes) {
+      pointerId += 1;
+      const axis = laneUnitOutward(note.geometry);
+      /** `distance` design px back along the note's lane from its target. */
+      const inward = (distance: number): Point => ({
+        x: note.target.x - axis.x * distance,
+        y: note.target.y - axis.y * distance,
+      });
+
+      const samples: PointerSample[] =
+        note.type === 'hold'
+          ? // A press on the head; contact is kept by simply never sending an `up`, so the
+            // reducer resolves the tail at `endTimeMs` on a later `advanceTo`.
+            [sampleAt(pointerId, note.target, note.timeMs, 'down')]
+          : note.type === 'flick' || note.type === 'slide'
+            ? [
+                sampleAt(pointerId, inward(120), note.timeMs - 120, 'down'),
+                sampleAt(pointerId, note.target, note.timeMs, 'move'),
+              ]
+            : // tap and break: a press on the target (the playfield centre, for a break).
+              [sampleAt(pointerId, note.target, note.timeMs, 'down')];
+
+      // Advance to just before the gesture begins, feed it, then advance onto the note.
+      clockMs = advanceTo(state, Math.max(clockMs, samples[0].timeMs - 1), 1_000_000).songTimeMs;
+      for (const sample of samples) {
+        state = input(state, sample, 1_000_000 + sample.timeMs);
+      }
+      clockMs = advanceTo(state, Math.max(clockMs, note.timeMs), 1_000_000).songTimeMs;
+    }
+
+    state = advanceTo(state, meta.schema.lengthMs + 1000, 2_000_000);
+
+    assert.equal(state.status, 'cleared', 'a chart played note for note clears');
+    assert.equal(state.counts.perfect, song.notes.length, 'every note claimed dead on, once');
+    assert.equal(state.counts.miss, 0, 'nothing was left to expire');
+    assert.equal(state.maxCombo, song.notes.length, 'the combo ran the whole chart');
+
+    const finished = result(state);
+    assert.equal(finished.noteCount, song.notes.length);
+    assert.equal(finished.outcome, 'cleared');
+    assert.equal(
+      Object.values(finished.judgementCounts).reduce((total, value) => total + value, 0),
+      finished.noteCount,
+      'the card adds up',
+    );
   });
 
   test('the real placeholder chart: the card adds up', () => {

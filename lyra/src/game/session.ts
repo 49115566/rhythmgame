@@ -134,6 +134,19 @@ export type GameplayState = {
   readonly trails: Readonly<Record<number, PointerTrail>>;
   /** Wall-clock epoch ms at which the run finished. Absent while in flight. */
   readonly finishedAtMs?: number;
+  /**
+   * The most recently resolved note's judgement, or absent before anything is judged.
+   *
+   * The HUD shows one word, and `judgements` cannot answer "which was newest": it is a
+   * record keyed by note index, and a song's indices are numeric string keys, so
+   * `Object.keys` order is ascending index rather than arrival order — a hold that
+   * resolves at its tail would report a note judged earlier. This field is set inside
+   * `resolveNote`, which is the single place every judgement is finalised, so no path
+   * can record a verdict without also making it the newest one.
+   */
+  readonly lastJudgement?: Judgement;
+  /** The note index `lastJudgement` belongs to, so a caller can tell a re-render from a new hit. */
+  readonly lastJudgedIndex?: number;
 };
 
 /** What a caller supplies to build a run. Windows and the grace default from `tuning`. */
@@ -273,6 +286,10 @@ function resolveNote(
     combo,
     maxCombo: Math.max(state.maxCombo, combo),
     health: applied.health,
+    // The HUD's one word. Set here rather than derived from `judgements`, whose numeric
+    // keys iterate in index order rather than in arrival order — see the field's comment.
+    lastJudgement: judgement,
+    lastJudgedIndex: note.index,
   };
 
   return applied.depleted ? fail(next, wallClockMs) : next;
