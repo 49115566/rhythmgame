@@ -8,6 +8,7 @@
     "start:tunnel": "expo start --tunnel",
     "ios": "expo start --ios",
     "typecheck": "tsc --noEmit",
+    "test": "tsx --test \"src/**/*.test.ts\"",
     "deps:check": "node scripts/check-deps.mjs",
     "spike:tone": "node scripts/gen-spike-tone.mjs",
     "assets:build": "node ../tools/build-assets.mjs",
@@ -16,7 +17,9 @@
     "bundle:check": "node scripts/check-bundle-assets.mjs"
   },
   "devDependencies": {
+    "@types/node": "^26.6.11",
     "@types/react": "~19.3.0",
+    "tsx": "^4.23.15",
     "typescript": "~6.0.3"
   },
   "dependencies": {

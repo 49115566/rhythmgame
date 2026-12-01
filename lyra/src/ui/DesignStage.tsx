@@ -2,6 +2,7 @@ import React from 'react';
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { DESIGN_CANVAS, DESIGN_STAGE_ASPECT } from '@/design/canvas';
 import { colors } from './theme';
 
 /**
@@ -16,13 +17,14 @@ import { colors } from './theme';
  *
  * This is that idea in its smallest form. It exists in milestone 2 so every
  * `bounds_pct` consumer in later phases has one place to scale from.
+ *
+ * `DESIGN_CANVAS` and `DESIGN_STAGE_ASPECT` now live in `@/design/canvas`, a
+ * module with no React Native import, so pure geometry can be tested in Node.
+ * They are re-exported here so existing `@/ui/DesignStage` importers keep
+ * working.
  */
 
-/** 16:10, the wireframe canvas aspect ratio. */
-export const DESIGN_STAGE_ASPECT = 16 / 10;
-
-/** The reference canvas every `bounds_pct` value in the wireframes is a % of. */
-export const DESIGN_CANVAS = { width: 1600, height: 1000 } as const;
+export { DESIGN_CANVAS, DESIGN_STAGE_ASPECT };
 
 export type Insets = {
   top: number;
