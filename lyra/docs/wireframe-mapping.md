@@ -37,7 +37,7 @@ they are what make the rows below readable:
 
 | Screen | Route | Spec file | Deviations |
 |---|---|---|---|
-| Gameplay | `/game` | `wireframes/01_gameplay_screen.json` | Four: the playfield's horizontal extent, **six lanes instead of four**, **a row count that moves**, and the production art beyond the pencil. See below. |
+| Gameplay | `/game` | `wireframes/01_gameplay_screen.json` | Five: the playfield's horizontal extent, **six lanes instead of four**, **a row count that moves**, the production art beyond the pencil, and **the flick note's direction, inward instead of outward**. See below. |
 
 ### Gameplay — `/game` → `wireframes/01_gameplay_screen.json`
 
@@ -339,6 +339,43 @@ state changes (its props are stable, so a `memo` wrapper would skip it). That is
 deliberately **not** taken: phase 8 owns motion and its performance pass, and a memo added here would
 hide a cost phase 8 needs to see. If frame time is visibly worse on the device, this is the first
 place to look.
+
+### Gameplay — the flick note points inward → `wireframes/01_gameplay_screen.json`
+
+**What moved.** The note-design legend's second row is `legend_flick_outward` in the sketch — "Teal/cyan
+ring with a small white arrow pointing outward/right at its edge. Player flicks toward the screen edge."
+The build draws the arrow pointing **inward**, toward the playfield's centre, and accepts only an inward
+swipe.
+
+**Why.** A review decision after the sketch: a flick asks the player to swipe *back toward the centre*,
+which is the gesture the note should depict. The spec files were revised to match (`wireframes/` now says
+`legend_flick_inward` and `wireframe_notes_and_annotations.md` records the revision), so this section
+exists to keep the pencil's original direction visible rather than silently rewritten.
+
+**What is kept.** Everything else about the note: the teal ring, the white arrow, the arrow crossing the
+ring's edge so the direction reads at 40 % scale, the note's timing and its `FLICK_MIN_SPEED_PX_PER_S`
+threshold (900 design px/s, unchanged — only its *sign* moved).
+
+**Where the fact lives, so it cannot half-move.** Three places state this direction and a change to one
+without the others cancels out or lies:
+
+- `tools/artgen/atlas.mjs` draws the arrow at `−x` (both skins: Default's arrow-and-ring and Primary's
+  solid triangle), which is the source of truth the PNG carries;
+- `src/render/layout.ts#spriteRotationOffsetDeg` therefore gives a flick **no** extra turn — the lane
+  angle alone aims the `−x` art back down the lane. A half turn added here *on top of* the flipped art
+  would cancel it and the arrow would point outward again, which is the mistake this record exists to
+  prevent;
+- `src/game/judgement.ts#acceptanceAxis` accepts motion along `−laneUnitOutward`, so the rule and the art
+  ask for the same swipe.
+
+`playfield.test.ts` asserts the arrow lands on `−laneUnitOutward` and that a flick's rotation equals a
+tap's, and `judgement.test.ts` asserts an inward swipe is claimed and an outward one rejected — both
+against the real geometry rather than a literal, so the pair cannot drift.
+
+**Recorded consequence — a changed rejection label.** `ClaimRejection`'s `'needs-outward-motion'` is now
+`'needs-sustained-motion'`: it still means "the gesture's direction or speed was wrong", but the old name
+named the direction the rule no longer wants. Nothing persisted it (it is a per-input count in the
+diagnostics overlay, not in any result), so no stored data is affected.
 
 ---
 

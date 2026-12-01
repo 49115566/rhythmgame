@@ -167,10 +167,10 @@
         "visual": { "outer_ring": "red", "inner_ring": "white", "center": "red" }
       },
       {
-        "id": "legend_flick_outward",
-        "name": "Flick Outward",
-        "description": "Teal/cyan ring with a small white arrow pointing outward/right at its edge. Player flicks toward the screen edge.",
-        "visual": { "ring": "teal", "inner": "white", "arrow": "white, pointing right/outward" }
+        "id": "legend_flick_inward",
+        "name": "Flick Inward",
+        "description": "Teal/cyan ring with a small white arrow pointing inward at its edge. Player flicks toward the screen centre.",
+        "visual": { "ring": "teal", "inner": "white", "arrow": "white, pointing inward" }
       },
       {
         "id": "legend_slide",

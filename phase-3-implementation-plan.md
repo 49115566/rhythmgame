@@ -297,8 +297,8 @@ because geometry helpers must be testable in Node and `DesignStage.tsx` imports 
 `canvasPointToStage`, `rayBoxExit`, `PLAYFIELD*`, `VANISHING_POINT*`, `SPAWN_BOX`, `LANES`, `laneById`, the
 `Lane`/`LaneId`/`Point`/`Rect` types verbatim, and then adds what a playable game needs and the probe did
 not have: `LaneIndex = 0 | 1 | 2 | 3` with its `LANE_ORDER = ['upperLeft','upperRight','lowerLeft','lowerRight']`
-mapping (matching `LANES`' own order), `laneLength(lane)`, `laneUnitOutward(lane)` (the unit vector the flick
-and slide judgements dot against), `laneAngleDeg(lane)` (so a sprite can be rotated onto its lane),
+mapping (matching `LANES`' own order), `laneLength(lane)`, `laneUnitOutward(lane)` (the unit vector the slide judgement dots against, and whose
+negation the flick judgement does), `laneAngleDeg(lane)` (so a sprite can be rotated onto its lane),
 `notePositionAt(lane, progress)`, `hitTargetCentre(lane)` and `hitTargetRingRadius`. Two small corrections
 land here too: the `SPAWN_BOX_PCT` comment claims it is `hit_targets.bounds_pct`, but
 `wireframes/01_gameplay_screen.json` gives `hit_targets` the whole playfield `{27,14,46,68}` — so the comment
@@ -425,7 +425,7 @@ because most of them are tuning choices and the doc has to be able to tell.
 `lyra/src/game/judgement.ts` turns `(note, inputTimeMs)` into a `Judgement` by comparing against
 `note.timeMs` with the windows, and owns input *targeting*: given a pointer's position and time, which
 pending note in hit radius it claims — nearest-first within the window, one claim per note, and type rules
-(hold needs a press, flick needs an outward velocity component above `FLICK_MIN_SPEED`, slide needs sustained
+(hold needs a press, flick needs an inward velocity component above `FLICK_MIN_SPEED`, slide needs sustained
 movement along `laneUnitOutward`, break only accepts touches near `PLAYFIELD_CENTRE`). It also owns
 auto-miss: a note whose window has passed by `bad + MISS_GRACE_MS` without a claim is Missed, with the grace
 existing so a late-but-timestamped touch is never beaten to the note by the pass. `lyra/src/game/scoring.ts`
@@ -440,7 +440,7 @@ the inclusive tier; a note Missed exactly once and never twice; combo incrementi
 and never exceeding the note count; health depleting to `failed` and never below zero; grade thresholds at
 their exact boundaries including `SS` at 99.5 and `F` on a failure regardless of accuracy; accuracy equal to
 a hand-computed value for a small fixed chart; a hold downgraded one tier on an early release and missing on
-a drop-out; a flick rejected when the movement is inward; the break note rejected outside
+a drop-out; a flick rejected when the movement is outward; the break note rejected outside
 `breakSection` and outside the central radius; and the invariant that **the sum of the five judgement counts
 equals the note count** for every random-ish sequence the test constructs.
 
@@ -466,7 +466,7 @@ draws any note from `NOTE_SKIN_ATLAS`: `useImage(NOTE_SKIN_ATLAS.image)` (verifi
 `@shopify/react-native-skia@2.14.0` typings: `useImage(source, onError) => SkImage | null`), then each frame's
 rect from `frameFor(skin, type)` — scaling by the atlas's source size, anchoring with `anchorX/anchorY`
 against the frame (not the cell), rotating by `laneAngleDeg` so the slide's vertical chevron chain and the
-flick's outward arrow both read correctly along a diagonal lane, mirroring by 180° for `slideDir: 'inward'`,
+flick's inward arrow both read correctly along a diagonal lane, mirroring by 180° for `slideDir: 'inward'`,
 and scaling with perspective as the note travels outward (`noteRadiusAt`'s intent, reimplemented against the
 chart's real progress). Holds use the 9-slice: the head cap is fixed art, the body stretches along
 `nineSlice.stretchAxis` to the note's duration so a long hold is visibly longer than a short one — the reason
@@ -499,7 +499,7 @@ over the canvas, tracking every pointer by `identifier` from `onResponderGrant/M
 game logic itself — which is what makes the `react-native-gesture-handler` fallback a one-file swap. The five
 gestures, each judged by `judgement.ts` and never by the surface: **tap** (grant inside a target's hit radius
 within the window), **hold** (grant inside the target, contact maintained while the note's body passes, release
-measured against the note's end), **flick** (grant plus a velocity whose dot with `laneUnitOutward` exceeds
+measured against the note's end), **flick** (grant plus a velocity whose dot with `−laneUnitOutward` exceeds
 `FLICK_MIN_SPEED`), **slide** (grant plus sustained movement along `laneUnitOutward` across the note's chain),
 **break** (grant inside the central radius inside the break note's window). `lyra/app/game.tsx` also gains the
 countdown (3-2-1-SONG over the derived pre-roll, driven by `songTimeMs`, with the audio already playing so the
@@ -640,7 +640,7 @@ end of the phase, since gameplay now imports more of the registry.
 | Countdown and first note | Countdown is legible, the audio is already playing, and the first tap note arrives at the target on the beat rather than early or late |
 | Tap | Notes are hittable by eye; the judgement text agrees with what was heard |
 | Hold | Pressing and holding to the end scores a good tier; releasing early visibly downgrades; dropping out misses |
-| Flick | An outward swipe is accepted and an inward one is not |
+| Flick | An inward swipe is accepted and an outward one is not |
 | Slide | A sweep along the lane is accepted; no touch at all misses |
 | Break | The break note is hittable at the centre and visibly distinct from the lane notes |
 | Health | Deliberately missing drives the bar to zero and routes to Results once, with `FAILED` |

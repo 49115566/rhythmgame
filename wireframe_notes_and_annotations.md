@@ -39,12 +39,14 @@ The legend is drawn outside the gameplay screen on the right-hand side of Sheet 
 | Note | Sketch description | Handwritten note |
 |---|---|---|
 | Tap | Concentric red-and-white ring/donut. | — |
-| Flick Outward | Teal/cyan ring with a small white arrow pointing outward/right. | — |
+| Flick Inward | Teal/cyan ring with a small white arrow pointing inward. | — |
 | Slide Up/Down | Vertical chain of gold/amber chevrons ending in a gold star. | “Points in direction of slide” and “Signifies start of slide” |
 | Hold Note | Purple filled capsule with a white star at its right end. | — |
 | Break | Large outlined star at screen center with a small rainbow star inside. | “Faint white star appears, center star expands to fill the outer rim.” |
 
 Color is used only in this note legend and the difficulty legend on Sheet 2; the screen wireframes themselves are otherwise graphite pencil.
+
+> **Revised after the sketch.** The legend was drawn as "Flick Outward" — a teal ring with an arrow pointing outward/right, flicked toward the screen edge. It is now canonically **Flick Inward**: the arrow points inward and the player flicks toward the screen centre. The direction was flipped after review; `lyra/docs/wireframe-mapping.md` records it as a deviation from what the pencil drew, and the art, the judgement rule and the on-device check all moved together.
 
 ### Results Screen
 
