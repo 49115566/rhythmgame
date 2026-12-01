@@ -5,7 +5,7 @@ import type { NoteType } from '@/assets/types';
 import { DESIGN_CANVAS, DESIGN_STAGE_ASPECT, GAMEPLAY_CANVAS_HEIGHT, canvasWidthForAspect } from '@/design/canvas';
 import {
   DIAMOND_ASPECT_MAX,
-  HIT_TARGET_INSET_PX,
+  HIT_TARGET_INSET_MIN_PX,
   LANES,
   LANE_ORDER,
   PLAYFIELD,
@@ -18,12 +18,12 @@ import {
   PLAYFIELD_INSET_MAX_PX,
   PLAYFIELD_INSET_MIN_PX,
   PLAYFIELD_TOP_Y,
+  REFERENCE_LAYOUT,
   SPAWN_BOX,
   VANISHING_POINT,
   fitCanvasInto,
   gameplayLayout,
   hitTargetCentre,
-  hitTargetRingRadius,
   laneAngleDeg,
   laneById,
   laneByIndex,
@@ -39,6 +39,7 @@ import {
   type LaneId,
   type Point,
 } from '@/game/geometry';
+import { BREAK_RADIUS_DESIGN_PX, HIT_RADIUS_DESIGN_PX, hitRadiusPxFor } from '@/game/tuning';
 
 /**
  * Gameplay geometry, from "the layout is these numbers" to "the layout has these
@@ -373,7 +374,7 @@ describe('properties at every device width', () => {
     // mirrored box hits a mirrored parameter, and the hypot of a mirrored pair is the same
     // double. The inset length is *not* bit-exact for the reason in the file header — the
     // target is `from + (corner − from)·t`, which rounds in a different order for the two
-    // sides — so it is asserted within EPSILON of `corner − HIT_TARGET_INSET_PX`, which is the
+    // sides — so it is asserted within EPSILON of `corner − targetInset`, which is the
     // invariant that actually matters and is tight enough to catch a real error.
     for (const { width, layout } of LAYOUTS) {
       const [first, ...rest] = layout.lanes;
@@ -389,7 +390,7 @@ describe('properties at every device width', () => {
       }
 
       for (const lane of layout.lanes) {
-        approx(laneLength(lane), referenceCorner - HIT_TARGET_INSET_PX);
+        approx(laneLength(lane), referenceCorner - layout.targetInset);
         // And the four inset lengths agree with each other to within float noise, which is
         // the form of "all four lanes are the same length" a renderer relies on.
         approx(laneLength(lane), laneLength(first), 1e-9);
@@ -397,14 +398,15 @@ describe('properties at every device width', () => {
     }
   });
 
-  test('a lane’s `to` is its corner pulled HIT_TARGET_INSET_PX inward along the lane', () => {
-    // The milestone's target inset, asserted as the definition rather than as a coordinate:
-    // on the `from → corner` segment (so the lane direction is unchanged), and exactly the
-    // inset distance short of the corner.
+  test('a lane’s `to` is its corner pulled targetInset inward along the lane', () => {
+    // The target inset, asserted as the definition rather than as a coordinate: on the
+    // `from → corner` segment (so the lane direction is unchanged), and exactly the inset
+    // distance short of the corner. Since milestone 4 the inset is the layout's own derived
+    // `targetInset`, not a constant, so this reads it from the layout it is testing.
     for (const { width, layout } of LAYOUTS) {
       for (const lane of layout.lanes) {
         const corner = layout.corners[lane.id];
-        approx(Math.hypot(corner.x - lane.to.x, corner.y - lane.to.y), HIT_TARGET_INSET_PX, 1e-8);
+        approx(Math.hypot(corner.x - lane.to.x, corner.y - lane.to.y), layout.targetInset, 1e-8);
 
         // Collinear with `from → corner`: the cross product of the two direction vectors is
         // zero, so the target is on the lane rather than merely near it.
@@ -465,16 +467,18 @@ describe('properties at every device width', () => {
   });
 
   test('the four target centres are inside the playfield, with their rings on the field', () => {
-    // **The honest form of "inside by ≥ targetRingRadius + inset".** The inset is applied
-    // *along the lane*, which is diagonal, so the axis-aligned clearance of a target centre is
-    // not `ringRadius + inset` — it is much less, and less again as the canvas widens. Measured
-    // at a 14 px ring: 49.44 px at 1600, 40.34 at 2027, 32.17 at 2600, and 16.97 at 5000.
+    // **The honest form of "the ring is on the field".** The inset is applied *along the lane*,
+    // which is diagonal, so the axis-aligned clearance of a target centre is not the inset — it is
+    // `min(|ux|, |uy|) × inset`, and that factor shrinks as the canvas widens (0.412 at 1600,
+    // 0.336 at 2027, 0.268 at 2600) because a wider playfield makes every lane shallower.
     //
-    // So the assertions are what is actually true and actually needed: the target centre is
-    // inside the playfield, and the ring around it is entirely on the field (clearance ≥ the
-    // radius). The trend is recorded rather than asserted, because it is the shape of the
-    // constraint milestone 4 inherits: raising the ring to 80 will break this clearance at
-    // some width, and the constant to re-derive is HIT_TARGET_INSET_PX.
+    // That trend is why the inset is *derived* since milestone 4 rather than pinned: the ring is
+    // now the touch radius (80), so the requirement `clearance ≥ radius` inverts to
+    // `inset ≥ radius / min(|ux|, |uy|)` — 195 at 1600, 238 at 2027, 253 at 2166, 299 at 2600.
+    // Measured after the change: 80.34 / 80.01 / 80.15 / 80.15 px of clearance, i.e. the ring
+    // clears the field edge at every width rather than by luck at one. Before milestone 4 the
+    // same measurement at a 14 px ring was 49.44 / 40.34 / 32.17, and that *falling* trend is the
+    // arithmetic that made a constant inset impossible.
     for (const { width, layout } of LAYOUTS) {
       for (const lane of layout.lanes) {
         const centre = hitTargetCentre(lane);
@@ -489,8 +493,83 @@ describe('properties at every device width', () => {
         // And the target really is a ring away from the corner, not merely near the middle:
         // it moved by the inset alone.
         const corner = layout.corners[lane.id];
-        approx(Math.hypot(corner.x - centre.x, corner.y - centre.y), HIT_TARGET_INSET_PX, 1e-8);
+        approx(Math.hypot(corner.x - centre.x, corner.y - centre.y), layout.targetInset, 1e-8);
       }
+    }
+  });
+
+  test('the target inset is derived from the ring radius and the lane’s own direction', () => {
+    // The milestone's real claim: not that the ring happens to fit, but that the number placing
+    // it cannot be hand-tuned into lying. Recomputing the derivation from the layout's own lanes
+    // means a future literal here — the "constant that lies" this phase exists to remove — is a
+    // red test rather than a target that drifts off the playfield on the next device.
+    for (const { width, layout } of LAYOUTS) {
+      const factors = layout.lanes.map(lane => {
+        const corner = layout.corners[lane.id];
+        const cornerLength = Math.hypot(corner.x - lane.from.x, corner.y - lane.from.y);
+        return Math.min(Math.abs(corner.x - lane.from.x), Math.abs(corner.y - lane.from.y)) / cornerLength;
+      });
+      const expected = Math.max(
+        HIT_TARGET_INSET_MIN_PX,
+        Math.ceil(hitRadiusPxFor('tap') / Math.min(...factors)),
+      );
+      assert.equal(
+        layout.targetInset,
+        expected,
+        `at ${width} px the inset is ${layout.targetInset}, but the ring radius and the lanes derive ${expected}`,
+      );
+      // Above the floor, the derivation is what is doing the work rather than the floor — which
+      // is every width a device can actually have (the next test covers the narrow case where
+      // the floor has to win instead).
+      assert.ok(
+        expected > HIT_TARGET_INSET_MIN_PX,
+        `at ${width} px the floor ${HIT_TARGET_INSET_MIN_PX} is still choosing the inset, so this test proves nothing`,
+      );
+    }
+  });
+
+  test('the rings never overlap on any canvas a device can have, and the floor is not what saves them', () => {
+    // The milestone's sharp new risk: the corner ring is 80 and the break rim 170, so the two
+    // touch areas are 250 across together rather than 48. The non-overlap invariant
+    // `break + corner < corner-to-centre` therefore stops being obvious and becomes arithmetic.
+    //
+    // Measured: 630.29 px at 1600, 773.36 at 2027, 969.42 at 2600, and 544.81 at 1333 (a 4:3
+    // tablet, the narrowest realistic landscape canvas) — so there is room everywhere a device
+    // can land, and the margin *grows* with width.
+    //
+    // # The bound this test deliberately stops at
+    //
+    // The derivation and the non-overlap invariant genuinely conflict on a very narrow canvas:
+    // the inset becomes a large fraction of a short lane, so the target ends up close to the
+    // centre. At 500 px wide the derivation wants 153 px, the target lands 246.62 px from the
+    // centre, and 250 > 246.62 — a conflict the 120 floor cannot resolve, because the derivation
+    // is already above it. It clears at ≈520 px and is gone entirely by 700, where the inset
+    // falls back to the floor. `canvasWidthForAspect` sanitises an unmeasured stage and no
+    // landscape device is under 1333 wide, so the honest statement is "asserted everywhere a
+    // canvas can occur, and recorded below that" — which is what this loop is.
+    for (const width of [1333, 1600, 2027, 2166, 2600]) {
+      const layout = gameplayLayout(width);
+      const corner = targetRingRadius('tap');
+      const rim = targetRingRadius('break');
+      for (const lane of layout.lanes) {
+        const centre = hitTargetCentre(lane);
+        const cornerToCentre = Math.hypot(centre.x - layout.centre.x, centre.y - layout.centre.y);
+        assert.ok(
+          rim + corner < cornerToCentre,
+          `at ${width} px ${lane.id}’s ring (r = ${corner}) overlaps the break rim (r = ${rim}): ` +
+            `${cornerToCentre.toFixed(2)} px apart, needs over ${rim + corner}`,
+        );
+      }
+    }
+
+    // And the derivation is what is placing the target at these widths, not the floor — otherwise
+    // the loop above would be passing for a reason that has nothing to do with the ring radius.
+    for (const width of [1333, 1600, 2027, 2600]) {
+      const layout = gameplayLayout(width);
+      assert.ok(
+        layout.targetInset > HIT_TARGET_INSET_MIN_PX,
+        `at ${width} px the floor is choosing the inset, so the ring radius is not driving the layout`,
+      );
     }
   });
 
@@ -564,17 +643,22 @@ describe('the reference layout at 1600 px', () => {
     assert.equal(PLAYFIELD_DIAMOND_PATH, 'M 800 140 L 1344 480 L 800 820 L 256 480 Z');
   });
 
-  test('the lane length is 599.9340… px — one number, all four lanes', () => {
-    // Replaces the 370.321 / 412.607 pair. 599.934 = 719.934 − 120, i.e. the corner-to-corner
-    // length minus `HIT_TARGET_INSET_PX`.
-    approx(laneLength(laneById('upperLeft')), 599.9340495925919);
-    approx(laneLength(laneById('upperRight')), 599.9340495925918, 1e-9);
-    approx(laneLength(laneById('lowerLeft')), 599.9340495925919);
-    approx(laneLength(laneById('lowerRight')), 599.9340495925918, 1e-9);
-    // The corner-to-corner length the inset is measured from.
+  test('the lane length is 524.9340… px — one number, all four lanes', () => {
+    // Replaces the 370.321 / 412.607 pair, and then this milestone's own earlier 599.934.
+    // 524.934 = 719.934 − 195, i.e. the corner-to-corner length minus the **derived**
+    // `targetInset`: the ring became the 80 px touch radius, so the target had to move 75 px
+    // further in (195 rather than 120) for the disc to clear the playfield edge.
+    approx(laneLength(laneById('upperLeft')), 524.9340495925919);
+    approx(laneLength(laneById('upperRight')), 524.9340495925919, 1e-9);
+    approx(laneLength(laneById('lowerLeft')), 524.9340495925919);
+    approx(laneLength(laneById('lowerRight')), 524.9340495925919, 1e-9);
+    // The corner-to-corner length the inset is measured from — unchanged by this milestone,
+    // because the inset moves the *target*, not the corner.
     const layout = gameplayLayout(REFERENCE_WIDTH);
     approx(cornerLength(layout, laneById('upperLeft')), 719.9340495925919);
     approx(cornerLength(layout, laneById('lowerLeft')), 719.9340495925919);
+    // And the inset itself, pinned once: 195 = ceil(80 / 0.41197627039406387).
+    assert.equal(layout.targetInset, 195);
   });
 
   test('the four lane angles are the documented degrees, upper lanes negative (y points down)', () => {
@@ -588,22 +672,27 @@ describe('the reference layout at 1600 px', () => {
     approx(laneAngleDeg(laneById('lowerRight')), 24.32904161818373, 1e-8);
   });
 
-  test('the four target centres are the corners inset 120 px inward', () => {
+  test('the four target centres are the corners inset 195 px inward — the derived value', () => {
+    // Was the inset-120 points (157.34, 189.44). The 75 px difference is milestone 4's whole
+    // visual consequence: the ring is now an 80 px touch radius rather than a 14 px marker, so
+    // each target sits further along its lane and the four rings form a visibly smaller
+    // rectangle. The inset is derived (see the property test above), and 195 is what it derives
+    // to at the reference width — pinned here so a tuning edit that moves it is visible.
     approxPoint(hitTargetCentre(laneById('upperLeft')), {
-      x: 157.34334894223628,
-      y: 189.43715244728767,
+      x: 225.6829420311339,
+      y: 220.33537272684245,
     });
     approxPoint(hitTargetCentre(laneById('upperRight')), {
-      x: 1442.6566510577636,
-      y: 189.43715244728767,
+      x: 1374.317057968866,
+      y: 220.33537272684245,
     });
     approxPoint(hitTargetCentre(laneById('lowerLeft')), {
-      x: 157.34334894223628,
-      y: 770.5628475527124,
+      x: 225.6829420311339,
+      y: 739.6646272731575,
     });
     approxPoint(hitTargetCentre(laneById('lowerRight')), {
-      x: 1442.6566510577636,
-      y: 770.5628475527124,
+      x: 1374.317057968866,
+      y: 739.6646272731575,
     });
   });
 
@@ -639,12 +728,16 @@ describe('lane lookup', () => {
 
   test('every lane’s `to` is a hit target, never the corner itself', () => {
     // Phase 3 asserted `lane.to === PLAYFIELD_CORNERS[id]`. That is now false by design, and
-    // the *difference* being exactly the inset is what keeps the two distinct rather than
-    // accidentally equal.
+    // the *difference* being exactly the reference layout's derived inset is what keeps the two
+    // distinct rather than accidentally equal.
     LANE_ORDER.forEach(id => {
       const lane = laneById(id);
       assert.notDeepEqual(lane.to, PLAYFIELD_CORNERS[id]);
-      approx(Math.hypot(lane.to.x - PLAYFIELD_CORNERS[id].x, lane.to.y - PLAYFIELD_CORNERS[id].y), HIT_TARGET_INSET_PX, 1e-8);
+      approx(
+        Math.hypot(lane.to.x - PLAYFIELD_CORNERS[id].x, lane.to.y - PLAYFIELD_CORNERS[id].y),
+        REFERENCE_LAYOUT.targetInset,
+        1e-8,
+      );
     });
   });
 });
@@ -721,13 +814,67 @@ describe('hit targets', () => {
     });
   });
 
-  test('the ring radius is the carried-over probe value, for every note type', () => {
-    // A probe number, not a wireframe fact; milestone 4 moves it to `tuning.ts` and makes it
-    // the touch radius. `targetRingRadius` returns it unchanged for now — deliberately, so
-    // that milestone 4 changes one function body rather than every caller's call site.
-    assert.equal(hitTargetRingRadius, 14);
+  test('the ring radius is the radius judgement tests — 80 for the corners, 170 for a break', () => {
+    // **The milestone's invariant**, and the reason this replaced a pinned `14`: the drawn ring
+    // and the touch radius are one number, so the picture a player aims at is the area that
+    // claims the note. Asserted as an equality against `tuning.ts`'s own function rather than
+    // against a literal, so milestone 9 moving the radius moves both at once.
     for (const type of ['tap', 'hold', 'slide', 'flick', 'break'] as NoteType[]) {
-      assert.equal(targetRingRadius(type), hitTargetRingRadius, `${type} has its own ring radius`);
+      assert.equal(
+        targetRingRadius(type),
+        hitRadiusPxFor(type),
+        `${type}: the drawn ring must be the radius judgement tests`,
+      );
+    }
+
+    // The two literals, stated once. Everything else above is an equality that would survive a
+    // silent tuning edit; this line is what makes such an edit *visible*. 80 and 170 are
+    // `HIT_RADIUS_DESIGN_PX` and `BREAK_RADIUS_DESIGN_PX`, and phase 4's decision 4 is that the
+    // corners are 80 rather than the 14 px phase-1 marker this milestone removed.
+    assert.equal(targetRingRadius('tap'), 80);
+    assert.equal(targetRingRadius('break'), 170);
+    assert.equal(HIT_RADIUS_DESIGN_PX, 80);
+    assert.equal(BREAK_RADIUS_DESIGN_PX, 170);
+
+    // A break is the only type that is not a corner target, and it is the larger of the two
+    // because it is the largest object on the field.
+    assert.ok(targetRingRadius('break') > targetRingRadius('tap'));
+  });
+
+  test('the drawn rings do not overlap each other at any tested width', () => {
+    // The sharp-edged consequence of making the rings big: the four corner discs and the centre
+    // rim are now 80 and 170 rather than 14 and 34, so "they cannot collide" is arithmetic rather
+    // than obvious. Corner-to-centre at 1600 is 630.29 and at 2027 is 773.36, against a combined
+    // 250 — and between two corner rings the midline is 574.32 px at 1600.
+    for (const { width, layout } of LAYOUTS) {
+      const corner = targetRingRadius('tap');
+      const rim = targetRingRadius('break');
+      for (const lane of layout.lanes) {
+        const centre = hitTargetCentre(lane);
+        const toPlayfieldCentre = Math.hypot(centre.x - layout.centre.x, centre.y - layout.centre.y);
+        assert.ok(
+          rim + corner < toPlayfieldCentre,
+          `at ${width} px ${lane.id}’s ring (r = ${corner}) is inside the break rim (r = ${rim}): ` +
+            `${toPlayfieldCentre.toFixed(2)} px apart`,
+        );
+      }
+
+      // And the four corner discs are pairwise disjoint, which is what keeps a touch from being
+      // ambiguous between two lanes. The nearest pair is the upper two; each is a mirror of the
+      // other about the midline.
+      const centres = layout.lanes.map(hitTargetCentre);
+      for (let i = 0; i < centres.length; i += 1) {
+        for (let j = i + 1; j < centres.length; j += 1) {
+          const a = centres[i];
+          const b = centres[j];
+          assert.ok(a && b);
+          const apart = Math.hypot(a.x - b.x, a.y - b.y);
+          assert.ok(
+            apart > 2 * corner,
+            `at ${width} px two corner rings (r = ${corner}) are only ${apart.toFixed(2)} px apart`,
+          );
+        }
+      }
     }
   });
 });

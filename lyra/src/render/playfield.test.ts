@@ -37,7 +37,10 @@ import {
   laneAngleDeg,
   laneLength,
   laneUnitOutward,
+  targetRingRadius,
+  type GameplayLayout,
   type Lane,
+  type Point,
 } from '@/game/geometry';
 import { hitRadiusPxFor } from '@/game/tuning';
 import {
@@ -586,6 +589,129 @@ describe('sprites stay on the canvas', () => {
     // is not centred on it, because the head is not in the middle of the frame.
     assert.ok(position.x > bounds.x && position.x < bounds.x + bounds.width);
     assert.ok(position.y > bounds.y && position.y < bounds.y + bounds.height);
+  });
+});
+
+describe('the rings you can see are the targets you can hit — phase 4, milestone 4', () => {
+  /**
+   * The perpendicular distance from a point to the nearest edge of a rect.
+   *
+   * Local rather than imported: `geometry.test.ts` has its own copy, and a shared helper in
+   * `geometry.ts` would be a test utility in a production module. Two short copies of three lines
+   * is the cheaper trade.
+   */
+  function clearanceTo(rect: { x: number; y: number; width: number; height: number }, point: Point): number {
+    return Math.min(
+      point.x - rect.x,
+      rect.x + rect.width - point.x,
+      point.y - rect.y,
+      rect.y + rect.height - point.y,
+    );
+  }
+
+  test('targetRingRadius is hitRadiusPxFor, for every note type', () => {
+    // The brief's "one radius per note type, used by both the renderer and the tests", asserted
+    // from the *render* side. `geometry.test.ts` asserts the same equality from the geometry side;
+    // this is the copy that would fail if `Playfield.tsx` grew its own radius, which is the drift
+    // this milestone exists to remove.
+    for (const type of NOTE_TYPES) {
+      assert.equal(
+        targetRingRadius(type),
+        hitRadiusPxFor(type),
+        `${type}: the ring the renderer draws must be the radius judgement tests`,
+      );
+    }
+    assert.equal(targetRingRadius('tap'), 80);
+    assert.equal(targetRingRadius('break'), 170);
+  });
+
+  test('every ring’s disc is on the playfield and on the canvas, at every width', () => {
+    // The clearance assertion this milestone is named for. It is checked over the same three
+    // widths as the sprite sweep, and it is the reason `geometry.ts` derives `targetInset`: the
+    // inset is applied *along* a diagonal lane, so a target's axis-aligned clearance is
+    // `min(|ux|,|uy|) × inset` — a factor that shrinks as the canvas widens (0.412 at 1600, 0.336
+    // at 2027, 0.317 at 2166). A constant inset sized for 1600 would leave the 80 px disc 40 px
+    // outside the playfield's top edge at 2027, which is precisely the bug the derivation prevents.
+    //
+    // The playfield is the stricter of the two rects at every width (its top edge is `y = 140`
+    // against the canvas's 0, and it is inset horizontally by 3 %), so asserting against it
+    // implies the canvas — but both are checked rather than reasoned about, because "the frame
+    // contains the ring" and "the ring is on screen" are different promises to a player.
+    for (const width of SWEEP_CANVAS_WIDTHS) {
+      const layout = gameplayLayout(width);
+      const canvas = { x: 0, y: 0, width: layout.canvasWidth, height: layout.canvasHeight };
+
+      for (const lane of layout.lanes) {
+        const centre = hitTargetCentre(lane);
+        // Every type a *corner* target can be. `break` is excluded here because it is not drawn
+        // at a lane's target — it is at the playfield centre, checked below.
+        for (const type of NOTE_TYPES) {
+          if (type === 'break') continue;
+          const radius = targetRingRadius(type);
+          assert.ok(
+            clearanceTo(layout.playfield, centre) >= radius,
+            `${width}px canvas: ${lane.id}’s ${type} ring (r = ${radius}) hangs ${(
+              radius - clearanceTo(layout.playfield, centre)
+            ).toFixed(2)} px off the playfield`,
+          );
+          assert.ok(
+            clearanceTo(canvas, centre) >= radius,
+            `${width}px canvas: ${lane.id}’s ${type} ring (r = ${radius}) hangs off the canvas`,
+          );
+        }
+      }
+
+      // The break rim, at the playfield centre. Far from every edge by construction — but the
+      // assertion is what makes "by construction" checkable rather than assumed.
+      const rim = targetRingRadius('break');
+      assert.ok(
+        clearanceTo(layout.playfield, layout.centre) >= rim,
+        `${width}px canvas: the break rim (r = ${rim}) does not fit in the playfield`,
+      );
+      assert.ok(
+        clearanceTo(canvas, layout.centre) >= rim,
+        `${width}px canvas: the break rim (r = ${rim}) does not fit on the canvas`,
+      );
+    }
+  });
+
+  test('the rings do not overlap each other at any swept width', () => {
+    // The other half of "the target you can see is the target you can hit": if two rings
+    // overlapped, a touch in the overlap would be ambiguous between them. The combined radii are
+    // 80 + 170 = 250 against a corner-to-centre of 630.29 px at 1600, so there is room — and after
+    // milestone 3's cell doubling this is the first time that has needed to be shown rather than
+    // assumed, because the rings grew 5.7×.
+    for (const width of SWEEP_CANVAS_WIDTHS) {
+      const layout = gameplayLayout(width);
+      const rim = targetRingRadius('break');
+      const corner = targetRingRadius('tap');
+
+      for (const lane of layout.lanes) {
+        const centre = hitTargetCentre(lane);
+        const toCentre = Math.hypot(centre.x - layout.centre.x, centre.y - layout.centre.y);
+        assert.ok(
+          toCentre > rim + corner,
+          `${width}px canvas: ${lane.id}’s ${corner} px ring is inside the ${rim} px break rim ` +
+            `(${toCentre.toFixed(2)} px apart)`,
+        );
+      }
+
+      // And pairwise between the four corner rings, which is what keeps a touch from being
+      // claimable by the wrong lane. The nearest pair is the upper two, a midline apart.
+      const centres = layout.lanes.map(hitTargetCentre);
+      for (let i = 0; i < centres.length; i += 1) {
+        for (let j = i + 1; j < centres.length; j += 1) {
+          const a = centres[i];
+          const b = centres[j];
+          assert.ok(a && b);
+          const apart = Math.hypot(a.x - b.x, a.y - b.y);
+          assert.ok(
+            apart > 2 * corner,
+            `${width}px canvas: two ${corner} px corner rings are only ${apart.toFixed(2)} px apart`,
+          );
+        }
+      }
+    }
   });
 });
 

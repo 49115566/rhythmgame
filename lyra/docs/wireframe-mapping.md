@@ -76,12 +76,15 @@ device" for exactly this reason, and `geometry.ts` is where that arithmetic live
   computes `centre` and `vanishingPoint` as two separate expressions from the same inputs so their
   equality is a free assertion, and `geometry.test.ts` asserts it at every tested width.
 - **The four corner targets.** Still four, still at the playfield's corners — but inset inward along
-  their lanes by `HIT_TARGET_INSET_PX` (120 design px). The spec says only that "targets sit at the
-  playfield corners"; a target drawn *at* the corner puts half its ring outside the playfield, and at
-  a ring radius large enough to be a touch target it would draw off the canvas entirely. Along-lane
-  inset changes no angle (the inset point is on the `from → corner` segment) and no timing
-  (judgement is time-based), so it is visual only. Milestone 4 derives the number from the ring
-  radius.
+  their lanes by `layout.targetInset` (195 design px at the reference width, 238 on a measured
+  phone, 299 on a wide tablet). The spec says only that "targets sit at the playfield corners"; a
+  target drawn *at* the corner puts half its ring outside the playfield, and since phase 4's
+  milestone 4 the ring *is* the 80 px touch radius, so it would draw off the canvas entirely.
+  Along-lane inset changes no angle (the inset point is on the `from → corner` segment) and no
+  timing (judgement is time-based), so it is visual only. The inset is **derived** rather than
+  pinned — `max(120, ceil(radius / min(|ux|, |uy|)))` — because the axis-aligned clearance a lane
+  buys per unit of inset shrinks as the canvas widens, so no single constant clears the ring at
+  every width.
 - **Every HUD `bounds_pct`.** `HUD_PCT` in `src/render/Hud.tsx` is copied verbatim from
   `01_gameplay_screen.json`: score label `{31,10,10,5}`, score value `{30,14,14,6}`, combo label
   `{49,13,9,5}`, combo value `{50,17,7,5}`, judgement `{48,21,12,5}`, pause `{60,11,4,6}`, health bar

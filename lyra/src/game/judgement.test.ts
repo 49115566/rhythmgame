@@ -24,7 +24,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import { DIFFICULTY_IDS } from '@/assets/types';
-import { LANES, PLAYFIELD_CENTRE, hitTargetCentre, type Point } from '@/game/geometry';
+import { LANES, PLAYFIELD_CENTRE, gameplayLayout, hitTargetCentre, targetRingRadius, type Point } from '@/game/geometry';
 import {
   appendPointerSample,
   claimNote,
@@ -46,6 +46,7 @@ import {
   BREAK_RADIUS_DESIGN_PX,
   JUDGEMENT_WINDOWS,
   SLIDE_MIN_DURATION_MS,
+  hitRadiusPxFor,
   judgementWindowsFor,
   travelMsFor,
   type JudgementWindows,
@@ -137,6 +138,14 @@ function outward(laneIndex: 0 | 1 | 2 | 3): Point {
 /** A point `distance` design px from `origin` along `direction`. */
 function offset(origin: Point, direction: Point, distance: number): Point {
   return { x: origin.x + direction.x * distance, y: origin.y + direction.y * distance };
+}
+
+/** ±1e-9 — the tolerance `geometry.test.ts` uses for the same derived distances. */
+function approx(actual: number, expected: number, tolerance = 1e-9): void {
+  assert.ok(
+    Math.abs(actual - expected) <= tolerance,
+    `expected ${actual} to be within ${tolerance} of ${expected} (off by ${Math.abs(actual - expected)})`,
+  );
 }
 
 const NO_BREAK_SECTION: ClaimOptions = { windows: EXPERT, breakSection: null };
@@ -373,32 +382,111 @@ describe('targeting is nearest-first within the window', () => {
     assert.equal(rejectionFor(result), 'out-of-window');
   });
 
-  test('the touch radius is wider than the drawn ring, and the break radius fits the field', () => {
-    // The two radii answer different questions (04: the ring is a marker, the radius a
-    // thumb target). Both relationships are tuning invariants, so they are asserted.
-    const ringRadius = 14;
-    assert.ok(HIT_RADIUS_DESIGN_PX > ringRadius, 'a touch target must be larger than its ring');
+  test('the touch radius is the drawn ring, and the two target types cannot overlap', () => {
+    // **This inverts phase 3's assertion.** It pinned `HIT_RADIUS_DESIGN_PX > ringRadius` (80 > 14),
+    // because the drawn ring was a marker and the touch radius an invisible, much larger area. Phase
+    // 4's decision 4 collapses the two: the ring *is* the radius a note is claimed within, so the
+    // relationship to assert is equality — the target you can hit is the target you can see.
+    for (const type of ['tap', 'hold', 'slide', 'flick', 'break'] as NoteType[]) {
+      assert.equal(
+        targetRingRadius(type),
+        hitRadiusPxFor(type),
+        `${type}: the drawn ring must be the radius judgement claims within`,
+      );
+    }
+    // The corner ring and the break rim, as the renderer draws them (`Playfield.tsx` asks for
+    // exactly these two types).
+    assert.equal(targetRingRadius('tap'), HIT_RADIUS_DESIGN_PX);
+    assert.equal(targetRingRadius('break'), BREAK_RADIUS_DESIGN_PX);
 
-    // A break radius that reached a lane's corner target would make a break touch
-    // claimable from a lane — the corner-to-centre distance is the budget.
+    // A break rim that reached a lane's corner ring would make a break touch claimable from a lane
+    // — the corner-to-centre distance is the budget. Since the rings are 80 and 170 rather than 14
+    // and 34, the budget is now genuinely tested: 250 against 630.29 at the reference width.
     const cornerToCentre = Math.hypot(
       LANES[0].to.x - PLAYFIELD_CENTRE.x,
       LANES[0].to.y - PLAYFIELD_CENTRE.y,
     );
+    approx(cornerToCentre, 630.2902519719955, 1e-9);
     assert.ok(
       BREAK_RADIUS_DESIGN_PX + HIT_RADIUS_DESIGN_PX < cornerToCentre,
-      'the break radius and a lane radius must not overlap',
+      `a break rim (r = ${BREAK_RADIUS_DESIGN_PX}) and a corner ring (r = ${HIT_RADIUS_DESIGN_PX}) ` +
+        `together span ${BREAK_RADIUS_DESIGN_PX + HIT_RADIUS_DESIGN_PX} px, more than the ` +
+        `${cornerToCentre.toFixed(2)} px between the targets`,
     );
+
+    // And at every width, not just the reference one — the non-overlap is re-checked against the
+    // wide geometry rather than assumed to improve. It does improve (773.36 at 2027, 969.42 at
+    // 2600), which is the phase's own claim: widening buys room rather than spending it.
+    for (const width of [1600, 2027, 2600]) {
+      const layout = gameplayLayout(width);
+      for (const lane of layout.lanes) {
+        const centre = hitTargetCentre(lane);
+        const apart = Math.hypot(centre.x - layout.centre.x, centre.y - layout.centre.y);
+        assert.ok(
+          BREAK_RADIUS_DESIGN_PX + HIT_RADIUS_DESIGN_PX < apart,
+          `at ${width} px ${lane.id}’s corner ring overlaps the break rim: ${apart.toFixed(2)} px apart`,
+        );
+      }
+    }
+  });
+
+  test('the drawn break rim clears the drawn corner rings — the 9.7 px case', () => {
+    // The milestone's own newly-created risk, asserted rather than assumed. The rim is 170 and a
+    // corner ring 80, so the gap between the rim's edge and the nearest corner ring's edge is
+    // `cornerToCentre − 250`: 380.29 px at 1600, 523.36 at 2027, 570.28 at 2166, 719.42 at 2600.
+    // Comfortable — but the *vertical* gap is the thin one, because the nearest approach is along y
+    // and the rim's top is only 170 px above the centre: the rim's top edge is at y = 310, and the
+    // corner rings' lowest edge at 220.335 + 80 = 300.335 at 1600, so the two are **9.66 px** apart.
+    // At the other widths the derived inset pins each target's clearance to just over 80, which
+    // puts its y just under 220.15, and the band stays 9.85–9.99 px. That thinness is why this is a
+    // test rather than a remark: it is the tightest distance in the whole playfield.
+    for (const width of [1600, 2027, 2166, 2600]) {
+      const layout = gameplayLayout(width);
+      const corner = targetRingRadius('tap');
+      const rim = targetRingRadius('break');
+
+      // Centre-to-centre clearance, all four lanes.
+      for (const lane of layout.lanes) {
+        const centre = hitTargetCentre(lane);
+        const apart = Math.hypot(centre.x - layout.centre.x, centre.y - layout.centre.y);
+        assert.ok(
+          apart - (rim + corner) > 0,
+          `at ${width} px the ${rim} px rim and ${lane.id}’s ${corner} px ring intersect`,
+        );
+      }
+
+      // The rim's own bounding box against the corner ring's, which is the tight direction.
+      const nearest = Math.min(
+        ...layout.lanes.map(lane => {
+          const centre = hitTargetCentre(lane);
+          return Math.abs(centre.y - layout.centre.y) - (rim + corner);
+        }),
+      );
+      assert.ok(
+        nearest > 0,
+        `at ${width} px the break rim reaches into a corner ring vertically: ${nearest.toFixed(2)} px of gap`,
+      );
+    }
   });
 
   test('a sample between two corner targets claims neither', () => {
-    // The vertical midline between the two upper targets is 642.66 px from each — the
-    // playfield's 752 px half-width minus the 120 px target inset (it was 368 px before phase
-    // 4 widened the playfield), far outside both radii — so a touch in the middle of the top
-    // edge is a miss.
+    // The vertical midline between the two upper targets is 574.32 px from each at the reference
+    // width — the playfield's 752 px half-width minus the derived 195 px target inset, and 728.35
+    // px at 2027 — far outside both 80 px radii, so a touch in the middle of the top edge is a
+    // miss. (It was 642.66 px against the old 120 px inset, and 368 px before phase 4 widened the
+    // playfield. The number moved with the inset; the conclusion did not.)
     const between = { x: PLAYFIELD_CENTRE.x, y: LANES[0].to.y };
     const upperLeft = note({ lane: 0, index: 0 });
     const upperRight = note({ lane: 1, index: 1 });
+    // Asserted as arithmetic as well as through the claim: a claim that was rejected for some
+    // *other* reason would otherwise make this test pass while proving nothing.
+    for (const lane of [upperLeft.geometry, upperRight.geometry]) {
+      const target = hitTargetCentre(lane);
+      assert.ok(
+        Math.hypot(between.x - target.x, between.y - target.y) > targetRingRadius('tap'),
+        `${lane.id}’s target is inside its own radius of the midline`,
+      );
+    }
     const result = claimNote([upperLeft, upperRight], sample(between, 1000), undefined, NO_BREAK_SECTION);
     assert.equal(result.claimed, undefined);
   });

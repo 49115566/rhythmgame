@@ -84,11 +84,11 @@ import type { SlideDir } from '@/game/types';
  * `playfield.test.ts` asserts the ratio against the atlas's own 186/256 rather than against
  * a literal, so it compares two drawings and catches the next change that is not a doubling.
  *
- * One thing this milestone deliberately does **not** do: `hitTargetRingRadius` in
- * `geometry.ts` is still 14 design px, so a note is now intentionally larger than the marker
- * it lands in (81.4 of ink against a 28 px ring diameter). Milestone 4 raises the marker to
- * the touch radius; until then the ink is sized against the radius the thumb must cover, which
- * is the number that decides whether the note reads as the thing to aim at.
+ * One thing this milestone deliberately did **not** do, and milestone 4 since has: at the time
+ * the drawn target ring in `geometry.ts` was still a 14 px marker, so a note was intentionally
+ * larger than the marker it landed in. Since milestone 4 the ring *is* the touch radius
+ * (`targetRingRadius(type) === hitRadiusPxFor(type)`, 80 for a corner), so the ink is now sized
+ * against, and drawn inside, the same circle a thumb has to cover.
  *
  * Milestone 9 owns whether it is right; the wireframe fixes no note size.
  */
@@ -166,10 +166,13 @@ export const ALPHA_RAMP_PROGRESS = 0.08;
  * 1.14 still keeps the phase-3 requirement — a missed note travels 84.0 px past the target
  * at the reference width and 114.3 px at 2166, i.e. visibly past the ring rather than
  * vanishing on it — while stopping short of the canvas edge on every width the layout
- * supports. The alternative fix, raising `HIT_TARGET_INSET_PX`, was rejected in milestone 2
- * for needing a wider inset than the layout's own 120, and at this note size it would need
- * 126 at 2600 and still not cover a 21:9 phone. Moving this bound is a one-constant change;
- * widening the inset would have moved the geometry milestone 1 owns.
+ * supports. The alternative fix, raising the target inset, was rejected in milestone 2 for
+ * needing a wider inset than the layout's own 120, and at this note size it would need 126 at
+ * 2600 and still not cover a 21:9 phone. (Milestone 4 did re-derive that inset — to 195 at the
+ * reference width and 253 at 2166, because the drawn ring became the touch radius — and it is
+ * still not the right lever: the inset moves the target *inward*, which shortens the lane and
+ * therefore shrinks the overshoot this bound is measured against. Moving this bound stays a
+ * one-constant change; the inset is the geometry's, not the cull's.)
  */
 export const CULL_MIN_PROGRESS = 0;
 export const CULL_MAX_PROGRESS = 1.14;

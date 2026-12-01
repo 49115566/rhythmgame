@@ -31,12 +31,25 @@
  * Notes (`NoteSprite.tsx`), the HUD (`Hud.tsx`), and the break star's *expansion* — the
  * wireframe's `A_BREAK` describes the centre star growing to fill the rim, which is a
  * judgement animation and belongs to phase 8 with the judgement pop.
+ *
+ * # The rings are the hit radii — phase 4, milestone 4
+ *
+ * Every target ring here is drawn at `targetRingRadius(type)`, which *is*
+ * `tuning.ts#hitRadiusPxFor(type)`: 80 for a corner, 170 for the break. Before this milestone
+ * the corners were a 14 px marker, 5.7× smaller than the area a thumb had to cover, so the
+ * picture said nothing about where a hit would land.
+ *
+ * Skia centres a `style="stroke"` stroke on the radius, so the drawn line sits *on* the hit
+ * boundary rather than inside it — which is what makes "the target you can hit is the target
+ * you can see" literally true, and what lets the break rim be the exact shape `A_BREAK`'s
+ * expansion fills. The large radii are also why `geometry.ts` derives `layout.targetInset`:
+ * an 80 px disc at a corner would otherwise hang off the playfield.
  */
 
 import { Image, Line, Path, Rect, Circle, Group, useImage } from '@shopify/react-native-skia';
 
 import type { AssetModule } from '@/assets/types';
-import { hitTargetCentre, hitTargetRingRadius, type GameplayLayout, type Lane } from '@/game/geometry';
+import { hitTargetCentre, targetRingRadius, type GameplayLayout, type Lane } from '@/game/geometry';
 
 /**
  * The default background brightness, 0–100.
@@ -173,7 +186,7 @@ export function Playfield({ background, brightness = BACKGROUND_BRIGHTNESS_DEFAU
             key={`target-${lane.id}`}
             cx={centre.x}
             cy={centre.y}
-            r={hitTargetRingRadius}
+            r={targetRingRadius('tap')}
             color={PALETTE.target}
             strokeWidth={PLAYFIELD_STROKE_PX}
             style="stroke"
@@ -183,18 +196,24 @@ export function Playfield({ background, brightness = BACKGROUND_BRIGHTNESS_DEFAU
       })}
 
       {/*
-       * The break target at the playfield's centre. Drawn as a second, larger ring around
-       * where the break note lands: `A_BREAK` calls it the largest object on the field and
-       * the break's own art is a star that expands to fill this rim in phase 8.
+       * The break target at the playfield's centre, drawn as the rim `A_BREAK` says the centre
+       * star expands to fill. Since milestone 4 its radius is the *break's touch radius*, 170
+       * (`targetRingRadius('break')`), not a multiple of the corner marker — so the rim is the
+       * boundary of the area a break touch claims.
+       *
+       * Faint on purpose (0.35, down from the 0.5 the small marker had): at 340 design px across
+       * it is the largest thing on the field, and it should read as the rim the phase-8
+       * expansion fills rather than as a solid disc competing with the notes. The expansion
+       * itself is phase 8's; this milestone owns the static rim.
        */}
       <Circle
         cx={layout.centre.x}
         cy={layout.centre.y}
-        r={hitTargetRingRadius * 2.4}
+        r={targetRingRadius('break')}
         color={PALETTE.breakTarget}
         strokeWidth={PLAYFIELD_STROKE_PX}
         style="stroke"
-        opacity={0.5}
+        opacity={0.35}
       />
     </Group>
   );
@@ -209,11 +228,12 @@ export function Playfield({ background, brightness = BACKGROUND_BRIGHTNESS_DEFAU
  * at a different fraction of each lane, because each travels a different distance on each
  * axis.
  *
- * Since phase 4's milestone 2 a lane's `to` is the *inset* hit target, `HIT_TARGET_INSET_PX`
- * inside the corner, so a ray ending at 0.92 leaves `0.08 × laneLength + 120` px before the
- * corner — ≈48 px at the reference width, not the ≈34 px it was when `to` was the corner
- * itself. It still reads as "this lane ends at that target" and the ring stays legible; the
- * number did not need to change, only its description.
+ * Since phase 4's milestone 2 a lane's `to` is the *inset* hit target, `layout.targetInset`
+ * inside the corner, so a ray ending at 0.92 leaves `0.08 × laneLength + targetInset` px before
+ * the corner — ≈237 px at the reference width (0.08 × 524.93 + 195), not the ≈34 px it was when
+ * `to` was the corner itself. It still reads as "this lane ends at that target", and the gap is
+ * now large enough to hold the 80 px ring milestone 4 draws there without the ray running under
+ * it; the number did not need to change, only its description.
  */
 function LaneRay({ lane }: { lane: Lane }) {
   const end = {
