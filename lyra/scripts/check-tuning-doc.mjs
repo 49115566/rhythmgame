@@ -21,11 +21,22 @@
 //   1. no data cell anywhere is a placeholder (`TBD`, `not recorded`);
 //   2. §3.2 status interval — all six cells carry numbers;
 //   3. §3.3 anchor error — all five cells carry numbers;
-//   4. §3.5 judgement timing — the five rows carry numbers;
+//   4. §3.5 judgement timing / §5 calibration — numbers when the criterion was **met**,
+//      a stated reason when it was **not met** (a failed clock stops the session at
+//      Route A, so the gameplay numbers legitimately do not exist — plan §2.4);
 //   5. §4 — one row per gesture, with a verdict and its evidence;
-//   6. §5 — the calibration recommendation is a number;
-//   7. §8 — met / not met against both bounds, and a phase verdict with figures;
-//   8. §9 — a rung chosen, or `not applicable` because the criterion was met.
+//   6. §8 — met / not met against both bounds, and a phase verdict with figures;
+//   7. §9 — a rung (a/b/c), or `not applicable` when met, or `not chosen` with the
+//      figures that forced the question when not met (the plan calls the fallback "the
+//      decision to make", not a decision this milestone may make).
+//
+// # What "exit 0" means
+//
+// It means **the document is complete and honest**, not that the phase is green. The plan
+// says a missed criterion ends the phase ungreen *while* the document records it, so a
+// gate that refused to close on `not met` would be unsatisfiable exactly when honesty
+// mattered most. `main` prints the phase verdict beside the result, so exit 0 with
+// `not met` reads as "recorded, and the phase is ungreen".
 //
 // # Exit codes
 //
@@ -228,7 +239,21 @@ export function checkTuningDoc(markdown) {
     if (numeric < 5) failures.push(`3.3: ${numeric} of 5 cells carry a number`);
   }
 
-  /* 3. Judgement timing. -------------------------------------------------- */
+  /* 3. Judgement timing and calibration — required only when the clock allowed them. --
+   *
+   * The order of §2.4 is deliberate: Route A measures the clock first, and if it misses
+   * the criterion the session stops before gameplay. So when §8 says `not met`, the
+   * gameplay numbers cannot exist and demanding them would make the gate unsatisfiable
+   * in precisely the case the phase is designed to report. What is demanded instead is
+   * that the absence is *stated*, not left blank or quietly filled.
+   */
+  const criterion = rowsByFirstCell(firstTable(sections.get('8')));
+  const phaseKey = [...criterion.keys()].find(candidate => candidate.includes('criterion, this phase'));
+  const phaseCell = clean(criterion.get(phaseKey ?? '')?.[0] ?? '');
+  const phaseMet = /^met$/i.test(phaseCell);
+  /** A cell that explains an absence rather than hiding it. */
+  const explains = cell => /\b(not measured|not run|not supplied|unchanged|no data)\b/i.test(clean(cell));
+
   const timing = rowsByFirstCell(firstTable(sections.get('3.5')));
   const timingRules = [
     ['notes judged', 1],
@@ -243,9 +268,14 @@ export function checkTuningDoc(markdown) {
       failures.push(`3.5: no row for "${label}"`);
       continue;
     }
-    const found = numbersIn(timing.get(key)[0] ?? '').length;
-    if (found < wanted) {
-      failures.push(`3.5: "${key}" carries ${found} number(s), expected ${wanted}`);
+    const cell = timing.get(key)[0] ?? '';
+    const found = numbersIn(cell).length;
+    if (phaseMet) {
+      if (found < wanted) {
+        failures.push(`3.5: "${key}" carries ${found} number(s), expected ${wanted}`);
+      }
+    } else if (found < wanted && !explains(cell)) {
+      failures.push(`3.5: "${key}" has no figure and does not say why (the criterion was not met)`);
     }
   }
 
@@ -281,13 +311,20 @@ export function checkTuningDoc(markdown) {
       continue;
     }
     const cells = calibration.get(key).filter(cell => clean(cell) !== '—');
-    if (cells.length === 0 || cells.some(cell => numbersIn(cell).length === 0)) {
-      failures.push(`5: "${key}" has no numeric value in both passes`);
+    if (phaseMet) {
+      if (cells.length === 0 || cells.some(cell => numbersIn(cell).length === 0)) {
+        failures.push(`5: "${key}" has no numeric value in both passes`);
+      }
+    } else if (!cells.some(explains)) {
+      failures.push(`5: "${key}" has no figure and does not say why (the criterion was not met)`);
     }
   }
 
-  /* 6. The retirement criterion. ----------------------------------------- */
-  const criterion = rowsByFirstCell(firstTable(sections.get('8')));
+  /* 6. The retirement criterion. -----------------------------------------
+   *
+   * `criterion` and `phaseKey` were read in rule 3, which needs the verdict to know
+   * whether gameplay numbers should exist at all.
+   */
   for (const label of ['p95 measured', 'max measured']) {
     const key = [...criterion.keys()].find(candidate => candidate.includes(label));
     if (key === undefined || numbersIn(criterion.get(key)[0] ?? '').length === 0) {
@@ -304,7 +341,6 @@ export function checkTuningDoc(markdown) {
   if (sessionKey === undefined || !/^(met|not met)/i.test(clean(criterion.get(sessionKey)[0] ?? ''))) {
     failures.push('8: the session criterion does not say met or not met');
   }
-  const phaseKey = [...criterion.keys()].find(candidate => candidate.includes('criterion, this phase'));
   if (phaseKey === undefined || !/^(met|not met)/i.test(clean(criterion.get(phaseKey)[0] ?? ''))) {
     failures.push('8: the phase verdict does not say met or not met');
   }
@@ -329,10 +365,19 @@ export function checkTuningDoc(markdown) {
     failures.push('9: no row for the rung chosen');
   } else {
     const chosen = clean(ladder.get(rungKey)[0] ?? '');
-    const met = /^met$/i.test(clean(criterion.get(phaseKey ?? '')?.[0] ?? ''));
+    const met = /^met$/i.test(phaseCell);
     if (met) {
       if (!/not applicable/i.test(chosen)) {
         failures.push('9: the criterion was met, so the rung should read "not applicable"');
+      }
+    } else if (/\bnot chosen\b/i.test(chosen)) {
+      // The plan: "the fallback from decision 2 is recorded as the decision to make".
+      // Leaving it unchosen is legitimate **only** when the question is stated with the
+      // figures that forced it, so that an empty cell cannot pass as a decision.
+      const whyKey = [...ladder.keys()].find(candidate => candidate.includes('why'));
+      const why = clean(ladder.get(whyKey ?? '')?.[0] ?? '');
+      if (whyKey === undefined || numbersIn(why).length < 2) {
+        failures.push('9: the rung is "not chosen", so the "Why" row must carry the figures that forced the question');
       }
     } else if (!/\b(a|b|c)\b/i.test(chosen)) {
       failures.push('9: the criterion was missed and no rung (a, b or c) was chosen');
@@ -349,11 +394,28 @@ export function checkTuningDoc(markdown) {
 /**
  * A document skeleton with every table the gate reads.
  *
- * `fill` decides what the cells say, so the same shape proves both directions: an
- * unfilled skeleton must fail and a filled one must pass.
+ * Four shapes prove all four directions: `met` (a Route A that met the criterion plus a
+ * full gameplay session) must pass; `open` (nothing measured) must fail; and `missed` —
+ * the shape this phase actually produced — must **pass**, because a missed criterion that
+ * is honestly recorded is the plan's intended outcome, not an incomplete document. The
+ * last two prove that `missed` cannot be reached by leaving things blank: an unstated
+ * absence fails, and so does a rung left unchosen without the figures forcing it.
  */
-function fixture(fill) {
-  const f = (closed, open) => (fill === 'closed' ? closed : open);
+function fixture(mode) {
+  const open = mode === 'open';
+  const missed = mode === 'missed';
+  const unexplained = mode === 'missed-unexplained';
+  const blankRung = mode === 'missed-blank-rung';
+  const m = missed || unexplained || blankRung;
+
+  /** A measured value, or what this mode says instead of one. */
+  const cell = (real, missedText) => (open ? 'TBD' : m ? missedText : real);
+
+  const notMeasured = 'not measured — Route B not run (§8)';
+  /** `| verdict | evidence | note |` for one gesture row. */
+  const gesture = (verdict, evidence, note) =>
+    [cell(verdict, 'NOT-RUN'), cell(evidence, 'no gameplay block'), cell(note, 'Route B not run')].join(' | ');
+
   return `
 # Gameplay tuning — fixture
 
@@ -363,76 +425,91 @@ function fixture(fill) {
 
 | Count | Mean | p50 | p95 | Min | Max |
 |---|---|---|---|---|---|
-| ${f('3021', 'TBD')} | ${f('32.61', 'TBD')} | ${f('32.40', 'TBD')} | ${f('34.10', 'TBD')} | ${f('30.02', 'TBD')} | ${f('61.30', 'TBD')} |
+| ${cell('3021', '461')} | ${cell('32.61', '100.01')} | ${cell('32.40', '104.90')} | ${cell('34.10', '115.67')} | ${cell('30.02', '14.25')} | ${cell('61.30', '145.99')} |
 
 ### 3.3 Anchor error · |ms|
 
 | Count | p50 | p95 | Max | Mean signed |
 |---|---|---|---|---|
-| ${f('3021', 'TBD')} | ${f('4.20', 'TBD')} | ${f('9.80', 'TBD')} | ${f('21.40', 'TBD')} | ${f('-1.20', 'TBD')} |
+| ${cell('3021', '461')} | ${cell('4.20', '7.84')} | ${cell('9.80', '22.25')} | ${cell('21.40', '141.12')} | ${cell('-1.20', '-0.68')} |
 
 ### 3.5 Judgement timing · the player's bias
 
 | Fact | Value |
 |---|---|
-| Notes judged by an input (the delta's sample size) | ${f('112', 'TBD')} |
-| **Mean signed delta** | ${f('+6.30 ms', 'TBD')} |
-| Delta scatter p50 / p95 / max · \\|ms\\| | ${f('5.10 / 12.40 / 24.90', 'TBD')} |
-| Late inputs | ${f('0', 'TBD')} |
-| Frame rate with the overlay open · fps | ${f('59.8', 'TBD')} |
+| Notes judged by an input (the delta's sample size) | ${open ? 'TBD' : m ? (unexplained ? 'the same as the gesture table' : notMeasured) : '112'} |
+| **Mean signed delta** | ${cell('+6.30 ms', notMeasured)} |
+| Delta scatter p50 / p95 / max · \\|ms\\| | ${cell('5.10 / 12.40 / 24.90', notMeasured)} |
+| Late inputs | ${cell('0', notMeasured)} |
+| Frame rate with the overlay open · fps | ${cell('59.8', notMeasured)} |
 
 ## 4. Per-gesture table
 
 | Gesture | Notes in chart | Verdict | Evidence from the report | Note |
 |---|---|---|---|---|
-| \`tap\` | 50 | ${f('PASS', 'TBD')} | ${f('judged 48 · mean Δ +6.10 ms', 'TBD')} | ${f('clean', 'TBD')} |
-| \`hold\` | 10 | ${f('PASS', 'TBD')} | ${f('judged 10 · mean Δ +5.90 ms', 'TBD')} | ${f('clean', 'TBD')} |
-| \`flick\` | 20 | ${f('FAIL', 'TBD')} | ${f('judged 12 · mean Δ +18.20 ms', 'TBD')} | ${f('late', 'TBD')} |
-| \`slide\` | 30 | ${f('PASS', 'TBD')} | ${f('judged 28 · mean Δ +6.40 ms', 'TBD')} | ${f('clean', 'TBD')} |
-| \`break\` | 6 | ${f('PASS', 'TBD')} | ${f('judged 6 · mean Δ +6.00 ms', 'TBD')} | ${f('clean', 'TBD')} |
+| \`tap\` | 50 | ${gesture('PASS', 'judged 48 · mean Δ +6.10 ms', 'clean')} |
+| \`hold\` | 10 | ${gesture('PASS', 'judged 10 · mean Δ +5.90 ms', 'clean')} |
+| \`flick\` | 20 | ${gesture('FAIL', 'judged 12 · mean Δ +18.20 ms', 'late')} |
+| \`slide\` | 30 | ${gesture('PASS', 'judged 28 · mean Δ +6.40 ms', 'clean')} |
+| \`break\` | 6 | ${gesture('PASS', 'judged 6 · mean Δ +6.00 ms', 'clean')} |
 
 ## 5. Calibration result
 
 | Fact | Pass 1 | Pass 2 |
 |---|---|---|
-| Taps accepted | ${f('84', 'TBD')} | ${f('82', 'TBD')} |
-| **Mean signed delta · ms** | ${f('+6.3', 'TBD')} | ${f('+6.1', 'TBD')} |
-| **Recommended \`offsetMs\`** (mean to 0.1) | ${f('6.3', 'TBD')} | ${f('6.1', 'TBD')} |
+| Taps accepted | ${cell('84', notMeasured)} | ${cell('82', notMeasured)} |
+| **Mean signed delta · ms** | ${cell('+6.3', notMeasured)} | ${cell('+6.1', notMeasured)} |
+| **Recommended \`offsetMs\`** (mean to 0.1) | ${cell('6.3', notMeasured)} | ${cell('6.1', notMeasured)} |
 
 ## 8. The retirement criterion
 
 | Question | Answer |
 |---|---|
-| p95 measured (§3.3) | ${f('9.80 ms', 'TBD')} |
-| max measured (§3.3) | ${f('21.40 ms', 'TBD')} |
-| Against \`p95 ≤ 12 ms\` | ${f('met', 'TBD')} |
-| Against \`max ≤ 30 ms\` | ${f('met', 'TBD')} |
-| **Criterion, this session** | ${f('met', 'TBD')} |
-| **Criterion, this phase** | ${f('met', '**not recorded**')} |
+| p95 measured (§3.3) | ${cell('9.80 ms', '22.25 ms')} |
+| max measured (§3.3) | ${cell('21.40 ms', '141.12 ms')} |
+| Against \`p95 ≤ 12 ms\` | ${cell('met', 'not met')} |
+| Against \`max ≤ 30 ms\` | ${cell('met', 'not met')} |
+| **Criterion, this session** | ${cell('met', 'not met')} |
+| **Criterion, this phase** | ${open ? '**not recorded**' : m ? 'not met' : 'met'} |
 
-> Phase verdict: ${f('**met**', '**not recorded**')} — figures: ${f('9.80 / 21.40', 'TBD / TBD')} (p95 / max, ms)
+> Phase verdict: ${open ? '**not recorded**' : m ? '**not met**' : '**met**'} — figures: ${open ? 'TBD / TBD' : m ? '22.25 / 141.12' : '9.80 / 21.40'} (p95 / max, ms)
 
 ## 9. If the criterion was not met — the fallback ladder
 
 | Question | Answer |
 |---|---|
-| Which rung was chosen | ${f('not applicable — the criterion was met', 'TBD')} |
-| Why (the figures that forced it) | ${f('p95 9.80, max 21.40', 'TBD')} |
+| Which rung was chosen | ${open ? 'TBD' : m ? 'not chosen' : 'not applicable — the criterion was met'} |
+| Why (the figures that forced it) | ${open ? 'TBD' : m ? (blankRung ? 'nobody decided' : 'p95 22.25 ms against 12, max 141.12 against 30') : 'p95 9.80, max 21.40'} |
 `;
 }
 
 function selfTest() {
   const results = [];
 
-  const closed = checkTuningDoc(fixture('closed'));
+  const closed = checkTuningDoc(fixture('met'));
   results.push(['a filled document passes', closed.length === 0, closed]);
 
   const open = checkTuningDoc(fixture('open'));
   results.push(['an unfilled document fails', open.length > 0, open]);
 
+  // The shape this phase produced: the criterion was missed, so Route B never ran and the
+  // gameplay numbers do not exist. Honest and complete — it must pass, or the gate would be
+  // unsatisfiable exactly when honesty mattered most.
+  const missed = checkTuningDoc(fixture('missed'));
+  results.push(['a recorded "not met" with no gameplay numbers passes', missed.length === 0, missed]);
+
+  // ...but the absence has to be *stated*, not merely blank.
+  const unexplained = checkTuningDoc(fixture('missed-unexplained'));
+  results.push(['a missing gameplay figure with no stated reason fails', unexplained.length > 0, unexplained]);
+
+  // ...and "not chosen" is only a record of a decision owed when the figures forcing it
+  // are beside it; without them the cell says nobody decided.
+  const blankRung = checkTuningDoc(fixture('missed-blank-rung'));
+  results.push(['"not chosen" without the figures fails', blankRung.length > 0, blankRung]);
+
   // The trap the first draft of the gate fell into: prose that names the placeholders
   // must not fail the gate, or the gate can only be satisfied by deleting itself.
-  const prose = fixture('closed').replace(
+  const prose = fixture('met').replace(
     '## 4. Per-gesture table',
     'A data cell reading `TBD` or `not recorded` is an unfilled cell.\n\n## 4. Per-gesture table',
   );
