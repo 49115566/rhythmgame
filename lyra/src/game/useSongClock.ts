@@ -178,6 +178,22 @@ export type SongClock = {
    * not be.
    */
   readonly clockState: AudioAnchorClockState;
+  /**
+   * Freeze the renderer until a status sample newer than this instant lands.
+   *
+   * Called on resume, and it is the other half of the pause rule: while the player was
+   * paused no samples arrived, so the anchor is frozen at the pause instant while
+   * `frame.timestamp` keeps running. Ungated, the worklet's *next* frame would extrapolate
+   * the whole pause in one step, and because `songTime` is monotone the renderer could
+   * never come back — notes would sit a pause-length further down the lanes than the
+   * audio for the rest of the song.
+   *
+   * So the worklet stops writing until the ingest effect accepts a fresh sample, at which
+   * point the anchor values have already been rewritten and the expression is correct
+   * again. In practice the gate is held for one status interval — the re-acquisition
+   * window the pause rule describes.
+   */
+  readonly awaitFreshAnchor: () => void;
 };
 
 /**
@@ -225,6 +241,20 @@ export function useSongClock(songId: SongId, options: UseSongClockOptions = {}):
   const anchorReceivedAtMs = useSharedValue(Number.NaN);
   const rate = useSharedValue(1);
   const songTime = useSharedValue(0);
+
+  /**
+   * The re-acquisition gate, in `performance.now()`'s domain.
+   *
+   * The worklet refuses to write while the anchor it holds arrived at or before this
+   * instant — i.e. while the anchor predates a resume. `-Infinity` at mount, so the very
+   * first sample opens it. See `awaitFreshAnchor` for why the gate has to exist at all.
+   *
+   * It is cleared **by the data**, not by a timer: the ingest effect rewrites the anchor
+   * shared values from every accepted sample, so the first sample after a resume makes
+   * `anchorReceivedAtMs > anchorGateMs` true and the writes resume. No second code path,
+   * and no way for the gate to be left closed by a missed callback.
+   */
+  const anchorGateMs = useSharedValue(Number.NEGATIVE_INFINITY);
 
   /*
    * The caller's observer is held in a ref so a new callback on every render does not
@@ -352,12 +382,34 @@ export function useSongClock(songId: SongId, options: UseSongClockOptions = {}):
    * on a JS object. The clamp is the same monotone rule: the published value never
    * decreases, so a stale anchor or an out-of-order frame cannot make a note jump
    * backwards. See the file header — change one, change the other.
+   *
+   * # It is gated on playback, and milestone 7 made that load-bearing
+   *
+   * The anchor is a *frozen pair* while the player is paused — no status samples arrive, so
+   * nothing rewrites `anchorAudioMs`/`anchorReceivedAtMs` — while `frame.timestamp` keeps
+   * growing. An ungated worklet therefore extrapolates the whole pause into `songTime`, and
+   * because the write is monotone the renderer can never come back: pause for ten seconds
+   * and, on resume, the notes are ten seconds further down the lanes than the audio, which
+   * reads as "the song skipped". Milestone 6 paused only on an interruption; milestone 7
+   * makes pause a control the player uses, so the gate is what keeps the picture honest.
+   *
+   * `playing` is a shared value rather than a closure because a worklet cannot see React
+   * state, and writing it per status update costs nothing. When playback resumes the
+   * expression restarts from the same anchor, and the first fresh sample re-anchors it —
+   * which is the 250 ms re-acquisition the pause rule describes.
    */
+  const playing = useSharedValue(false);
+  playing.value = status.playing;
+
   useFrameCallback(frame => {
     'worklet';
+    if (!playing.value) return;
     const audio = anchorAudioMs.value;
     const receivedAt = anchorReceivedAtMs.value;
     if (!Number.isFinite(audio) || !Number.isFinite(receivedAt)) return;
+    // Held across a resume: this anchor arrived before it, so extrapolating from it would
+    // charge the renderer for the whole pause. See `awaitFreshAnchor`.
+    if (receivedAt <= anchorGateMs.value) return;
 
     // clock.ts#timeAt: anchor.audioMs + (now − anchor.receivedAtMs) × rate
     const computed = audio + (frame.timestamp - receivedAt) * rate.value;
@@ -384,6 +436,18 @@ export function useSongClock(songId: SongId, options: UseSongClockOptions = {}):
     [clock],
   );
 
+  /**
+   * Close the renderer's gate until a sample newer than `performance.now()` arrives.
+   *
+   * Written from JS into a shared value the worklet reads: the whole point is to stop a
+   * worklet write, so the flag has to live where the worklet can see it. Nothing else is
+   * reset — the model's anchor, its fitted rate and its samples are all intact, and the
+   * first fresh status update re-anchors them.
+   */
+  const awaitFreshAnchor = useCallback(() => {
+    anchorGateMs.value = performance.now();
+  }, [anchorGateMs]);
+
   /*
    * A render-time snapshot. `performance.now()` here is deliberate: `degraded` and
    * `anchorAgeMs` are *ages*, and an age computed from a remembered instant would report a
@@ -396,5 +460,5 @@ export function useSongClock(songId: SongId, options: UseSongClockOptions = {}):
    */
   const clockState = clock.state(performance.now());
 
-  return { player, songTime, readSongTimeMs, readSongTimeAt, status, clockState };
+  return { player, songTime, readSongTimeMs, readSongTimeAt, status, clockState, awaitFreshAnchor };
 }

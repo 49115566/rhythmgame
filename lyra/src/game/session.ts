@@ -46,6 +46,26 @@
  * `advanceTo` is **idempotent** for a repeated `songTimeMs`: a doubled frame must not
  * double-judge a note, and returning the identical state object is the strongest
  * statement of that.
+ *
+ * # A paused run is frozen, and `endSession` is the only way out
+ *
+ * Milestone 7 adds the two rules a pause menu needs, and both are stated here rather
+ * than left to the route:
+ *
+ * - **`advanceTo` on a paused run returns the identical object.** Song time does not
+ *   move, nothing is judged, and the note cursor stays exactly where the player left it.
+ *   The route also stops reading the clock while paused, but a reducer that says "paused
+ *   means frozen" is the one statement a test can pin — and it is what makes resume
+ *   re-anchor on the first post-resume sample instead of replaying a gap.
+ * - **`input` while paused is dropped entirely**, trail included. A sample recorded
+ *   during a pause would sit in the trail with the *same* song time as the press after
+ *   resume (the song did not advance), so `GESTURE_TRAIL_MS` would never age it out and a
+ *   stale finger could lend its velocity to the first flick back.
+ *
+ * `endSession` is the single exit: restart, quit and the results handoff all go through
+ * it, so "one `player.remove()` and no double navigation" has one place to be true. It
+ * performs **no** teardown — releasing the player is `useSongClock`'s unmount cleanup,
+ * and the way to keep exactly one `remove()` is to not add a second caller.
  */
 
 import { applyHealth, initialHealth } from './health';
@@ -222,10 +242,63 @@ export function restart(state: GameplayState): GameplayState {
 /* Pause                                                                      */
 /* -------------------------------------------------------------------------- */
 
-/** Pause a live run. A run that has not started, or is over, is unaffected. */
+/**
+ * Pause a live run. A run that has not started, or is over, is unaffected.
+ *
+ * # An open hold is settled at the pause instant
+ *
+ * A hold whose head was judged and whose tail is still to come cannot survive a pause.
+ * Physical contact does not survive it either — the pause menu is a different screen, and
+ * on a real interruption the finger is gone — so leaving the hold open would let its tail
+ * resolve at `endTimeMs` as a hit nobody earned. The rule that settles it is the reducer's
+ * existing early-release rule, measured at the instant the run is paused: contact is
+ * treated as released *there*, so a hold paused inside the tail's tolerance keeps its
+ * head tier, one paused after a real sustain is downgraded a tier, and one paused almost
+ * immediately is the drop-out it is.
+ *
+ * The settlement can end the run: a hold resolved as a `miss` costs health, and a bar at
+ * its floor fails. In that case `failed` stands and this returns it rather than a paused
+ * run — a failure is not something a pause can undo.
+ */
 export function pause(state: GameplayState): GameplayState {
   if (state.status !== 'playing' && state.status !== 'countdown') return state;
-  return { ...state, status: 'paused' };
+
+  let settled = state;
+  for (const note of state.config.notes) {
+    const hold = settled.openHolds[note.index];
+    if (hold === undefined) continue;
+    settled = releaseAt(settled, note, hold, settled.songTimeMs);
+  }
+  if (settled.status === 'failed') return settled;
+
+  return { ...settled, status: 'paused' };
+}
+
+/**
+ * Resolve one open hold as released at `releaseTimeMs` — the early-release rule, factored
+ * out so `releaseHold` and `pause` cannot spell the three cases differently.
+ */
+function releaseAt(
+  state: GameplayState,
+  note: NoteInstance,
+  hold: OpenHold,
+  releaseTimeMs: number,
+): GameplayState {
+  let verdict: Judgement;
+  if (note.endTimeMs !== undefined && releaseTimeMs >= note.endTimeMs - HOLD_TAIL_TOLERANCE_MS) {
+    verdict = hold.headJudgement;
+  } else if (releaseTimeMs - hold.pressTimeMs >= HOLD_MIN_SUSTAIN_MS) {
+    verdict = downgrade(hold.headJudgement);
+  } else {
+    verdict = 'miss';
+  }
+
+  const openHolds = { ...state.openHolds };
+  delete openHolds[note.index];
+  const holdPointers = { ...state.holdPointers };
+  delete holdPointers[hold.pointerId];
+
+  return resolveNote({ ...state, openHolds, holdPointers }, note, verdict, undefined);
 }
 
 /**
@@ -359,7 +432,10 @@ function pendingNotes(state: GameplayState): NoteInstance[] {
  *
  * A sample in any status other than `playing` is ignored (the input layer keeps
  * collecting trails during the countdown so the first flick has history, but nothing
- * is judged until play starts). Trails are recorded in every status for that reason.
+ * is judged until play starts). Trails are recorded in every status for that reason —
+ * **except while paused**, where the sample is dropped whole: song time does not advance
+ * during a pause, so a trail recorded there would never age out of `GESTURE_TRAIL_MS` and
+ * a stale finger could lend its velocity to the first flick after resume.
  *
  * A pointer that is already sustaining a hold claims nothing else (phase-3 plan risk
  * 6): one finger cannot both hold a note and flick another, and letting its `move`
@@ -371,6 +447,11 @@ function pendingNotes(state: GameplayState): NoteInstance[] {
  * the caller's frame time rather than a `Date.now()` read inside a pure reducer.
  */
 export function input(state: GameplayState, sample: PointerSample, wallClockMs?: number): GameplayState {
+  // A paused run records nothing, trail included — see the trailing paragraph of the
+  // comment above. Dropping the sample whole is the only way a trail cannot outlive the
+  // pause: song time does not move while paused, so nothing would age it out.
+  if (state.status === 'paused') return state;
+
   const trail = appendPointerSample(state.trails[sample.pointerId], sample, GESTURE_TRAIL_MS);
   const withTrail: GameplayState = {
     ...state,
@@ -415,7 +496,8 @@ export function input(state: GameplayState, sample: PointerSample, wallClockMs?:
  *
  * The three cases are phase-3 plan decision 3's, in order: the release is at or past
  * the tail's tolerance (the tier stands), the release came after a real sustain (one
- * tier down), or the pointer never really held the note (a Miss).
+ * tier down), or the pointer never really held the note (a Miss). `releaseAt` owns the
+ * rule, so the release and the pause-time settlement cannot disagree.
  *
  * A release also drops the pointer's trail: the next press on the same id is a new
  * gesture, and a stale trail would let it inherit the previous one's speed.
@@ -441,21 +523,12 @@ function releaseHold(
     return withoutTrail;
   }
 
-  let verdict: Judgement;
-  if (sample.timeMs >= note.endTimeMs - HOLD_TAIL_TOLERANCE_MS) {
-    verdict = hold.headJudgement;
-  } else if (sample.timeMs - hold.pressTimeMs >= HOLD_MIN_SUSTAIN_MS) {
-    verdict = downgrade(hold.headJudgement);
-  } else {
-    verdict = 'miss';
-  }
-
-  const openHolds = { ...withoutTrail.openHolds };
-  delete openHolds[noteIndex];
-  const holdPointers = { ...withoutTrail.holdPointers };
-  delete holdPointers[sample.pointerId];
-
-  return resolveNote({ ...withoutTrail, openHolds, holdPointers }, note, verdict, undefined);
+  const resolved = releaseAt(withoutTrail, note, hold, sample.timeMs);
+  // A release can fail the run (a Miss that empties the bar), and `finishedAtMs` must be
+  // the caller's frame time — `releaseAt` is shared with `pause`, which has no frame.
+  return resolved.status === 'failed' && resolved.finishedAtMs === undefined
+    ? { ...resolved, finishedAtMs: wallClockMs }
+    : resolved;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -483,6 +556,11 @@ export function advanceTo(
   songTimeMs: number,
   wallClockMs?: number,
 ): GameplayState {
+  // Paused means frozen: the identical object, so song time does not move, nothing is
+  // judged and the note cursor stays where the player left it. The route also stops
+  // reading the clock while paused; this is the statement a test can pin, and it is what
+  // makes resume re-anchor on the first post-resume sample rather than replay the gap.
+  if (state.status === 'paused') return state;
   if (!Number.isFinite(songTimeMs)) return state;
   // Monotone, and idempotent at the same instant for a live run. The countdown is the
   // one status where a repeated instant can still change the state — it is the
@@ -625,3 +703,83 @@ export function result(state: GameplayState): GameplayResult {
 
 /** Re-exported so a caller can build a sample without importing `judgement.ts`. */
 export type { PointerSample, PointerTrail };
+
+/* -------------------------------------------------------------------------- */
+/* The way out                                                                */
+/* -------------------------------------------------------------------------- */
+
+/** Why a run is being ended. The three exits of milestone 7's pause menu and handoff. */
+export type EndReason = 'handoff' | 'restart' | 'quit';
+
+/** Where the caller should go next. `results` and `select` are routes; `game` is a remount. */
+export type EndDestination = 'results' | 'select' | 'game';
+
+/**
+ * What ending a run produces: the state to show, the card to publish (or not), and the
+ * route to go to.
+ *
+ * A record rather than three separate functions, because the point of milestone 7's
+ * "one `endSession()` path" is that **every** exit answers all three questions. A
+ * caller cannot take the navigation without the card, or the card without the state.
+ */
+export type SessionEnd = {
+  readonly state: GameplayState;
+  readonly result: GameplayResult | null;
+  readonly next: EndDestination;
+};
+
+/**
+ * End a run — the single path restart, quit and the results handoff all take.
+ *
+ * - **`handoff`**: the run finished on its own. Produces the card and sends the caller to
+ *   `/results`. Throws for a run that is still in flight, naming the status, with the
+ *   same discipline `result()` uses: a card for a song still playing is the wrong
+ *   question, and a caller that could get one would put Results on screen mid-song.
+ * - **`restart`**: the same chart, a run that has judged nothing. `result` is `null` on
+ *   purpose — a restart is not a finish, and publishing a card for it would make the
+ *   abandoned attempt look like a result.
+ * - **`quit`**: nothing but the way out. The run is returned untouched and `result` is
+ *   `null`, because the milestone's rule is that quitting mid-song yields **no** result
+ *   object: a card for an abandoned song is a score the player did not earn.
+ *
+ * # It performs no teardown, and that is the point
+ *
+ * The milestone's "exactly one `player.remove()`" is satisfied by **not adding a second
+ * caller**: `useSongClock`'s unmount cleanup owns the release, and a restart is a
+ * remount, so the old player is freed by the old mount's cleanup and the new one is
+ * created by the new mount. Nothing here touches the player, the router or React — this
+ * module is pure, and the composer that owns the no-double-navigation rule is the route.
+ *
+ * `wallClockMs` is the epoch ms that becomes `finishedAtMs` for a handoff, injected for
+ * the reason the file header gives.
+ */
+export function endSession(
+  state: GameplayState,
+  reason: EndReason,
+  wallClockMs?: number,
+): SessionEnd {
+  if (reason === 'handoff') {
+    if (state.status !== 'cleared' && state.status !== 'failed') {
+      throw new Error(
+        `session: endSession('handoff') called on a run that is still ${state.status} — ` +
+          'only a cleared or failed run has a card to hand over',
+      );
+    }
+
+    // A run that may have cleared without a wall clock (a caller that omitted it) gets
+    // the injected one here rather than reporting epoch 0 on the card's date line.
+    const stamped =
+      state.finishedAtMs === undefined && wallClockMs !== undefined
+        ? { ...state, finishedAtMs: wallClockMs }
+        : state;
+
+    return { state: stamped, result: result(stamped), next: 'results' };
+  }
+
+  if (reason === 'restart') {
+    return { state: restart(state), result: null, next: 'game' };
+  }
+
+  return { state, result: null, next: 'select' };
+}
+

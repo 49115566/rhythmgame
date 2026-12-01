@@ -36,6 +36,7 @@ import { LANES, PLAYFIELD_CENTRE, hitTargetCentre, laneUnitOutward, type Point }
 import {
   advanceTo,
   countedTotal,
+  endSession,
   input,
   judgedCount,
   pause,
@@ -951,5 +952,223 @@ describe('the counting invariants hold for every sequence', () => {
       Object.values(finished.judgementCounts).reduce((total, value) => total + value, 0),
       noteCount,
     );
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Milestone 7: pause, restart, quit and the handoff                          */
+/* -------------------------------------------------------------------------- */
+
+describe('a paused run is frozen', () => {
+  test('advanceTo returns the identical object, however far the song has run', () => {
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+    state = pause(state);
+    assert.equal(state.status, 'paused');
+
+    const advanced = advanceTo(state, 8000);
+    assert.equal(advanced, state, 'a paused run must not move its song time or judge anything');
+    assert.equal(advanced.songTimeMs, 0, 'the note cursor is where the player left it');
+    assert.equal(judgedCount(advanced), 0);
+  });
+
+  test('resume returns to playing without advancing the note cursor', () => {
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+    state = playTo(state, 900); // one note claimed by nobody yet, none expired
+    state = pause(state);
+
+    const before = { time: state.songTimeMs, pending: pendingCount(state), judged: judgedCount(state) };
+
+    const resumed = resume(state);
+    assert.equal(resumed.status, 'playing');
+    assert.equal(resumed.songTimeMs, before.time, 'resuming itself moves nothing');
+    assert.equal(pendingCount(resumed), before.pending, 'and judges nothing');
+    assert.equal(judgedCount(resumed), before.judged);
+  });
+
+  test('the gap a pause covered is not replayed: time resumes where it stopped', () => {
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+    state = playTo(state, 900);
+    state = pause(state);
+    // The audio clock would now read 8000 if it were consulted; the reducer refuses.
+    state = advanceTo(state, 8000);
+    state = resume(state);
+
+    // The first post-resume sample is the honest position, a little after 900.
+    state = advanceTo(state, 950);
+    assert.equal(state.songTimeMs, 950);
+    assert.equal(judgedCount(state), 0, 'nothing expired across the pause');
+  });
+
+  test('a paused run records no trail, so a stale press cannot lend a flick its speed', () => {
+    const flick = note(0, { type: 'flick', lane: 2, timeMs: 1000 });
+    let state = playTo(session({ notes: [flick] }), 0);
+    state = pause(state);
+
+    // The finger lands while the menu is up. Nothing may be recorded from it.
+    const paused = input(state, down(offset(flick.target, outward(2), -40), 900, 1));
+    assert.equal(paused, state, 'a sample while paused is dropped whole');
+    assert.deepEqual(paused.trails, {});
+
+    state = resume(paused);
+    assert.deepEqual(state.trails, {}, 'the pause left no trail behind');
+  });
+});
+
+describe('a hold open at the pause instant is settled by the early-release rule', () => {
+  const hold = note(0, { type: 'hold', lane: 0, timeMs: 1000, durationMs: 1000 });
+
+  function pressAndRunTo(timeMs: number): GameplayState {
+    let state = playTo(session({ notes: [hold] }), 0);
+    state = input(state, down(hold.target, hold.timeMs, 1));
+    return playTo(state, timeMs);
+  }
+
+  test('paused inside the tail tolerance keeps the head tier', () => {
+    const end = hold.endTimeMs ?? 0;
+    const state = pause(pressAndRunTo(end - HOLD_TAIL_TOLERANCE_MS + 1));
+
+    assert.deepEqual(state.counts, { perfect: 1, great: 0, good: 0, bad: 0, miss: 0 });
+    assert.deepEqual(state.openHolds, {}, 'nothing is left open across the pause');
+    assert.deepEqual(state.holdPointers, {}, 'and the pointer is not still claimed');
+    assert.equal(judgedCount(state), 1, 'the hold yields exactly one judgement');
+  });
+
+  test('paused after a real sustain downgrades exactly one tier', () => {
+    const state = pause(pressAndRunTo(1500));
+    assert.deepEqual(state.counts, { perfect: 0, great: 1, good: 0, bad: 0, miss: 0 });
+    assert.deepEqual(state.openHolds, {});
+  });
+
+  test('paused almost immediately is the drop-out it is: a Miss', () => {
+    const state = pause(pressAndRunTo(1050));
+    assert.deepEqual(state.counts, { perfect: 0, great: 0, good: 0, bad: 0, miss: 1 });
+    assert.equal(state.health, 92);
+  });
+
+  test('a hold that never opened survives the pause untouched, and is judged once after it', () => {
+    let state = playTo(session({ notes: [hold] }), 0);
+    const paused = pause(state);
+    assert.deepEqual(paused.openHolds, {}, 'no hold was open, so nothing was settled');
+
+    state = resume(paused);
+    state = input(state, down(hold.target, hold.timeMs, 1));
+    state = playTo(state, (hold.endTimeMs ?? 0) + 10);
+    assert.equal(countedTotal(state), 1);
+  });
+});
+
+describe('endSession is the one way out', () => {
+  test('handoff on a cleared run produces the card and points at results', () => {
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+    for (const noteInstance of FOUR_TAPS) {
+      state = input(state, tap(noteInstance.target, noteInstance.timeMs));
+    }
+    state = playTo(state, 6000, 444_000);
+    assert.equal(state.status, 'cleared');
+
+    const end = endSession(state, 'handoff');
+    assert.equal(end.next, 'results');
+    assert.ok(end.result !== null);
+    assert.equal(end.result.outcome, 'cleared');
+    assert.equal(end.result.stamp, 'allPerfect');
+    assert.equal(end.result.finishedAtMs, 444_000, 'the caller’s wall clock reaches the card');
+  });
+
+  test('handoff on a failed run is F / failed, and the card does not change on a second ask', () => {
+    const notes = Array.from({ length: 20 }, (_, index) => note(index, { timeMs: 1000 + index * 400 }));
+    const failed = playTo(playTo(session({ notes }), 0), 12000);
+    assert.equal(failed.status, 'failed');
+
+    const first = endSession(failed, 'handoff', 777_000);
+    const second = endSession(failed, 'handoff', 999_000);
+
+    assert.equal(first.next, 'results');
+    assert.ok(first.result !== null && second.result !== null);
+    assert.equal(first.result.outcome, 'failed');
+    assert.equal(first.result.grade, 'F');
+    assert.equal(first.result.stamp, 'failed');
+    assert.deepEqual(second.result, first.result, 'a repeated handoff is the same card');
+    assert.equal(countedTotal(first.state), notes.length, 'and every note is still accounted for');
+  });
+
+  test('handoff on a run that is still in flight throws, naming the status', () => {
+    const playing = playTo(session({ notes: FOUR_TAPS }), 0);
+    assert.throws(() => endSession(playing, 'handoff'), /still playing/);
+
+    const paused = pause(playing);
+    assert.throws(() => endSession(paused, 'handoff'), /still paused/);
+  });
+
+  test('restart returns a pristine countdown run with the same chart and no card', () => {
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+    state = playTo(state, 6000);
+    assert.equal(state.status, 'cleared');
+
+    const end = endSession(state, 'restart');
+    assert.equal(end.next, 'game');
+    assert.equal(end.result, null, 'a restart is not a finish');
+
+    assert.equal(end.state.status, 'countdown');
+    assert.equal(end.state.songTimeMs, 0);
+    assert.equal(judgedCount(end.state), 0);
+    assert.equal(end.state.score, 0);
+    assert.equal(end.state.maxCombo, 0);
+    assert.deepEqual(end.state.counts, { perfect: 0, great: 0, good: 0, bad: 0, miss: 0 });
+    assert.equal(end.state.finishedAtMs, undefined);
+
+    // The same chart, not a copy of its state: `notes` is the configuration's identity.
+    assert.equal(end.state.config.notes, state.config.notes);
+    assert.equal(end.state.config.songId, state.config.songId);
+    assert.equal(end.state.config.difficulty, state.config.difficulty);
+    assert.equal(end.state.config.countdownEndMs, state.config.countdownEndMs);
+  });
+
+  test('restarting twice in a row stays pristine, so a doubled command cannot double-count', () => {
+    const played = playTo(session({ notes: FOUR_TAPS }), 0);
+    const once = endSession(played, 'restart');
+    const twice = endSession(once.state, 'restart');
+
+    assert.equal(twice.state.status, 'countdown');
+    assert.equal(judgedCount(twice.state), 0);
+    assert.equal(countedTotal(twice.state), 0);
+    assert.equal(twice.result, null);
+    assert.equal(twice.next, 'game');
+  });
+
+  test('quit mid-song yields no result object and leaves the run alone', () => {
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+    state = input(state, tap(FOUR_TAPS[0].target, FOUR_TAPS[0].timeMs));
+
+    const end = endSession(state, 'quit');
+    assert.equal(end.result, null, 'a quit is not a result');
+    assert.equal(end.next, 'select');
+    assert.equal(end.state, state, 'and nothing about the run is rewritten on the way out');
+    // The quit path cannot have produced a card: `result()` still refuses the live run.
+    assert.throws(() => result(end.state), /still playing/);
+  });
+});
+
+describe('session.ts and sessionStore.ts stay importable by node --test', () => {
+  test('neither imports React Native, Skia, expo, or the asset registry', () => {
+    // Two claims at once. The engine's Node-testability rule (phase-3 plan decision 1)
+    // depends on the first, and the second is what proves the audio teardown is not
+    // hiding in the pure module: `player.remove()` belongs to `useSongClock`, and a
+    // module that cannot import `expo-audio` cannot be a second caller.
+    for (const file of ['./session.ts', './sessionStore.ts']) {
+      const source = readFileSync(new URL(file, import.meta.url), 'utf8');
+      const imports = Array.from(source.matchAll(/^import\s.+?from\s+'([^']+)';$/gms)).map(match => match[1]);
+
+      assert.ok(imports.length > 0, `${file}: the import scan found nothing — the pattern is wrong`);
+      for (const specifier of imports) {
+        assert.ok(
+          !/react-native|@shopify\/react-native-skia|expo-/.test(specifier),
+          `${file} imports ${specifier}; it must stay importable by node --test`,
+        );
+        assert.ok(
+          !/assets\/registry/.test(specifier),
+          `${file} must not reach the asset registry — it require()s .png/.m4a`,
+        );
+      }
+    }
   });
 });

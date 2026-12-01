@@ -1,0 +1,220 @@
+/**
+ * The module store — phase 3, milestone 7.
+ *
+ * Four claims, and they are the four ways the pause menu and the results handoff can go
+ * wrong: a per-frame publish must not wake a screen (so `publish` notifies only on a real
+ * change), a second handoff must not overwrite the card the player is reading (so
+ * `recordResult` keeps the first), a command must not run twice (so `take` consumes), and
+ * a screen entered directly must be able to tell "no run" from "a run of zeroes" (so
+ * `snapshot` is `null`, never a blank one).
+ */
+
+import assert from 'node:assert/strict';
+import { beforeEach, describe, test } from 'node:test';
+
+import { advanceTo, pause, start, type GameplayState } from '@/game/session';
+import { LANES, hitTargetCentre } from '@/game/geometry';
+import type { NoteInstance } from '@/game/types';
+import {
+  clear,
+  clearRun,
+  issue,
+  pending,
+  publish,
+  recordResult,
+  result,
+  snapshot,
+  subscribe,
+  take,
+} from '@/game/sessionStore';
+
+/** A minimal run — the store reads only `config`, `status` and `health`. */
+function run(overrides: Partial<Parameters<typeof start>[0]> = {}): GameplayState {
+  return start({
+    songId: 'neon-skyline',
+    difficulty: 'expert',
+    notes: [] as NoteInstance[],
+    breakSection: null,
+    ...overrides,
+  });
+}
+
+/** One tap note, resolved the way `song.ts` resolves one. */
+function note(index: number): NoteInstance {
+  const geometry = LANES[index % 4 as 0 | 1 | 2 | 3];
+  return {
+    index,
+    timeMs: 1000 + index * 400,
+    lane: index % 4 as 0 | 1 | 2 | 3,
+    type: 'tap',
+    geometry,
+    target: hitTargetCentre(geometry),
+  };
+}
+
+/** A card that is identifiable by its score, so "which one is stored" is answerable. */
+function card(score: number) {
+  return {
+    songId: 'neon-skyline' as const,
+    difficulty: 'expert' as const,
+    score,
+    accuracy: 1,
+    grade: 'SS' as const,
+    stamp: 'allPerfect' as const,
+    judgementCounts: { perfect: 4, great: 0, good: 0, bad: 0, miss: 0 },
+    maxCombo: 4,
+    noteCount: 4,
+    outcome: 'cleared' as const,
+    finishedAtMs: 1,
+  };
+}
+
+beforeEach(() => clear());
+
+describe('publish', () => {
+  test('notifies once for a real change, and not at all for a repeated frame', () => {
+    let notifications = 0;
+    const unsubscribe = subscribe(() => {
+      notifications += 1;
+    });
+
+    const state = run();
+    publish(state);
+    assert.equal(notifications, 1);
+    assert.deepEqual(snapshot(), { songId: 'neon-skyline', difficulty: 'expert', status: 'countdown', health: 100 });
+
+    // The 60 Hz case: the same coarse view with a different `GameplayState` identity.
+    // A new object per frame is exactly what the route produces, so this is the real
+    // shape of the call, not a contrived one.
+    publish({ ...state, songTimeMs: 16 });
+    publish({ ...state, songTimeMs: 33 });
+    assert.equal(notifications, 1, 'a per-frame publish must not wake a screen');
+
+    unsubscribe();
+  });
+
+  test('notifies when the status changes, and when health crosses a whole point', () => {
+    let notifications = 0;
+    subscribe(() => {
+      notifications += 1;
+    });
+
+    const state = run();
+    publish(state);
+
+    publish(pause(state));
+    assert.equal(notifications, 2);
+    assert.equal(snapshot()?.status, 'paused');
+
+    publish({ ...state, health: 99.6 });
+    assert.equal(notifications, 3, 'a rounded 100 → 100 is not a change');
+    publish({ ...state, health: 99.4 });
+    assert.equal(notifications, 4, '100 → 99 is');
+    assert.equal(snapshot()?.health, 99);
+  });
+
+  test('the snapshot is the coarse view, never the run itself', () => {
+    publish({ ...run(), songTimeMs: 1234, score: 999 });
+    const published = snapshot();
+    assert.ok(published !== null);
+    assert.equal('songTimeMs' in published, false);
+    assert.equal('score' in published, false);
+  });
+});
+
+describe('recordResult', () => {
+  test('keeps the first card and ignores later ones', () => {
+    assert.equal(recordResult(card(100)), true, 'the first call is the handoff');
+    assert.equal(recordResult(card(200)), false, 'a second handoff is not');
+    assert.equal(result()?.score, 100, 'the card the player is reading is not overwritten');
+  });
+
+  test('a recorded card survives clearing the run, so /results can draw it', () => {
+    recordResult(card(42));
+    publish(run());
+    clearRun();
+
+    assert.equal(snapshot(), null, 'the run is gone');
+    assert.equal(result()?.score, 42, 'the card is not');
+  });
+});
+
+describe('the command slot', () => {
+  test('a command is taken exactly once', () => {
+    issue('restart');
+    assert.equal(pending(), 'restart', 'it can be inspected without consuming it');
+
+    assert.equal(take(), 'restart');
+    assert.equal(take(), null, 'a second read finds nothing — the command cannot run twice');
+    assert.equal(pending(), null);
+  });
+
+  test('an empty slot takes to null rather than throwing', () => {
+    assert.equal(take(), null);
+  });
+
+  test('issuing again replaces an unconsumed command instead of queueing it', () => {
+    issue('restart');
+    issue('quit');
+    assert.equal(take(), 'quit');
+    assert.equal(take(), null, 'two taps mean the second command, not two commands');
+  });
+
+  test('issuing notifies subscribers', () => {
+    let notifications = 0;
+    subscribe(() => {
+      notifications += 1;
+    });
+    issue('resume');
+    assert.equal(notifications, 1);
+  });
+});
+
+describe('clear and clearRun', () => {
+  test('clearRun empties the run but leaves the card', () => {
+    publish(run());
+    recordResult(card(7));
+    issue('quit');
+
+    clearRun();
+    assert.equal(snapshot(), null, '/pause must show its refusal, not a stale run');
+    assert.equal(pending(), null, 'and a queued command does not outlive the run');
+    assert.equal(result()?.score, 7);
+  });
+
+  test('clear empties everything', () => {
+    publish(run());
+    recordResult(card(7));
+    issue('quit');
+
+    clear();
+    assert.equal(snapshot(), null);
+    assert.equal(result(), null);
+    assert.equal(pending(), null);
+  });
+
+  test('clear is idempotent and silent when there is nothing to clear', () => {
+    let notifications = 0;
+    subscribe(() => {
+      notifications += 1;
+    });
+    clear();
+    clear();
+    assert.equal(notifications, 0);
+  });
+});
+
+describe('a run that finishes', () => {
+  test('the status reaches the snapshot when the reducer ends it', () => {
+    // The store does not interpret the run: whatever `status` the reducer reaches is what
+    // `/pause` sees. Playing → paused is the transition the menu is built on. The chart
+    // needs a real note, or an empty one is vacuously "every note judged" and clears.
+    const one = run({ notes: [note(0)] });
+    const playing = advanceTo(one, 0);
+    publish(playing);
+    assert.equal(snapshot()?.status, 'playing');
+
+    publish(pause(playing));
+    assert.equal(snapshot()?.status, 'paused');
+  });
+});
