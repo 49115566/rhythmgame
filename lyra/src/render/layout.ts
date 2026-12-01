@@ -653,19 +653,47 @@ export type DiamondTick = {
   tip: Point;
 };
 
+export type DiamondTickOptions = {
+  /** The tick's drawn length, design px. Defaults to `DIAMOND_TICK_PX`. */
+  lengthPx?: number;
+  /**
+   * Omit the ticks at the two **horizontal** vertices — the ones whose inward direction is along
+   * `x`. The renderer sets this; see the note on the six-lane layout below.
+   */
+  omitHorizontalAxis?: boolean;
+};
+
 /**
  * A short tick at each of the diamond's four vertices, all pointing inward.
  *
  * The direction is **toward the diamond's own centre**, not along an edge or along the lane:
  * a vertex's inward bisector is the one direction that can never leave the shape, so no
  * per-vertex clamping is needed and the four ticks are uniform by construction. `lengthPx` is
- * an argument rather than the constant so the test can probe the bound — a tick longer than the
+ * an option rather than the constant so a caller can probe the bound — a tick longer than the
  * diamond's half-height would overshoot the centre, and that is worth being able to state.
+ *
+ * # Why the horizontal pair can be omitted — phase 4, milestone 8
+ *
+ * The six-lane layout put rails along the diamond's **horizontal axis**: the left lane runs
+ * `(704, 480) → (168, 480)` and the right `(896, 480) → (1432, 480)`, both at `y = 480`, and the
+ * diamond's left and right vertices — `(256, 480)` and `(1344, 480)` at the reference width — sit
+ * exactly on them. A tick at either vertex points along `+x`/`−x`, i.e. **exactly down the rail it
+ * sits on**, so it is a 22 px brighter segment of a line that is already there: it marks nothing
+ * and collides with the art. `Playfield.tsx` therefore passes `omitHorizontalAxis`, and the top and
+ * bottom ticks — which mark vertices no lane reaches — still read as the rhombus's own marks.
+ *
+ * The option is a property of **the shape alone** (`vertex.y === centre.y`), not of the lanes, so
+ * this function keeps its contract of knowing nothing about gameplay; and it is opt-in, so the
+ * "four ticks, all inward" property stays available to a caller that has no rails.
  *
  * `diamond` is `layout.diamond`: four points, top → right → bottom → left.
  */
-export function diamondVertexTicks(diamond: readonly Point[], lengthPx: number = DIAMOND_TICK_PX): DiamondTick[] {
+export function diamondVertexTicks(
+  diamond: readonly Point[],
+  options: DiamondTickOptions = {},
+): DiamondTick[] {
   if (diamond.length < 3) return [];
+  const lengthPx = options.lengthPx ?? DIAMOND_TICK_PX;
 
   // The diamond's centre is the mean of its vertices — exact for a rhombus, and it does not
   // need the playfield's centre, which keeps this function a property of the shape alone.
@@ -674,7 +702,11 @@ export function diamondVertexTicks(diamond: readonly Point[], lengthPx: number =
     y: diamond.reduce((sum, point) => sum + point.y, 0) / diamond.length,
   };
 
-  return diamond.map(vertex => {
+  const vertices = options.omitHorizontalAxis
+    ? diamond.filter(vertex => vertex.y !== centre.y)
+    : diamond;
+
+  return vertices.map(vertex => {
     const dx = centre.x - vertex.x;
     const dy = centre.y - vertex.y;
     const distance = Math.hypot(dx, dy);

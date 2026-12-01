@@ -37,7 +37,7 @@ they are what make the rows below readable:
 
 | Screen | Route | Spec file | Deviations |
 |---|---|---|---|
-| Gameplay | `/game` | `wireframes/01_gameplay_screen.json` | Two: the playfield's horizontal extent, and the production art beyond the pencil. See below. |
+| Gameplay | `/game` | `wireframes/01_gameplay_screen.json` | Three: the playfield's horizontal extent, **six lanes instead of four**, and the production art beyond the pencil. See below. |
 
 ### Gameplay — `/game` → `wireframes/01_gameplay_screen.json`
 
@@ -71,10 +71,12 @@ device" for exactly this reason, and `geometry.ts` is where that arithmetic live
   only.
 - **The vanishing point's role.** `vanishing_point_pct {x: 50, y: 48}` is read canvas-relative, and
   the build keeps it so: the vanishing point *is* the playfield centre, `(canvasWidth / 2, 480)`,
-  which is 48 % of the canvas height at any width. The four lane rays still radiate from it to the
-  playfield's four corners, which is the spec's own description of the perspective. `geometry.ts`
-  computes `centre` and `vanishingPoint` as two separate expressions from the same inputs so their
-  equality is a free assertion, and `geometry.test.ts` asserts it at every tested width.
+  which is 48 % of the canvas height at any width. The lane rays still radiate from it to the
+  playfield's four corners, which is the spec's own description of the perspective — and two more
+  aim at the playfield's left and right edge midpoints, which is the one deviation in this section.
+  `geometry.ts` computes `centre` and `vanishingPoint` as two separate expressions from the same
+  inputs so their equality is a free assertion, and `geometry.test.ts` asserts it at every tested
+  width.
 - **The four corner targets.** Still four, still at the playfield's corners — but inset inward along
   their lanes by `layout.targetInset` (195 design px at the reference width, 238 on a measured
   phone, 299 on a wide tablet). The spec says only that "targets sit at the playfield corners"; a
@@ -82,9 +84,10 @@ device" for exactly this reason, and `geometry.ts` is where that arithmetic live
   milestone 4 the ring *is* the 80 px touch radius, so it would draw off the canvas entirely.
   Along-lane inset changes no angle (the inset point is on the `from → corner` segment) and no
   timing (judgement is time-based), so it is visual only. The inset is **derived** rather than
-  pinned — `max(120, ceil(radius / min(|ux|, |uy|)))` — because the axis-aligned clearance a lane
-  buys per unit of inset shrinks as the canvas widens, so no single constant clears the ring at
-  every width.
+  pinned — `max(120, ceil(clearanceInset(from, anchor, radius)))` — because the axis-aligned
+  clearance a lane buys per unit of inset shrinks as the canvas widens, so no single constant clears
+  the ring at every width. Two more targets sit on the playfield's left and right edge midpoints;
+  see the six-lane section below.
 - **Every HUD `bounds_pct`.** `HUD_PCT` in `src/render/Hud.tsx` is copied verbatim from
   `01_gameplay_screen.json`: score label `{31,10,10,5}`, score value `{30,14,14,6}`, combo label
   `{49,13,9,5}`, combo value `{50,17,7,5}`, judgement `{48,21,12,5}`, pause `{60,11,4,6}`, health bar
@@ -110,6 +113,64 @@ would therefore keep a fixed 40 px inset while the canvas shrank, so the playfie
 spanning — the opposite regression. It is not reachable on a landscape phone (the narrowest
 supported aspect is 16:10 at 1600, where the fraction and the floor meet), so this is a documented
 edge rather than a code path; a future portrait or split-screen mode would have to revisit the clamp.
+
+### Gameplay — six lanes, left and right → `wireframes/01_gameplay_screen.json`
+
+**The spec draws four lanes; the build ships six.** `01_gameplay_screen.json` describes "four lane
+lines radiate from the central vanishing area toward the four corners of the playfield", and those
+four still exist, bit for bit — same corners, same angles, same inset. The build adds two more,
+aimed at the playfield's **left and right edge midpoints**:
+
+```
+left   (playfield.x, 480)                  → target (playfield.x + inset, 480)
+right  (playfield.x + playfield.width, 480) → target (playfield.x + width − inset, 480)
+```
+
+At the reference width that is `(48, 480)` and `(1552, 480)` as anchors, `(168, 480)` and
+`(1432, 480)` as targets, with rays exactly horizontal at `y = 480`.
+
+**Left and right, deliberately not up and down.** The playfield's four edge midpoints would be the
+symmetric choice, and two of them are rejected: the top and bottom midpoints put a target inside the
+HUD's band (`score_value` is `{30,14,14,6}`, and the diamond's vertical vertices are 340 px from the
+centre against a 170 px break rim, so an up/down pair would crowd the break target too). The
+horizontal pair sits on the line the thumbs already rest on, is the diamond's own horizontal axis,
+and leaves `y` — the axis every radius and HUD box is measured on — untouched.
+
+**Why add them at all.** Six lanes at one note density halves the same-lane gap and gives a
+generated or hand-authored chart twice the room to spread, which is what makes a chart read as
+movement rather than as a repeating figure. The placeholder's minimum same-lane gap went from 714 ms
+to 1428 ms for exactly this reason.
+
+**What is preserved.** `lane: 0–3` still means the four corner lanes, because the two new ids are
+**appended** to `LANE_ORDER` rather than interleaved. The corner lanes' pinned geometry is unchanged
+to the bit: the inset derivation was rewritten (`clearanceInset` solves per axis instead of dividing
+by a pre-computed `min(|ux|, |uy|)` factor) but for a diagonal lane it is algebraically the same
+number, so every committed chart's corner-lane coordinates are what they were. Only the lane *count*
+and the chart format's accepted range moved.
+
+**Recorded consequence — the edge lanes travel further per unit of time.** An edge target is inset
+from a straight edge, so its ring needs only `radius` of inset rather than
+`radius / min(|ux|, |uy|)`; the 120 px floor is therefore what places it. The consequence is that the
+edge lanes are **longer** than the corner lanes: 536.0 px against 524.9 px at the reference width
+(**2.1 %**), 710.5 against 643.8 at 2027 (10.4 %), 946.0 against 807.5 at 2600 (17.2 %) — the gap
+widens because the corner inset grows with width while the edge inset sticks at the floor. With one
+`travelMs` shared by all six lanes, an edge note therefore moves faster in px/s than a corner note.
+Judgement is time-based, so this costs a pixel speed rather than a hit window; it is the one feel
+difference the change introduces, and `geometry.test.ts` pins the ratio at both ends so it cannot
+move silently. Device testing is what judges whether it is acceptable — see
+`lyra/docs/device-testing.md`.
+
+**Recorded consequence — the diamond's horizontal ticks are gone.** The diamond's left and right
+vertices (`(256, 480)` and `(1344, 480)` at the reference width) lie exactly on the two new rails, so
+an inward tick there is a 22 px brighter segment of a line already drawn. `Playfield.tsx` therefore
+omits that pair and keeps the top and bottom ticks, whose vertices no lane reaches.
+
+**Recorded consequence — three spawn points share each side of the spawn box.** The box's left edge
+now hosts the upper-left, left and lower-left lanes at `y = 436.6 / 480 / 523.4` — **43.4 px** apart,
+against a tap's 32.55 design px of ink at spawn. They are distinct at spawn and separate further as
+they travel; `geometry.test.ts` asserts the separation as a distance rather than leaving it to a
+screenshot. Raising `SPAWN_BOX_HEIGHT` would widen it and re-pin every diagonal lane, so it is a
+decision rather than a tidy-up, and it is not taken here.
 
 ### Gameplay — the playfield's production art → `wireframes/01_gameplay_screen.json`
 

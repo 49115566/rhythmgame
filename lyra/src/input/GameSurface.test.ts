@@ -30,7 +30,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, test } from 'node:test';
 
 import { DESIGN_CANVAS } from '@/design/canvas';
-import { LANES, PLAYFIELD_CENTRE, laneUnitOutward, type Lane, type Point } from '@/game/geometry';
+import { LANES, PLAYFIELD_CENTRE, laneUnitOutward, type Lane, type LaneIndex, type Point } from '@/game/geometry';
 import { claimNote, type PointerSample } from '@/game/judgement';
 import { JUDGEMENT_WINDOWS, hitRadiusPxFor } from '@/game/tuning';
 import type { NoteInstance } from '@/game/types';
@@ -66,7 +66,7 @@ const METRICS = computeStageRect(
 const SCALE = METRICS.scale;
 
 /** A `NoteInstance` shaped the way `song.ts` resolves one, for the targeting check. */
-function note(index: number, laneIndex: 0 | 1 | 2 | 3, timeMs: number): NoteInstance {
+function note(index: number, laneIndex: LaneIndex, timeMs: number): NoteInstance {
   const geometry = LANES[laneIndex];
   return {
     index,

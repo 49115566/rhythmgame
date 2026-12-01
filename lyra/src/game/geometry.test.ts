@@ -4,9 +4,11 @@ import { describe, test } from 'node:test';
 import type { NoteType } from '@/assets/types';
 import { DESIGN_CANVAS, DESIGN_STAGE_ASPECT, GAMEPLAY_CANVAS_HEIGHT, canvasWidthForAspect } from '@/design/canvas';
 import {
+  CORNER_LANE_ORDER,
   DIAMOND_ASPECT_MAX,
   HIT_TARGET_INSET_MIN_PX,
   LANES,
+  LANE_ANCHORS,
   LANE_ORDER,
   PLAYFIELD,
   PLAYFIELD_CENTRE,
@@ -21,6 +23,7 @@ import {
   REFERENCE_LAYOUT,
   SPAWN_BOX,
   VANISHING_POINT,
+  clearanceInset,
   fitCanvasInto,
   gameplayLayout,
   hitTargetCentre,
@@ -37,6 +40,7 @@ import {
   type GameplayLayout,
   type Lane,
   type LaneId,
+  type LaneIndex,
   type Point,
 } from '@/game/geometry';
 import { BREAK_RADIUS_DESIGN_PX, HIT_RADIUS_DESIGN_PX, hitRadiusPxFor } from '@/game/tuning';
@@ -68,10 +72,20 @@ import { BREAK_RADIUS_DESIGN_PX, HIT_RADIUS_DESIGN_PX, hitRadiusPxFor } from '@/
  *
  * # The invariants this milestone introduces
  *
- * The playfield spans the canvas (`inset` only); `centre === vanishingPoint` exactly; the
- * four lanes are the **same length** (the phase-1 wart's removal — see below); every spawn
+ * The playfield spans the canvas (`inset` only); `centre === vanishingPoint` exactly; the four
+ * **corner** lanes are the **same length** (the phase-1 wart's removal — see below); every spawn
  * point is on the spawn box edge; the diamond keeps a true diamond's proportion instead of
  * flattening into a band; and every target is inside the playfield with its ring on screen.
+ *
+ * # Six lanes, added in phase 4's milestone 8
+ *
+ * The layout carries six lanes: the four corners and the playfield's **left and right edge
+ * midpoints**. Everything the four-lane suite asserted about the corner lanes still holds bit for
+ * bit — the corner lanes' inset arithmetic is unchanged, so every pinned angle, unit vector and
+ * target coordinate kept its value — and what this file gained is the assertions only a sixth lane
+ * can fail: a finite inset on a lane whose `y` never changes, six pairwise-disjoint target rings,
+ * three distinct spawn points on each side of the box, and the travelled-length ratio between the
+ * two lane groups.
  *
  * # Float discipline
  *
@@ -82,7 +96,7 @@ import { BREAK_RADIUS_DESIGN_PX, HIT_RADIUS_DESIGN_PX, hitRadiusPxFor } from '@/
  *   lane are exact at these widths;
  * - a lane's `from` is a non-terminating division (`436.59574468085106`), so it goes through
  *   `approx`;
- * - the **corner** lengths are bit-identical across all four lanes, but the **inset** lane
+ * - the **corner** lengths are bit-identical across all four corner lanes, but the **inset** lane
  *   lengths are not: `from + (corner − from) · t` for two different `from` values rounds in
  *   a different order, so the four differ by ≈1e-13 px (measured: 1.14e-13 at 1600, 2.27e-13
  *   at 2027, 0 at 2600). That is float ordering, not a design difference, so the equality is
@@ -120,10 +134,14 @@ const LAYOUTS: readonly { width: number; layout: GameplayLayout }[] = DEVICE_WID
   layout: gameplayLayout(width),
 }));
 
-/** A lane's length measured corner-to-corner — the lane's `from` to its playfield corner. */
+/** A lane's length measured from its spawn point to its **anchor** — corner or edge midpoint. */
 function cornerLength(layout: GameplayLayout, lane: Lane): number {
-  const corner = layout.corners[lane.id];
-  return Math.hypot(corner.x - lane.from.x, corner.y - lane.from.y);
+  return Math.hypot(lane.anchor.x - lane.from.x, lane.anchor.y - lane.from.y);
+}
+
+/** True when this lane aims at a playfield corner rather than an edge midpoint. */
+function isCornerLane(lane: Lane): boolean {
+  return (CORNER_LANE_ORDER as readonly string[]).includes(lane.id);
 }
 
 /** The perpendicular distance from a point to the nearest playfield edge. */
@@ -322,16 +340,67 @@ describe('properties at every device width', () => {
   test('LANE_ORDER, the layout’s lanes and laneByIndex agree, index for index', () => {
     // A chart's `lane: 2` silently meaning a different lane is a bug nothing else catches.
     for (const { width, layout } of LAYOUTS) {
-      assert.equal(layout.lanes.length, 4);
-      assert.equal(LANE_ORDER.length, 4);
+      assert.equal(layout.lanes.length, 6, `at ${width} px`);
+      assert.equal(LANE_ORDER.length, 6);
       LANE_ORDER.forEach((id, index) => {
         assert.equal(layout.lanes[index]?.id, id, `at ${width} px`);
       });
     }
     LANE_ORDER.forEach((id, index) => {
       assert.equal(LANES[index]?.id, id);
-      assert.equal(laneByIndex(index as 0 | 1 | 2 | 3).id, id);
+      assert.equal(laneByIndex(index as LaneIndex).id, id);
     });
+  });
+
+  test('the four corner lanes keep indices 0–3, so no committed chart re-lanes', () => {
+    // The property the append ordering exists for. A chart's `lane: 0` meant "upper left" before
+    // the six-lane layout and must still mean exactly that — otherwise the regenerated placeholder
+    // would be a *different chart* rather than the same chart on a bigger field, and nothing in the
+    // file would say so.
+    assert.deepEqual(CORNER_LANE_ORDER, LANE_ORDER.slice(0, CORNER_LANE_ORDER.length));
+    assert.deepEqual([...CORNER_LANE_ORDER], ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight']);
+    CORNER_LANE_ORDER.forEach((id, index) => {
+      assert.equal(laneByIndex(index as LaneIndex).id, id);
+      assert.equal(LANES[index]?.id, id);
+    });
+    // And the two lanes the layout added are the last two, in left-then-right order.
+    assert.equal(laneByIndex(4).id, 'left');
+    assert.equal(laneByIndex(5).id, 'right');
+  });
+
+  test('the two added lanes aim at the playfield’s left and right edge midpoints', () => {
+    // "Left and right, not up and down", asserted as arithmetic: the edge anchors are the
+    // playfield's own left and right edges at the **centre's** y, and no lane aims at a top or
+    // bottom edge midpoint or at the diamond's vertical vertices.
+    for (const { width, layout } of LAYOUTS) {
+      assert.deepEqual(layout.anchors.left, { x: layout.playfield.x, y: layout.centre.y });
+      assert.deepEqual(layout.anchors.right, {
+        x: layout.playfield.x + layout.playfield.width,
+        y: layout.centre.y,
+      });
+      // Every anchor is on the playfield's boundary: corners and edge midpoints are all facts about
+      // the rect, which is what makes the inset derivation's "clearance = inset × |axis unit|" true.
+      for (const id of LANE_ORDER) {
+        const anchor = layout.anchors[id];
+        const onEdge =
+          anchor.x === layout.playfield.x ||
+          anchor.x === layout.playfield.x + layout.playfield.width ||
+          anchor.y === layout.playfield.y ||
+          anchor.y === layout.playfield.y + layout.playfield.height;
+        assert.ok(onEdge, `at ${width} px ${id}'s anchor ${JSON.stringify(anchor)} is not on the playfield edge`);
+      }
+      // The up/down candidates are deliberately not lanes.
+      const anchorPoints = LANE_ORDER.map(id => `${layout.anchors[id].x},${layout.anchors[id].y}`);
+      for (const forbidden of [
+        { x: layout.centre.x, y: layout.playfield.y },
+        { x: layout.centre.x, y: layout.playfield.y + layout.playfield.height },
+      ]) {
+        assert.ok(
+          !anchorPoints.includes(`${forbidden.x},${forbidden.y}`),
+          `at ${width} px a lane aims at the top or bottom edge midpoint ${JSON.stringify(forbidden)}`,
+        );
+      }
+    }
   });
 
   test('every lane’s `from` sits exactly on the spawn box edge', () => {
@@ -358,7 +427,7 @@ describe('properties at every device width', () => {
     }
   });
 
-  test('the four lane lengths are exactly equal — the phase-1 wart is gone', () => {
+  test('the four corner lane lengths are exactly equal — the phase-1 wart is gone', () => {
     // **This replaces** phase 3's "the lanes are not all the same length", which pinned upper
     // lanes at 370.321 px and lower at 412.607 px — 11.4 % apart, because the spawn box was
     // centred at y = 460 while the playfield centre was y = 480, so the upper rays left
@@ -376,9 +445,15 @@ describe('properties at every device width', () => {
     // target is `from + (corner − from)·t`, which rounds in a different order for the two
     // sides — so it is asserted within EPSILON of `corner − targetInset`, which is the
     // invariant that actually matters and is tight enough to catch a real error.
+    //
+    // Since the six-lane layout this is a claim about the four **corner** lanes only: the two
+    // edge lanes are a separate group, equal to each other, and their relationship to the corners
+    // is asserted by the ratio test below rather than by equality.
     for (const { width, layout } of LAYOUTS) {
-      const [first, ...rest] = layout.lanes;
+      const cornerLanes = layout.lanes.filter(isCornerLane);
+      const [first, ...rest] = cornerLanes;
       assert.ok(first);
+      assert.equal(cornerLanes.length, 4, `at ${width} px`);
       const referenceCorner = cornerLength(layout, first);
 
       for (const lane of rest) {
@@ -389,36 +464,96 @@ describe('properties at every device width', () => {
         );
       }
 
-      for (const lane of layout.lanes) {
+      for (const lane of cornerLanes) {
         approx(laneLength(lane), referenceCorner - layout.targetInset);
         // And the four inset lengths agree with each other to within float noise, which is
-        // the form of "all four lanes are the same length" a renderer relies on.
+        // the form of "all four corner lanes are the same length" a renderer relies on.
         approx(laneLength(lane), laneLength(first), 1e-9);
       }
     }
   });
 
-  test('a lane’s `to` is its corner pulled targetInset inward along the lane', () => {
+  test('the two edge lanes are equal to each other and each has a positive travelled length', () => {
+    // The edge pair is one *pair*, not four mirrors: a left lane and a right lane whose lengths
+    // must agree because the spawn box is centred. They are **not** the corner lanes' length — the
+    // ratio is the next test's subject.
+    for (const { width, layout } of LAYOUTS) {
+      const edgeLanes = layout.lanes.filter(lane => !isCornerLane(lane));
+      assert.equal(edgeLanes.length, 2, `at ${width} px`);
+      const [left, right] = edgeLanes;
+      assert.ok(left && right);
+      assert.equal(left.id, 'left');
+      assert.equal(right.id, 'right');
+      approx(laneLength(left), laneLength(right), 1e-9);
+
+      // And no lane of any kind travels backwards. A playfield too short for the ring would derive
+      // an inset longer than the lane; this is the assertion that would report it.
+      for (const lane of layout.lanes) {
+        assert.ok(
+          laneLength(lane) > 0,
+          `at ${width} px ${lane.id}’s travelled length is ${laneLength(lane)}`,
+        );
+        assert.ok(
+          lane.inset < cornerLength(layout, lane),
+          `at ${width} px ${lane.id}’s ${lane.inset} px inset swallows its ${cornerLength(layout, lane).toFixed(2)} px lane`,
+        );
+      }
+    }
+  });
+
+  test('the edge lanes travel 2.1 % further at 1600 and 17.2 % further at 2600 — pinned at both ends', () => {
+    // The one feel difference the six-lane layout introduces, stated as a number so an unrelated
+    // inset change cannot move it silently. The edge lanes' inset is the 120 floor while the corner
+    // lanes' grows with width, so the gap widens: the consequence is a pixel-speed difference on
+    // one `travelMs`, not a hit-window difference (judgement is time-based).
+    //
+    // Ratios measured after the change: 536.0 / 524.9340 = 1.02108 at 1600, 710.5 / 643.8241 =
+    // 1.10356 at 2027, 946.0 / 807.4922 = 1.17153 at 2600.
+    for (const { width, layout } of LAYOUTS) {
+      const cornerLanes = layout.lanes.filter(isCornerLane);
+      const edgeLanes = layout.lanes.filter(lane => !isCornerLane(lane));
+      const cornerTravelled = laneLength(cornerLanes[0] as Lane);
+      for (const lane of edgeLanes) {
+        const ratio = laneLength(lane) / cornerTravelled;
+        const expected = width === 1600 ? 1.02108 : width === 2027 ? 1.10356 : 1.17153;
+        approx(ratio, expected, 1e-5);
+        // And the direction, which is the part a reader should not have to derive: the edge lane is
+        // the *longer* one, because its inset is smaller.
+        assert.ok(ratio > 1, `at ${width} px ${lane.id} is shorter than a corner lane`);
+      }
+    }
+  });
+
+  test('a lane’s `to` is its anchor pulled that lane’s `inset` inward along the lane', () => {
     // The target inset, asserted as the definition rather than as a coordinate: on the
-    // `from → corner` segment (so the lane direction is unchanged), and exactly the inset
-    // distance short of the corner. Since milestone 4 the inset is the layout's own derived
-    // `targetInset`, not a constant, so this reads it from the layout it is testing.
+    // `from → anchor` segment (so the lane direction is unchanged), and exactly the lane's own
+    // inset short of the anchor. Since milestone 4 the inset is derived rather than a constant, and
+    // since the six-lane layout it is **per lane** — the corner lanes' 195 at the reference width
+    // and the edge lanes' floored 120 — so this reads `lane.inset` rather than the layout's single
+    // `targetInset`.
     for (const { width, layout } of LAYOUTS) {
       for (const lane of layout.lanes) {
-        const corner = layout.corners[lane.id];
-        approx(Math.hypot(corner.x - lane.to.x, corner.y - lane.to.y), layout.targetInset, 1e-8);
+        const { anchor } = lane;
+        approx(Math.hypot(anchor.x - lane.to.x, anchor.y - lane.to.y), lane.inset, 1e-8);
 
-        // Collinear with `from → corner`: the cross product of the two direction vectors is
+        // Collinear with `from → anchor`: the cross product of the two direction vectors is
         // zero, so the target is on the lane rather than merely near it.
         const cross =
-          (corner.x - lane.from.x) * (lane.to.y - lane.from.y) -
-          (corner.y - lane.from.y) * (lane.to.x - lane.from.x);
+          (anchor.x - lane.from.x) * (lane.to.y - lane.from.y) -
+          (anchor.y - lane.from.y) * (lane.to.x - lane.from.x);
         approx(cross, 0, 1e-6);
 
         // And inward, not outward: the target is strictly between the two ends.
         const wholeLength = cornerLength(layout, lane);
-        const toCorner = Math.hypot(corner.x - lane.to.x, corner.y - lane.to.y);
-        assert.ok(toCorner < wholeLength, `at ${width} px ${lane.id}’s target is past its corner`);
+        const toAnchor = Math.hypot(anchor.x - lane.to.x, anchor.y - lane.to.y);
+        assert.ok(toAnchor < wholeLength, `at ${width} px ${lane.id}’s target is past its anchor`);
+      }
+
+      // The corner lanes still share the layout's one derived value, and the edge lanes are placed
+      // by the floor — the two facts `Lane#inset` and `layout.targetInset` exist to keep distinct.
+      for (const lane of layout.lanes) {
+        if (isCornerLane(lane)) assert.equal(lane.inset, layout.targetInset, `at ${width} px ${lane.id}`);
+        else assert.equal(lane.inset, HIT_TARGET_INSET_MIN_PX, `at ${width} px ${lane.id}`);
       }
     }
   });
@@ -466,48 +601,122 @@ describe('properties at every device width', () => {
     }
   });
 
-  test('the four target centres are inside the playfield, with their rings on the field', () => {
-    // **The honest form of "the ring is on the field".** The inset is applied *along the lane*,
-    // which is diagonal, so the axis-aligned clearance of a target centre is not the inset — it is
+  test('every target centre is inside the playfield, with its ring on the field', () => {
+    // **The honest form of "the ring is on the field".** For a corner lane the inset is applied
+    // *along a diagonal*, so the axis-aligned clearance of a target centre is not the inset — it is
     // `min(|ux|, |uy|) × inset`, and that factor shrinks as the canvas widens (0.412 at 1600,
-    // 0.336 at 2027, 0.268 at 2600) because a wider playfield makes every lane shallower.
+    // 0.336 at 2027, 0.268 at 2600) because a wider playfield makes every lane shallower. For an
+    // edge lane the lane is horizontal, the factor is 1, and the clearance *is* the inset.
     //
-    // That trend is why the inset is *derived* since milestone 4 rather than pinned: the ring is
-    // now the touch radius (80), so the requirement `clearance ≥ radius` inverts to
+    // The corner trend is why the inset is *derived* since milestone 4 rather than pinned: the ring
+    // is now the touch radius (80), so the requirement `clearance ≥ radius` inverts to
     // `inset ≥ radius / min(|ux|, |uy|)` — 195 at 1600, 238 at 2027, 253 at 2166, 299 at 2600.
-    // Measured after the change: 80.34 / 80.01 / 80.15 / 80.15 px of clearance, i.e. the ring
-    // clears the field edge at every width rather than by luck at one. Before milestone 4 the
-    // same measurement at a 14 px ring was 49.44 / 40.34 / 32.17, and that *falling* trend is the
-    // arithmetic that made a constant inset impossible.
+    // Measured after the change: 80.34 / 80.01 / 80.15 / 80.15 px of clearance on the corners and
+    // a flat 120 on the two edge lanes, i.e. every ring clears the field edge at every width rather
+    // than by luck at one. Before milestone 4 the same measurement at a 14 px ring was
+    // 49.44 / 40.34 / 32.17, and that *falling* trend is the arithmetic that made a constant inset
+    // impossible.
     for (const { width, layout } of LAYOUTS) {
       for (const lane of layout.lanes) {
         const centre = hitTargetCentre(lane);
         const clearance = clearanceToPlayfield(layout, centre);
         const radius = targetRingRadius('tap');
 
+        assert.ok(
+          Number.isFinite(clearance),
+          `at ${width} px ${lane.id}’s target centre is not a finite point (${JSON.stringify(centre)}) — ` +
+            'a lane direction with a zero component must not divide by it',
+        );
         assert.ok(clearance > 0, `at ${width} px ${lane.id}’s target centre is on or outside the playfield edge`);
         assert.ok(
           clearance >= radius,
           `at ${width} px ${lane.id}’s target ring (r = ${radius}) does not fit: ${clearance.toFixed(2)} px of clearance`,
         );
-        // And the target really is a ring away from the corner, not merely near the middle:
+        // And the target really is an inset away from its anchor, not merely near the middle:
         // it moved by the inset alone.
-        const corner = layout.corners[lane.id];
-        approx(Math.hypot(corner.x - centre.x, corner.y - centre.y), layout.targetInset, 1e-8);
+        approx(Math.hypot(lane.anchor.x - centre.x, lane.anchor.y - centre.y), lane.inset, 1e-8);
       }
     }
   });
 
-  test('the target inset is derived from the ring radius and the lane’s own direction', () => {
+  test('a lane direction with a zero component derives a finite inset — the six-lane trap', () => {
+    // The single arithmetic mistake this feature could introduce, asserted directly. Milestone 4's
+    // derivation divided the ring radius by `min(|ux|, |uy|)`, which is **zero** for the two
+    // horizontal edge lanes: it would have produced `Infinity`, and `from + Infinity · dx` is a
+    // target off the canvas with no crash to announce it. `clearanceInset` skips an axis instead of
+    // dividing by it, so the same lane derives `radius / 1 = 80` and then takes the 120 floor.
+    for (const { width, layout } of LAYOUTS) {
+      for (const lane of layout.lanes) {
+        const unit = laneUnitOutward(lane);
+        const required = clearanceInset(lane.from, lane.anchor, targetRingRadius('tap'));
+        assert.ok(Number.isFinite(required), `at ${width} px ${lane.id} derives a non-finite inset`);
+
+        // Recompute it the way the old formula would, and assert the two agree wherever the old one
+        // was defined — that is what proves the edge lanes were added without changing the corners.
+        const legs = [Math.abs(unit.x), Math.abs(unit.y)].filter(leg => leg > 0);
+        assert.ok(legs.length > 0, `at ${width} px ${lane.id} has a zero-length direction`);
+        approx(required, targetRingRadius('tap') / Math.min(...legs), 1e-9);
+      }
+      // The horizontal lanes specifically: no `y` motion at all, and a finite answer anyway.
+      for (const id of ['left', 'right'] as const) {
+        const lane = laneById(id);
+        assert.equal(laneUnitOutward(lane).y, 0, 'an edge lane must travel exactly horizontally');
+        approx(clearanceInset(lane.from, lane.anchor, targetRingRadius('tap')), targetRingRadius('tap'), 1e-9);
+      }
+    }
+  });
+
+  test('the six spawn points are distinct, and the three per side are far enough apart to read', () => {
+    // The crowding this feature creates: the box's left edge now hosts three spawn points instead of
+    // two. Measured at the reference width they are at y = 436.5957 / 480 / 523.4043, i.e. **43.4 px
+    // apart**, against a tap's 32.55 design px of ink at `NOTE_SCALE_AT_SPAWN` — so they are
+    // separate at spawn and separate further as they travel. Asserted as a number rather than left
+    // to a screenshot, because the first thing a wider spawn box would move is every corner lane.
+    for (const { width, layout } of LAYOUTS) {
+      const points = layout.lanes.map(lane => `${lane.from.x},${lane.from.y}`);
+      assert.equal(new Set(points).size, points.length, `at ${width} px two lanes share a spawn point`);
+
+      // Per side of the box: the same three lanes must be at least a note's ink apart.
+      const minimumSeparation = width === 1600 ? 43.4 : undefined; // pinned below for 1600 only
+      for (const side of ['left', 'right'] as const) {
+        const xs = side === 'left' ? layout.spawnBox.x : layout.spawnBox.x + layout.spawnBox.width;
+        const ys = layout.lanes
+          .filter(lane => lane.from.x === xs)
+          .map(lane => lane.from.y)
+          .sort((a, b) => a - b);
+        assert.equal(ys.length, 3, `at ${width} px the ${side} edge of the spawn box hosts ${ys.length} lanes`);
+        for (let index = 1; index < ys.length; index += 1) {
+          const gap = (ys[index] as number) - (ys[index - 1] as number);
+          assert.ok(
+            gap > 32.6,
+            `at ${width} px two ${side}-edge spawn points are only ${gap.toFixed(2)} px apart, ` +
+              'less than a tap’s 32.55 design px of ink at spawn',
+          );
+        }
+      }
+      if (minimumSeparation !== undefined) {
+        const leftYs = layout.lanes
+          .filter(lane => lane.from.x === layout.spawnBox.x)
+          .map(lane => lane.from.y)
+          .sort((a, b) => a - b);
+        approx((leftYs[1] as number) - (leftYs[0] as number), minimumSeparation, 0.05);
+      }
+    }
+  });
+
+  test('the corner inset is derived from the ring radius and the lane’s own direction', () => {
     // The milestone's real claim: not that the ring happens to fit, but that the number placing
     // it cannot be hand-tuned into lying. Recomputing the derivation from the layout's own lanes
     // means a future literal here — the "constant that lies" this phase exists to remove — is a
     // red test rather than a target that drifts off the playfield on the next device.
+    //
+    // The four corner lanes only: `layout.targetInset` is documented as *their* shared value, and
+    // the edge lanes are placed by the floor — asserted in the per-lane inset test above.
     for (const { width, layout } of LAYOUTS) {
-      const factors = layout.lanes.map(lane => {
-        const corner = layout.corners[lane.id];
-        const cornerLength = Math.hypot(corner.x - lane.from.x, corner.y - lane.from.y);
-        return Math.min(Math.abs(corner.x - lane.from.x), Math.abs(corner.y - lane.from.y)) / cornerLength;
+      const cornerLanes = layout.lanes.filter(isCornerLane);
+      const factors = cornerLanes.map(lane => {
+        const travel = cornerLength(layout, lane);
+        return Math.min(Math.abs(lane.anchor.x - lane.from.x), Math.abs(lane.anchor.y - lane.from.y)) / travel;
       });
       const expected = Math.max(
         HIT_TARGET_INSET_MIN_PX,
@@ -533,9 +742,14 @@ describe('properties at every device width', () => {
     // touch areas are 250 across together rather than 48. The non-overlap invariant
     // `break + corner < corner-to-centre` therefore stops being obvious and becomes arithmetic.
     //
-    // Measured: 630.29 px at 1600, 773.36 at 2027, 969.42 at 2600, and 544.81 at 1333 (a 4:3
-    // tablet, the narrowest realistic landscape canvas) — so there is room everywhere a device
-    // can land, and the margin *grows* with width.
+    // Measured for the corner lanes: 630.29 px at 1600, 773.36 at 2027, 969.42 at 2600, and 544.81
+    // at 1333 (a 4:3 tablet, the narrowest realistic landscape canvas) — so there is room
+    // everywhere a device can land, and the margin *grows* with width. The two **edge** lanes are
+    // the tighter case and are asserted by the same expression: their targets sit 632 px from the
+    // centre at 1600 (the playfield's 752 px half-width minus the 120 floor), which clears the
+    // combined 250 by a wider margin than any corner does. They are the interesting entries because
+    // they are the closest a target now comes to the *centre* along the horizontal axis while being
+    // the farthest out along `x`, and the numbers say the two facts do not conflict.
     //
     // # The bound this test deliberately stops at
     //
@@ -562,14 +776,20 @@ describe('properties at every device width', () => {
       }
     }
 
-    // And the derivation is what is placing the target at these widths, not the floor — otherwise
-    // the loop above would be passing for a reason that has nothing to do with the ring radius.
+    // And the derivation is what is placing the **corner** targets at these widths, not the floor —
+    // otherwise the loop above would be passing for a reason that has nothing to do with the ring
+    // radius. The edge lanes are the mirror case: the floor is what places them, and that is why
+    // they still clear.
     for (const width of [1333, 1600, 2027, 2600]) {
       const layout = gameplayLayout(width);
       assert.ok(
         layout.targetInset > HIT_TARGET_INSET_MIN_PX,
-        `at ${width} px the floor is choosing the inset, so the ring radius is not driving the layout`,
+        `at ${width} px the floor is choosing the corner inset, so the ring radius is not driving the layout`,
       );
+      for (const lane of layout.lanes) {
+        if (!isCornerLane(lane)) continue;
+        assert.equal(lane.inset, layout.targetInset, `at ${width} px ${lane.id}`);
+      }
     }
   });
 
@@ -643,7 +863,7 @@ describe('the reference layout at 1600 px', () => {
     assert.equal(PLAYFIELD_DIAMOND_PATH, 'M 800 140 L 1344 480 L 800 820 L 256 480 Z');
   });
 
-  test('the lane length is 524.9340… px — one number, all four lanes', () => {
+  test('the corner lane length is 524.9340… px — one number, all four corner lanes', () => {
     // Replaces the 370.321 / 412.607 pair, and then this milestone's own earlier 599.934.
     // 524.934 = 719.934 − 195, i.e. the corner-to-corner length minus the **derived**
     // `targetInset`: the ring became the 80 px touch radius, so the target had to move 75 px
@@ -661,15 +881,50 @@ describe('the reference layout at 1600 px', () => {
     assert.equal(layout.targetInset, 195);
   });
 
-  test('the four lane angles are the documented degrees, upper lanes negative (y points down)', () => {
+  test('the two edge lanes are 536.0 px and 656.0 px long — the floor-placed pair', () => {
+    // The numbers the six-lane layout adds, pinned once at the reference width. `from` is
+    // `(704, 480)` / `(896, 480)` — the box's own vertical-edge midpoints, because the rays are
+    // exactly horizontal — and the anchor is the playfield's edge midpoint 656 px away. The 120
+    // floor places the target, so the travelled length is exactly 656 − 120 = 536.
+    //
+    // The exactness is worth noting: every one of these is a terminating value at 1600, which is
+    // why they are `assert.equal` rather than `approx`. At 2027 the same quantities are non-
+    // terminating (830.5 and 710.5) and the property tests cover them.
+    const left = laneById('left');
+    const right = laneById('right');
+    assert.deepEqual(left.from, { x: 704, y: 480 });
+    assert.deepEqual(right.from, { x: 896, y: 480 });
+    assert.deepEqual(left.anchor, { x: 48, y: 480 });
+    assert.deepEqual(right.anchor, { x: 1552, y: 480 });
+    assert.equal(left.inset, 120);
+    assert.equal(right.inset, 120);
+    assert.equal(cornerLength(gameplayLayout(REFERENCE_WIDTH), left), 656);
+    assert.equal(laneLength(left), 536);
+    assert.equal(laneLength(right), 536);
+    assert.deepEqual(hitTargetCentre(left), { x: 168, y: 480 });
+    assert.deepEqual(hitTargetCentre(right), { x: 1432, y: 480 });
+  });
+
+  test('the six lane angles are the documented degrees, and the edge lanes are exactly 0 and 180', () => {
     // Was −137.2648 / −42.7352 / +137.2648 / +42.7352 on the narrow playfield. The angle is a
     // function of canvas width — a wider playfield makes the lanes shallower — so this is a
     // drawn value, and it is pinned here because a sign or a mirror error is otherwise
     // invisible as a number.
+    //
+    // The edge pair is the first time a lane angle is **exactly** axis-aligned, which is why they
+    // are `assert.equal` rather than `approx`: `atan2(0, −656)` is `π` and `atan2(0, 656)` is `0`,
+    // both exactly representable, and a renderer rotating a sprite by them is rotating it by
+    // nothing. A sign error at 0/180 is invisible in the number, so equality is the only
+    // assertion that catches it.
     approx(laneAngleDeg(laneById('upperLeft')), -155.6709583818163, 1e-9);
     approx(laneAngleDeg(laneById('upperRight')), -24.329041618183727, 1e-8);
     approx(laneAngleDeg(laneById('lowerLeft')), 155.6709583818163, 1e-9);
     approx(laneAngleDeg(laneById('lowerRight')), 24.32904161818373, 1e-8);
+    assert.equal(laneAngleDeg(laneById('left')), 180);
+    assert.equal(laneAngleDeg(laneById('right')), 0);
+    // And the unit vectors they come from, exactly: the edge lanes move on one axis only.
+    assert.deepEqual(laneUnitOutward(laneById('left')), { x: -1, y: 0 });
+    assert.deepEqual(laneUnitOutward(laneById('right')), { x: 1, y: 0 });
   });
 
   test('the four target centres are the corners inset 195 px inward — the derived value', () => {
@@ -726,18 +981,22 @@ describe('lane lookup', () => {
     });
   });
 
-  test('every lane’s `to` is a hit target, never the corner itself', () => {
+  test('every lane’s `to` is a hit target, never its anchor', () => {
     // Phase 3 asserted `lane.to === PLAYFIELD_CORNERS[id]`. That is now false by design, and
-    // the *difference* being exactly the reference layout's derived inset is what keeps the two
-    // distinct rather than accidentally equal.
+    // the *difference* being exactly the lane's own inset is what keeps the two distinct rather
+    // than accidentally equal. Read from `lane.anchor` rather than `layout.corners`, because the
+    // two edge lanes have no corner at all.
     LANE_ORDER.forEach(id => {
       const lane = laneById(id);
-      assert.notDeepEqual(lane.to, PLAYFIELD_CORNERS[id]);
-      approx(
-        Math.hypot(lane.to.x - PLAYFIELD_CORNERS[id].x, lane.to.y - PLAYFIELD_CORNERS[id].y),
-        REFERENCE_LAYOUT.targetInset,
-        1e-8,
-      );
+      const { anchor } = lane;
+      assert.notDeepEqual(lane.to, anchor);
+      approx(Math.hypot(lane.to.x - anchor.x, lane.to.y - anchor.y), lane.inset, 1e-8);
+      // And the anchor is what the layout publishes for every id, corner or edge.
+      assert.deepEqual(LANE_ANCHORS[id], anchor);
+    });
+    // The corner anchors are the corners, which is what keeps `PLAYFIELD_CORNERS` meaningful.
+    CORNER_LANE_ORDER.forEach(id => {
+      assert.deepEqual(LANE_ANCHORS[id], PLAYFIELD_CORNERS[id]);
     });
   });
 });
@@ -808,7 +1067,7 @@ describe('note positions', () => {
 });
 
 describe('hit targets', () => {
-  test('the target centre is the lane’s `to` for all four lanes', () => {
+  test('the target centre is the lane’s `to` for all six lanes', () => {
     LANE_ORDER.forEach(id => {
       assert.deepEqual(hitTargetCentre(laneById(id)), laneById(id).to);
     });
@@ -842,10 +1101,16 @@ describe('hit targets', () => {
   });
 
   test('the drawn rings do not overlap each other at any tested width', () => {
-    // The sharp-edged consequence of making the rings big: the four corner discs and the centre
+    // The sharp-edged consequence of making the rings big: the six corner discs and the centre
     // rim are now 80 and 170 rather than 14 and 34, so "they cannot collide" is arithmetic rather
     // than obvious. Corner-to-centre at 1600 is 630.29 and at 2027 is 773.36, against a combined
     // 250 — and between two corner rings the midline is 574.32 px at 1600.
+    //
+    // The pair the six-lane layout makes tight is **not** a corner pair: it is a corner ring and
+    // the edge ring beside it. At 1600 upper-left's target is `(225.683, 220.335)` and the left
+    // target is `(168, 480)`, so they are 266.60 px apart against a required 160 — still clear, and
+    // by a margin nothing else comes close to. That is the pair this loop's pairwise check exists
+    // for, and it is why the loop is over all six rather than over the four corners.
     for (const { width, layout } of LAYOUTS) {
       const corner = targetRingRadius('tap');
       const rim = targetRingRadius('break');
@@ -859,10 +1124,11 @@ describe('hit targets', () => {
         );
       }
 
-      // And the four corner discs are pairwise disjoint, which is what keeps a touch from being
-      // ambiguous between two lanes. The nearest pair is the upper two; each is a mirror of the
-      // other about the midline.
+      // And all six discs are pairwise disjoint, which is what keeps a touch from being
+      // ambiguous between two lanes. The nearest pair is the upper corner pair; each is a mirror
+      // of the other about the midline.
       const centres = layout.lanes.map(hitTargetCentre);
+      assert.equal(centres.length, 6, `at ${width} px`);
       for (let i = 0; i < centres.length; i += 1) {
         for (let j = i + 1; j < centres.length; j += 1) {
           const a = centres[i];
@@ -871,7 +1137,7 @@ describe('hit targets', () => {
           const apart = Math.hypot(a.x - b.x, a.y - b.y);
           assert.ok(
             apart > 2 * corner,
-            `at ${width} px two corner rings (r = ${corner}) are only ${apart.toFixed(2)} px apart`,
+            `at ${width} px two target rings (r = ${corner}) are only ${apart.toFixed(2)} px apart`,
           );
         }
       }

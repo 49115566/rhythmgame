@@ -38,7 +38,14 @@ export const NOTE_RADIUS_INNER = 10;
 
 export type NoteSpec = { id: string; laneId: LaneId; phase: number };
 
-/** Two notes per lane, half a period apart, so every lane is always occupied. */
+/**
+ * Two notes per lane, half a period apart, so every lane is always occupied.
+ *
+ * Six entries since the six-lane layout: the probe exists to show that the *renderer* draws every
+ * lane the geometry defines, so a lane it skipped would be a lane nobody has looked at. The two
+ * edge lanes are the interesting ones — they are the only axis-aligned lanes in the game, so their
+ * notes travel exactly horizontally and their sprites are rotated by 0 or a half turn.
+ */
 export const NOTE_SPECS: readonly NoteSpec[] = [
   { id: 'upperLeft-0', laneId: 'upperLeft', phase: 0 },
   { id: 'upperLeft-1', laneId: 'upperLeft', phase: 0.5 },
@@ -48,6 +55,10 @@ export const NOTE_SPECS: readonly NoteSpec[] = [
   { id: 'lowerLeft-1', laneId: 'lowerLeft', phase: 0 },
   { id: 'lowerRight-0', laneId: 'lowerRight', phase: 0.75 },
   { id: 'lowerRight-1', laneId: 'lowerRight', phase: 0.25 },
+  { id: 'left-0', laneId: 'left', phase: 0.5 },
+  { id: 'left-1', laneId: 'left', phase: 0 },
+  { id: 'right-0', laneId: 'right', phase: 0.75 },
+  { id: 'right-1', laneId: 'right', phase: 0.25 },
 ];
 
 /** `t` ms → 0…1 along the lane, wrapping every `NOTE_PERIOD_MS`. */

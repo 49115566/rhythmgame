@@ -184,10 +184,22 @@ describe('parseChart rejects a malformed chart — the six the milestone names',
     assert.equal(error.noteIndex, 4);
   });
 
-  test('a lane of 4, naming the note and the valid range', () => {
-    const value = withNote(0, note => (note.lane = 4));
-    const error = expectReject(value, /note 0 has lane 4; lanes are 0–3/);
+  test('a lane of 6, naming the note and the valid range', () => {
+    const value = withNote(0, note => (note.lane = 6));
+    const error = expectReject(value, /note 0 has lane 6; lanes are 0–5/);
     assert.equal(error.noteIndex, 0);
+  });
+
+  test('lanes 4 and 5 are accepted, because the geometry has six lanes', () => {
+    // The direction that would otherwise be silent: a validator still carrying `[0, 1, 2, 3]`
+    // refuses two lanes the layout draws, and the symptom is a load error on a valid chart rather
+    // than anything visible on the field. So both new lanes are asserted *accepted*, not merely
+    // that a seventh is refused.
+    for (const lane of [4, 5] as const) {
+      const value = withNote(0, note => (note.lane = lane));
+      const chart = parseChart(value, FIXTURE_TIMING);
+      assert.equal(chart.notes[0].lane, lane);
+    }
   });
 
   test('a hold without durationMs', () => {
@@ -306,14 +318,15 @@ describe('parseChart rejects the neighbours of those six rules', () => {
 });
 
 describe('the documented wart: lane is required on a break and ignored by it', () => {
-  test('a break with lane 4 is accepted — the validator exempts break from lane validity', () => {
+  test('a break with lane 6 is accepted — the validator exempts break from lane validity', () => {
     // Phase 4's validator table has one row per field, so `lane` stays required for every
     // note. A break is drawn at PLAYFIELD_CENTRE and never travels a lane, so its lane
-    // carries no meaning — and inventing a 0–3 constraint for a value nobody reads would be
-    // the format pretending to more than it knows. This test is what keeps that settled.
-    const value = withNote(4, note => (note.lane = 4));
+    // carries no meaning — and inventing a lane-range constraint for a value nobody reads would be
+    // the format pretending to more than it knows. This test is what keeps that settled: 6 is
+    // outside the six-lane range, so it can only be accepted by the break exemption.
+    const value = withNote(4, note => (note.lane = 6));
     const chart = parseChart(value, FIXTURE_TIMING);
-    assert.equal(chart.notes[4].lane, 4);
+    assert.equal(chart.notes[4].lane, 6);
   });
 
   test('a break with no lane at all is still rejected — the field is required', () => {
@@ -321,10 +334,10 @@ describe('the documented wart: lane is required on a break and ignored by it', (
     expectReject(value, /note 4 has a non-integer lane \(undefined\)/);
   });
 
-  test('a non-break note with lane 4 is rejected, so the exemption really is break-only', () => {
+  test('a non-break note with lane 6 is rejected, so the exemption really is break-only', () => {
     for (const index of [0, 1, 2, 3]) {
-      const value = withNote(index, note => (note.lane = 4));
-      expectReject(value, new RegExp(`note ${index} has lane 4; lanes are 0–3`));
+      const value = withNote(index, note => (note.lane = 6));
+      expectReject(value, new RegExp(`note ${index} has lane 6; lanes are 0–5`));
     }
   });
 });
@@ -437,7 +450,17 @@ describe('the committed placeholder chart', () => {
       byLane.set(note.lane, inLane);
     });
 
-    assert.equal(byLane.size, 4, 'the placeholder should use all four lanes');
+    assert.equal(byLane.size, 6, 'the placeholder should use all six lanes');
+    // And every lane carries notes, which is the stronger claim: a chart that touched six lanes
+    // once would satisfy `size === 6` while still being a four-lane chart in practice. The
+    // generator's "smallest free time, then lowest index" walk spreads across all six, so the
+    // minimum is what proves lanes 4 and 5 are ordinary lanes rather than overflow.
+    const perLaneCounts = [...byLane.values()].map(inLane => inLane.length);
+    assert.equal(perLaneCounts.length, 6);
+    assert.ok(
+      Math.min(...perLaneCounts) > 0,
+      `a lane has no notes: ${perLaneCounts.join(', ')}`,
+    );
     for (const [lane, inLane] of byLane) {
       for (let k = 1; k < inLane.length; k += 1) {
         const previous = inLane[k - 1].note;

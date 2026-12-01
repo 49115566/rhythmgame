@@ -136,6 +136,11 @@ function fail(message: string): never {
  * `lane: 9` on a break must not crash the resolver. Such a note gets lane 0's geometry —
  * a placeholder value, never drawn — rather than an error, because a break note's lane is
  * genuinely meaningless rather than wrong.
+ *
+ * The `?? layout.lanes[0]` fallback is also the thing that makes a *stale* lane range dangerous:
+ * if the validator and the geometry ever disagreed about how many lanes exist, an out-of-range
+ * lane would resolve here onto lane 0 instead of failing. That is why `chart.ts` derives its range
+ * from `LANE_ORDER` rather than carrying a literal — see its header.
  */
 function laneGeometryFor(layout: GameplayLayout, lane: number): Lane {
   return layout.lanes[lane] ?? layout.lanes[0];

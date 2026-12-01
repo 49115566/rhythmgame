@@ -44,10 +44,16 @@ milestone 9's tuning pass will judge:
 |---|---|
 | notes | 116 over 35.715 s → **3.25 notes/s** |
 | types | tap 50, hold 10, slide 30, flick 20, break 6 |
-| lanes | upperLeft 36, upperRight 25, lowerLeft 25, lowerRight 30 |
+| lanes | upperLeft 21, upperRight 15, lowerLeft 20, lowerRight 20, left 20, right 20 |
 | span | first note 8571 ms, last note 44286 ms |
-| min same-lane gap | 714 ms between starts (714 ms after a hold's end) |
+| min same-lane gap | 1428 ms between starts (1428 ms after a hold's end) |
 | peak simultaneous | 1 |
+
+All **six** lanes are used, because the generator's walk spreads over every lane the game defines (the
+four playfield corners, then the playfield's left and right edge midpoints). Lanes 4 and 5 are ordinary
+lanes here rather than overflow — `chart.test.ts` asserts every lane carries at least one note. The
+minimum same-lane gap doubled from 714 ms to 1428 ms when the sixth lane arrived, which is that walk's
+point: twice as many lanes at the same note density.
 
 3.25 notes/s with no simultaneous notes is deliberately sparse for a level-15 Expert chart
 (real Expert charts run 5–8 notes/s). Nothing in the generator tunes density: it is a

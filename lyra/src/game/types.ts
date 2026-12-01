@@ -97,7 +97,8 @@ export type ChartHeader = {
 /**
  * One authored note, exactly as a chart file carries it.
  *
- * `lane` is a `LaneIndex`, so `0–3` in `LANE_ORDER` order. Two documented
+ * `lane` is a `LaneIndex`, so `0–5` in `LANE_ORDER` order — the four corners first, then the two
+ * edge lanes, so `0–3` keeps the meaning it had before the six-lane layout. Two documented
  * warts, both decided by milestone 3 rather than here:
  *
  * - `lane` stays **required** even for `break` notes, which are drawn at
@@ -132,8 +133,8 @@ export type Chart = ChartHeader & { notes: ChartNote[] };
  * session reducer.
  *
  * `geometry` holds the resolved `Lane` under a **different key from `lane`** on
- * purpose: `note.lane` is the authored index (`0–3`), `note.geometry` is the
- * lane's two points. Two fields named `lane` with different types would be a
+ * purpose: `note.lane` is the authored index (`0–5`), `note.geometry` is the
+ * lane's points and inset. Two fields named `lane` with different types would be a
  * trap.
  */
 export type NoteInstance = {
