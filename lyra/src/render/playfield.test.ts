@@ -29,9 +29,10 @@ import { fileURLToPath } from 'node:url';
 import { describe, test } from 'node:test';
 
 import { ATLAS_MAP, ATLAS_SIZE, frameFor } from '@/assets/atlas';
-import { NOTE_TYPES, SKIN_IDS, type AtlasFrame, type NoteType, type SkinId } from '@/assets/types';
+import { NOTE_TYPES, SKIN_IDS, SONG_IDS, type AtlasFrame, type NoteType, type SkinId } from '@/assets/types';
 import {
   LANES,
+  PLAYFIELD_CENTRE,
   gameplayLayout,
   hitTargetCentre,
   laneAngleDeg,
@@ -45,18 +46,31 @@ import {
 import { hitRadiusPxFor } from '@/game/tuning';
 import {
   ALPHA_RAMP_PROGRESS,
+  BRACKET_SEGMENTS,
   CULL_MAX_PROGRESS,
   CULL_MIN_PROGRESS,
+  DIAMOND_TICK_PX,
+  LANE_RAY_END_FRACTION,
   NOTE_CELL_DESIGN_PX,
   NOTE_SCALE_AT_SPAWN,
   NOTE_SCALE_AT_TARGET,
+  PLAYFIELD_CORNER_RADIUS_PX,
+  PLAYFIELD_STROKE_PX,
+  RAIL_BAND_OPACITY,
+  RAIL_CORE_PX,
+  RAIL_GLOW_MULTIPLE,
+  RAIL_HALO_MULTIPLE,
   alphaAt,
+  bracketArc,
+  diamondVertexTicks,
   holdBodyGeometry,
   holdBodyLengthPx,
   holdPieceScale,
   holdPieces,
   isNoteVisible,
   noteScaleAt,
+  railBandWidths,
+  railSpan,
   rectInsideCanvas,
   songTimeToProgress,
   spriteBoundsAt,
@@ -64,6 +78,7 @@ import {
   spriteRotationDeg,
   spriteRotationRad,
 } from '@/render/layout';
+import { SONG_PALETTE } from '@/render/songPalette';
 
 /** Tight enough to catch a real arithmetic mistake; the spawn points are non-terminating
  * divisions, so most comparisons are not exact. */
@@ -844,5 +859,399 @@ describe('reachability', () => {
         'layout.ts must not reach the asset registry — it require()s .png/.m4a and is not Node-importable',
       );
     }
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Milestone 5: the playfield looks like production art                       */
+/* -------------------------------------------------------------------------- */
+
+describe('the playfield’s static surface — phase 4, milestone 5', () => {
+  /**
+   * The perpendicular distance from a point to the nearest edge of a rect — negative outside.
+   *
+   * A local copy, like the one in the milestone-4 block above: a shared helper in `geometry.ts`
+   * would be a test utility in a production module, and three lines twice is the cheaper trade.
+   */
+  function clearanceTo(rect: { x: number; y: number; width: number; height: number }, point: Point): number {
+    return Math.min(
+      point.x - rect.x,
+      rect.x + rect.width - point.x,
+      point.y - rect.y,
+      rect.y + rect.height - point.y,
+    );
+  }
+
+  /** The canvas as a rect, so the same clearance helper works on both boxes. */
+  function canvasOf(layout: GameplayLayout): { x: number; y: number; width: number; height: number } {
+    return { x: 0, y: 0, width: layout.canvasWidth, height: layout.canvasHeight };
+  }
+
+  test('the palette mirror is complete and well-formed on its own', () => {
+    /*
+     * Deliberately a *second* check beside `scripts/check-palette-sync.mjs`, because the two prove
+     * different things and neither implies the other. The script proves the mirror equals
+     * `tools/artgen/palettes.mjs`; this proves the mirror is complete against `SONG_IDS` and
+     * internally well-formed, which is what a reader of `Playfield.tsx` relies on even if the
+     * script never runs. The duplicate is the point: one is a build gate, the other a unit property.
+     */
+    assert.deepEqual(
+      Object.keys(SONG_PALETTE).sort(),
+      [...SONG_IDS].sort(),
+      'songPalette.ts must define exactly the songs SONG_IDS lists — a missing entry is a colour ' +
+        'that would be undefined at run time',
+    );
+
+    for (const songId of SONG_IDS) {
+      const palette = SONG_PALETTE[songId];
+      for (const token of ['glow', 'wash'] as const) {
+        assert.match(
+          palette[token],
+          /^#[0-9a-fA-F]{6}$/,
+          `${songId}.${token} is ${JSON.stringify(palette[token])}, not a #rrggbb colour`,
+        );
+      }
+      // The rail's gradient and the diamond's interpolate between two of these; a song whose glow
+      // and wash collapsed onto one colour would draw two invisible gradients, which no other
+      // assertion here would notice.
+      assert.notEqual(
+        palette.glow,
+        palette.wash,
+        `${songId}: glow and wash are the same colour, so its gradients would be flat`,
+      );
+    }
+  });
+
+  test('the rails stay on the canvas at every swept width', () => {
+    /*
+     * The sign-error catcher. Both of a rail's endpoints are inside a convex playfield, so this
+     * passes with room to spare on a correct drawing — and fails loudly on a stray sign, a
+     * fraction above 1 or a `from`/`to` swap, which are the three mistakes that actually happen.
+     *
+     * The halo's half-width is what has to fit, not the core: a 14 px band is the widest ink the
+     * rail puts down, so "the rail is on the canvas" means "the halo is".
+     */
+    const haloHalf = railBandWidths().halo / 2;
+
+    for (const width of SWEEP_CANVAS_WIDTHS) {
+      const layout = gameplayLayout(width);
+      const canvas = canvasOf(layout);
+
+      for (const lane of layout.lanes) {
+        const span = railSpan(lane);
+        for (const [name, point] of [['start', span.start], ['end', span.end]] as const) {
+          assert.ok(
+            clearanceTo(layout.playfield, point) >= haloHalf,
+            `${width}px canvas: ${lane.id}'s rail ${name} (x=${point.x.toFixed(2)}, ` +
+              `y=${point.y.toFixed(2)}) puts the ${haloHalf.toFixed(1)} px halo half-width outside the playfield`,
+          );
+          assert.ok(
+            clearanceTo(canvas, point) >= haloHalf,
+            `${width}px canvas: ${lane.id}'s rail ${name} is off the canvas`,
+          );
+        }
+
+        // The span is a *shortening* of the lane, so it starts where the lane does and its
+        // stated length is the distance it is actually drawn over.
+        assert.ok(span.length > 0);
+        approx(Math.hypot(span.end.x - span.start.x, span.end.y - span.start.y), span.length, 1e-6);
+      }
+    }
+  });
+
+  test('the rail leads into its target and never reaches it', () => {
+    /*
+     * The milestone asks for "no rail is drawn over a target", and that sentence is
+     * **arithmetically false** for the committed geometry: the rails are drawn along `from → to`
+     * at `LANE_RAY_END_FRACTION`, and since milestone 2 a lane's `to` *is* the inset target, so
+     * the rail's end sits `0.08 × |to − from|` from the target centre — 42.0 px at the reference
+     * width, against an 80 px ring. The ring's footprint therefore contains the rail's last 38 px.
+     * (Phase 3's comment in `Playfield.tsx` claimed the gap was
+     * `0.08 × laneLength + targetInset` — the distance to the *corner*, which nothing draws.)
+     *
+     * So what is asserted is the property that is true and that the picture actually wants:
+     *
+     *   1. the rail's end is inside its target's ring, so the rail reads as pointing at the
+     *      target rather than stopping in open space;
+     *   2. it never reaches the landing point, so there is no bright line under a note at the
+     *      instant the note matters;
+     *   3. the whole rail is on the canvas (the test above).
+     *
+     * (1) is the clause with an expiry, and it is recorded rather than left to be discovered: the
+     * gap grows with the canvas while the ring radius does not, so `gap + haloHalf < ringRadius`
+     * crosses zero at **≈2964 design px** wide — past every device the layout supports (the sweep
+     * tops out at 2166 and `geometry.test.ts` pins 2600) but not infinitely far out. (2) is the
+     * opposite bound and has no expiry in the supported range: the gap is a fraction of a lane
+     * that grows with the canvas.
+     */
+    const haloHalf = railBandWidths().halo / 2;
+
+    for (const width of SWEEP_CANVAS_WIDTHS) {
+      const layout = gameplayLayout(width);
+      const ring = targetRingRadius('tap');
+
+      for (const lane of layout.lanes) {
+        const span = railSpan(lane);
+        const target = hitTargetCentre(lane);
+
+        // The span's own gap is the same number whether it is returned or measured — asserting
+        // both is what keeps `railSpan`'s field and its endpoints from disagreeing.
+        approx(span.endGapToTarget, Math.hypot(span.end.x - target.x, span.end.y - target.y), 1e-9);
+        approx(span.endGapToTarget, laneLength(lane) * (1 - LANE_RAY_END_FRACTION), 1e-9);
+
+        assert.ok(
+          span.endGapToTarget + haloHalf < ring,
+          `${width}px canvas: ${lane.id}'s rail ends ${span.endGapToTarget.toFixed(2)} px from its ` +
+            `target centre; with a ${haloHalf.toFixed(1)} px halo half-width it no longer reads as ` +
+            `pointing at the ${ring} px ring (this expires at ≈2964 px wide)`,
+        );
+        assert.ok(
+          span.endGapToTarget >= ring / 2,
+          `${width}px canvas: ${lane.id}'s rail reaches to ${span.endGapToTarget.toFixed(2)} px from ` +
+            `the landing point, inside half of the ${ring} px ring — it would draw under a note at ` +
+            'the instant the note is judged',
+        );
+      }
+    }
+  });
+
+  test('each target’s bracket is outside its ring, inside the playfield, and clear of the break', () => {
+    /*
+     * Three properties, and the first is by construction (`radius = ringRadius + gapPx` with
+     * `gapPx > PLAYFIELD_STROKE_PX`) — which is exactly why it is asserted: the construction is
+     * what a future edit "simplifying" the radius to `ringRadius * 1.2` would break.
+     *
+     * The stroke matters. Skia centres a stroke on its path, so the ring's ink reaches
+     * `ringRadius + PLAYFIELD_STROKE_PX / 2` and the bracket's reaches inward by the same half.
+     * Comparing radii alone would let two strokes overlap by a full 3 px while the numbers looked
+     * ordered.
+     */
+    for (const width of SWEEP_CANVAS_WIDTHS) {
+      const layout = gameplayLayout(width);
+      const ring = targetRingRadius('tap');
+
+      for (const lane of layout.lanes) {
+        const target = hitTargetCentre(lane);
+        const bracket = bracketArc({ target, face: layout.centre, ringRadius: ring });
+
+        assert.ok(
+          bracket.radius > ring + PLAYFIELD_STROKE_PX / 2,
+          `${width}px canvas: ${lane.id}'s bracket (r = ${bracket.radius}) overlaps its ${ring} px ring`,
+        );
+        assert.ok(bracket.radius > ring, 'the bracket must sit outside the ring it marks');
+
+        for (const [name, point] of [['start', bracket.start], ['end', bracket.end]] as const) {
+          assert.ok(
+            clearanceTo(layout.playfield, point) >= 0,
+            `${width}px canvas: ${lane.id}'s bracket ${name} is outside the playfield`,
+          );
+          assert.ok(
+            clearanceTo(canvasOf(layout), point) >= 0,
+            `${width}px canvas: ${lane.id}'s bracket ${name} is off the canvas`,
+          );
+        }
+
+        // The bracket must not read as belonging to the break: a corner bracket's arc is far from
+        // the centre rim at every supported width (measured 630.29 / 773.36 / 820.28 px from the
+        // centre against a 170 + 92 = 262 px sum), and that is worth stating because the two marks
+        // share a palette.
+        const toCentre = Math.hypot(target.x - layout.centre.x, target.y - layout.centre.y);
+        assert.ok(
+          toCentre > targetRingRadius('break') + bracket.radius,
+          `${width}px canvas: ${lane.id}'s bracket reaches into the break rim ` +
+            `(${toCentre.toFixed(2)} px apart, ${targetRingRadius('break') + bracket.radius} needed)`,
+        );
+      }
+    }
+  });
+
+  test('the bracket’s path is an open run of short segments, built from the arc it stands for', () => {
+    // The path string is what the drawing actually consumes, so the assertions above (which read
+    // `start`/`end`) would still pass if the string were malformed. This closes that gap: the path
+    // must start at `start`, end at `end`, and be a chain of `L`s with no `Z` — a closed path would
+    // stroke a chord across the target's face, which is a visible line nobody wants.
+    const lane = LANES[0];
+    const bracket = bracketArc({
+      target: hitTargetCentre(lane),
+      face: PLAYFIELD_CENTRE,
+      ringRadius: hitRadiusPxFor('tap'),
+    });
+
+    const commands = bracket.path.split(' ').filter(token => token === 'M' || token === 'L' || token === 'Z');
+    assert.equal(commands[0], 'M');
+    assert.equal(commands.filter(command => command === 'M').length, 1, 'the path must move once');
+    assert.equal(commands.filter(command => command === 'Z').length, 0, 'the bracket must not close');
+    assert.equal(commands.length, BRACKET_SEGMENTS + 1, 'the path must be one M and one L per segment');
+
+    assert.ok(Math.hypot(bracket.start.x - bracket.end.x, bracket.start.y - bracket.end.y) < bracket.radius);
+    assert.ok(
+      bracket.endAngleRad > bracket.startAngleRad,
+      'the arc must run start → end so its ends are in the order the drawing expects',
+    );
+  });
+
+  test('the diamond’s four vertex ticks stay inside the diamond and the playfield', () => {
+    /*
+     * The diamond's top and bottom vertices sit exactly on the playfield's edges (`y = 140` and
+     * `y = 820`), so an *outward* tick at either would land in the HUD's zone — `score_value`'s box
+     * is `{30,14,14,6}`. All four therefore point inward, which is why the assertion is about tips
+     * and about distance to the centre rather than about a bounding box: the direction is the whole
+     * property.
+     */
+    for (const width of SWEEP_CANVAS_WIDTHS) {
+      const layout = gameplayLayout(width);
+      const ticks = diamondVertexTicks(layout.diamond);
+
+      assert.equal(ticks.length, 4, `${width}px canvas: a rhombus has four vertices`);
+      for (const tick of ticks) {
+        assert.ok(
+          clearanceTo(layout.playfield, tick.tip) >= 0,
+          `${width}px canvas: a diamond tick ends outside the playfield at ` +
+            `(${tick.tip.x.toFixed(2)}, ${tick.tip.y.toFixed(2)})`,
+        );
+        // And strictly closer to the diamond's centre than the vertex it starts from, which is what
+        // "inward" means as a number.
+        const vertexDistance = Math.hypot(tick.vertex.x - layout.centre.x, tick.vertex.y - layout.centre.y);
+        const tipDistance = Math.hypot(tick.tip.x - layout.centre.x, tick.tip.y - layout.centre.y);
+        assert.ok(
+          tipDistance < vertexDistance,
+          `${width}px canvas: a diamond tick does not point inward ` +
+            `(${tipDistance.toFixed(2)} vs ${vertexDistance.toFixed(2)})`,
+        );
+        approx(vertexDistance - tipDistance, DIAMOND_TICK_PX, 1e-6);
+      }
+    }
+
+    // A tick longer than the diamond's half-height would overshoot the centre — the bound the
+    // length is chosen against, stated so a future lengthening has a number to trip over.
+    const layout = gameplayLayout(1600);
+    const halfHeight = (layout.diamond[2].y - layout.diamond[0].y) / 2;
+    assert.ok(
+      DIAMOND_TICK_PX < halfHeight,
+      `a ${DIAMOND_TICK_PX} px tick is not short against a ${halfHeight} px half-height`,
+    );
+  });
+
+  test('the rail bands nest as three widths around one core', () => {
+    // The three strokes are the milestone's "wide halo, mid glow, 2 px core", and the halo's width
+    // is what the on-canvas margin is measured against. Asserted as ratios rather than as three
+    // literals so re-pointing `RAIL_CORE_PX` keeps this true instead of making it stale.
+    const bands = railBandWidths();
+    assert.ok(bands.halo > bands.glow, `the halo (${bands.halo}) must be wider than the glow (${bands.glow})`);
+    assert.ok(bands.glow > bands.core, `the glow (${bands.glow}) must be wider than the core (${bands.core})`);
+    assert.equal(bands.core, RAIL_CORE_PX);
+    assert.equal(bands.halo, RAIL_CORE_PX * RAIL_HALO_MULTIPLE);
+    assert.equal(bands.glow, RAIL_CORE_PX * RAIL_GLOW_MULTIPLE);
+
+    // The core is the rail at full lane opacity and the other two are quieter, which is what makes
+    // them a halo rather than three lines of equal weight.
+    assert.equal(RAIL_BAND_OPACITY.core, 1);
+    assert.ok(RAIL_BAND_OPACITY.glow < RAIL_BAND_OPACITY.core);
+    assert.ok(RAIL_BAND_OPACITY.halo < RAIL_BAND_OPACITY.glow);
+
+    // The core is deliberately not the wireframe's stroke: a rail that matched the playfield
+    // rectangle's 3 px would read as a second frame line.
+    assert.notEqual(RAIL_CORE_PX, PLAYFIELD_STROKE_PX);
+  });
+
+  test('the playfield rectangle keeps the wireframe’s corner radius and stroke', () => {
+    // `Wireframe fact:`, asserted as one so a reader can tell fidelity from invention: these are
+    // `01_gameplay_screen.json`'s `corner_radius_px: 12` and `stroke_width_px: 3`.
+    assert.equal(PLAYFIELD_CORNER_RADIUS_PX, 12);
+    assert.equal(PLAYFIELD_STROKE_PX, 3);
+
+    // A radius larger than half the playfield's shorter side would not be a rounded rectangle at
+    // all — Skia clamps it, and the drawn shape would stop matching the contract silently.
+    for (const width of SWEEP_CANVAS_WIDTHS) {
+      const layout = gameplayLayout(width);
+      assert.ok(
+        PLAYFIELD_CORNER_RADIUS_PX * 2 < Math.min(layout.playfield.width, layout.playfield.height),
+        `${width}px canvas: a ${PLAYFIELD_CORNER_RADIUS_PX} px radius is too large for the playfield`,
+      );
+    }
+  });
+
+  /*
+   * The scope guard, made checkable.
+   *
+   * The milestone's central promise is that this work is *static*: nothing added in milestone 5
+   * reads a song time, a judgement or the diagnostics accumulator, because phase 8 owns every
+   * beat-synced and event-driven effect. A promise in a doc comment is not checkable, so the two
+   * files this milestone added are read from disk and scanned.
+   *
+   * # Comments are stripped first, and that is not cosmetic
+   *
+   * `Playfield.tsx`'s header has to *explain* that it reads no song time — which means the file
+   * contains the words "songTime" and "Judgement" in prose. A naive scan would therefore fail on
+   * the explanation of its own correctness. The stripper below removes block and line comments, and
+   * the live-line guard underneath makes a broken stripper fail loudly rather than pass vacuously —
+   * the same idiom as the `imports.length > 0` check in `layout.ts`'s test.
+   */
+  function liveCodeOf(source: string): string {
+    const withoutBlocks = source.replace(/\/\*[\s\S]*?\*\//g, '\n');
+    return withoutBlocks
+      .split('\n')
+      .map(line => {
+        const index = line.indexOf('//');
+        return index === -1 ? line : line.slice(0, index);
+      })
+      .join('\n');
+  }
+
+  test('the new static surface reads no clock, no judgement and no diagnostics', () => {
+    const files = ['./Playfield.tsx', './songPalette.ts'] as const;
+
+    // The identifiers that would mean the guard had been broken. Deliberately a short, precise list
+    // of *code* names rather than a broad pattern: a false positive here would train the next
+    // reader to loosen the test, so it names the things this milestone would actually reach for if
+    // it overstepped.
+    const forbidden = ['songTime', 'Judgement', 'diagnostics', 'useDerivedValue', 'useFrameCallback', 'useSongClock', 'Clock'];
+
+    // The imports that would bring those in. A type-only import is not exempt: the point is that
+    // the module's dependency graph has no route to the session, so even a type reference is a
+    // signal that the drawing has started modelling gameplay.
+    const forbiddenImports = [
+      '@/game/session',
+      '@/game/clock',
+      '@/game/useSongClock',
+      '@/game/diagnostics',
+      '@/game/judgement',
+    ];
+
+    let liveLines = 0;
+
+    for (const relative of files) {
+      const source = readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8');
+      const live = liveCodeOf(source);
+
+      const liveLineCount = live.split('\n').filter(line => line.trim().length > 0).length;
+      assert.ok(
+        liveLineCount > 10,
+        `${relative}: the comment stripper left only ${liveLineCount} live lines — the pattern is ` +
+          'wrong, not the file',
+      );
+      liveLines += liveLineCount;
+
+      for (const specifier of forbiddenImports) {
+        assert.equal(
+          live.includes(specifier),
+          false,
+          `${relative} imports ${specifier}; the static surface must not reach the session`,
+        );
+      }
+
+      for (const identifier of forbidden) {
+        const pattern = new RegExp(`\\b${identifier}\\b`);
+        assert.equal(
+          pattern.test(live),
+          false,
+          `${relative}: live code mentions \`${identifier}\`; the milestone is static art and must ` +
+            'take no song time, judgement or diagnostics input',
+        );
+      }
+    }
+
+    // The guard on the guard: two files of real code were actually read.
+    assert.ok(liveLines > 50, `the scope scan saw only ${liveLines} live lines across ${files.length} files`);
   });
 });

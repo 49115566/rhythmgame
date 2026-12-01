@@ -37,7 +37,7 @@ they are what make the rows below readable:
 
 | Screen | Route | Spec file | Deviations |
 |---|---|---|---|
-| Gameplay | `/game` | `wireframes/01_gameplay_screen.json` | One: the playfield's horizontal extent. See below. |
+| Gameplay | `/game` | `wireframes/01_gameplay_screen.json` | Two: the playfield's horizontal extent, and the production art beyond the pencil. See below. |
 
 ### Gameplay — `/game` → `wireframes/01_gameplay_screen.json`
 
@@ -97,10 +97,12 @@ every percentage is not the same as preserving the picture. The spec's HUD was l
 46 %-wide playfield: the score label at 31–41 % and the pause button at 60–64 % sit near its edges,
 and the combo and judgement sit over its upper middle. On a 94 %-wide playfield those boxes now float
 over open background — the corner targets have moved out to 8.6 % and 91.4 % (measured at 2027) — so
-the screen reads as a HUD in the right *places* but not yet as a composed screen. Phase 5 (the
-playfield's production art, including the wireframe's playfield rectangle, rails and corner brackets)
-and phase 6 (menus and their layout pass) own that; recording it here is what keeps it a known state
-rather than a surprise.
+the screen reads as a HUD in the right *places* but not yet as a composed screen. Phase 4's milestone 5
+has since drawn the playfield's production art — the wireframe's rectangle, the rails and the corner
+brackets — which gives the field a lit edge and a frame, but it does **not** move a single HUD box:
+the score, combo and judgement still float over open background where the spec put them beside a 46 %-wide
+playfield. Phase 6 (menus and their layout pass) owns that composition; recording it here is what keeps
+it a known state rather than a surprise.
 
 **Recorded limitation — a narrow stage reverses the deviation.** `gameplayLayout`'s inset has a
 40 px floor, which binds below `40 / 0.03 ≈ 1333` design px wide. A stage narrower than about 4:3
@@ -108,6 +110,97 @@ would therefore keep a fixed 40 px inset while the canvas shrank, so the playfie
 spanning — the opposite regression. It is not reachable on a landscape phone (the narrowest
 supported aspect is 16:10 at 1600, where the fraction and the floor meet), so this is a documented
 edge rather than a code path; a future portrait or split-screen mode would have to revisit the clamp.
+
+### Gameplay — the playfield's production art → `wireframes/01_gameplay_screen.json`
+
+Phase 4's milestone 5 draws the field's static surface as production art. Part of it is **the
+wireframe, exactly**; part of it is invented, because the spec is a pencil sketch and this is a neon
+game. The two are separated here so the next reader can tell fidelity from taste without a diff.
+
+**What matches the spec — the playfield rectangle.** The element `01_gameplay_screen.json` gives
+`style: { stroke: "dark graphite pencil", stroke_width_px: 3, fill: "none", corner_radius_px: 12 }`
+is now drawn with `corner_radius_px: 12` and `stroke_width_px: 3` (`PLAYFIELD_CORNER_RADIUS_PX`,
+`PLAYFIELD_STROKE_PX` in `src/render/layout.ts`). Milestone 2's wide playfield had **no rectangle at
+all** — the field's edge was wherever the background's contrast fell — so this is a spec element
+that was missing, not a deviation. It is drawn in the neutral graphite restated for a dark stage, and
+*under* the rails and the diamond, because a corner target's rail has to cross the frame and the
+diamond's top and bottom vertices sit exactly on the frame's top and bottom edges.
+
+**What is invented — the rails, the diamond's finish, the brackets and the palette.** The wireframe
+draws four plain diagonal lines, an unadorned rhombus and no brackets. Production art needs the field
+to read as a lit stage, so this milestone adds:
+
+- **Rails as three stacked strokes.** Each lane is a 2 px bright core inside a 6 px glow inside a 14
+  px halo (`RAIL_CORE_PX`, `railBandWidths`), drawn along the lane's own `from → to` vector and
+  shortened at `LANE_RAY_END_FRACTION = 0.92` — the phase-3 constant, kept. The three bands' widths
+  are a fixed ratio to the core, and `LANE_RAY_OPACITY` (0.28, also kept) is applied **once** to the
+  group, so the lane's weight against the background is still one dial.
+- **A gradient along each rail**, from the song's `wash` at the spawn end to its `glow` at the target
+  end. One `LinearGradient` per lane is handed to all three strokes, so the direction cannot drift
+  between them.
+- **The diamond finished with a gradient and four vertex ticks.** The stroke runs neutral
+  `#F2F2F7` → the song's `glow`, and each vertex carries a 22 px tick pointing **inward**
+  (`DIAMOND_TICK_PX`, `diamondVertexTicks`). Inward is not a preference: the rhombus's top and bottom
+  vertices sit exactly on the playfield's edges (`y = 140`, `y = 820`), so an outward tick would leave
+  the playfield and land in the HUD's `score_value` box `{30,14,14,6}`.
+- **A corner bracket at each target**, an arc of 60° at `ringRadius + 12` opening toward the
+  playfield's centre (`bracketArc`). Its inner stroke edge clears the ring's outer edge by
+  `BRACKET_GAP_PX − PLAYFIELD_STROKE_PX / 2`, which is true by construction rather than by a
+  measured number. Opening it *outward* is what fails the playfield at 35–40°, which is why the
+  direction is part of the decision.
+- **The per-song palette.** `src/render/songPalette.ts` mirrors each song's `glow` and `wash` from
+  `tools/artgen/palettes.mjs`, and `npm run palette:check` fails on any drift, on a song of one set
+  that the other lacks, and on a value that is not `#rrggbb`. The neutral structural colours have no
+  row upstream, so they are not mirrored — a mirror of a token with no source could only ever pass.
+
+**Which Skia primitives were taken** — the plan required this to be recorded, because both were
+assumed rather than verified:
+
+| Decision | Taken | Why |
+|---|---|---|
+| The halo | **stacked strokes**, not `BlurMask` | The package *does* ship `Blur`/`BlurMask`, so a blur was available. The stacked-stroke idiom is this repository's own (`tools/lib/svg.mjs#blurViaStrokes`), and here it has two advantages: three strokes each carry the same gradient, where a mask-filter blur bleeds a gradient's alpha in a device-dependent way; and each band's width is arithmetic `playfield.test.ts` can state, where a blurred stroke's effective width is a rendering property no test can see. Those widths are what the "rails stay on the canvas" and "rail leads into its target" margins are measured against. |
+| The gradients | **`LinearGradient` as a shape's child** | The idiom the package documents (`<Line><LinearGradient …/></Line>`): the shader replaces the shape's paint, so one definition drives all three strokes. Verified by `npm run typecheck` against `@shopify/react-native-skia@2.14.0`'s own types. |
+| The bracket's arc | **a path string built in `layout.ts`** | Sixteen short segments across 60° of a 92 px circle — 6 px each against a 3 px stroke, indistinguishable from the arc. Nothing unverified is relied on, and the path is arithmetic a Node test can read. |
+
+`PALETTE.lane` survives as the rails' fallback `color`, so a shape always has a paint of its own.
+
+**What is preserved.** Every phase-3/4 constant keeps its name, meaning and value:
+`BACKGROUND_BRIGHTNESS_DEFAULT = 50` (phase 5's slider is its consumer), `PLAYFIELD_STROKE_PX = 3`
+(the *wireframe's* stroke — the rails' 2 px core is a new `RAIL_CORE_PX`, not a re-pointing),
+`LANE_RAY_OPACITY = 0.28` and `LANE_RAY_END_FRACTION = 0.92`. The first three moved to
+`src/render/layout.ts` so the milestone's assertions can measure against them without importing Skia;
+`Playfield.tsx` re-exports them, so their public names are unchanged.
+
+**Recorded consequence — the rails cross the break rim, and the ring contains the rail's tip.**
+Both are real, both are measured, and neither is fixed here:
+
+- Every spawn exit is **105.4 / 129.5 / 137.1 px** from the playfield centre at 1600 / 2027 / 2166,
+  against a **170 px** break rim, so all four rails begin *inside* the rim's footprint. It reads as
+  the lanes emanating from the centre — which is true, and is what the spec describes — but a reader
+  comparing the picture to the spec's separate centre star should know the overlap is intended.
+- The milestone's "no rail is drawn over a target" cannot be asserted literally: since milestone 2 a
+  lane's `to` *is* the inset target, so the rail's end sits `0.08 × |to − from|` from the target
+  **centre** — 42.0 px at 1600 against an 80 px ring, i.e. the ring contains the rail's last 38 px.
+  The true property, which `playfield.test.ts` asserts, is that the rail's end is *inside* the ring
+  (so it visibly leads into its target) and *never reaches* the landing point (so no bright line sits
+  under a note when it is judged). The first half expires at ≈2964 design px wide; the second does not
+  expire in the supported range. Phase 3's comment claiming the gap was
+  `0.08 × laneLength + targetInset` measured to the *corner*, which nothing draws, and has been
+  corrected.
+
+**Recorded consequence — the diamond is not the spec's edge-midpoint kite.** `DIAMOND_ASPECT_MAX = 1.6`
+(`geometry.ts`) caps the rhombus's half-width at `1.6 × halfHeight`. The spec's construction — the
+playfield's four edge midpoints — gives a 1504 × 680 rhombus on the wide playfield: aspect 2.21, a
+horizontal band rather than a diamond, degenerating further as the canvas widens. 1.6 is the
+proportion the wireframe actually drew at 16:10, so the cap is what *keeps* the shape the sketch shows.
+This is the milestone that finally draws and ticks the rhombus, which is why the cap is recorded here.
+
+**Recorded consequence — the node count grew and nothing is memoised.** The static surface goes from
+about 11 Skia nodes to about 30, and `Playfield` re-renders on every clock tick because the route's
+state changes (its props are stable, so a `memo` wrapper would skip it). That is one line and
+deliberately **not** taken: phase 8 owns motion and its performance pass, and a memo added here would
+hide a cost phase 8 needs to see. If frame time is visibly worse on the device, this is the first
+place to look.
 
 ---
 
