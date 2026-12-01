@@ -187,11 +187,12 @@ export function hitRadiusPxFor(type: NoteType): number {
 /* -------------------------------------------------------------------------- */
 
 /**
- * `Tuning choice:` how fast a flick's outward component must be, in design px per
- * second, measured along `laneUnitOutward(note.geometry)`.
+ * `Tuning choice:` how fast a flick's **inward** component must be, in design px per
+ * second, measured along `−laneUnitOutward(note.geometry)` — i.e. back down the lane, toward
+ * the playfield's centre, which is the direction the flick note's arrow points.
  *
  * A note travels ~363 px/s along its lane at the default `travelMs` and 11.0, so 900
- * is roughly 2.5× the note's own speed: a deliberate outward swipe, not the drift of
+ * is roughly 2.5× the note's own speed: a deliberate inward swipe, not the drift of
  * a finger resting on the target. High enough that the gesture cannot be satisfied by
  * the note's motion, low enough to be a flick rather than a throw.
  */

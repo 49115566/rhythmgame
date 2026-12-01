@@ -534,26 +534,28 @@ describe('two pointers: a hold is not stolen by a tap', () => {
 /* -------------------------------------------------------------------------- */
 
 describe('gestures are enforced by the reducer, not by the input layer', () => {
-  test('an inward flick is not claimed and the note expires as a Miss', () => {
+  test('an outward flick is not claimed and the note expires as a Miss', () => {
     const flick = note(0, { type: 'flick', lane: 2, timeMs: 1000 });
     let state = playTo(session({ notes: [flick] }), 0);
 
     const axis = outward(2);
-    // Landing on the target from outside it — i.e. moving inwards.
-    state = input(state, down(offset(flick.target, axis, 50), 970, 1));
+    // Landing on the target from inside it — i.e. moving outwards, away from the centre, which
+    // is the wrong way for a flick now that its arrow points inward.
+    state = input(state, down(offset(flick.target, axis, -50), 970, 1));
     state = input(state, move(flick.target, 1000, 1));
-    assert.equal(judgedCount(state), 0, 'an inward flick claims nothing');
+    assert.equal(judgedCount(state), 0, 'an outward flick claims nothing');
 
     state = playTo(state, 3000);
     assert.equal(state.counts.miss, 1);
   });
 
-  test('an outward flick is claimed', () => {
+  test('an inward flick is claimed', () => {
     const flick = note(0, { type: 'flick', lane: 2, timeMs: 1000 });
     let state = playTo(session({ notes: [flick] }), 0);
 
     const axis = outward(2);
-    state = input(state, down(offset(flick.target, axis, -50), 970, 1));
+    // Landing on the target from outside it — sweeping back toward the playfield's centre.
+    state = input(state, down(offset(flick.target, axis, 50), 970, 1));
     state = input(state, move(flick.target, 1000, 1));
     assert.equal(state.counts.perfect, 1);
   });
@@ -788,8 +790,15 @@ describe('the counting invariants hold for every sequence', () => {
         pointerId = (pointerId % 4) + 1;
         state = input(state, down(point, sampleTime, pointerId), 1_000_000 + sampleTime);
         if (random() < 0.5) {
+          // Half the moves run inward (the way a flick is swept) and half outward (the way a
+          // slide runs), so both accepted directions and both rejections are exercised.
           const axis = outward(target.lane);
-          state = input(state, move(offset(point, axis, 40), sampleTime + 30, pointerId), 1_000_000 + sampleTime);
+          const direction = random() < 0.5 ? -1 : 1;
+          state = input(
+            state,
+            move(offset(point, axis, 40 * direction), sampleTime + 30, pointerId),
+            1_000_000 + sampleTime,
+          );
         }
         if (random() < 0.6) {
           state = input(state, up(point, sampleTime + 60, pointerId), 1_000_000 + sampleTime);
@@ -884,10 +893,15 @@ describe('the counting invariants hold for every sequence', () => {
     for (const note of song.notes) {
       pointerId += 1;
       const axis = laneUnitOutward(note.geometry);
-      /** `distance` design px back along the note's lane from its target. */
-      const inward = (distance: number): Point => ({
+      /** `distance` design px back along the note's lane from its target, toward the spawn box. */
+      const towardSpawn = (distance: number): Point => ({
         x: note.target.x - axis.x * distance,
         y: note.target.y - axis.y * distance,
+      });
+      /** `distance` design px forward along the note's lane, further from the centre. */
+      const awayFromCentre = (distance: number): Point => ({
+        x: note.target.x + axis.x * distance,
+        y: note.target.y + axis.y * distance,
       });
 
       const samples: PointerSample[] =
@@ -895,13 +909,20 @@ describe('the counting invariants hold for every sequence', () => {
           ? // A press on the head; contact is kept by simply never sending an `up`, so the
             // reducer resolves the tail at `endTimeMs` on a later `advanceTo`.
             [sampleAt(pointerId, note.target, note.timeMs, 'down')]
-          : note.type === 'flick' || note.type === 'slide'
-            ? [
-                sampleAt(pointerId, inward(120), note.timeMs - 120, 'down'),
+          : note.type === 'flick'
+            ? // A flick is swept *inward*, so its finger starts past the target and comes back.
+            [
+                sampleAt(pointerId, awayFromCentre(120), note.timeMs - 120, 'down'),
                 sampleAt(pointerId, note.target, note.timeMs, 'move'),
               ]
-            : // tap and break: a press on the target (the playfield centre, for a break).
-              [sampleAt(pointerId, note.target, note.timeMs, 'down')];
+            : note.type === 'slide'
+              ? // A slide runs along the lane's own direction, so it starts short and arrives.
+                [
+                  sampleAt(pointerId, towardSpawn(120), note.timeMs - 120, 'down'),
+                  sampleAt(pointerId, note.target, note.timeMs, 'move'),
+                ]
+              : // tap and break: a press on the target (the playfield centre, for a break).
+                [sampleAt(pointerId, note.target, note.timeMs, 'down')];
 
       // Advance to just before the gesture begins, feed it, then advance onto the note.
       clockMs = advanceTo(state, Math.max(clockMs, samples[0].timeMs - 1), 1_000_000).songTimeMs;
@@ -1017,7 +1038,7 @@ describe('a paused run is frozen', () => {
     state = pause(state);
 
     // The finger lands while the menu is up. Nothing may be recorded from it.
-    const paused = input(state, down(offset(flick.target, outward(2), -40), 900, 1));
+    const paused = input(state, down(offset(flick.target, outward(2), 40), 900, 1));
     assert.equal(paused, state, 'a sample while paused is dropped whole');
     assert.deepEqual(paused.trails, {});
 

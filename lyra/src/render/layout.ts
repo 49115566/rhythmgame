@@ -240,12 +240,20 @@ export function alphaAt(progress: number): number {
  * **This is a fact about the committed atlas, not a tuning choice.** `tools/artgen/atlas.mjs`
  * draws:
  *
- * - the **flick** arrow pointing `+x` (`[96, …] → [232, …]`), i.e. its own forward
- *   direction is already the lane's outward axis, so it takes no offset;
+ * - the **flick** arrow pointing `−x` (`[160, …] → [24, …]`) — the *inward* direction, the way
+ *   the player has to swipe it — so the lane angle alone already turns it back down the lane
+ *   and it takes no offset. Its `0` is not "unconsidered": flipping the arrow is what flipped
+ *   the direction, and adding a half turn on top of it would cancel the art exactly
+ *   (`playfield.test.ts` asserts the arrow lands on `−laneUnitOutward`, so the pair cannot
+ *   drift);
  * - the **slide** chevron chain marching `−y` (screen up, `direction: -Math.PI / 2`, star
  *   at the top), so it needs a quarter turn to point along the lane;
  * - **tap**, **hold** and **break**: symmetric, or (for a hold) a capsule whose star head
  *   is at `+x`, so no offset.
+ *
+ * The flick's direction is a *direction of play* rather than an art convention:
+ * `game/judgement.ts#acceptanceAxis` accepts a flick along `−laneUnitOutward`, and the arrow
+ * has to agree with the gesture it is asking for. Two places, one fact.
  *
  * `geometry.ts#laneAngleDeg` flags that this per-type offset exists but leaves it to the
  * renderer, which is here — its comment attributed it to "milestone 7", a stale
@@ -267,6 +275,11 @@ export function spriteRotationOffsetDeg(type: NoteType): number {
  *    `(cos laneAngle, sin laneAngle)` — the lane's outward unit vector.
  * 2. **`slideDir: 'inward'`.** An inward slide runs against the lane's outward axis, so
  *    its art is mirrored by a further `180°`.
+ *
+ * The flick's half turn is a fact of the art, not of this function: its arrow is drawn
+ * pointing `−x` (inward), so the lane angle alone already aims it back down the lane and
+ * `spriteRotationOffsetDeg` returns 0 for it. What must not happen is *both* — a flipped
+ * arrow and a 180° offset cancel, and the note would still point outward.
  *
  * Degrees, not radians, because `geometry.ts` works in degrees and a caller converting
  * at the last moment is how a `π/180` gets forgotten; `spriteRotationRad` is the one
