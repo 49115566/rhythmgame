@@ -850,6 +850,352 @@
       ]
     },
     {
+      "id": "review/audio/bloom-theory/spectrum",
+      "outputs": [
+        {
+          "path": "review/spectrum-bloom-theory.png",
+          "bytes": 294147,
+          "sha256": "1443ba69d85dfe8f49aa0af71b0175b3625644225a9f55fab4c6fa6690714353",
+          "kind": "review-spectrum",
+          "meta": {
+            "width": 800,
+            "height": 256,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.1108,
+            "standardDeviation": 0.1201,
+            "matte": "#0d0a16",
+            "figure": "spectrum",
+            "audio": "audio/songs/bloom-theory.m4a",
+            "title": "Bloom Theory",
+            "scale": "log",
+            "legend": false,
+            "note": "log frequency axis, lowest band at the bottom; colour is level in dB, quiet dark to loud bright"
+          }
+        }
+      ]
+    },
+    {
+      "id": "review/audio/bloom-theory/waveform",
+      "outputs": [
+        {
+          "path": "review/waveform-bloom-theory.png",
+          "bytes": 7692,
+          "sha256": "ff9f40ff6eb6bb30bc013b2b6787c98558283c2940fc6363dea23114e55ba5c7",
+          "kind": "review-waveform",
+          "meta": {
+            "width": 1200,
+            "height": 320,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.1032,
+            "standardDeviation": 0.152,
+            "matte": "#0d0a16",
+            "figure": "waveform",
+            "audio": "audio/songs/bloom-theory.m4a",
+            "title": "Bloom Theory",
+            "scope": "whole file"
+          }
+        }
+      ]
+    },
+    {
+      "id": "review/audio/menu-loop/spectrum",
+      "outputs": [
+        {
+          "path": "review/spectrum-menu-loop.png",
+          "bytes": 225721,
+          "sha256": "57e32b6241fb476a39c16a63688e90688934570606d4959ad302464e930a2ce1",
+          "kind": "review-spectrum",
+          "meta": {
+            "width": 800,
+            "height": 256,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.065,
+            "standardDeviation": 0.1376,
+            "matte": "#0d0a16",
+            "figure": "spectrum",
+            "audio": "audio/menu/menu-loop.m4a",
+            "title": "Menu BGM loop",
+            "scale": "log",
+            "legend": false,
+            "note": "log frequency axis, lowest band at the bottom; colour is level in dB, quiet dark to loud bright"
+          }
+        }
+      ]
+    },
+    {
+      "id": "review/audio/menu-loop/waveform",
+      "outputs": [
+        {
+          "path": "review/waveform-menu-loop.png",
+          "bytes": 8205,
+          "sha256": "71ca50f123d3e00c048b411c5fa3fb14ec783ae53c1606e1f7bb61f3b7f3dff7",
+          "kind": "review-waveform",
+          "meta": {
+            "width": 1200,
+            "height": 320,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.1359,
+            "standardDeviation": 0.2288,
+            "matte": "#0d0a16",
+            "figure": "waveform",
+            "audio": "audio/menu/menu-loop.m4a",
+            "title": "Menu BGM loop",
+            "scope": "whole file"
+          }
+        }
+      ]
+    },
+    {
+      "id": "review/audio/neon-skyline/spectrum",
+      "outputs": [
+        {
+          "path": "review/spectrum-neon-skyline.png",
+          "bytes": 303297,
+          "sha256": "f435fb426d6861d740dee2cb5d8987724dc8bd1177b4995f557b1b75980cd442",
+          "kind": "review-spectrum",
+          "meta": {
+            "width": 800,
+            "height": 256,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.1165,
+            "standardDeviation": 0.1354,
+            "matte": "#0d0a16",
+            "figure": "spectrum",
+            "audio": "audio/songs/neon-skyline.m4a",
+            "title": "Neon Skyline",
+            "scale": "log",
+            "legend": false,
+            "note": "log frequency axis, lowest band at the bottom; colour is level in dB, quiet dark to loud bright"
+          }
+        }
+      ]
+    },
+    {
+      "id": "review/audio/neon-skyline/waveform",
+      "outputs": [
+        {
+          "path": "review/waveform-neon-skyline.png",
+          "bytes": 8066,
+          "sha256": "cd9bde0b15a1377a7d6aabfbc820f620e243e4d7c6863d313a564c0bd75ba8e9",
+          "kind": "review-waveform",
+          "meta": {
+            "width": 1200,
+            "height": 320,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.0841,
+            "standardDeviation": 0.1044,
+            "matte": "#0d0a16",
+            "figure": "waveform",
+            "audio": "audio/songs/neon-skyline.m4a",
+            "title": "Neon Skyline",
+            "scope": "whole file"
+          }
+        }
+      ]
+    },
+    {
+      "id": "review/audio/overclock/spectrum",
+      "outputs": [
+        {
+          "path": "review/spectrum-overclock.png",
+          "bytes": 297614,
+          "sha256": "f0e15193569ef8f8480d830baf98b67032a892e075073af569c54fb7537f7d26",
+          "kind": "review-spectrum",
+          "meta": {
+            "width": 800,
+            "height": 256,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.1341,
+            "standardDeviation": 0.1252,
+            "matte": "#0d0a16",
+            "figure": "spectrum",
+            "audio": "audio/songs/overclock.m4a",
+            "title": "Overclock",
+            "scale": "log",
+            "legend": false,
+            "note": "log frequency axis, lowest band at the bottom; colour is level in dB, quiet dark to loud bright"
+          }
+        }
+      ]
+    },
+    {
+      "id": "review/audio/overclock/waveform",
+      "outputs": [
+        {
+          "path": "review/waveform-overclock.png",
+          "bytes": 7155,
+          "sha256": "2ab3710051fb00ba05681db5085e0d3af526f975d73886168448785e54b16be0",
+          "kind": "review-waveform",
+          "meta": {
+            "width": 1200,
+            "height": 320,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.1682,
+            "standardDeviation": 0.2906,
+            "matte": "#0d0a16",
+            "figure": "waveform",
+            "audio": "audio/songs/overclock.m4a",
+            "title": "Overclock",
+            "scope": "whole file"
+          }
+        }
+      ]
+    },
+    {
+      "id": "review/audio/pixel-heart/spectrum",
+      "outputs": [
+        {
+          "path": "review/spectrum-pixel-heart.png",
+          "bytes": 312853,
+          "sha256": "b18b32812907f58cc1f85da6f5626c822df7467dbba4f17922a03a777e60c709",
+          "kind": "review-spectrum",
+          "meta": {
+            "width": 800,
+            "height": 256,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.1105,
+            "standardDeviation": 0.1367,
+            "matte": "#0d0a16",
+            "figure": "spectrum",
+            "audio": "audio/songs/pixel-heart.m4a",
+            "title": "Pixel Heart",
+            "scale": "log",
+            "legend": false,
+            "note": "log frequency axis, lowest band at the bottom; colour is level in dB, quiet dark to loud bright"
+          }
+        }
+      ]
+    },
+    {
+      "id": "review/audio/pixel-heart/waveform",
+      "outputs": [
+        {
+          "path": "review/waveform-pixel-heart.png",
+          "bytes": 9345,
+          "sha256": "f869441c5a1756a325b546068837265cb16ce24780c57c8ef0ba088ea7fe1e54",
+          "kind": "review-waveform",
+          "meta": {
+            "width": 1200,
+            "height": 320,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.0862,
+            "standardDeviation": 0.1238,
+            "matte": "#0d0a16",
+            "figure": "waveform",
+            "audio": "audio/songs/pixel-heart.m4a",
+            "title": "Pixel Heart",
+            "scope": "whole file"
+          }
+        }
+      ]
+    },
+    {
+      "id": "review/sheet/atlas",
+      "outputs": [
+        {
+          "path": "review/sheet-atlas.png",
+          "bytes": 73742,
+          "sha256": "772528a2ad4554af5ce5779c182198619541549303522221f801c96738db0618",
+          "kind": "review-sheet",
+          "meta": {
+            "width": 1280,
+            "height": 512,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.1657,
+            "standardDeviation": 0.2591,
+            "matte": "#0d0a16",
+            "figure": "sheet",
+            "label": "atlas",
+            "rows": 2,
+            "columns": 5,
+            "cellSize": 256
+          }
+        }
+      ]
+    },
+    {
+      "id": "review/sheet/backgrounds",
+      "outputs": [
+        {
+          "path": "review/sheet-backgrounds.png",
+          "bytes": 250615,
+          "sha256": "ae537402ed1d07792e9014ecd50e2c2e7143031f0d6a355ba4c6db12a60b36c6",
+          "kind": "review-sheet",
+          "meta": {
+            "width": 1140,
+            "height": 486,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.0761,
+            "standardDeviation": 0.0168,
+            "matte": "#0d0a16",
+            "figure": "sheet",
+            "label": "backgrounds",
+            "tileCount": 4,
+            "order": "SONG_ORDER"
+          }
+        }
+      ]
+    },
+    {
+      "id": "review/sheet/icons",
+      "outputs": [
+        {
+          "path": "review/sheet-icons.png",
+          "bytes": 74974,
+          "sha256": "6f76542c1184afeb5b167b13b6f4f644a306104c766624bdb3052c2fe9d48db8",
+          "kind": "review-sheet",
+          "meta": {
+            "width": 576,
+            "height": 288,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.1991,
+            "standardDeviation": 0.2459,
+            "matte": "#0d0a16",
+            "figure": "sheet",
+            "label": "icons",
+            "tileCount": 8
+          }
+        }
+      ]
+    },
+    {
+      "id": "review/sheet/jackets",
+      "outputs": [
+        {
+          "path": "review/sheet-jackets.png",
+          "bytes": 332096,
+          "sha256": "28f3642f096705ee45cfcded0fb081c1936d6ce6504ce16ae1d6f374ae9c0501",
+          "kind": "review-sheet",
+          "meta": {
+            "width": 624,
+            "height": 624,
+            "bitDepth": 8,
+            "colourType": 2,
+            "mean": 0.1595,
+            "standardDeviation": 0.1362,
+            "matte": "#0d0a16",
+            "figure": "sheet",
+            "label": "jackets",
+            "tileCount": 4,
+            "order": "SONG_ORDER"
+          }
+        }
+      ]
+    },
+    {
       "id": "sfx/break-charge",
       "outputs": [
         {

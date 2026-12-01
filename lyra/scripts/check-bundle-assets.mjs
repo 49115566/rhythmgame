@@ -101,8 +101,23 @@ for (const entry of table) {
 const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
 const outputs = (manifest.steps ?? []).flatMap(step => (step.outputs ?? []).map(output => output.path));
 
-const expectedBinaries = [...outputs, ...EXTRA_BINARIES].filter(p => BINARY_EXTS.has(nodePath.extname(p)));
-const expectedJson = outputs.filter(p => MODULE_JSON_EXTS.has(nodePath.extname(p)));
+// Review figures are pipeline outputs but not app assets. `lyra/assets/review/` holds the
+// waveform, spectrogram and contact-sheet images a person looks at when judging the art and
+// audio (phase 2, milestone 7). Nothing `require()`s them — `src/assets/registry.ts` has no
+// entry for them and should not: they are for a human's eyes, not for the game — so they are
+// absent from the Metro asset table by design, and demanding their presence would fail this
+// gate on an asset that is working as intended.
+//
+// This is the one exclusion in the file, and it is by path prefix rather than by hash, because
+// the whole point of the rest of the check is that a *gameplay* asset cannot be forgotten here.
+const REVIEW_PREFIX = 'review/';
+const isReviewFigure = p => p.startsWith(REVIEW_PREFIX);
+
+const appOutputs = outputs.filter(p => !isReviewFigure(p));
+const reviewFigures = outputs.filter(isReviewFigure);
+
+const expectedBinaries = [...appOutputs, ...EXTRA_BINARIES].filter(p => BINARY_EXTS.has(nodePath.extname(p)));
+const expectedJson = appOutputs.filter(p => MODULE_JSON_EXTS.has(nodePath.extname(p)));
 
 const missing = [];
 const matched = new Set();
@@ -156,6 +171,7 @@ const assetBytes = [...bundled.values()].reduce((sum, entry) => sum + entry.byte
 console.log(`\nasset table: ${table.length} entries (${Object.entries(byExt).map(([e, n]) => `${n} ${e}`).join(', ')})`);
 console.log(`bundle: ${(bundleBytes / 1024).toFixed(0)} KB JS · ${(assetBytes / 1024).toFixed(0)} KB assets`);
 console.log(`pipeline binaries: ${expectedBinaries.length} expected, ${matched.size} present, ${missing.length} missing`);
+console.log(`review figures excluded (not app assets): ${reviewFigures.length}`);
 console.log(`leftovers: ${table.length - matched.size} entries, all third-party: ${unexplained.length === 0}`);
 
 if (missing.length > 0) {

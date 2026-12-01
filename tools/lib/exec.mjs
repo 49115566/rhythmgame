@@ -27,7 +27,18 @@ const INSTALL_HINTS = {
   'rsvg-convert': 'install librsvg (brew install librsvg / apt install librsvg2-bin) and re-run',
   convert: 'install ImageMagick (brew install imagemagick / apt install imagemagick) and re-run',
   identify: 'install ImageMagick (brew install imagemagick / apt install imagemagick) and re-run',
+  montage: 'install ImageMagick (brew install imagemagick / apt install imagemagick) and re-run',
+  ffmpeg: 'install ffmpeg (brew install ffmpeg / apt install ffmpeg) and re-run',
 };
+
+// The version flags a tool will accept. ImageMagick and librsvg take `--version`; **ffmpeg
+// rejects it** — measured on this machine, `ffmpeg --version` exits 8 and `ffmpeg -version`
+// exits 0 — so a preflight that only tried the double-dash form reported a working ffmpeg as
+// missing. The review packet is the first caller to pass ffmpeg through *this* module (audio
+// goes through `lib/ffmpeg.mjs`, which uses the single-dash form), and it hit exactly that, so
+// both forms are tried and either one succeeding is enough. The question is "is this binary
+// runnable", not "what is its version string".
+const VERSION_FLAGS = ['--version', '-version'];
 
 function installHint(tool) {
   return INSTALL_HINTS[tool] ?? `install ${tool} and re-run`;
@@ -43,15 +54,31 @@ export function requireTools(tools) {
   const missing = [];
   for (const tool of tools) {
     if (preflighted.has(tool)) continue;
-    const probe = spawnSync(tool, ['--version'], {
-      encoding: 'utf8',
-      timeout: 30_000,
-      maxBuffer: MAX_BUFFER,
-    });
-    // ImageMagick's `convert` exits 0 on `--version` but prints its banner; `rsvg-convert`
-    // accepts both `-version` and `--version`. A non-zero status or a spawn error is what
-    // matters, not the text.
-    if (probe.error || probe.status !== 0) {
+    // Both version forms, because ffmpeg rejects the double-dash one; see VERSION_FLAGS.
+    // A spawn error on the last attempt, or a non-zero status from every form, is what makes
+    // a tool missing. The printed text is never parsed, so a banner on stdout is fine.
+    let runnable = false;
+    let spawnError = null;
+    for (const flag of VERSION_FLAGS) {
+      const probe = spawnSync(tool, [flag], {
+        encoding: 'utf8',
+        timeout: 30_000,
+        maxBuffer: MAX_BUFFER,
+      });
+      if (probe.error) {
+        spawnError = probe.error;
+        continue;
+      }
+      spawnError = null;
+      if (probe.status === 0) {
+        runnable = true;
+        break;
+      }
+    }
+    if (!runnable) {
+      if (spawnError && spawnError.code !== 'ENOENT') {
+        throw new Error(`could not run ${tool} to check it: ${spawnError.message}`);
+      }
       missing.push(tool);
       continue;
     }
