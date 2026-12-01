@@ -91,6 +91,34 @@ export const BACKWARDS_TOLERANCE_MS = 50;
 export const DEFAULT_RATE = 1;
 
 /* -------------------------------------------------------------------------- */
+/* Where the anchor comes from                                                */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Which position the clock publishes as its anchor — phase 4, milestone 6.
+ *
+ * - `'freshest'` — the last accepted sample, exactly as phase 3 wrote it. The output
+ *   carries that sample's own noise, so it steps when a noisy sample lands.
+ * - `'fitted'` — the least-squares line evaluated at the freshest sample's *arrival*
+ *   time. The anchor's arrival time is the same instant, so `timeAt`'s
+ *   `audioMs + (now − receivedAtMs) × rate` and the worklet's restatement of it both
+ *   reproduce the fitted line with no other change.
+ *
+ * Both modes stay constructible on purpose: the differential suite in `clock.test.ts` is
+ * one synthetic stream fed to a clock of each kind, and a control that cannot be built
+ * cannot measure anything.
+ */
+export type AnchorMode = 'freshest' | 'fitted';
+
+/**
+ * The mode the clock is constructed with when the caller does not say.
+ *
+ * Exported so the diagnostic route can print the mode it is measuring without the mode
+ * being plumbed through the hook: one source of truth, one place to change it.
+ */
+export const DEFAULT_ANCHOR_MODE: AnchorMode = 'fitted';
+
+/* -------------------------------------------------------------------------- */
 /* Vocabulary                                                                 */
 /* -------------------------------------------------------------------------- */
 
@@ -218,15 +246,41 @@ export function fitRate(samples: readonly AudioAnchorSample[]): number | null {
  * const songMs = clock.timeAt(performance.now());   // judgement
  * ```
  *
- * # The anchor is the freshest accepted sample, not the fitted line
+ * # The anchor is on the fitted line by default (`AnchorMode`)
  *
  * Decision 2's design is "keep an anchor `(audioMs, receivedAtMs)` and extrapolate".
- * Anchoring on the raw sample means the output can step by the sample's own jitter when
- * a new sample arrives — which is what the milestone's "no step larger than the jitter"
- * test asks for, and it keeps the clock's position tied to something the platform
- * actually measured. Anchoring on the fitted line instead would be smoother and is a
- * refinement milestone 9 can make once the measured numbers exist. Doing both now would
- * mean the test proves neither.
+ * Phase 3 anchored on the **freshest accepted sample**; this file's own header used to
+ * say that anchoring on the fitted line "would be smoother and is a refinement milestone
+ * 9 can make once the measured numbers exist". Phase 4's decision 5 is that the numbers
+ * now exist — §3.3's p95 of 22.25 ms is not the gap, it is per-sample noise, and the
+ * least-squares line averages that noise — so the refinement is made here, and the old
+ * behaviour stays reachable as `new AudioAnchorClock('freshest')` to serve as a control.
+ *
+ * The change is deliberately two private methods. `anchor()` in fitted mode returns the
+ * line *evaluated at the freshest sample's arrival time*, keeping that arrival time as
+ * the anchor's `receivedAtMs`; `rateAt()` already returns the clamped slope. So
+ * `timeAt`'s `audioMs + (now − receivedAtMs) × rate` — and the worklet's restatement of
+ * it in `useSongClock` — reproduces the fitted line exactly, with no change to the
+ * monotone clamp, no change to sample rejection, and nothing for the renderer to learn.
+ *
+ * What the mode does *not* change: below `RATE_MIN_SAMPLES`, or when the fit is
+ * degenerate (`null`), fitted mode publishes the freshest sample too, so the first
+ * handful of samples of a song behave byte-for-byte as they did in phase 3.
+ *
+ * ## What smoother costs, stated so a reader does not call it a bug
+ *
+ * - The line is the least-squares centroid carried at the **clamped** slope. When the
+ *   clamp binds — a seek, a broken stream, a device whose reported positions run at 1.5×
+ *   — the line deviates from the data by the clamp error times roughly **half the fit
+ *   window** (~1 s), where freshest mode only ever extrapolates one gap. Fitted mode is
+ *   the less forgiving of the two on a pathological stream.
+ * - One accepted forward outlier biases the line for up to `RATE_WINDOW_MS`. That is the
+ *   real cost of the smoothing: the correction is slow on purpose.
+ * - At song start the fitted `audioMs` can be very slightly negative. The renderer is
+ *   safe (`songTime` starts at 0 and only increases) and every reader floors at 0, but a
+ *   direct `timeAt` as the first call can return a small negative before the high-water
+ *   mark is seeded — noted rather than clamped, because clamping here would stop the
+ *   anchor being the line.
  *
  * # `timeAt` is monotone, and that is the load-bearing guarantee
  *
@@ -246,6 +300,13 @@ export function fitRate(samples: readonly AudioAnchorSample[]): number | null {
  * wording is protecting.
  */
 export class AudioAnchorClock {
+  /**
+   * Which anchor this clock publishes. Fixed at construction and never reassigned: a
+   * clock that could switch modes mid-song would publish a jump the monotone clamp
+   * would hide and a test could not see.
+   */
+  private readonly anchorMode: AnchorMode;
+
   /** Accepted samples inside the rate window, oldest first. */
   private samples: AudioAnchorSample[] = [];
   private fitted: number | null = null;
@@ -265,6 +326,15 @@ export class AudioAnchorClock {
 
   /** The most recent `nowMs` any query supplied, for a `state()` call with no argument. */
   private lastNowMs: number | null = null;
+
+  /**
+   * @param anchorMode Which position to publish — see `AnchorMode`. Defaults to
+   *   `DEFAULT_ANCHOR_MODE`, which is `'fitted'`; `'freshest'` is phase 3's behaviour and
+   *   exists as the differential suite's control.
+   */
+  constructor(anchorMode: AnchorMode = DEFAULT_ANCHOR_MODE) {
+    this.anchorMode = anchorMode;
+  }
 
   /**
    * Offer one status update to the clock.
@@ -365,7 +435,53 @@ export class AudioAnchorClock {
   /* -- internals ---------------------------------------------------------- */
 
   private anchor(): AudioAnchorSample | null {
-    return this.samples.length > 0 ? this.samples[this.samples.length - 1] : null;
+    const freshest = this.samples.length > 0 ? this.samples[this.samples.length - 1] : null;
+    if (freshest === null) return null;
+
+    /*
+     * `'freshest'`, and every state in which there is no line to publish, returns the
+     * sample itself. The fallbacks are not defensive padding: below `RATE_MIN_SAMPLES`
+     * there is no fit, and a degenerate fit is `null` by `fitRate`'s own guard, so both
+     * of those are phase 3's behaviour exactly rather than an approximation of it.
+     */
+    if (this.anchorMode === 'freshest' || this.fitted === null) return freshest;
+
+    /*
+     * The fitted line evaluated at the freshest arrival time. The arrival time is kept,
+     * so the anchor is still "the line at the instant the platform last spoke" — which is
+     * what makes `timeAt`'s `audioMs + (now − receivedAtMs) × rate` (and the worklet's
+     * restatement of it) reproduce the line, given that `rateAt` publishes the same
+     * clamped slope this line was carried at.
+     */
+    const audioMs = this.fittedLineAt(freshest.receivedAtMs);
+    if (!Number.isFinite(audioMs)) return freshest;
+
+    return { audioMs, receivedAtMs: freshest.receivedAtMs };
+  }
+
+  /**
+   * The least-squares line, evaluated at `receivedAtMs`.
+   *
+   * Written as "the centroid, carried at the slope" rather than by re-deriving an
+   * intercept: `fitRate` is the one place the slope is computed and clamped, and this
+   * method must not be able to disagree with `rateAt` about it. The centroid over
+   * `this.samples` is the same set `fitRate` was last called with (`refit` runs after
+   * every `prune`), so the two together are the fit's own line.
+   */
+  private fittedLineAt(receivedAtMs: number): number {
+    const count = this.samples.length;
+    if (count === 0 || this.fitted === null) return Number.NaN;
+
+    let meanX = 0;
+    let meanY = 0;
+    for (const sample of this.samples) {
+      meanX += sample.receivedAtMs;
+      meanY += sample.audioMs;
+    }
+    meanX /= count;
+    meanY /= count;
+
+    return meanY + this.fitted * (receivedAtMs - meanX);
   }
 
   /**

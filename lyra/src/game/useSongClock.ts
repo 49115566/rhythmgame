@@ -36,6 +36,12 @@
  * definition; this is its spelling for the UI runtime, and `clock.test.ts` proves the
  * definition while the diagnostic route is what proves the spelling agrees with it.
  *
+ * The formula is unchanged by phase 4's `AnchorMode`: the clock publishes an anchor *and*
+ * the rate to carry it at, so whether that anchor is the freshest sample (`'freshest'`) or
+ * the fitted line evaluated at the freshest arrival (`'fitted'`, the default) the same
+ * three shared values and the same expression reproduce it. That is why the milestone
+ * needed no edit below this comment.
+ *
  * # The frame timestamp is not `performance.now()`
  *
  * `useFrameCallback`'s `frame.timestamp` comes from the UI runtime's own
@@ -91,6 +97,12 @@ import { AudioAnchorClock, type AudioAnchorClockState, type ClockRejectionKind }
  * feared. Asking for the same 100 keeps this hook feeding the clock at the cadence the
  * clock was designed against, and keeps the route's distribution comparable with the
  * number phase 1 recorded.
+ *
+ * It is now the **default** for `UseSongClockOptions.updateIntervalMs` rather than the only
+ * value this hook can request: phase 4's milestone 6 makes the cadence measurable by
+ * letting a diagnostic ask for a different one. The value itself and its justification are
+ * unchanged, and `game.tsx` passes nothing, so the game still requests 100 ms and
+ * `gameplay-tuning.md` §7's row stays true.
  */
 export const UPDATE_INTERVAL_MS = 100;
 
@@ -134,7 +146,37 @@ export type UseSongClockOptions = {
    * expensive callback perturbs the stream it is measuring.
    */
   readonly onIngest?: (observation: ClockIngestObservation) => void;
+  /**
+   * The status cadence to request from `expo-audio`, in ms. Defaults to
+   * `UPDATE_INTERVAL_MS` (100), which is unchanged.
+   *
+   * This exists so a diagnostic can measure whether the cadence the criterion is scored
+   * at was ever justified — phase 4's milestone 6 — by playing the same song at 100 ms and
+   * then at 33 ms and printing both distributions. `game.tsx` does not pass it, so the
+   * game keeps the phase-1 value.
+   *
+   * **Read once, at the first render.** The player is created behind a ref guard so that a
+   * re-render (every status update is one) does not create a second native player, and
+   * `updateInterval` is fixed when that player is created. Changing this option on a
+   * mounted component therefore has no effect: **it requires a remount**, which is exactly
+   * what the compare route does — one segment, one remount, one cadence.
+   *
+   * A value that is not a finite number at least 1 falls back to `UPDATE_INTERVAL_MS`
+   * rather than being handed to the native player, where a `NaN` interval would mean "no
+   * status updates" and read on screen as a stalled clock.
+   */
+  readonly updateIntervalMs?: number;
 };
+
+/**
+ * A usable status interval, or the default.
+ *
+ * One normalisation for both the default and a caller-supplied value, so the number the
+ * route prints as *requested* is the number the player was actually given.
+ */
+function normaliseUpdateInterval(value: number | undefined): number {
+  return value !== undefined && Number.isFinite(value) && value >= 1 ? value : UPDATE_INTERVAL_MS;
+}
 
 /** What `useSongClock` publishes. */
 export type SongClock = {
@@ -218,7 +260,13 @@ export function useSongClock(songId: SongId, options: UseSongClockOptions = {}):
    */
   const playerRef = useRef<AudioPlayer | null>(null);
   if (playerRef.current === null) {
-    playerRef.current = createAudioPlayer(SONGS[songId].audio, { updateInterval: UPDATE_INTERVAL_MS });
+    /*
+     * The requested cadence is fixed here, on the first render, and never again — see
+     * `updateIntervalMs` on `UseSongClockOptions` for why a change requires a remount.
+     */
+    playerRef.current = createAudioPlayer(SONGS[songId].audio, {
+      updateInterval: normaliseUpdateInterval(options.updateIntervalMs),
+    });
   }
   const player = playerRef.current;
 
