@@ -35,14 +35,15 @@
  * score's count-up are phase 8's, and this milestone's job is that the state is *legible* —
  * a label, a value, and a bar whose fill is proportional to a number.
  *
- * The pause button renders and does nothing. `/pause` does not exist until milestone 7, and a
- * button that opened a route that is not there would be worse than one that is plainly inert;
- * `accessibilityState.disabled` says so to a screen reader.
+ * The pause button renders and opens `/pause` (milestone 7). Until then it was a plain
+ * `View`: a button that opened a route that was not there would have been worse than one
+ * that was plainly inert, and `accessibilityState.disabled` said so to a screen reader.
  */
 
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { canvasRectToStage, pctRectToCanvas, type Pct, type Rect } from '@/game/geometry';
+import { formatScore } from '@/game/handoff';
 import { colors, fonts } from '@/ui/theme';
 
 /**
@@ -121,7 +122,7 @@ export type HudProps = HudState & {
   onPause?: () => void;
 };
 
-export function Hud({ score, combo, health, judgement, scale, pauseEnabled = false }: HudProps) {
+export function Hud({ score, combo, health, judgement, scale, pauseEnabled = false, onPause }: HudProps) {
   const scoreLabel = stageStyle(HUD_PCT.scoreLabel, scale);
   const scoreValue = stageStyle(HUD_PCT.scoreValue, scale);
   const comboLabel = stageStyle(HUD_PCT.comboLabel, scale);
@@ -174,19 +175,27 @@ export function Hud({ score, combo, health, judgement, scale, pauseEnabled = fal
       </View>
 
       {/*
-       * The pause button: two short vertical bars, per the wireframe's description. Inert this
-       * milestone, and it says so to a screen reader rather than pretending.
+       * The pause button: two short vertical bars, per the wireframe's description. A
+       * `Pressable` as of milestone 7 — `/pause` exists now, so the button opens it.
+       *
+       * `onPause` is optional and the press falls through to nothing when it is absent,
+       * rather than being required: the HUD is also drawn by screens that have no run to
+       * pause, and a required callback would make every one of them invent a no-op.
+       * `accessibilityState.disabled` follows `pauseEnabled`, so a caller that turns the
+       * button off says so to a screen reader instead of leaving a dead target.
        */}
-      <View
+      <Pressable
         style={[styles.pauseButton, pauseButton]}
         pointerEvents={pauseEnabled ? 'auto' : 'none'}
+        onPress={pauseEnabled ? onPause : undefined}
         accessibilityRole="button"
         accessibilityLabel="Pause"
+        accessibilityHint="Opens the pause menu"
         accessibilityState={{ disabled: !pauseEnabled }}
         testID="hud-pause">
         <View style={styles.pauseBar} />
         <View style={styles.pauseBar} />
-      </View>
+      </Pressable>
 
       {/* The health bar: an outlined track with a proportional fill. */}
       <View
@@ -203,13 +212,10 @@ export function Hud({ score, combo, health, judgement, scale, pauseEnabled = fal
 /**
  * Score with thousands separators, as a HUD reads it.
  *
- * `toLocaleString` with an explicit locale rather than the default: the app's copy is English,
- * and a device set to a locale that groups differently would otherwise change the HUD's width
- * between two runs of the same build. `en-US` groups in threes.
+ * Moved to `@/game/handoff` in milestone 7 — `game.tsx` had an identical private copy and
+ * `/results` would have made a third. One definition, three callers, and the only one of
+ * the three that a Node test can reach.
  */
-function formatScore(score: number): string {
-  return Math.max(0, Math.round(score)).toLocaleString('en-US');
-}
 
 const styles = StyleSheet.create({
   /** A positioned, centred box: every HUD element is one of these at a `bounds_pct` rect. */

@@ -28,12 +28,29 @@ export default function RootLayout() {
        * `gestureEnabled: false` on `/game` only, for one concrete reason: iOS's
        * interactive back-swipe starts at the screen edge, and three of the four hit
        * targets are near corners — so a flick or slide on the leftmost lanes would
-       * otherwise be stolen by navigation mid-song (phase-3 plan risk 5). The cost is
-       * that `/game` has no system back gesture, which is why the route keeps its own
-       * back affordance until milestone 7 lands Quit.
+       * otherwise be stolen by navigation mid-song (phase-3 plan risk 5). The cost —
+       * no system back gesture on `/game` — is paid by milestone 7's Quit in the pause
+       * menu.
+       *
+       * `/pause` is the phase's one `transparentModal` (§5.2's route list): the gameplay
+       * screen stays mounted underneath, so the audio position and the clock's anchor
+       * survive the menu. `gestureEnabled: false` there is not cosmetic — a
+       * swipe-dismissed pause menu would leave a paused, visible game with no way back to
+       * the menu, because `/game` has no back gesture either.
+       *
+       * `/select` and `/results` need no options: they are ordinary push/replace targets.
        */}
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="game" options={{ gestureEnabled: false }} />
+        <Stack.Screen
+          name="pause"
+          options={{
+            presentation: 'transparentModal',
+            animation: 'fade',
+            headerShown: false,
+            gestureEnabled: false,
+          }}
+        />
       </Stack>
     </SafeAreaProvider>
   );

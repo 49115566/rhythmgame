@@ -1,16 +1,55 @@
 /**
- * `/game` — the gameplay route, and after milestone 6 the playable loop.
+ * `/game` — the gameplay route. Phase 3, milestones 5–7.
  *
- * Phase 3, milestone 5 drew the picture; milestone 6 makes it a game. The route now owns a
- * `GameplayState` (`session.ts`), feeds it from three places and draws what it says:
+ * Milestone 5 drew the picture; milestone 6 made it a game; milestone 7 closes the loop, so
+ * a run has a beginning, an end and a way out. The route owns a `GameplayState`
+ * (`session.ts`), feeds it from three places and draws what it says:
  *
  * 1. **The audio clock** drives it: one `requestAnimationFrame` tick calls `advanceTo` with
  *    `readSongTimeMs()`, which is where every consequence of time — a hold's tail, a note's
  *    expiry, the countdown ending, the run clearing — is applied by the reducer.
  * 2. **`GameSurface`** turns touches into `PointerSample`s, which go through `input`. The
  *    surface holds no game logic; the reducer judges.
- * 3. **The HUD and the two cards** render the resulting status: the countdown over the
- *    pre-roll, SONG CLEAR over the outro, FAILED when the bar empties.
+ * 3. **The HUD and the cards** render the resulting status: the countdown over the
+ *    pre-roll, SONG CLEAR over the outro, and — from milestone 7 — the pause menu and the
+ *    results handoff.
+ *
+ * # The four exits, and where they live
+ *
+ * | Exit | Trigger | What happens |
+ * |---|---|---|
+ * | pause | HUD button, or a stall | `pause(state)`, `player.pause()`, open `/pause` |
+ * | resume | `/pause` → Resume | `resume(state)`, `player.play()`, wait for a fresh sample |
+ * | restart | `/pause` → Restart | `endSession('restart')` → remount with a new player |
+ * | quit | `/pause` → Quit | `endSession('quit')` → `/select` |
+ * | handoff | cleared + outro elapsed, or failed | `endSession('handoff')` → `/results` |
+ *
+ * Every one of them goes through `session.ts#endSession`, which is the milestone's "one
+ * path": it is what makes "exactly one `player.remove()` and no double navigation" a
+ * property of the code rather than a hope. The `remove()` itself is not here — it is
+ * `useSongClock`'s unmount cleanup, and it runs exactly once because the route leaves the
+ * screen (quit/handoff) or remounts it (restart) rather than calling anything itself.
+ *
+ * # Restart is a remount, and that is not laziness
+ *
+ * `AudioAnchorClock#timeAt` is monotone with a high-water mark, its samples are monotone in
+ * the audio position, and a post-seek sample that moves backwards is *rejected* — so a
+ * `seekTo(0)` on the live player would leave the anchor past the end of the song and no
+ * note would ever spawn again. A remount is the only restart that actually restarts: a new
+ * player (which seeks to 0 in its start effect), a new clock, and a new reducer state.
+ *
+ * # Pause freezes the accounting, and resume re-anchors
+ *
+ * Three separate gates, because one is not enough — this is the phase's highest-risk item:
+ *
+ * 1. `advanceTo` returns the identical state for a paused run (`session.ts`), so the note
+ *    cursor cannot move while the menu is up.
+ * 2. The tick stops **reading** the clock while paused. A read during a pause would
+ *    extrapolate the pause and raise the clock's monotone mark, permanently.
+ * 3. After resume the tick **waits for a status sample that arrived later than the resume
+ *    instant** before advancing again, and `useSongClock` re-anchors its mark on that same
+ *    sample. Together these are the "the same 250 ms re-acquisition window the clock
+ *    already handles" the milestone names.
  *
  * # The countdown is the session's, not a timer's
  *
@@ -34,16 +73,15 @@
  * `docs/device-testing.md`). This route imports Skia at module scope and **throws a named
  * error** if the constant is ever anything but `'skia'`, because there is no SVG gameplay
  * renderer and there is not going to be one: the probe's fallback existed to make the verdict
- * and was never a second implementation of the game. The alternative — silently drawing
- * nothing, or falling back to a component that does not exist — is how someone spends an hour
- * hunting a "rendering bug" that is a constant set to `'svg'`.
+ * and was never a second implementation of the game.
  *
  * # Route params
  *
  * `?song=<SongId>&difficulty=<DifficultyId>`, validated against the committed tuples and
  * defaulted to the one pair this build ships a chart for. An unknown value is refused by name
  * rather than silently replaced with the default: a link that asks for `bloom-theory` should
- * say so, not quietly play Neon Skyline.
+ * say so, not quietly play Neon Skyline. `/select` is the normal way in; these params are
+ * what it passes.
  *
  * # Why there is still a start tap
  *
@@ -51,22 +89,21 @@
  * audio session before a user gesture**, and the hook assumes its caller is mounted *by* a
  * tap. Without one the clock has no anchor, the worklet extrapolates `NaN`, and every note's
  * alpha is 0 — a playfield that draws its background, its lanes and its HUD and no notes, which
- * looks exactly like a sprite bug.
- *
- * The idle card is therefore the gesture iOS requires, not a stand-in for a menu. Milestone 7's
- * Song Select becomes the second way in; this stays as the dev entry point.
+ * looks exactly like a sprite bug. The idle card is therefore the gesture iOS requires, not a
+ * stand-in for a menu.
  *
  * # What this milestone deliberately does not do
  *
- * No `/pause` route and no results handoff: the HUD's pause button stays inert, and the
- * stall below pauses the reducer and offers an in-screen Resume rather than navigating into a
- * file that does not exist. Milestone 7 owns both, along with the restart/quit teardown.
- * No haptics and no tap SFX (phase 8). No diagnostics overlay (milestone 8).
+ * No haptics and no tap SFX (phase 8). No diagnostics overlay or calibration (milestone 8).
+ * No tuning changes (milestone 9). Milestone 6's failure card is gone: a failure now
+ * **routes to `/results`** immediately, which is what the milestone mandates, and the cost
+ * is that "retry from the failure card" no longer exists — Results offers Continue to Song
+ * Select, and Restart is one pause away from the next run.
  */
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { useLocalSearchParams, router } from 'expo-router';
+import { useLocalSearchParams, router, useIsFocused } from 'expo-router';
 import { Canvas, Group } from '@shopify/react-native-skia';
 import { useKeepAwake } from 'expo-keep-awake';
 import type { SharedValue } from 'react-native-reanimated';
@@ -76,8 +113,10 @@ import { DIFFICULTY_IDS, SONG_IDS, type DifficultyId, type SongId } from '@/asse
 import { RENDER_BACKEND } from '@/config/renderBackend';
 import { DESIGN_CANVAS } from '@/design/canvas';
 import { countdownLabelFor, countdownProgress, isStalled, showOutroCard } from '@/game/countdown';
+import { formatScore } from '@/game/handoff';
 import { loadPlayableSong, MissingChartError, type LoadedSong } from '@/game/playable';
-import { advanceTo, input, pause, resume, start, type GameplayState } from '@/game/session';
+import { advanceTo, endSession, input, pause, resume, start, type GameplayState } from '@/game/session';
+import { clearRun, pending, publish, recordResult, subscribe, take } from '@/game/sessionStore';
 import { NOTE_SPEED_DEFAULT, travelMsFor } from '@/game/tuning';
 import type { Judgement } from '@/game/types';
 import { useSongClock } from '@/game/useSongClock';
@@ -92,8 +131,10 @@ import { colors, fonts, type as typography } from '@/ui/theme';
  * The pair this build has a chart for — `playable.ts` ships exactly one.
  *
  * Named here so the default is a documented choice rather than an unexplained literal, and so
- * milestone 7's Song Select has one place to compare against when it decides what to do with
- * the fifteen pairs that throw `MissingChartError`.
+ * `/select` has one place to compare against when it decides what to do with the fifteen
+ * pairs that throw `MissingChartError`. `/select` restates the pair rather than importing it
+ * (a route importing another route would drag Skia into its bundle); the *availability*
+ * check it uses is `chartFor`, so the two cannot disagree about what is playable.
  */
 const DEFAULT_SONG_ID: SongId = 'neon-skyline';
 const DEFAULT_DIFFICULTY: DifficultyId = 'expert';
@@ -293,8 +334,8 @@ function GameSession({
     }),
   );
 
-  /** Why the run was paused by something other than the player, if it was. */
-  const [interruption, setInterruption] = useState<'stall' | 'playback' | null>(null);
+  /** Why the run cannot proceed for a reason that is not a pause. */
+  const [playbackFailed, setPlaybackFailed] = useState(false);
 
   /*
    * `clockState` is a render snapshot, so the tick needs the freshest one rather than the
@@ -304,6 +345,30 @@ function GameSession({
    */
   const clockStateRef = useRef(clock.clockState);
   clockStateRef.current = clock.clockState;
+
+  /*
+   * Publish the run to the module store, from an effect rather than inside the `setState`
+   * updater.
+   *
+   * Updaters must be pure — React may run one twice, and a store write inside one would
+   * notify `/pause` mid-render. The store's snapshot is coarse, so this runs on every frame
+   * and usually does nothing: `publish` notifies only when the status or the rounded health
+   * actually changed.
+   */
+  useEffect(() => {
+    publish(state);
+  }, [state]);
+
+  /*
+   * Forget the run when this screen goes away — but keep the result card.
+   *
+   * This is the exit that makes "exactly one `player.remove()`" true: leaving the route
+   * unmounts this component, `useSongClock`'s cleanup releases the player once, and the
+   * store stops advertising a run that no longer exists (so a later `/pause` shows its
+   * refusal rather than a stale menu). The card is deliberately *not* cleared:
+   * `clearRun` leaves it, because `/results` is about to read it.
+   */
+  useEffect(() => clearRun, []);
 
   /*
    * Play from the top, once, on mount.
@@ -327,7 +392,7 @@ function GameSession({
       .then(() => clock.player.play())
       .catch((error: unknown) => {
         console.warn('[lyra] game route could not start playback', error);
-        setInterruption('playback');
+        setPlaybackFailed(true);
       });
   }, [clock.player]);
 
@@ -347,14 +412,34 @@ function GameSession({
    *
    * - **no anchor**: the audio has not reported a position yet, so there is no song time to
    *   advance to. Skipping is what makes "seek to 0, wait for `currentTime > 0`" literal.
-   * - **paused**: a paused run must not advance its `songTimeMs`, because resuming re-anchors
-   *   rather than replaying the gap. `advanceTo` would move the stored time even though it
-   *   judges nothing, which would then auto-miss a burst on resume.
-   * - everything else is the reducer's business, including `cleared` and `failed`, where
-   *   `advanceTo` is already a no-op.
+   * - **paused**: a paused run must not even *read* the clock, let alone advance. `advanceTo`
+   *   already refuses a paused state, but the read itself is the hazard: `clock.timeAt`
+   *   extrapolates at 1× through a silence and raises its own monotone mark, so a single read
+   *   during a thirty-second pause would poison every later answer. The status check comes
+   *   from a ref so the loop still does not depend on `state`.
+   * - **re-acquiring**: for a moment after resume the anchor is still the pre-pause one, so the
+   *   first read would be the pause length stale. `resumedAtRef` records the instant of the
+   *   resume, and the tick waits until a status sample arrives *after* it — which is also when
+   *   `useSongClock` re-anchors, so the wait is one status interval, not a fixed guess.
    */
   const readSongTimeRef = useRef(clock.readSongTimeMs);
   readSongTimeRef.current = clock.readSongTimeMs;
+
+  /** The `performance.now()` instant of the last resume, or `null` when not re-acquiring. */
+  const resumedAtRef = useRef<number | null>(null);
+  const statusRef = useRef(state.status);
+  statusRef.current = state.status;
+
+  /*
+   * A latch, because a stall does not end the moment the player resumes.
+   *
+   * Resuming restarts the audio, but the *anchor* stays as old as the stall until a fresh
+   * status sample arrives — up to one status interval later. Without this latch the stall
+   * effect below would fire again on the next render and re-open the menu the player just
+   * dismissed. So one stall opens the menu once; the latch clears when the stall does, and the
+   * next genuine stall re-arms it.
+   */
+  const stallHandledRef = useRef(false);
 
   useEffect(() => {
     let frame = 0;
@@ -362,14 +447,24 @@ function GameSession({
     const tick = () => {
       frame = requestAnimationFrame(tick);
 
+      if (statusRef.current === 'paused') return;
+
       const snapshot = clockStateRef.current;
       if (snapshot.anchor === null) return;
 
+      // Re-acquiring: hold until the anchor's arrival time has passed the resume instant.
+      // In `performance.now()`'s domain on both sides, so it is one honest comparison — and
+      // it opens on the first sample after the resume, which is also the sample
+      // `useSongClock` re-anchored on. `awaitFreshAnchor` holds the renderer's side of the
+      // same rule; this holds the judge's.
+      const resumedAt = resumedAtRef.current;
+      if (resumedAt !== null) {
+        if (snapshot.anchor.receivedAtMs <= resumedAt) return;
+        resumedAtRef.current = null;
+      }
+
       const nowMs = readSongTimeRef.current();
-      setState(previous => {
-        if (previous.status === 'paused') return previous;
-        return advanceTo(previous, nowMs, Date.now());
-      });
+      setState(previous => advanceTo(previous, nowMs, Date.now()));
     };
 
     frame = requestAnimationFrame(tick);
@@ -386,10 +481,11 @@ function GameSession({
    * `clock.ts` keeps extrapolating at 1× while degraded, so song time grows through a stall and
    * only the age reveals it.
    *
-   * The consequence of pausing (rather than freezing) is that the audio is paused too: a phone
-   * call that paused the session would otherwise resume mid-play with the player's position
-   * recovered by milestone 7's re-anchor. Until then Resume re-seeks nothing and the clock's
-   * 250 ms re-acquisition window absorbs the gap.
+   * The consequence of pausing (rather than freezing) is that the audio is paused too: a
+   * phone call that paused the session would otherwise resume mid-play with the player's
+   * position recovered by the re-anchor below. The clock's 250 ms re-acquisition window is
+   * what covers the gap, and the pause rule in the file header is what keeps it from being
+   * charged to the picture.
    */
   const [, setWatchdog] = useState(0);
   useEffect(() => {
@@ -399,16 +495,87 @@ function GameSession({
 
   const stalled = isStalled({ anchorAgeMs: clock.clockState.anchorAgeMs, status: state.status });
 
-  /*
-   * A latch, because a stall does not end the moment the player resumes.
+  /** A touch, reduced. Samples are judged by `input`; the surface decides nothing. */
+  const onSample = useCallback((sample: Parameters<typeof input>[1]) => {
+    setState(previous => input(previous, sample, Date.now()));
+  }, []);
+
+  /* ---------------------------------------------------------------------- */
+  /* Pause, resume, restart, quit                                            */
+  /* ---------------------------------------------------------------------- */
+
+  /**
+   * Pause the run: the reducer first, then the audio.
    *
-   * Resuming restarts the audio, but the *anchor* stays as old as the stall until a fresh status
-   * sample arrives — up to one status interval later. Without this latch the effect below would
-   * fire again on the next render (the watchdog keeps re-rendering), pausing the run the player
-   * just resumed and trapping them in the notice. So one stall pauses once; the latch clears
-   * when the stall does, and the next genuine stall re-arms it.
+   * That order is deliberate. `pause(state)` is what settles an open hold and puts the run in
+   * `paused`, and the tick's gate reads the status — so pausing the *reducer* first means the
+   * very next frame already refuses to read the clock, and no frame can read it between the
+   * two calls. Pausing the audio second keeps the song where the picture is.
+   *
+   * `player.pause()` is wrapped because a native media-services reset can leave the player in
+   * a state that throws; a thrown pause would take the menu with it, and the reducer is
+   * already paused by then, so the run is safe either way.
    */
-  const stallHandledRef = useRef(false);
+  const pauseRun = useCallback(() => {
+    setState(previous => pause(previous));
+    try {
+      clock.player.pause();
+    } catch (error) {
+      console.warn('[lyra] could not pause audio', error);
+    }
+  }, [clock.player]);
+
+  /**
+   * Resume: the mirror, in the opposite order.
+   *
+   * The audio starts first, then the reducer returns to `playing`, then `awaitFreshAnchor`
+   * closes *both* gates — the renderer's (a worklet-held shared value) and the tick's
+   * (`resumedAtRef`). Closing them before `play()` would be wrong: the gate's whole job is to
+   * wait for a sample that only exists once the audio is running again.
+   *
+   * `awaitFreshAnchor` is called with the same `performance.now()` the gate will compare
+   * against, so "newer than this instant" means exactly what it says.
+   */
+  const resumeRun = useCallback(() => {
+    // Keep the stall latch closed: the anchor is still stale at this instant, and the stall
+    // guard must not read its own age as a fresh stall a frame later. It reopens when
+    // `stalled` goes false, i.e. when a new status sample lands.
+    stallHandledRef.current = true;
+    resumedAtRef.current = performance.now();
+    try {
+      clock.player.play();
+    } catch (error) {
+      console.warn('[lyra] could not resume audio', error);
+    }
+    clock.awaitFreshAnchor();
+    setState(previous => resume(previous));
+  }, [clock]);
+
+  /**
+   * Open the pause menu from the HUD: pause first, then navigate.
+   *
+   * Pausing the reducer before the push is what makes the menu honest — the run is already
+   * frozen when the modal fades in, so there is no frame where the player reads a paused menu
+   * over a song still playing.
+   */
+  const openPauseMenu = useCallback(() => {
+    // A finished run has nothing to pause: `pause()` is a no-op on it, and the handoff effect is
+    // already on its way to `/results`.
+    if (statusRef.current === 'cleared' || statusRef.current === 'failed') return;
+    pauseRun();
+    router.push('/pause');
+  }, [pauseRun]);
+
+  /*
+   * A stall auto-opens the pause menu — phase-3 plan risk 8, and milestone 7's replacement for
+   * milestone 6's in-screen notice.
+   *
+   * Why this is not a line in the watchdog: `stalled` is derived from a render-time snapshot, so
+   * the reaction belongs in an effect that can compare the current state to the latch.
+   *
+   * `isStalled` is only ever true for a `playing` run, so a `cleared`/`failed` run cannot reach
+   * this; `openPauseMenu`'s own guard is the belt to that brace.
+   */
   useEffect(() => {
     if (!stalled) {
       stallHandledRef.current = false;
@@ -417,33 +584,121 @@ function GameSession({
     if (stallHandledRef.current) return;
     stallHandledRef.current = true;
 
-    setState(previous => pause(previous));
-    setInterruption('stall');
-    // `pause()` is the reducer's rule; `player.pause()` is the audio's half of the same act.
-    // Both, because a paused reducer over a playing song would keep drifting until the next
-    // resume, which is exactly the stuck screen the milestone forbids.
+    openPauseMenu();
+  }, [stalled, openPauseMenu]);
+
+  /**
+   * Leave the screen entirely — the Quit path.
+   *
+   * `endSession('quit')` produces no card by rule, so there is nothing to publish; all this
+   * needs is to stop the audio and replace the gameplay screen.
+   *
+   * # Why this is a `replace` and not a `dismissTo`
+   *
+   * `/pause` is a `transparentModal` *above* `/game`, so a `replace` issued while it is up
+   * swaps the **modal** for `/select` and leaves `/game` mounted — with its audio — underneath,
+   * which is the one outcome the milestone forbids. `router.dismissTo` is no help either: its
+   * documented behaviour when the target is not in the history is to *replace the current
+   * screen*, i.e. the modal again.
+   *
+   * So `/pause` pops **itself** and this replaces `/game` itself, once it has focus — see the
+   * command effect below for why the focus gate is what makes that one navigation per screen.
+   * `/game` therefore unmounts exactly once, which is what releases the player.
+   */
+  const quitRun = useCallback(
+    (ended: ReturnType<typeof endSession>) => {
+      if (ended.next !== 'select') return;
+      try {
+        clock.player.pause();
+      } catch {
+        // The unmount below is what releases the player; a failed pause changes nothing.
+      }
+      router.replace('/select');
+    },
+    [clock.player],
+  );
+
+  /**
+   * Take the pause menu's command, once, and only once this screen has focus again.
+   *
+   * `/pause` records the request (`issue`) and pops **itself**; this screen then applies the
+   * command. The split is what keeps "no double navigation" true without depending on how two
+   * dispatches from different screens interleave inside React Navigation:
+   *
+   * - **`/pause` pops, this screen navigates.** Each screen performs exactly one navigation per
+   *   action, and the only screen that navigates to a destination is the one that owns the run.
+   *   A `replace` issued *from* the modal would target the modal and leave `/game` mounted with
+   *   its audio alive — the one outcome the milestone forbids. `dismissTo` does not help: when
+   *   the target is not in the history its documented behaviour is to replace the current
+   *   screen, i.e. the modal again.
+   * - **`useIsFocused` is the gate.** Taking the command the instant it is issued could run a
+   *   `replace` while the modal is still on top, which is the same bug in a different order. So
+   *   the effect returns early until `/game` is focused, which is precisely when the modal has
+   *   finished dismissing and `/game` is the screen a `replace` will act on.
+   * - **`take()` consumes.** The command runs once and the slot empties, so no latch is needed —
+   *   and a later command in the same run still works.
+   */
+  const pendingCommand = useSyncExternalStore(subscribe, pending, pending);
+  const isFocused = useIsFocused();
+
+  useEffect(() => {
+    if (!isFocused) return;
+
+    const command = pendingCommand === null ? null : take();
+    if (command === null) return;
+
+    if (command === 'resume') {
+      resumeRun();
+      return;
+    }
+
+    if (command === 'restart') {
+      const ended = endSession(state, 'restart');
+      // The remount (not a seek) is the restart: a new player seeks to 0 in its start effect,
+      // and the old one is released by the *old* mount's cleanup — which is the one
+      // `player.remove()` this milestone is allowed. `ended.next` is what says the destination
+      // is a remount rather than a route, so that decision stays in `session.ts`.
+      if (ended.next === 'game') onRestart();
+      return;
+    }
+
+    quitRun(endSession(state, 'quit'));
+  }, [isFocused, pendingCommand, state, resumeRun, onRestart, quitRun]);
+
+  /*
+   * The results handoff.
+   *
+   * Two triggers, and both are the milestone's: a `failed` run hands over **immediately**
+   * (there is nothing left to watch), and a `cleared` run hands over once the outro window has
+   * elapsed — `showOutroCard` is true from the last note to the end of the song, so the card is
+   * on screen for the tail and the handoff happens at `outroWindow.endMs`.
+   *
+   * Exactly once, and that has two guards on purpose. `recordResult` keeps the first card, so a
+   * second handoff cannot overwrite what the player is reading; `handoffRef` stops this effect
+   * from navigating twice. The effect runs from the *state*, not from a timer, so a re-render
+   * cannot re-fire it once the ref is set.
+   */
+  const handoffRef = useRef(false);
+  const outroElapsed =
+    state.status === 'cleared' && state.songTimeMs >= song.outroWindow.endMs;
+
+  useEffect(() => {
+    if (handoffRef.current) return;
+    const ready = state.status === 'failed' || outroElapsed;
+    if (!ready) return;
+
+    const ended = endSession(state, 'handoff', Date.now());
+    if (ended.result === null) return;
+
+    handoffRef.current = true;
+    recordResult(ended.result);
     try {
       clock.player.pause();
-    } catch (error) {
-      console.warn('[lyra] could not pause audio after a stall', error);
+    } catch {
+      // Releasing is the unmount's job; a failed pause only costs a few ms of tail audio.
     }
-  }, [stalled, clock.player]);
-
-  /** A touch, reduced. Samples are judged by `input`; the surface decides nothing. */
-  const onSample = useCallback((sample: Parameters<typeof input>[1]) => {
-    setState(previous => input(previous, sample, Date.now()));
-  }, []);
-
-  /** Resume from an interruption. Milestone 7 replaces this with the real `/pause` menu. */
-  const resumeRun = useCallback(() => {
-    setInterruption(null);
-    // Keep the latch closed: the anchor is still stale at this instant, and the guard above must
-    // not read its own age as a fresh stall a frame later. It reopens when `stalled` goes false,
-    // i.e. when a new status sample lands.
-    stallHandledRef.current = true;
-    setState(previous => resume(previous));
-    clock.player.play();
-  }, [clock.player]);
+    router.replace('/results');
+  }, [state, outroElapsed, clock.player]);
 
   const countdownWord = countdownLabelFor(state.songTimeMs, song.countdownWindow);
   const countdownFade = 1 - countdownProgress(state.songTimeMs, song.countdownWindow) * 0.35;
@@ -478,20 +733,40 @@ function GameSession({
 
       {/*
        * The touch surface: full-stage, directly over the canvas and under the HUD, so every
-       * touch the player means as a gesture reaches the reducer and nothing in the HUD (all
-       * `pointerEvents="none"` this milestone) can intercept one.
+       * touch the player means as a gesture reaches the reducer and nothing in the HUD can
+       * intercept one.
+       *
+       * **Unmounted while paused** — not merely inert. `GameSurface`'s `terminate` synthesises
+       * an `up` for every open pointer at `songTimeAt(performance.now())`, and pressing the
+       * pause button can plausibly make the responder hand the surface over. That read would
+       * extrapolate the pause and raise the clock's monotone mark, which no later sample can
+       * undo — the phase's highest-risk item, in its least obvious form. Unmounting removes the
+       * possibility rather than relying on `input` dropping the sample afterwards: the reducer
+       * would drop it, but the clock would already have been read.
+       *
+       * The surface holds no state worth preserving — its pointer registry is responder
+       * bookkeeping, and a run resumes with no finger down (the reducer settled every open hold
+       * at the pause instant, and its trails were dropped with the samples).
        */}
-      <GameSurface scale={metrics.scale} songTimeAt={clock.readSongTimeAt} onSample={onSample} />
+      {state.status === 'paused' ? null : (
+        <GameSurface scale={metrics.scale} songTimeAt={clock.readSongTimeAt} onSample={onSample} />
+      )}
 
       {/*
        * The HUD is RN views over the canvas, positioned in stage px from the wireframe's
        * `bounds_pct` — see `Hud.tsx` for why it is not Skia text.
        *
-       * Live values, and the pause button still inert: `/pause` does not exist until
-       * milestone 7, and a button that opened a missing route would be worse than one that
-       * plainly does nothing.
+       * The pause button is live as of milestone 7: `pauseEnabled` is true while there is a
+       * run to pause, and its press pauses the reducer, pauses the audio and opens `/pause`.
+       * Once the run is over the button is disabled rather than opening a menu with nothing
+       * to resume.
        */}
-      <Hud {...hud} scale={metrics.scale} />
+      <Hud
+        {...hud}
+        scale={metrics.scale}
+        pauseEnabled={state.status === 'countdown' || state.status === 'playing'}
+        onPause={openPauseMenu}
+      />
 
       {/* The countdown, over the pre-roll. `pointerEvents="none"` so it never eats a touch. */}
       {countdownWord === null ? null : (
@@ -502,7 +777,12 @@ function GameSession({
         </View>
       )}
 
-      {/* SONG CLEAR over the tail, from the last note's end to the song's end. */}
+      {/*
+       * SONG CLEAR over the tail, from the last note's end to the song's end — and then the
+       * handoff replaces the screen, so this card is what the player watches while the outro
+       * plays. `pointerEvents="none"`: nothing on it is a control, and the game surface
+       * underneath still has to see a stray touch.
+       */}
       {outro ? (
         <View style={styles.centre} pointerEvents="none">
           <View style={styles.card} testID="outro">
@@ -510,23 +790,51 @@ function GameSession({
             <Text style={styles.cardNote}>
               {formatScore(state.score)} · {state.maxCombo} max combo
             </Text>
-            <Text style={styles.cardNote}>
-              Results are milestone 7's; the run is over and the audio is still finishing.
-            </Text>
+            <Text style={styles.cardNote}>Results when the outro ends.</Text>
           </View>
         </View>
       ) : null}
 
-      {/* The failure card: the bar emptied. No navigation — `/results` does not exist yet. */}
+      {/*
+       * The failure card.
+       *
+       * It no longer offers a retry: milestone 7 routes a failure straight to `/results`, so
+       * this card exists only for the frame or two before that navigation lands — the reducer
+       * sets `failed`, the handoff effect above records the card and replaces the screen. It is
+       * drawn rather than omitted so that frame shows `FAILED` instead of a bare playfield.
+       * Retry-from-failure is gone by design; Results continues to Song Select, and Restart is
+       * one pause away.
+       */}
       {state.status === 'failed' ? (
-        <View style={styles.centre}>
+        <View style={styles.centre} pointerEvents="none">
           <View style={styles.card} testID="failed">
             <Text style={[styles.cardTitle, styles.failedTitle]}>FAILED</Text>
             <Text style={styles.cardNote}>
               {formatScore(state.score)} · {state.maxCombo} max combo
             </Text>
+            <Text style={styles.cardNote}>Handing over to Results…</Text>
+          </View>
+        </View>
+      ) : null}
+
+      {/*
+       * The playback failure notice — the one interruption that is *not* a pause.
+       *
+       * A player that could not start is not a run the player can resume, so this stays
+       * in-screen rather than opening `/pause`: there is no audio position to play from, and a
+       * menu offering Resume would promise something the clock cannot deliver. Milestone 7
+       * replaced the *stall* half of milestone 6's notice with the real pause menu; this half
+       * has no menu to go to.
+       */}
+      {playbackFailed ? (
+        <View style={styles.centre}>
+          <View style={styles.card} testID="playback-failure">
+            <Text style={styles.cardTitle}>AUDIO DID NOT START</Text>
+            <Text style={styles.cardNote}>
+              The player could not be started from this screen. The log names the error; the run
+              cannot advance without an audio position, so this is a refusal rather than a pause.
+            </Text>
             <View style={styles.cardRow}>
-              <DebugButton label="retry" onPress={onRestart} />
               <DebugButton label="back" onPress={onStop} />
             </View>
           </View>
@@ -534,40 +842,12 @@ function GameSession({
       ) : null}
 
       {/*
-       * The interruption notice. Milestone 6 can pause the reducer but cannot open `/pause`, so
-       * this is the in-screen stand-in: without it a stalled audio session would leave a frozen
-       * playfield with no way forward, which the milestone forbids. Milestone 7 replaces it.
-       */}
-      {interruption === null ? null : (
-        <View style={styles.centre}>
-          <View style={styles.card} testID="interruption">
-            <Text style={styles.cardTitle}>
-              {interruption === 'stall' ? 'PAUSED — AUDIO STALLED' : 'AUDIO DID NOT START'}
-            </Text>
-            <Text style={styles.cardNote}>
-              {interruption === 'stall'
-                ? 'No audio position for over a second. That is a call, a notification, or the app ' +
-                  'being backgrounded — not a dropped input.'
-                : 'The player could not be started from this screen. The log names the error; ' +
-                  'the run cannot advance without an audio position.'}
-            </Text>
-            {state.status === 'paused' ? (
-              <View style={styles.cardRow}>
-                <DebugButton label="resume" onPress={resumeRun} />
-                <DebugButton label="restart" onPress={onRestart} />
-              </View>
-            ) : null}
-          </View>
-        </View>
-      )}
-
-      {/*
-       * A development affordance, not a game control.
-       *
-       * `gestureEnabled: false` (app/_layout.tsx) is what stops iOS's back-swipe from stealing a
-       * corner gesture, and the cost is that the route has no system back gesture — so this row
-       * is the only way out until milestone 7's Quit. It sits bottom-left, outside the playfield
-       * and clear of every hit radius.
+       * A development affordance, not a game control, and after milestone 7 it is genuinely
+       * redundant — the pause menu's Restart and Quit are the game's own exits. It is kept
+       * because it is the only way out of a run whose *audio* never started (where `/pause`
+       * would open over nothing) and because phase 3's tuning session wants a one-tap restart
+       * without two menu presses. It sits bottom-left, outside the playfield and clear of every
+       * hit radius.
        */}
       <View style={styles.debugRow} pointerEvents="box-none">
         <DebugButton label="restart" onPress={onRestart} />
@@ -658,10 +938,12 @@ const JUDGEMENT_TEXT: Record<Judgement, string> = {
   miss: 'Miss',
 };
 
-/** Score with thousands separators, matching the HUD's own formatter. */
-function formatScore(score: number): string {
-  return Math.max(0, Math.round(score)).toLocaleString('en-US');
-}
+/**
+ * Score with thousands separators — imported from `@/game/handoff` as of milestone 7.
+ *
+ * This file had a private copy and so did `Hud.tsx`; `/results` would have made a third. The
+ * one definition now lives in the module a Node test can reach.
+ */
 
 /* -------------------------------------------------------------------------- */
 /* Before the gesture, and the refusals                                       */
