@@ -1,0 +1,1376 @@
+#!/usr/bin/env node
+/**
+ * `npm run charts:check` — the six rules of §3.4, the report, and a self-test that proves it can
+ * fail — phase 5, milestone 2.
+ *
+ *   npm run charts:check                      the phase gate: every one of the sixteen must exist and pass
+ *   npm run charts:check -- --partial         the authoring gate (milestones 3–7): present charts pass
+ *   npm run charts:check -- --chart <pair>    one chart, e.g. neon-skyline.expert
+ *   npm run charts:check -- --audio           the default rules, plus the decoded-audio cross-check
+ *   npm run charts:check -- --self-test       prove each rule refuses a bad chart, before sixteen exist
+ *
+ * # Why this file is TypeScript and lives in `lyra/scripts/`
+ *
+ * The single most valuable thing a chart validator can do is **reuse `parseChart`** rather than grow
+ * a second spelling of the format. `lyra/src/game/chart.ts` imports `SONG_IDS`/`NOTE_TYPES` as
+ * *values* from `@/assets/types` and `rowCountAt` from `@/game/rows`, and `@/…` is a tsconfig
+ * `paths` alias that plain Node cannot resolve. `tsx` (already a devDependency, already how
+ * `npm test` runs) can, so the CLI runs under it and the four parse-time rules come for free.
+ *
+ * **Precondition, and it is worth knowing before you debug anything:** `lyra/node_modules/` must
+ * exist (`npm install` once). Without it `tsx` cannot load `tsconfig.json` at all — it `extends`
+ * `expo/tsconfig.base` — and every `@/…` import fails with `Cannot find module '@/game/chart'`,
+ * which looks like a code bug and is not one. The failure is named in `loadSongs`' message rather
+ * than left as a bare stack trace for exactly that reason.
+ *
+ * Measured in this worktree (node v24.18, tsx 4.x): a file under `scripts/` resolves `@/…` with
+ * **no** `--tsconfig` flag, and `tsc --noEmit` accepts a `.ts` importing `tools/**\/*.mjs` because
+ * `expo/tsconfig.base` sets `allowJs: true`. So the phase plan's documented fallbacks are not
+ * needed, and `charts:check` is the bare `tsx scripts/validate-charts.ts`.
+ *
+ * # The split: what is here and what is in `tools/validate-charts/`
+ *
+ * The parts that must not depend on the app's module graph are `.mjs` under `tools/`, so they load
+ * under plain `node` too: `budget.mjs` (the bands and the row policy), `align.mjs` (the onset rules
+ * and the audio measurement), `fold.mjs` (the missed-row-change cost). This file is the CLI and the
+ * whole-chart rules: it reads the two JSON files per song, calls `parseChart`, measures, and
+ * decides the exit code. Every rule below is a pure function so `--self-test` can drive it.
+ *
+ * # The six rules, and who owns each
+ *
+ *   1. times increasing and inside the song   `parseChart` (called here, not restated)
+ *   2. lanes valid for the note's time        `parseChart` (`rowCountAt` per note, schema v2)
+ *   3. tap/hold onsets on a real transient    `align.mjs#checkOnsets` — exact instant, attack voice
+ *   4. no same-lane overlap, holds included   `sameLaneFindings` here
+ *   5. density and simultaneity in the band   `budget.mjs#checkBudgets`, measured here
+ *   6. at least one BREAK section, breaks in it  `breakFindings` here + `chart.ts#breakNotesOutsideSection`
+ *
+ * Plus the two decisions that are not one of the six: header hygiene (`FIRST_NOTE_MIN_MS`,
+ * `OFFSET_MS_REQUIRED`, the level against `handoff.ts#SONG_LEVELS`) and the row-count policy
+ * (`budget.mjs#checkRowPolicy`), with the fold cost printed for any chart that moves its timeline.
+ *
+ * Rule 4 and the `minSameLaneGapMs` budget are the same measurement seen twice — the plan and
+ * `chart-format.md` both put it in the band table *and* give it a rule — so a violation is reported
+ * by both: the band finding says "this chart is outside its tier", and the rule finding names the
+ * two notes. That is deliberate; a pair-level number without the band reads as a fact without a
+ * verdict, and a band without the pair sends the author counting notes in a 200-line file.
+ *
+ * # The report
+ *
+ * One line per chart in `chart-format.md` §4.7's shape, then an inventory and a per-tier summary.
+ * It is **printed, never written**: the chart file is the record, and a second copy of these facts
+ * in a file is a number that can drift — the reasoning `tools/charts/placeholder.mjs#report` gives.
+ * Lines are byte-stable between runs (no `Map` iteration order leaks into the output) so two runs
+ * can be compared with `diff`.
+ *
+ * `lyra/charts/placeholder/` is **skipped**, as its own README instructs: it is machine-generated
+ * and would fail checks that assume a human authored the chart. Milestone 8 deletes it.
+ *
+ * # Exit codes — the repository's idiom, not a new one
+ *
+ *   0  every present chart passes, and (without `--partial`) all sixteen exist
+ *   1  a chart has a finding, or a pair is missing without `--partial`, or `--self-test` failed
+ *   2  something could not be read: a missing `meta.json`/`events.json`, an unknown `--chart`, a
+ *      malformed argument, or `--audio` without ffmpeg. Separate from 1 on purpose — "the chart is
+ *      wrong" and "I could not look" are different answers, and a log that conflates them sends the
+ *      next reader to the wrong file.
+ */
+
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { DIFFICULTY_IDS, SONG_IDS, type DifficultyId, type SongEvents, type SongId, type SongMeta } from '@/assets/types';
+import { ChartValidationError, breakNotesOutsideSection, parseChart, type ChartTiming } from '@/game/chart';
+import { SONG_LEVELS } from '@/game/handoff';
+import { ROW_SWIPE_WINDOW_MS } from '@/game/rows';
+import { chartTimingOf } from '@/game/song';
+import type { Chart, ChartNote, RowChange } from '@/game/types';
+
+import { describe } from '../../tools/lib/assert.mjs';
+import {
+  audioAlignment,
+  buildEventIndex,
+  checkAudioAlignment,
+  checkOnsets,
+  onsetReport,
+  timeMsOfSample,
+} from '../../tools/validate-charts/align.mjs';
+
+/**
+ * One instant in a song's event index, as `align.mjs#buildEventIndex` produces it.
+ *
+ * Declared here rather than imported: `align.mjs` is JavaScript, so it has no type export to
+ * import — and the shape is worth stating beside the code that reads it, because `hasAttack` is
+ * the field the whole onset rule turns on. `align.mjs`'s own JSDoc declares the same four fields;
+ * a drift between the two is a `typecheck` error at every read below.
+ */
+export type EventInstant = {
+  timeMs: number;
+  voices: string[];
+  hasAttack: boolean;
+  hasStrong: boolean;
+};
+
+/**
+ * One row of `fold.mjs#foldReport`'s measurement.
+ *
+ * Declared here for the same reason as `EventInstant`: the module is JavaScript, so it has no type
+ * export to import. `fold.mjs`'s own JSDoc declares the same five fields; a drift is a
+ * `typecheck` error at `describeFold`'s call site.
+ */
+export type FoldEntry = {
+  cap: number;
+  worstGapMs: number;
+  worst: string | null;
+  holdOverlaps: number;
+  sameInstant: number;
+};
+import {
+  BUDGETS,
+  DIFFICULTIES,
+  FIRST_NOTE_MIN_MS,
+  OFFSET_MS_REQUIRED,
+  ROW_CHANGE_MIN_SPACING_MS,
+  budgetPolicyFindings,
+  checkBudgets,
+  checkRowPolicy,
+} from '../../tools/validate-charts/budget.mjs';
+import { describeFold, foldReport } from '../../tools/validate-charts/fold.mjs';
+
+/* -------------------------------------------------------------------------- */
+/* Where things are                                                           */
+/* -------------------------------------------------------------------------- */
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const LYRA_ROOT = path.resolve(HERE, '..');
+const SONGS_DIR = path.join(LYRA_ROOT, 'assets/audio/songs');
+const CHARTS_DIR = path.join(LYRA_ROOT, 'charts');
+
+/** The one directory `charts:check` skips, and why: see the header and its own README. */
+const SKIPPED_DIRECTORY = 'placeholder';
+
+/** Four songs × four tiers — the inventory `--partial` reports against. */
+const PAIR_COUNT = SONG_IDS.length * DIFFICULTY_IDS.length;
+
+/* -------------------------------------------------------------------------- */
+/* Reading the songs                                                          */
+/* -------------------------------------------------------------------------- */
+
+/** One song's two committed records plus the derived facts every rule needs. */
+type SongRecord = {
+  songId: SongId;
+  meta: SongMeta;
+  events: SongEvents;
+  timing: ChartTiming;
+  index: Map<number, EventInstant>;
+};
+
+/** `readFileSync` + `import.meta.url`, the cwd-independent idiom `chart.test.ts` uses. */
+function readJson(file: string): unknown {
+  return JSON.parse(readFileSync(file, 'utf8')) as unknown;
+}
+
+/**
+ * Load all four songs, or throw a message a person can act on.
+ *
+ * The missing-`node_modules` case is caught and re-worded because it is the one failure here whose
+ * stack trace names nothing useful: `tsx` reports `Cannot find module '@/game/chart'`, which reads
+ * like a typo in this file rather than a missing install.
+ */
+function loadSongs(): SongRecord[] {
+  const missing = SONG_IDS.filter(
+    songId =>
+      !existsSync(path.join(SONGS_DIR, `${songId}.meta.json`)) ||
+      !existsSync(path.join(SONGS_DIR, `${songId}.events.json`)),
+  );
+  if (missing.length > 0) {
+    throw new CouldNotRead(
+      `${missing.map(songId => `${songId}.meta.json`).join(', ')} not found under assets/audio/songs — ` +
+        'the audio pipeline has not run in this worktree',
+    );
+  }
+
+  return SONG_IDS.map(songId => {
+    const meta = readJson(path.join(SONGS_DIR, `${songId}.meta.json`)) as SongMeta;
+    const events = readJson(path.join(SONGS_DIR, `${songId}.events.json`)) as SongEvents;
+    return {
+      songId,
+      meta,
+      events,
+      timing: chartTimingOf(meta),
+      index: buildEventIndex(events.events) as Map<number, EventInstant>,
+    };
+  });
+}
+
+/** A failure about *reading*, which exits 2 rather than 1 — see the header's exit codes. */
+class CouldNotRead extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CouldNotRead';
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* The measurement                                                           */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Every number the report and the budget band need, from one parsed chart.
+ *
+ * The three definitions worth stating, because each has a defensible alternative:
+ *
+ *   * `notesPerSecond` is over **the chart's own first-to-last span**, not the song's. A chart that
+ *     opens in section A and stops before the outro is measured over what it plays; dividing by the
+ *     song's length would make the same chart read sparser on a song with a longer intro.
+ *   * `minSameLaneGapMs` is the minimum over consecutive same-lane pairs of
+ *     `next.timeMs − (previous.timeMs + (previous.durationMs ?? 0))`. Because a duration is ≥ 0
+ *     this is *simultaneously* §4.3's start-to-start comparison and its "after a hold's end" one,
+ *     and it is the smaller of the two — so rule 4 and `budget.mjs`'s field are one number, not two
+ *     spellings. `null` when no two non-break notes share a lane, because there is no pair to
+ *     measure; the caller substitutes the tier's floor, which such a chart cannot breach.
+ *   * `maxConcurrent` is an edge sweep over `[timeMs, timeMs + durationMs]`, with ends processed
+ *     before starts at one instant, so a tap at exactly the instant a hold ends is not counted as
+ *     overlapping it. That is `tools/charts/placeholder.mjs#report`'s own sweep.
+ *
+ * `break` notes take part in the count, the span and the type shares, but not in the same-lane gap
+ * or the sweep: a break is drawn at the playfield centre and occupies no lane (§2's wart).
+ */
+export type ChartSummary = {
+  noteCount: number;
+  notesPerSecond: number;
+  peakIn2s: number;
+  minSameLaneGapMs: number | null;
+  maxConcurrent: number;
+  holdShare: number;
+  tapShare: number;
+  slideFlickShare: number;
+  breakCount: number;
+  firstNoteMs: number;
+  /** How many same-lane pairs the gap was measured over; 0 means `minSameLaneGapMs` is `null`. */
+  sameLanePairs: number;
+};
+
+/** The two-second window the density rule counts inside: about one bar at these tempos. */
+const PEAK_WINDOW_MS = 2000;
+
+export function summarise(notes: readonly ChartNote[]): ChartSummary {
+  const firstNoteMs = notes[0]?.timeMs ?? 0;
+  const lastNoteMs = notes[notes.length - 1]?.timeMs ?? 0;
+  const spanMs = lastNoteMs - firstNoteMs;
+  // A one-note chart has a zero span; dividing by it would be `Infinity` and every band comparison
+  // would be a comparison against `Infinity`. Treating the span as one second makes such a chart
+  // measure at 1 note/s, which is below every tier's floor — the verdict it deserves.
+  const spanSeconds = spanMs > 0 ? spanMs / 1000 : 1;
+
+  let peakIn2s = 0;
+  for (let index_ = 0; index_ < notes.length; index_ += 1) {
+    let count = 0;
+    for (let later = index_; later < notes.length && notes[later].timeMs - notes[index_].timeMs < PEAK_WINDOW_MS; later += 1) {
+      count += 1;
+    }
+    if (count > peakIn2s) peakIn2s = count;
+  }
+
+  // Edge sweep for simultaneity. Ends before starts at one instant, so touching intervals do not
+  // overlap — the same tie-break the placeholder's report uses.
+  const edges: [number, number][] = [];
+  for (const note of notes) {
+    edges.push([note.timeMs, 1]);
+    edges.push([note.timeMs + (note.durationMs ?? 0), -1]);
+  }
+  edges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let live = 0;
+  let maxConcurrent = 0;
+  for (const [, delta] of edges) {
+    live += delta;
+    if (live > maxConcurrent) maxConcurrent = live;
+  }
+
+  // Same-lane pairs, in lane order then time order so the report cannot depend on a Map's insertion
+  // order — the stability `fold.mjs` also solves deliberately.
+  const byLane = new Map<number, ChartNote[]>();
+  for (const note of notes) {
+    if (note.type === 'break') continue;
+    const inLane = byLane.get(note.lane);
+    if (inLane === undefined) byLane.set(note.lane, [note]);
+    else inLane.push(note);
+  }
+  let minSameLaneGapMs: number | null = null;
+  let sameLanePairs = 0;
+  for (const lane of [...byLane.keys()].sort((a, b) => a - b)) {
+    const inLane = byLane.get(lane) as ChartNote[];
+    for (let index_ = 1; index_ < inLane.length; index_ += 1) {
+      const previous = inLane[index_ - 1];
+      const current = inLane[index_];
+      const gap = current.timeMs - (previous.timeMs + (previous.durationMs ?? 0));
+      sameLanePairs += 1;
+      if (minSameLaneGapMs === null || gap < minSameLaneGapMs) minSameLaneGapMs = gap;
+    }
+  }
+
+  const counts: Record<string, number> = {};
+  for (const note of notes) counts[note.type] = (counts[note.type] ?? 0) + 1;
+  const total = notes.length === 0 ? 1 : notes.length;
+
+  return {
+    noteCount: notes.length,
+    notesPerSecond: notes.length / spanSeconds,
+    peakIn2s,
+    minSameLaneGapMs,
+    maxConcurrent,
+    holdShare: (counts.hold ?? 0) / total,
+    tapShare: (counts.tap ?? 0) / total,
+    slideFlickShare: ((counts.slide ?? 0) + (counts.flick ?? 0)) / total,
+    breakCount: counts.break ?? 0,
+    firstNoteMs,
+    sameLanePairs,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* The rules — pure, so the self-test can drive each one                      */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Rule 4: two notes in one lane must be far enough apart for a finger to separate them.
+ *
+ * `break` is exempt: its lane is required by the format and carries no meaning (`chart.ts`).
+ *
+ * The comparison is §4.3's, verbatim: `next.timeMs >= previous.timeMs + (previous.durationMs ?? 0) +
+ * minGap`. A hold's body therefore has to finish before the next note in its lane arrives — the
+ * second half of the rule, and the reason a "hold overlap" is not a separate check.
+ *
+ * @param notes a parsed chart's notes
+ * @param difficulty the tier whose floor applies
+ * @returns {string[]} one finding per offending pair, naming both notes by file index
+ */
+export function sameLaneFindings(notes: readonly ChartNote[], difficulty: DifficultyId): string[] {
+  const floorMs = BUDGETS[difficulty].minSameLaneGapMs;
+  const findings: string[] = [];
+
+  const byLane = new Map<number, { note: ChartNote; index: number }[]>();
+  notes.forEach((note, index) => {
+    if (note.type === 'break') return;
+    const inLane = byLane.get(note.lane);
+    if (inLane === undefined) byLane.set(note.lane, [{ note, index }]);
+    else inLane.push({ note, index });
+  });
+
+  for (const lane of [...byLane.keys()].sort((a, b) => a - b)) {
+    const inLane = byLane.get(lane) as { note: ChartNote; index: number }[];
+    for (let k = 1; k < inLane.length; k += 1) {
+      const previous = inLane[k - 1];
+      const current = inLane[k];
+      const previousEndMs = previous.note.timeMs + (previous.note.durationMs ?? 0);
+      const gapMs = current.note.timeMs - previousEndMs;
+      if (gapMs >= floorMs) continue;
+
+      const after =
+        previous.note.durationMs === undefined
+          ? `note ${previous.index} (${previous.note.type} at ${previous.note.timeMs} ms)`
+          : `note ${previous.index}'s hold, which ends at ${previousEndMs} ms`;
+      findings.push(
+        `note ${current.index} (${current.note.type} at ${current.note.timeMs} ms, lane ${lane}) comes ` +
+          `${gapMs} ms after ${after}; the ${difficulty} tier needs ${floorMs} ms between notes in one ` +
+          'lane, measured from the previous note\'s end so a hold body cannot ring into the next note',
+      );
+    }
+  }
+
+  return findings;
+}
+
+/**
+ * Rule 5: the measured summary against the tier's band — `checkBudgets`, with one substitution.
+ *
+ * A chart with no same-lane pair has `minSameLaneGapMs: null`, and `checkBudgets` refuses a
+ * non-numeric field. Passing the tier's own floor is the honest substitution: such a chart cannot
+ * breach a *minimum* gap, and rule 4 reports the vacuous case in its own words if it ever matters.
+ */
+export function budgetFindings(summary: ChartSummary, difficulty: DifficultyId): string[] {
+  const measured = {
+    difficulty,
+    noteCount: summary.noteCount,
+    notesPerSecond: summary.notesPerSecond,
+    peakIn2s: summary.peakIn2s,
+    minSameLaneGapMs: summary.minSameLaneGapMs ?? BUDGETS[difficulty].minSameLaneGapMs,
+    maxConcurrent: summary.maxConcurrent,
+    holdShare: summary.holdShare,
+    tapShare: summary.tapShare,
+    slideFlickShare: summary.slideFlickShare,
+    breakCount: summary.breakCount,
+  };
+  return checkBudgets(measured) as string[];
+}
+
+/**
+ * Rule 6: the song has a BREAK section, and every break note is inside it.
+ *
+ * `chart.ts#breakNotesOutsideSection` compares milliseconds, inclusively at both ends, against
+ * `[startMs, endMs]` — that is the bound `supply.mjs` counts the break budget against, so the two
+ * agree by construction rather than by both happening to be right.
+ *
+ * The "at least one break" half is not repeated here: the tier's `breakCount.low` is 2 at every
+ * tier, so a chart with none is already outside its band and `checkBudgets` names it. What is
+ * checked here is the thing a band cannot see — *where* the breaks are.
+ */
+export function breakFindings(chart: Chart, timing: ChartTiming): string[] {
+  const findings: string[] = [];
+  const section = timing.breakSection;
+
+  if (section === null) {
+    findings.push(
+      `the song has no BREAK section, so no break note can sit in one — §3.4 needs a chartable break ` +
+        `and ${chart.songId}'s meta.json declares breakSection: null`,
+    );
+    return findings;
+  }
+
+  for (const index of breakNotesOutsideSection(chart, timing) as number[]) {
+    const note = chart.notes[index];
+    findings.push(
+      `note ${index} is a break at ${note.timeMs} ms, outside the song's BREAK section ` +
+        `[${section.startMs}, ${section.endMs}] ms — a break is drawn in the section and is a mistake ` +
+        'anywhere else',
+    );
+  }
+
+  return findings;
+}
+
+/**
+ * The row-count policy: `checkRowPolicy`'s verdict, with the format's own rules left to `parseChart`.
+ *
+ * A finding here therefore means "legal chart, wrong policy" — the two are deliberately separate
+ * claims, and `budget.mjs`'s header says which is which.
+ */
+export function rowFindings(chart: Chart): string[] {
+  const rows = chart.rows.map((change: RowChange) => ({ timeMs: change.timeMs, count: change.count }));
+  return checkRowPolicy({ difficulty: chart.difficulty, rows }) as string[];
+}
+
+/**
+ * Header hygiene — decisions 7 and 8 of the phase plan, plus §3.3's level as a checked fact.
+ *
+ * `level`/`levelSuffix` are compared against `handoff.ts#SONG_LEVELS`, which is still the table the
+ * song-select screen and the pause menu read. Milestone 8 makes the chart's header authoritative and
+ * deletes that table; until then this check is what stops the two disagreeing silently, and `13+`
+ * is the case that makes the split worth stating: `level: 13, levelSuffix: '+'`.
+ */
+export function headerFindings(chart: Chart): string[] {
+  const findings: string[] = [];
+
+  const firstNoteMs = chart.notes[0]?.timeMs ?? 0;
+  if (firstNoteMs < FIRST_NOTE_MIN_MS) {
+    findings.push(
+      `the first note is at ${firstNoteMs} ms, before the ${FIRST_NOTE_MIN_MS} ms floor — ` +
+        'song.ts derives the countdown window from it and countdown.ts draws four steps in the last ' +
+        '1500 ms, so an earlier first note truncates or loses the countdown',
+    );
+  }
+
+  if (chart.offsetMs !== OFFSET_MS_REQUIRED) {
+    findings.push(
+      `offsetMs is ${chart.offsetMs}, and every chart ships ${OFFSET_MS_REQUIRED} — the Offset ` +
+        'setting is phase 6\'s and there is no measurement to justify a per-chart nudge yet, so a ' +
+        'stray one would be an invisible timing bias',
+    );
+  }
+
+  const expected = SONG_LEVELS[chart.songId][chart.difficulty];
+  const actual = `${chart.level}${chart.levelSuffix ?? ''}`;
+  if (actual !== expected) {
+    findings.push(
+      `the header says L${actual} but handoff.ts#SONG_LEVELS (project-description.md §3.3) says ` +
+        `L${expected} for ${chart.songId} ${chart.difficulty} — the medallion on song select and ` +
+        'the one on the results card would disagree',
+    );
+  }
+
+  return findings;
+}
+
+/* -------------------------------------------------------------------------- */
+/* One chart, end to end                                                      */
+/* -------------------------------------------------------------------------- */
+
+/** What the report prints beyond the findings, all derived once. */
+export type ChartReport = {
+  chart: Chart;
+  summary: ChartSummary;
+  onsets: ReturnType<typeof onsetReport>;
+  rowsLabel: string;
+  levelLabel: string;
+  /** What a missed row change costs, for a chart whose timeline moves; empty otherwise. */
+  foldLines: string[];
+};
+
+/** Everything a chart's verdict depends on besides the chart itself. */
+export type ChartContext = {
+  songId: SongId;
+  difficulty: DifficultyId;
+  timing: ChartTiming;
+  index: Map<number, EventInstant>;
+  eventsLabel: string;
+};
+
+/**
+ * Validate one chart value: parse it, then apply every rule, in one list of findings.
+ *
+ * `parseChart`'s own rejections are returned as **findings**, not thrown, because a malformed
+ * committed file is a finding about that chart (exit 1), not a failure to read (exit 2). That is
+ * also what lets `--self-test` assert a parse-time refusal through the same path a real file takes:
+ * one route, so the self-test cannot pass while the command is broken.
+ */
+export function validateChartValue(
+  value: unknown,
+  context: ChartContext,
+): { findings: string[]; report: ChartReport | null } {
+  let chart: Chart;
+  try {
+    chart = parseChart(value, context.timing);
+  } catch (error) {
+    if (error instanceof ChartValidationError) {
+      return { findings: [`does not parse — ${error.message}`], report: null };
+    }
+    throw error;
+  }
+
+  const findings: string[] = [];
+
+  // Provenance: a chart filed under the wrong pair validates on its own terms and plays at the
+  // wrong song's timing, which is the one thing no rule below would notice.
+  if (chart.songId !== context.songId || chart.difficulty !== context.difficulty) {
+    findings.push(
+      `the file is filed as ${context.songId}.${context.difficulty} but its header says ` +
+        `${chart.songId}.${chart.difficulty}`,
+    );
+  }
+
+  const summary = summarise(chart.notes);
+  const onsets = onsetReport(chart.notes, context.index);
+
+  findings.push(
+    ...sameLaneFindings(chart.notes, chart.difficulty),
+    ...budgetFindings(summary, chart.difficulty),
+    ...breakFindings(chart, context.timing),
+    ...rowFindings(chart),
+    ...headerFindings(chart),
+    ...(checkOnsets(chart.notes, context.index, context.eventsLabel) as string[]),
+  );
+
+  const counts = chart.rows.map((change: RowChange) => change.count);
+  const rowsLabel =
+    chart.rows.length === 0
+      ? '?'
+      : Math.min(...counts) === Math.max(...counts)
+        ? String(counts[0])
+        : `${Math.min(...counts)}-${Math.max(...counts)}`;
+
+  const foldLines =
+    chart.rows.length > 1
+      ? (foldReport(chart.notes, chart.rows) as FoldEntry[]).map(entry => describeFold(entry) as string)
+      : [];
+
+  return {
+    findings,
+    report: {
+      chart,
+      summary,
+      onsets,
+      rowsLabel,
+      levelLabel: `${chart.level}${chart.levelSuffix ?? ''}`,
+      foldLines,
+    },
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* The report                                                                 */
+/* -------------------------------------------------------------------------- */
+
+/** A share as the report prints it: whole percent, because a report is read, not computed with. */
+function percent(share: number): string {
+  return `${Math.round(share * 100)}%`;
+}
+
+/**
+ * One chart's line, in `chart-format.md` §4.7's shape.
+ *
+ * Fixed-width columns and two-space separators, so two runs diff cleanly and a column can be read
+ * down the block. Nothing here rounds a verdict: `minGap` is the measured integer, and a chart with
+ * no same-lane pair prints `—` rather than a number nobody measured.
+ */
+export function reportLine(songId: string, difficulty: string, report: ChartReport): string {
+  const { summary, onsets } = report;
+  const minGap = summary.minSameLaneGapMs === null ? '—' : `${summary.minSameLaneGapMs}ms`;
+  return [
+    songId.padEnd(14),
+    difficulty.padEnd(9),
+    `L${report.levelLabel}`.padEnd(5),
+    `rows ${report.rowsLabel}`.padEnd(10),
+    `${summary.noteCount} notes`,
+    `${summary.notesPerSecond.toFixed(2)}/s`,
+    `peak ${summary.peakIn2s}/2s`,
+    `minGap ${minGap}`,
+    `sim ${summary.maxConcurrent}`,
+    `hold ${percent(summary.holdShare)}`,
+    `break ${summary.breakCount}`,
+    `strong ${percent(onsets.strongShare)}`,
+    `first ${summary.firstNoteMs}ms`,
+  ].join('  ');
+}
+
+/* -------------------------------------------------------------------------- */
+/* The inventory                                                              */
+/* -------------------------------------------------------------------------- */
+
+type Pair = { songId: SongId; difficulty: DifficultyId };
+type Inventory = {
+  present: { pair: Pair; file: string }[];
+  missing: Pair[];
+  unexpected: string[];
+};
+
+const pairKey = (pair: Pair): string => `${pair.songId}.${pair.difficulty}`;
+
+/**
+ * Which of the sixteen committed files exist, which are absent, and what else is lying around.
+ *
+ * `lyra/charts/<song>/<song>.<difficulty>.json` is the format's path (§1), so the inventory is a
+ * scan of that shape rather than a list in this file: a chart added under a wrong name is reported
+ * as *unexpected* instead of being silently ignored.
+ */
+function inventory(): Inventory {
+  if (!existsSync(CHARTS_DIR)) throw new CouldNotRead(`${CHARTS_DIR} does not exist`);
+
+  const known = new Map<string, Pair>();
+  for (const songId of SONG_IDS) {
+    for (const difficulty of DIFFICULTY_IDS) known.set(pairKey({ songId, difficulty }), { songId, difficulty });
+  }
+
+  const present: { pair: Pair; file: string }[] = [];
+  const unexpected: string[] = [];
+  const found = new Set<string>();
+
+  for (const entry of readdirSync(CHARTS_DIR, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name === SKIPPED_DIRECTORY) continue;
+    const directory = path.join(CHARTS_DIR, entry.name);
+    for (const file of readdirSync(directory).sort()) {
+      if (!file.endsWith('.json')) continue;
+      const key = file.slice(0, -'.json'.length);
+      const pair = known.get(key);
+      const relative = path.relative(LYRA_ROOT, path.join(directory, file));
+      if (pair === undefined || pair.songId !== entry.name) {
+        unexpected.push(relative);
+        continue;
+      }
+      found.add(key);
+      present.push({ pair, file: path.join(directory, file) });
+    }
+  }
+
+  const missing = [...known.entries()].filter(([key]) => !found.has(key)).map(([, pair]) => pair);
+  present.sort((a, b) => pairKey(a.pair).localeCompare(pairKey(b.pair)));
+  return { present, missing, unexpected };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Arguments                                                                  */
+/* -------------------------------------------------------------------------- */
+
+export type CliOptions = {
+  partial: boolean;
+  audio: boolean;
+  selfTest: boolean;
+  chart: string | null;
+};
+
+/**
+ * Parse the flags, or say why not.
+ *
+ * Pure and exported so `--self-test` can assert that an unknown argument is refused without
+ * spawning a second process — the flag surface is part of the command's contract, not decoration.
+ */
+export function parseArgs(argv: readonly string[]): { options: CliOptions } | { error: string } {
+  const options: CliOptions = { partial: false, audio: false, selfTest: false, chart: null };
+
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === '--partial') options.partial = true;
+    else if (arg === '--audio') options.audio = true;
+    else if (arg === '--self-test') options.selfTest = true;
+    else if (arg === '--chart') {
+      const value = argv[index + 1];
+      if (value === undefined || value.startsWith('--')) return { error: '--chart needs a <song>.<difficulty> pair' };
+      options.chart = value;
+      index += 1;
+    } else if (arg.startsWith('--chart=')) {
+      options.chart = arg.slice('--chart='.length);
+    } else {
+      return { error: `unknown argument ${JSON.stringify(arg)}` };
+    }
+  }
+
+  if (options.selfTest && options.chart !== null) {
+    return { error: '--self-test and --chart are different runs; pick one' };
+  }
+  if (options.selfTest && options.audio) {
+    return { error: '--self-test is in-memory and cannot also decode audio' };
+  }
+  return { options };
+}
+
+/** `<song>.<difficulty>` → a pair, or a message naming what is wrong with it. */
+function parsePair(value: string): Pair {
+  const dot = value.lastIndexOf('.');
+  if (dot <= 0) throw new CouldNotRead(`--chart ${describe(value)} is not a <song>.<difficulty> pair`);
+  const songId = value.slice(0, dot);
+  const difficulty = value.slice(dot + 1);
+  if (!(SONG_IDS as readonly string[]).includes(songId)) {
+    throw new CouldNotRead(`--chart names song ${describe(songId)}; the four songs are ${SONG_IDS.join(', ')}`);
+  }
+  if (!(DIFFICULTY_IDS as readonly string[]).includes(difficulty)) {
+    throw new CouldNotRead(
+      `--chart names difficulty ${describe(difficulty)}; the four tiers are ${DIFFICULTY_IDS.join(', ')}`,
+    );
+  }
+  return { songId: songId as SongId, difficulty: difficulty as DifficultyId };
+}
+
+/* -------------------------------------------------------------------------- */
+/* The audio cross-check — off the default path                              */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * `--audio`: decode each chart's song once, detect onsets, and measure the chart against them.
+ *
+ * The imports are dynamic on purpose: `ffmpeg.mjs` and `spectral.mjs` are only reachable when this
+ * flag is asked for, so the default gate stays exact and fast and does not depend on a binary
+ * being installed. A missing ffmpeg is exit 2, naming it — a check that silently skipped itself
+ * would read as a pass.
+ */
+async function audioSection(
+  records: SongRecord[],
+  charts: { pair: Pair; report: ChartReport }[],
+): Promise<{ lines: string[]; findings: string[] }> {
+  let ffmpeg: typeof import('../../tools/lib/ffmpeg.mjs');
+  let spectral: typeof import('../../tools/lib/spectral.mjs');
+  try {
+    ffmpeg = await import('../../tools/lib/ffmpeg.mjs');
+    spectral = await import('../../tools/lib/spectral.mjs');
+    ffmpeg.requireTools(['ffmpeg', 'ffprobe']);
+  } catch (error) {
+    throw new CouldNotRead(
+      `--audio needs ffmpeg and ffprobe on PATH: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+
+  const analysed = new Map<string, { onsets: { sample: number }[]; sampleRate: number }>();
+  const lines: string[] = [];
+  const findings: string[] = [];
+
+  for (const { pair, report } of charts) {
+    const record = records.find(candidate => candidate.songId === pair.songId);
+    if (record === undefined) continue;
+
+    let analysis = analysed.get(pair.songId);
+    if (analysis === undefined) {
+      const file = path.join(SONGS_DIR, `${pair.songId}.m4a`);
+      const probe = ffmpeg.probeJson(file);
+      // `probeJson` is JavaScript, so its `stream` block infers as `{}`; the channel count is the
+      // one field this needs, and `decodeToF32` refuses anything that is not a positive integer.
+      const stream = probe.stream as { channels?: number };
+      const decoded = ffmpeg.decodeToF32(file, { channels: Number(stream.channels ?? 2) });
+      const flux = spectral.spectralFlux(decoded.channels, decoded.sampleRate);
+      const onsets = spectral.detectOnsets(flux, decoded.sampleRate);
+      analysis = { onsets, sampleRate: decoded.sampleRate };
+      analysed.set(pair.songId, analysis);
+    }
+
+    const measured = audioAlignment({
+      noteTimesMs: report.chart.notes.map(note => note.timeMs),
+      onsets: analysis.onsets,
+      sampleRate: analysis.sampleRate,
+    });
+    const audioFindings = checkAudioAlignment(measured) as string[];
+
+    lines.push(
+      `  audio ${pairKey(pair)}: median ${measured.medianMs === null ? '—' : measured.medianMs.toFixed(1)} ms, ` +
+        `${percent(measured.withinRate)} within ±${measured.toleranceMs} ms, ` +
+        `${measured.noteCount} notes against ${measured.onsetCount} detected onsets`,
+    );
+    for (const finding of audioFindings) findings.push(`${pairKey(pair)}: ${finding}`);
+  }
+
+  return { lines, findings };
+}
+
+/* -------------------------------------------------------------------------- */
+/* The self-test                                                              */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The known-good fixture, built from **the committed `neon-skyline.events.json`**.
+ *
+ * It has to be built from real events, because rule 3's first half is exact: no invented timestamp
+ * on any of the four songs satisfies "this instant is one the synth wrote". So the fixture selects
+ * real attack instants from section A onward, at least 500 ms apart, and spreads them over the four
+ * corner lanes the Easy policy pins — giving an Easy-shaped chart that sits inside every band of
+ * Neon Skyline Easy by measurement rather than by hope:
+ *
+ *   83 notes over 42.3 s = 1.96 notes/s (band 1.5–2.6), peak 5 in 2 s (≤ 7),
+ *   smallest same-lane gap 2142 ms (≥ 380), 3 breaks inside the BREAK window (2–3),
+ *   first note 8571 ms, `rows` constant at 4, `level: 3`.
+ *
+ * `--self-test` asserts it passes **first**, before any mutation: otherwise "every mutation is
+ * refused" would read as a working gate while a green run was impossible — the reason
+ * `check-palette-sync.mjs#selfTest` leads with the passing case too.
+ *
+ * The spacing is a parameter so the density mutation can rebuild the same fixture denser without
+ * inventing a second fixture that no rule has vetted.
+ */
+function fixtureChart(record: SongRecord, spacingMs: number): Record<string, unknown> {
+  const breakSection = record.timing.breakSection;
+  if (breakSection === null) throw new CouldNotRead('neon-skyline has no BREAK section, so no fixture can be built');
+
+  const sectionA = record.meta.sections.find(section => section.name === 'A');
+  if (sectionA === undefined) throw new CouldNotRead('neon-skyline has no section A');
+
+  const attackInstants = [...record.index.values()]
+    .filter(instant => instant.hasAttack && instant.timeMs >= timeMsOfSample(sectionA.startSample))
+    .map(instant => instant.timeMs)
+    .sort((a, b) => a - b);
+
+  const taps: number[] = [];
+  for (const timeMs of attackInstants) {
+    if (taps.length === 0 || timeMs >= taps[taps.length - 1] + spacingMs) taps.push(timeMs);
+  }
+
+  const used = new Set(taps);
+  const availableForBreaks = attackInstants.filter(
+    timeMs => timeMs >= breakSection.startMs && timeMs <= breakSection.endMs && !used.has(timeMs),
+  );
+  if (availableForBreaks.length < 3) {
+    throw new CouldNotRead('neon-skyline\'s BREAK section has fewer than three unused attack instants');
+  }
+  const breaks = [0, 1, 2].map(index => availableForBreaks[Math.floor((index * availableForBreaks.length) / 3)]);
+
+  const notes: Record<string, unknown>[] = [
+    ...taps.map((timeMs, index) => ({ timeMs, lane: index % 4, type: 'tap' })),
+    ...breaks.map(timeMs => ({ timeMs, lane: 0, type: 'break' })),
+  ].sort((a, b) => (a.timeMs as number) - (b.timeMs as number));
+
+  return {
+    schemaVersion: 2,
+    songId: 'neon-skyline',
+    difficulty: 'easy',
+    level: 3,
+    bpm: record.meta.schema.bpm,
+    offsetMs: 0,
+    rows: [{ timeMs: 0, count: 4 }],
+    notes,
+  };
+}
+
+type SelfTestCase = {
+  name: string;
+  /** The chart value to validate; may be a mutation of the baseline. */
+  value: unknown;
+  /** The event index to validate against — only the `fx` case overrides it (see below). */
+  index?: Map<number, EventInstant>;
+  /** The tier whose bands apply; the baseline is easy. */
+  difficulty?: DifficultyId;
+  /** A substring the refusal must contain, or `null` for "this must pass". */
+  expect: string | null;
+};
+
+/** Run the self-test and return its exit code: 0 every case behaved, 1 otherwise. */
+function runSelfTest(records: SongRecord[]): number {
+  const record = records.find(candidate => candidate.songId === 'neon-skyline');
+  if (record === undefined) throw new CouldNotRead('neon-skyline is not among the loaded songs');
+
+  const baseline = fixtureChart(record, 500);
+  const context: ChartContext = {
+    songId: 'neon-skyline',
+    difficulty: 'easy',
+    timing: record.timing,
+    index: record.index,
+    eventsLabel: 'neon-skyline.events.json',
+  };
+
+  const baselineNotes = baseline.notes as { timeMs: number; lane: number; type: string; durationMs?: number }[];
+  const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+
+  // Two consecutive taps, used by the same-lane and hold-body cases: a hold whose body ends 379 ms
+  // before the next note in its lane is 1 ms inside Easy's 380 ms floor, and one whose body runs
+  // 1 ms past it is the collision §4.3's second half exists for.
+  const pairStart = 0;
+  const pairEnd = 1;
+  const pairGapMs = baselineNotes[pairEnd].timeMs - baselineNotes[pairStart].timeMs;
+
+  const cases: SelfTestCase[] = [];
+
+  // 0. The unperturbed fixture. First, and it must pass — see `fixtureChart`.
+  cases.push({ name: 'the known-good fixture passes every rule', value: clone(baseline), expect: null });
+
+  // 1. Same-lane pair 1 ms inside the tier's floor.
+  {
+    const value = clone(baseline) as { notes: { timeMs: number; lane: number; type: string; durationMs?: number }[] };
+    const head = value.notes[pairStart];
+    const next = value.notes[pairEnd];
+    head.lane = 0;
+    next.lane = 0;
+    head.type = 'hold';
+    head.durationMs = pairGapMs - (BUDGETS.easy.minSameLaneGapMs - 1);
+    cases.push({ name: 'a same-lane pair 1 ms inside the tier gap is refused', value, expect: 'needs 380 ms' });
+  }
+
+  // 2. A hold whose body collides with the next note in its lane.
+  {
+    const value = clone(baseline) as { notes: { timeMs: number; lane: number; type: string; durationMs?: number }[] };
+    const head = value.notes[pairStart];
+    const next = value.notes[pairEnd];
+    head.lane = 0;
+    next.lane = 0;
+    head.type = 'hold';
+    head.durationMs = pairGapMs + 1;
+    cases.push({ name: 'a hold body colliding with the next note in its lane is refused', value, expect: 'ring into the next note' });
+  }
+
+  // 3. A note 1 ms off every event instant — the exact half of rule 3.
+  {
+    const value = clone(baseline) as { notes: { timeMs: number }[] };
+    value.notes[0].timeMs += 1;
+    cases.push({ name: 'a note 1 ms off every event instant is refused', value, expect: 'is on no event instant' });
+  }
+
+  // 4. A tap on an instant whose only voice is `fx`.
+  //
+  // Measured on the committed audio: **no instant in any of the four songs is fx-only** — every
+  // `fx` event shares its millisecond with an attack voice (Neon 6 such instants, and 0 fx-only).
+  // So this branch cannot be exercised by a real instant, and the mutation is made where the rule
+  // reads: the index. That is not a weaker test — `checkOnsets` takes the index as its input, and
+  // this asserts the branch that turns "some event here is an attack" into a refusal.
+  {
+    const fxInstant = baselineNotes[0].timeMs;
+    const index = new Map(record.index);
+    index.set(fxInstant, { timeMs: fxInstant, voices: ['fx'], hasAttack: false, hasStrong: false });
+    cases.push({
+      name: 'a tap on an fx-only instant is refused',
+      value: clone(baseline),
+      index,
+      expect: 'none of those is an attack voice',
+    });
+  }
+
+  // 5. Density above the band's ceiling: the same fixture at 250 ms spacing (3.45 notes/s).
+  cases.push({
+    name: 'density above the band ceiling is refused',
+    value: fixtureChart(record, 250),
+    expect: 'above the band\'s ceiling',
+  });
+
+  // 6. A break outside the BREAK section.
+  //
+  //    The mutation has to relocate the note as well as retime it: moving the last break to an
+  //    OUTRO instant that is *later* than every tap would leave it at its old array position, and
+  //    `parseChart`'s strictly-increasing rule would refuse it before rule 6 was ever reached —
+  //    the self-test would then pass for the wrong reason. So the break is removed from its slot
+  //    and appended, which keeps file order valid and leaves the break-section rule as the only
+  //    thing broken.
+  {
+    const value = clone(baseline) as { notes: { timeMs: number; lane: number; type: string }[] };
+    const section = record.timing.breakSection as { startMs: number; endMs: number };
+    const lastTapMs = Math.max(...value.notes.filter(note => note.type === 'tap').map(note => note.timeMs));
+    const outside = [...record.index.values()]
+      .filter(instant => instant.hasAttack && instant.timeMs > section.endMs && instant.timeMs > lastTapMs)
+      .map(instant => instant.timeMs)
+      .sort((a, b) => a - b)[0];
+    if (outside === undefined) throw new CouldNotRead('neon-skyline has no instant after its BREAK section to move a break to');
+
+    const lastBreak = value.notes.map(note => note.type).lastIndexOf('break');
+    value.notes.splice(lastBreak, 1);
+    value.notes.push({ timeMs: outside, lane: 0, type: 'break' });
+    cases.push({ name: 'a break outside the BREAK section is refused', value, expect: 'outside the song\'s BREAK section' });
+  }
+
+  // 7. A first note at 2999 ms — decision 7.
+  {
+    const value = clone(baseline) as { notes: { timeMs: number }[] };
+    value.notes[0].timeMs = 2999;
+    cases.push({ name: 'a first note at 2999 ms is refused', value, expect: 'before the 3000 ms floor' });
+  }
+
+  // 8. A nonzero offsetMs — decision 8.
+  {
+    const value = clone(baseline) as { offsetMs: number };
+    value.offsetMs = 12;
+    cases.push({ name: 'a nonzero offsetMs is refused', value, expect: 'offsetMs is 12' });
+  }
+
+  // 9. A lane equal to the row count at its own time — `parseChart`'s rule 2, schema v2.
+  {
+    const value = clone(baseline) as { notes: { lane: number }[] };
+    value.notes[1].lane = 4;
+    cases.push({ name: 'a lane equal to the row count at its time is refused', value, expect: 'lanes are 0–3' });
+  }
+
+  // 10. A wrong level against §3.3's table.
+  {
+    const value = clone(baseline) as { level: number };
+    value.level = 4;
+    cases.push({ name: 'a level that disagrees with §3.3 is refused', value, expect: 'SONG_LEVELS' });
+  }
+
+  // 11. A second row change on a tier that ships a constant timeline.
+  {
+    const value = clone(baseline) as { rows: { timeMs: number; count: number }[] };
+    value.rows.push({ timeMs: 9000, count: 5 });
+    cases.push({ name: 'a moving timeline on Easy is refused', value, expect: 'constant timeline' });
+  }
+
+  // 12. `durationMs` on a tap — `parseChart`'s "only a hold has a duration" half, proving the
+  //     parse-time rules reach the same findings list the other rules write into.
+  {
+    const value = clone(baseline) as { notes: { durationMs?: number }[] };
+    value.notes[0].durationMs = 100;
+    cases.push({ name: 'a tap carrying a durationMs is refused', value, expect: 'only a hold has a duration' });
+  }
+
+  const results: { name: string; ok: boolean; detail: string[] }[] = [];
+
+  for (const testCase of cases) {
+    const findings = validateChartValue(testCase.value, {
+      ...context,
+      difficulty: testCase.difficulty ?? context.difficulty,
+      index: testCase.index ?? context.index,
+    }).findings;
+
+    if (testCase.expect === null) {
+      results.push({
+        name: testCase.name,
+        ok: findings.length === 0,
+        detail: findings.length === 0 ? [] : findings,
+      });
+    } else {
+      const matched = findings.some(finding => finding.includes(testCase.expect as string));
+      results.push({
+        name: testCase.name,
+        ok: matched,
+        detail: matched ? [] : [...findings, `(no finding contained ${describe(testCase.expect)})`],
+      });
+    }
+  }
+
+  // The row-spacing rule on its own, because the easy fixture cannot reach it: a constant tier is
+  // refused by the constant rule before spacing is examined. `checkRowPolicy` is the rule, and
+  // `budget.mjs`'s header names this self-test as the place it is driven.
+  {
+    const findings = checkRowPolicy({
+      difficulty: 'expert',
+      rows: [
+        { timeMs: 0, count: 4 },
+        { timeMs: 400, count: 5 },
+      ],
+    }) as string[];
+    const matched = findings.some(finding => finding.includes('ms apart'));
+    results.push({ name: 'a row change 400 ms after the previous one is refused', ok: matched, detail: matched ? [] : findings });
+  }
+
+  // The two cross-checks `budget.mjs`'s header and `chart-format.md` §9 assign to this milestone,
+  // because both need `tsx`: the restatement's keys are the tier list, in order, and its row-spacing
+  // constant is `rows.ts`'s own claim window.
+  {
+    const names = Object.keys(BUDGETS);
+    const same = names.length === DIFFICULTY_IDS.length && names.every((name, index) => name === DIFFICULTY_IDS[index]);
+    results.push({
+      name: 'Object.keys(BUDGETS) is DIFFICULTY_IDS, in order',
+      ok: same,
+      detail: same ? [] : [`BUDGETS has ${describe(names)}, DIFFICULTY_IDS has ${describe([...DIFFICULTY_IDS])}`],
+    });
+  }
+  {
+    const same = ROW_CHANGE_MIN_SPACING_MS === ROW_SWIPE_WINDOW_MS;
+    results.push({
+      name: 'ROW_CHANGE_MIN_SPACING_MS is rows.ts#ROW_SWIPE_WINDOW_MS',
+      ok: same,
+      detail: same ? [] : [`budget.mjs has ${ROW_CHANGE_MIN_SPACING_MS}, rows.ts has ${ROW_SWIPE_WINDOW_MS}`],
+    });
+  }
+  {
+    const findings = budgetPolicyFindings() as string[];
+    results.push({ name: 'the budget policy is internally consistent', ok: findings.length === 0, detail: findings });
+  }
+  {
+    const parsed = parseArgs(['--nope']);
+    results.push({
+      name: 'an unknown argument is refused',
+      ok: 'error' in parsed && parsed.error.includes('unknown argument'),
+      detail: 'error' in parsed ? [] : ['parseArgs accepted an unknown argument'],
+    });
+  }
+
+  let failed = false;
+  for (const result of results) {
+    if (result.ok) {
+      console.log(`  ok   ${result.name}`);
+      continue;
+    }
+    failed = true;
+    console.log(`  FAIL ${result.name}`);
+    for (const line of result.detail) console.log(`         ${line}`);
+  }
+
+  console.log(
+    failed
+      ? `\ncharts:check --self-test: ${results.filter(result => !result.ok).length} of ${results.length} case(s) failed`
+      : `\ncharts:check --self-test: ${results.length} case(s) — the fixture passes and every rule refuses its violation`,
+  );
+  return failed ? 1 : 0;
+}
+
+/* -------------------------------------------------------------------------- */
+/* The command                                                                */
+/* -------------------------------------------------------------------------- */
+
+function printReport(
+  rows: { pair: Pair; report: ChartReport; findings: string[] }[],
+  inventoryResult: Inventory,
+  options: CliOptions,
+): void {
+  for (const { pair, report, findings } of rows) {
+    const verdict = findings.length === 0 ? '✓' : '✗';
+    console.log(`${reportLine(pair.songId, pair.difficulty, report)}  ${verdict}`);
+    for (const line of report.foldLines) console.log(`  · fold ${line}`);
+    for (const finding of findings) console.log(`  - ${finding}`);
+  }
+
+  if (rows.length > 0) console.log('');
+
+  // Inventory. `--partial` reports a missing pair without failing; the plain command does not.
+  console.log(
+    `${PAIR_COUNT} pairs: ${inventoryResult.present.length} present, ${inventoryResult.missing.length} missing, ` +
+      `${inventoryResult.unexpected.length} unexpected`,
+  );
+  for (const pair of inventoryResult.missing) console.log(`  missing     ${pairKey(pair)}`);
+  for (const file of inventoryResult.unexpected) console.log(`  unexpected  ${file}`);
+
+  // Per-tier totals over what is present.
+  const tiers: string[] = [];
+  for (const difficulty of DIFFICULTIES) {
+    const inTier = rows.filter(row => row.pair.difficulty === difficulty);
+    const notes = inTier.reduce((sum, row) => sum + row.report.summary.noteCount, 0);
+    tiers.push(`  ${String(difficulty).padEnd(7)} ${inTier.length} chart(s), ${notes} notes`);
+  }
+  console.log('per tier:');
+  for (const line of tiers) console.log(line);
+
+  // Monotonicity, per song, over the tiers actually present. Reported, never failed, while a song
+  // has fewer than two charts — otherwise `--partial` would be red from milestone 2 to milestone 8
+  // for a reason no author can fix until the sixteenth chart exists.
+  console.log('per song, tier order:');
+  for (const songId of SONG_IDS) {
+    const inSong = rows
+      .filter(row => row.pair.songId === songId)
+      .sort(
+        (a, b) =>
+          (DIFFICULTIES as readonly string[]).indexOf(a.pair.difficulty) -
+          (DIFFICULTIES as readonly string[]).indexOf(b.pair.difficulty),
+      );
+    if (inSong.length < 2) {
+      console.log(`  ${String(songId).padEnd(14)} not comparable yet — ${inSong.length} chart(s) present`);
+      continue;
+    }
+    const densityOrdered = inSong.every(
+      (row, index) => index === 0 || inSong[index - 1].report.summary.notesPerSecond < row.report.summary.notesPerSecond,
+    );
+    const gapOrdered = inSong.every((row, index) => {
+      if (index === 0) return true;
+      const previous = inSong[index - 1].report.summary.minSameLaneGapMs;
+      const current = row.report.summary.minSameLaneGapMs;
+      if (previous === null || current === null) return true;
+      return previous > current;
+    });
+    const described = inSong
+      .map(row => `${row.pair.difficulty} ${row.report.summary.notesPerSecond.toFixed(2)}/s`)
+      .join(' < ');
+    console.log(`  ${String(songId).padEnd(14)} ${described}${densityOrdered ? '' : '  ✗ density does not rise with the tier'}`);
+    if (!gapOrdered) console.log(`  ${' '.repeat(14)} ✗ the same-lane gap does not fall with the tier`);
+  }
+
+  if (!options.partial && inventoryResult.missing.length > 0) {
+    console.log('\nThis is the phase gate: every one of the sixteen must exist. Use --partial while authoring.');
+  }
+}
+
+async function main(argv: readonly string[]): Promise<number> {
+  const parsed = parseArgs(argv);
+  if ('error' in parsed) {
+    console.error(`charts:check — ${parsed.error}`);
+    console.error(
+      'usage: tsx scripts/validate-charts.ts [--partial] [--chart <song>.<difficulty>] [--audio] [--self-test]',
+    );
+    return 2;
+  }
+  const { options } = parsed;
+
+  let records: SongRecord[];
+  try {
+    records = loadSongs();
+  } catch (error) {
+    console.error(`charts:check — ${error instanceof Error ? error.message : String(error)}`);
+    console.error(
+      '  If the message names an `@/…` module, run `npm install` in lyra/ first: tsx needs node_modules to\n' +
+        '  load tsconfig.json, and without it every path alias fails.',
+    );
+    return 2;
+  }
+
+  if (options.selfTest) {
+    try {
+      return runSelfTest(records);
+    } catch (error) {
+      if (error instanceof CouldNotRead) {
+        console.error(`charts:check --self-test — ${error.message}`);
+        return 2;
+      }
+      throw error;
+    }
+  }
+
+  let requested: Pair | null = null;
+  let inventoryResult: Inventory;
+  try {
+    inventoryResult = inventory();
+    if (options.chart !== null) requested = parsePair(options.chart);
+  } catch (error) {
+    if (error instanceof CouldNotRead) {
+      console.error(`charts:check — ${error.message}`);
+      return 2;
+    }
+    throw error;
+  }
+
+  const selected =
+    requested === null
+      ? inventoryResult.present
+      : inventoryResult.present.filter(
+          entry => entry.pair.songId === requested?.songId && entry.pair.difficulty === requested?.difficulty,
+        );
+
+  if (requested !== null && selected.length === 0) {
+    console.error(`charts:check — no chart for ${pairKey(requested)} (looked for ${requested.songId}/${pairKey(requested)}.json)`);
+    return 2;
+  }
+
+  // `report` is null for a file that did not parse: it is still a present chart with a finding, so
+  // it must be counted and reported, but there is no measurement to print for it.
+  const validated: { pair: Pair; report: ChartReport | null; findings: string[] }[] = [];
+
+  for (const { pair, file } of selected) {
+    const record = records.find(candidate => candidate.songId === pair.songId);
+    if (record === undefined) {
+      console.error(`charts:check — ${pair.songId}.meta.json is not among the loaded songs`);
+      return 2;
+    }
+
+    let value: unknown;
+    try {
+      value = readJson(file);
+    } catch (error) {
+      console.error(`charts:check — could not read ${path.relative(LYRA_ROOT, file)}: ${error instanceof Error ? error.message : String(error)}`);
+      return 2;
+    }
+
+    const context: ChartContext = {
+      songId: pair.songId,
+      difficulty: pair.difficulty,
+      timing: record.timing,
+      index: record.index,
+      eventsLabel: `${pair.songId}.events.json`,
+    };
+    const { findings, report } = validateChartValue(value, context);
+    validated.push({ pair, report, findings });
+  }
+
+  // Charts that parsed get a line; a file that did not is reported by pair with its parse finding,
+  // so the report still accounts for every present file. The type predicate is what lets the
+  // printing path read `entry.report.summary` without a non-null assertion at every use.
+  const printable = validated.filter(
+    (entry): entry is { pair: Pair; report: ChartReport; findings: string[] } => entry.report !== null,
+  );
+  const broken = validated.filter(entry => entry.report === null);
+
+  printReport(printable, inventoryResult, options);
+  if (broken.length > 0) {
+    console.log('');
+    for (const { pair, findings } of broken) {
+      console.log(`${pairKey(pair)}  ✗`);
+      for (const finding of findings) console.log(`  - ${finding}`);
+    }
+  }
+
+  let audioFindings: string[] = [];
+  if (options.audio && printable.length > 0) {
+    try {
+      const audio = await audioSection(records, printable);
+      console.log('');
+      for (const line of audio.lines) console.log(line);
+      audioFindings = audio.findings;
+      for (const finding of audioFindings) console.log(`  - ${finding}`);
+    } catch (error) {
+      if (error instanceof CouldNotRead) {
+        console.error(`charts:check --audio — ${error.message}`);
+        return 2;
+      }
+      throw error;
+    }
+  }
+
+  const anyFindings = validated.some(entry => entry.findings.length > 0) || audioFindings.length > 0;
+  // `--chart` asks about one pair, so it must not also fail on the other fifteen: the flag exists to
+  // debug a single chart during authoring, and a run that said "this chart is fine, but fifteen are
+  // missing" would be reporting the phase gate rather than the answer to the question asked.
+  const missingFails = !options.partial && requested === null && inventoryResult.missing.length > 0;
+  const unexpectedFails = requested === null && inventoryResult.unexpected.length > 0;
+
+  if (anyFindings || missingFails || unexpectedFails) {
+    const reasons: string[] = [];
+    if (anyFindings) reasons.push('a chart has findings');
+    if (missingFails) reasons.push(`${inventoryResult.missing.length} pair(s) missing`);
+    if (unexpectedFails) reasons.push(`${inventoryResult.unexpected.length} unexpected file(s)`);
+    console.error(`\ncharts:check — FAILED: ${reasons.join(', ')}`);
+    return 1;
+  }
+
+  console.log(
+    `\ncharts:check — ${printable.length} chart(s) pass every rule` +
+      (options.partial ? ' (--partial)' : '') +
+      (options.audio ? ', with the decoded-audio cross-check' : ''),
+  );
+  return 0;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Entry point                                                                */
+/* -------------------------------------------------------------------------- */
+
+// Run only when executed, so the pure functions above stay importable — the guard
+// `lyra/scripts/check-palette-sync.mjs` uses, and `process.argv[1]` is the script path under `tsx`.
+//
+// **No top-level `await`:** `lyra/package.json` has no `"type": "module"`, so `tsx` transforms this
+// file as CommonJS and rejects top-level await at transform time. `main` is `async` only because
+// `--audio` awaits its two dynamic imports, so the call is wrapped and its rejection re-thrown —
+// an unhandled rejection inside a `.then` would otherwise exit 0 and report a pass.
+if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  void main(process.argv.slice(2)).then(
+    code => process.exit(code),
+    error => {
+      console.error(`charts:check — ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
+      process.exit(2);
+    },
+  );
+}
