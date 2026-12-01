@@ -340,12 +340,30 @@ describe('pendingRowChange finds the change a swipe at this instant could claim'
     assert.equal(pendingRowChange(rows, [], 0)?.index, 0);
   });
 
-  test('a change is claimable from its instant, through its window, and not after', () => {
+  test('the window LEADS the change: claimable from −700 ms up to the instant, never after', () => {
     const window = 700;
-    assert.equal(pendingRowChange(rows, [0], 9999), null, 'before the change, nothing is pending');
-    assert.equal(pendingRowChange(rows, [0], 10000)?.index, 1, 'at the change, it is pending');
-    assert.equal(pendingRowChange(rows, [0], 10000 + window)?.index, 1, 'at the window’s edge, still pending');
-    assert.equal(pendingRowChange(rows, [0], 10000 + window + 1), null, 'past the window, it is gone');
+    assert.equal(
+      pendingRowChange(rows, [0], 10000 - window - 1),
+      null,
+      'before the window opens, nothing is pending',
+    );
+    assert.equal(pendingRowChange(rows, [0], 10000 - window)?.index, 1, 'at the window’s opening edge, pending');
+    assert.equal(pendingRowChange(rows, [0], 9999)?.index, 1, 'inside the window, pending');
+    assert.equal(pendingRowChange(rows, [0], 10000)?.index, 1, 'at the change instant, still claimable');
+    assert.equal(
+      pendingRowChange(rows, [0], 10001),
+      null,
+      'one ms after the change, the count has taken effect and the claim is gone',
+    );
+  });
+
+  test('a late claim is impossible by construction, which is what keeps notes still', () => {
+    // A trailing window would append a history entry at the authored instant and therefore re-lane
+    // notes the player had already seen — and possibly already been judged on. The leading window
+    // removes that class of bug rather than documenting it.
+    for (const late of [10001, 10500, 12000]) {
+      assert.equal(pendingRowChange(rows, [0], late), null, `a swipe at ${late} ms must claim nothing`);
+    }
   });
 
   test('a claimed change is not offered again', () => {

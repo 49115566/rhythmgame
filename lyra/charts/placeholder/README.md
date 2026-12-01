@@ -75,11 +75,40 @@ quote this feature implements describes compression on a *missed* up slide and s
 down slide, so contracting in one step at a section boundary invents nothing. `lyra/docs/wireframe-mapping.md`
 records that as the open question it is.
 
+A change is claimed by a swipe in `[change − 700 ms, change]` — the window **leads** the change and
+closes on it. A trailing window would re-lane notes the player had already seen, so the leading one
+is the only shape that keeps a note still once it is on screen.
+
 Both the previous numbers and these describe the **authored** chart. A player who misses a row
 change gets a folded variant instead — the same notes, with the lanes they could not reach
-compressed onto the middle lane they have (`src/game/rows.ts#compressLane`) — and that variant can
-have a same-lane gap below 357 ms. That is the documented cost of missing a slide: the quote asks
-for a *consistent* chart, not an easy one, so the generator asserts this gap on authored lanes only.
+compressed onto the middle lane they have (`src/game/rows.ts#compressLane`).
+
+### What a missed change costs, measured
+
+The generator folds the chart at every count a player could be stuck at and prints the result, and
+the answer is not the comfortable one. This chart's holds are **1231 ms** long (they come from a
+whole bass run plus its ring, see the header) while notes arrive every ~178 ms. Two lanes cannot hold
+six notes a second *and* a sustain, so a compressed chart has notes landing while a hold still rings
+in the same lane:
+
+| count the player is stuck at | worst same-lane gap | notes landing inside a ringing hold |
+|---|---|---|
+| 2 rows | −1053 ms | 8 |
+| 3 rows | −1053 ms | 4 |
+| 4 rows | −1053 ms | 4 |
+| 5 rows | −160 ms | 2 |
+| 6 rows (authored) | 357 ms | 0 |
+
+The overlap is **ambiguous rather than unplayable**: the engine has one target per lane, and a second
+pointer can claim the incoming note while `holdPointers` keeps the holding finger out of the way. But
+it is a real cost of missing a slide, and **no lane assignment removes it** — the collision is a
+function of the notes' *times*, and the row model deliberately does not change when a note happens.
+Removing it would mean shortening the derived holds or thinning the chart, both of which are phase 9
+decisions about the material rather than consequences of this feature.
+
+That is why the fold is a pure function and nothing more: the quote asks for a **consistent** chart,
+not an easy one, and `assertChart` asserts the same-lane gap on the authored lanes while the report
+measures what the compressed ones actually do.
 
 All **six** lanes are used, because the generator's walk spreads over every lane live at each note's
 own instant, and verse B climbs to six. `chart.test.ts` asserts every lane carries at least one note.

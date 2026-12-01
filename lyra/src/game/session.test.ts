@@ -1403,27 +1403,34 @@ describe('rows — a swipe claims a charted change, a miss leaves the chart fold
     );
   });
 
-  test('an up swipe inside the window claims the change and adds the lane', () => {
-    let state = playTo(rowsSession(), 10000);
+  test('an up swipe inside the window claims the change, and the lane arrives at the change', () => {
+    let state = playTo(rowsSession(), 9800);
     assert.equal(rowCount(state), 2);
 
-    state = sweep(state, -300, 10020);
-
-    assert.equal(rowCount(state), 3);
+    // The window leads the change, so the swipe lands *before* 10 000 ms.
+    state = sweep(state, -300, 9800);
     assert.deepEqual(state.claimedRowChanges, [0, 1]);
-    // The history records the change's **authored** instant, not the swipe's — so two players who
-    // make the same change hold identical histories however far apart their fingers landed.
+    // The claim is recorded at the change's **authored** instant, not the swipe's — so two players
+    // who make the same change hold identical histories however far apart their fingers landed.
     assert.deepEqual(state.rowHistory, [
       { timeMs: 0, count: 2 },
       { timeMs: 10000, count: 3 },
     ]);
+    // Claiming early does not raise the count early: the count is a property of *time*, so it
+    // arrives when the chart says it does and not a frame before.
+    assert.equal(rowCount(state), 2);
+
+    state = playTo(state, 10000);
+    assert.equal(rowCount(state), 3);
   });
 
   test('a claimed change leaves the chart unfolded: the new lane keeps its notes', () => {
-    let state = playTo(rowsSession(), 10000);
-    state = sweep(state, -300, 10020);
+    // The fold is applied over the whole timeline at claim time, so this holds at the swipe's
+    // instant rather than only after the change has passed.
+    let state = playTo(rowsSession(), 9800);
+    state = sweep(state, -300, 9800);
 
-    // Notes 2 and 3 were authored in lane 2 — live now, so they stay there.
+    // Notes 2 and 3 were authored in lane 2 — live once the change takes effect, so they stay there.
     assert.equal(state.notes[2].geometry, LANES[2]);
     assert.equal(state.notes[3].geometry, LANES[2]);
     // And the lane the player already had is untouched, which is the prefix property.
@@ -1451,76 +1458,83 @@ describe('rows — a swipe claims a charted change, a miss leaves the chart fold
     assert.equal(playTo(state, 11000).notes[2].geometry, LANES[0]);
   });
 
-  test('a swipe outside the window claims nothing', () => {
-    // 800 ms after the change is past `ROW_SWIPE_WINDOW_MS`; the change is simply missed.
-    let state = playTo(rowsSession(), 10800);
-    state = sweep(state, -300, 10820);
-    assert.equal(rowCount(state), 2);
+  test('a swipe after the change claims nothing — the count has already taken effect', () => {
+    // The window closes *on* the change. A trailing window would let a late claim append a history
+    // entry at the authored instant and re-lane notes the player had already seen, so it is the
+    // property under test rather than an arbitrary boundary.
+    for (const late of [10001, 10500, 10800]) {
+      let state = playTo(rowsSession(), late);
+      state = sweep(state, -300, late);
+      assert.equal(rowCount(state), 2, `a swipe at ${late} ms must not change the count`);
+      assert.deepEqual(state.claimedRowChanges, [0], `a swipe at ${late} ms must claim nothing`);
+    }
+  });
+
+  test('a swipe before the window opens claims nothing', () => {
+    // The window opens 700 ms before the change; 800 ms before it there is nothing to claim.
+    let state = playTo(rowsSession(), 9200);
+    state = sweep(state, -300, 9200);
     assert.deepEqual(state.claimedRowChanges, [0]);
   });
 
-  test('a swipe before the change claims nothing', () => {
-    let state = playTo(rowsSession(), 9000);
-    state = sweep(state, -300, 9020);
-    assert.equal(rowCount(state), 2);
-  });
-
-  test('a swipe in the wrong direction claims nothing, and the change stays missable', () => {
+  test('a swipe in the wrong direction claims nothing, and the change stays claimable', () => {
     // A down swipe during an up change is not "the change in the wrong direction": there is
     // nothing to claim, and treating it as one would let a player skip the mechanic.
-    let state = playTo(rowsSession(), 10000);
-    state = sweep(state, 300, 10020);
+    let state = playTo(rowsSession(), 9800);
+    state = sweep(state, 300, 9800);
     assert.deepEqual(state.claimedRowChanges, [0]);
-    assert.equal(rowCount(state), 2);
+    assert.equal(rowCount(playTo(state, 10000)), 2);
 
-    // And the correct swipe still works afterwards.
-    state = sweep(state, -300, 10040);
-    assert.equal(rowCount(state), 3);
+    // And the correct swipe still works afterwards, inside the same window.
+    state = sweep(state, -300, 9900);
+    assert.equal(rowCount(playTo(state, 10000)), 3);
   });
 
   test('a change can only be claimed once', () => {
-    let state = playTo(rowsSession(), 10000);
-    state = sweep(state, -300, 10020);
+    let state = playTo(rowsSession(), 9700);
+    state = sweep(state, -300, 9700);
     const claimed = state.claimedRowChanges.length;
 
-    state = sweep(state, -300, 10040, 2);
+    state = sweep(state, -300, 9900, 2);
     assert.equal(state.claimedRowChanges.length, claimed);
-    assert.equal(rowCount(state), 3);
+    assert.equal(rowCount(playTo(state, 10000)), 3);
   });
 
   test('a diagonal slide is not a row change — the note gesture wins', () => {
-    let state = playTo(rowsSession(), 10000);
+    let state = playTo(rowsSession(), 9800);
     // 300 px vertical against 250 px horizontal is inside the 2:1 band: a lane slide, not a row swipe.
     const point = { x: 800, y: 480 };
-    state = input(state, down(point, 10020, 1));
+    state = input(state, down(point, 9800, 1));
     for (let step = 1; step <= 5; step += 1) {
-      state = input(state, move({ x: 800 + (250 * step) / 5, y: 480 - (300 * step) / 5 }, 10020 + step * 12));
+      state = input(state, move({ x: 800 + (250 * step) / 5, y: 480 - (300 * step) / 5 }, 9800 + step * 12));
     }
     assert.deepEqual(state.claimedRowChanges, [0]);
   });
 
   test('a slow drag is not a row change', () => {
-    let state = playTo(rowsSession(), 10000);
+    let state = playTo(rowsSession(), 9000);
     const point = { x: 800, y: 480 };
-    state = input(state, down(point, 10020));
+    state = input(state, down(point, 9000));
     for (let step = 1; step <= 5; step += 1) {
       // 300 px over 1000 ms is far under 700 px/s.
-      state = input(state, move({ x: 800, y: 480 - (300 * step) / 5 }, 10020 + step * 200));
+      state = input(state, move({ x: 800, y: 480 - (300 * step) / 5 }, 9000 + step * 200));
     }
     assert.deepEqual(state.claimedRowChanges, [0]);
   });
 
   test('a sample that claims a note never becomes a row change', () => {
     /*
-     * Claim order is load-bearing. A note at 10 000 ms in lane 0 is pressed with a fast upward
-     * sweep that would otherwise satisfy the row recogniser; the note must win, because a slide
-     * up a lane is a note gesture and the row change is only what a *spare* sample means.
+     * Claim order is load-bearing. A note at 10 000 ms in lane 0 is pressed inside the row
+     * change's window with a fast upward sweep that would otherwise satisfy the recogniser; the
+     * note must win, because a slide up a lane is a note gesture and a row change is only what a
+     * *spare* sample means.
      */
     const atChange = note(0, { timeMs: 10000, lane: 0 });
-    let state = playTo(session({ notes: [atChange], rowTimeline: TIMELINE }), 10000);
+    let state = playTo(session({ notes: [atChange], rowTimeline: TIMELINE }), 9930);
     // The sweep starts **on the note's target**, which is what makes it a gesture that could have
-    // hit the note rather than one that merely shares an instant with it.
-    state = sweep(state, -300, 10000, 1, atChange.target);
+    // hit the note rather than one that merely shares an instant with it. It runs 9930 → 9990, so
+    // every sample is inside the change's window.
+    state = sweep(state, -300, 9930, 1, atChange.target);
 
     assert.equal(state.judgements[0] !== undefined, true, 'the note must be judged');
     assert.deepEqual(state.claimedRowChanges, [0], 'and the row change must not have been claimed');
@@ -1528,8 +1542,8 @@ describe('rows — a swipe claims a charted change, a miss leaves the chart fold
 
   test('the folds keep the judgement-count invariant intact', () => {
     // A fold re-lanes; it must never add, drop or renumber a note, or `result()` would throw.
-    let state = playTo(rowsSession(), 10000);
-    state = sweep(state, -300, 10020);
+    let state = playTo(rowsSession(), 9800);
+    state = sweep(state, -300, 9800);
     state = playTo(state, 20000);
 
     assert.equal(state.status, 'cleared');
@@ -1548,10 +1562,21 @@ describe('rows — a swipe claims a charted change, a miss leaves the chart fold
     assert.equal(JSON.stringify(playerA.notes), JSON.stringify(playerB.notes));
   });
 
+  test('two players who make the same change hold byte-identical notes', () => {
+    // The other half of the quote's promise, and the stronger one: the history records the
+    // *authored* instant, so where the finger landed cannot leak into the chart.
+    const makeIt = (swipeAt: number) => {
+      let state = playTo(rowsSession(), swipeAt);
+      state = sweep(state, -300, swipeAt);
+      return playTo(state, 14000);
+    };
+    assert.equal(JSON.stringify(makeIt(9500).notes), JSON.stringify(makeIt(9950).notes));
+  });
+
   test('a player who makes the change holds different notes from one who missed it', () => {
     const missed = playTo(rowsSession(), 14000);
-    let claimed = playTo(rowsSession(), 10000);
-    claimed = sweep(claimed, -300, 10020);
+    let claimed = playTo(rowsSession(), 9800);
+    claimed = sweep(claimed, -300, 9800);
     claimed = playTo(claimed, 14000);
 
     assert.notEqual(JSON.stringify(missed.notes), JSON.stringify(claimed.notes));
@@ -1562,8 +1587,9 @@ describe('rows — a swipe claims a charted change, a miss leaves the chart fold
   });
 
   test('restart re-seeds the history from the chart, not from the previous run', () => {
-    let state = playTo(rowsSession(), 10000);
-    state = sweep(state, -300, 10020);
+    let state = playTo(rowsSession(), 9800);
+    state = sweep(state, -300, 9800);
+    state = playTo(state, 10000);
     assert.equal(rowCount(state), 3);
 
     const restarted = restart(state);
@@ -1573,18 +1599,21 @@ describe('rows — a swipe claims a charted change, a miss leaves the chart fold
   });
 
   test('a paused run records no swipe', () => {
-    let state = playTo(rowsSession(), 10000);
+    let state = playTo(rowsSession(), 9800);
     state = pause(state);
     const before = state.claimedRowChanges.length;
 
-    state = sweep(state, -300, 10020);
+    state = sweep(state, -300, 9800);
     assert.equal(state.claimedRowChanges.length, before);
   });
 
   test('activeLaneIndicesFor reports the lanes the player has, as a prefix', () => {
     const state = rowsSession();
     assert.deepEqual(activeLaneIndicesFor(state), [0, 1]);
-    const claimed = sweep(playTo(rowsSession(), 10000), -300, 10020);
+
+    let claimed = playTo(rowsSession(), 9800);
+    claimed = sweep(claimed, -300, 9800);
+    claimed = playTo(claimed, 10000);
     assert.deepEqual(activeLaneIndicesFor(claimed), [0, 1, 2]);
   });
 });

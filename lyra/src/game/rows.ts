@@ -300,16 +300,9 @@ export function notesForRowHistory(
  *
  * A row change is something the player *does*, so the only way "missed the slide" can mean
  * anything is if there is a bounded interval in which a swipe counts. That interval is
- * `[change.timeMs, change.timeMs + ROW_SWIPE_WINDOW_MS]`: a swipe inside it claims the change, a
- * swipe after it is ignored, and a change nobody claimed simply never enters the player's history.
- *
- * `claimed` is a list of **indices into the chart timeline**, not times, so a claim cannot be
- * confused with an instant and a chart with two changes at one time (which `chart.ts` forbids) is
- * not a case this has to reason about.
- *
- * Several changes can be claimable at once when a chart steps a row a bar apart and the player
- * skipped a bar; the **earliest** unclaimed one wins, which is the one nearest to what they were
- * asked to do, and the choice is a total order rather than a lookup order.
+ * `[change.timeMs − ROW_SWIPE_WINDOW_MS, change.timeMs]` — it **leads** the change and closes on
+ * it, so a claim is always made before the count takes effect. See `ROW_SWIPE_WINDOW_MS` for why a
+ * trailing window would let a late claim re-lane notes the player had already played.
  *
  * # Why each claim adopts the change's own count
  *
@@ -349,6 +342,10 @@ export function directionOfChange(timeline: readonly RowChange[], index: number)
  * Index 0 is always considered claimed by the caller (the run opens *in* that count), which is
  * why `claimed` normally contains `0` — this function does not special-case it, so a caller that
  * wants to model "nothing claimed" can pass `[]` and get the opening change back.
+ *
+ * Several changes can be claimable at once when a chart steps a row less than a window apart; the
+ * **earliest** unclaimed one wins, which is the one nearest to what the player was asked to do
+ * first, and the choice is a total order rather than a lookup order.
  */
 export function pendingRowChange(
   timeline: readonly RowChange[],
@@ -359,8 +356,9 @@ export function pendingRowChange(
 
   for (const [index, change] of timeline.entries()) {
     if (claimed.includes(index)) continue;
-    if (timeMs < change.timeMs) continue;
-    if (timeMs > change.timeMs + ROW_SWIPE_WINDOW_MS) continue;
+    // The window **leads** the change and closes on it: `[change − window, change]`.
+    if (timeMs > change.timeMs) continue;
+    if (timeMs < change.timeMs - ROW_SWIPE_WINDOW_MS) continue;
     return { index, change, direction: directionOfChange(timeline, index) };
   }
   return null;
@@ -371,17 +369,21 @@ export function pendingRowChange(
 /* -------------------------------------------------------------------------- */
 
 /**
- * `Tuning choice:` how long the player has to claim a charted row change, from the instant the
- * chart changes the count, in ms.
+ * `Tuning choice:` how early the player may swipe to claim a charted row change, in ms — the
+ * window runs `[change.timeMs − ROW_SWIPE_WINDOW_MS, change.timeMs]`.
  *
- * 700 ms is a shade under two beats at 168 BPM (714 ms), and the window opens **at** the chart's
- * change and closes 700 ms later. That is the whole of the deadline's job: a swipe inside it
- * claims the change, a swipe after it is ignored, and a change nobody claimed is simply never
- * recorded. Nothing else has to happen at the deadline — see `notesForRowHistory`, which needs
- * only the history — so `advanceTo` gains no new event and stays idempotent by construction.
+ * # Why the window *leads* the change rather than following it
  *
- * A window instead of an instant because a row swipe is a body movement, not a hit: it has to be
- * possible to read the change off the music and still land it.
+ * The change takes effect at its authored instant: from `change.timeMs` on, notes fold against the
+ * new count. So a claim made **before** that instant is the only one that cannot rewrite history.
+ * A claim made *after* it would append a history entry at the authored instant and therefore
+ * re-lane notes the player had already seen and possibly already been judged on — a note would
+ * jump lanes mid-flight, and a judgement already filed against the folded target would sit under a
+ * different lane than the one drawn. Leading the window removes that class of bug by construction.
+ *
+ * It is also the honest shape of the mechanic: a row change is a movement you *anticipate* from the
+ * music, not one you react to a frame after it has gone by. 700 ms is a shade under two beats at
+ * 168 BPM (714 ms), so it is a bar-level cue rather than a twitch.
  */
 export const ROW_SWIPE_WINDOW_MS = 700;
 

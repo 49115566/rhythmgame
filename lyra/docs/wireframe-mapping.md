@@ -221,22 +221,33 @@ lane count is the minimum change that makes the rule implementable.
 2. **`middleLaneOf` breaks ties downward.** An even live count has two middle lanes and the lower
    one takes the fold (4 → lane 1, not 2). The quote does not say which; the choice is stated in
    `rows.ts` so it is a decision rather than an accident.
-3. **A compression can violate the same-lane gap.** Two notes 1428 ms apart in different lanes can
-   fold to within a couple of hundred ms in the middle one. That is the documented cost of missing a
-   slide — the rule asks for a *consistent* chart, not an easy one — and the generator asserts the
-   gap on authored lanes only.
-4. **A down slide is unspecified.** The quote describes compression on a missed **up** slide and says
+3. **A compression can put a note inside a ringing hold.** The fold is a function of the notes'
+   **times**, and this chart's holds are 1231 ms long (derived from a whole bass run plus its ring)
+   against notes arriving every ~178 ms. Two lanes cannot hold six notes a second *and* a sustain,
+   so a compressed chart has notes landing while a hold still rings in the same lane — 8 of them at
+   two rows, 4 at three and four, 2 at five. It is ambiguous to a player rather than unplayable by
+   any rule the engine enforces (a second pointer can claim the note, and `holdPointers` keeps the
+   holding finger out of the way), and **no lane assignment fixes it**: the collision comes from
+   note timing, which the row model deliberately does not change. The generator prints the figure
+   for every reachable count on each run (`npm run charts:placeholder`) so the cost is measured
+   rather than assumed.
+4. **The claim window leads the change.** A swipe claims a change in
+   `[change − 700 ms, change]` — never after it. A *trailing* window would append a history entry at
+   the change's authored instant and therefore re-lane notes the player had already seen and
+   possibly already been judged on, so the leading window removes that class of bug by construction.
+   It also suits the mechanic: a row change is anticipated from the music, not reacted to.
+5. **A down slide is unspecified.** The quote describes compression on a missed **up** slide and says
    nothing about a successful or missed down swipe. The build lets a down change be claimed exactly
    as an up one (the recogniser needs no direction rule beyond the change's own), and the placeholder
    chart contracts in one step at a section boundary rather than stepping down a bar. Both are
    readings, not quotes.
-5. **A missed change is permanent for the song's remainder.** The player stays at the count they had,
+6. **A missed change is permanent for the song's remainder.** The player stays at the count they had,
    so a later change that asks for a *lower* count is already satisfied — they are simply never asked
    to swipe for it. There is no catch-up mechanic, which follows from the quote's own
    "compress down to whatever lanes are available" rather than from a decision here.
-6. **The row change has a static swap, not an animation.** Rails and targets appear and disappear on
-   the frame the claim lands. Phase 8 owns motion and its performance pass; a transition here would
-   be that phase's work done blind.
+7. **The row change has a static swap, not an animation.** Rails and targets appear and disappear on
+   the frame the change takes effect. Phase 8 owns motion and its performance pass; a transition here
+   would be that phase's work done blind.
 
 ### Gameplay — the playfield's production art → `wireframes/01_gameplay_screen.json`
 

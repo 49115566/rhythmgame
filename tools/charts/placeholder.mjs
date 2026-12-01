@@ -120,6 +120,27 @@ const LANE_COUNT = 6;
 
 /** `@/game/rows.ts#ROW_COUNT_MIN` — below two lanes there is no lane to fold a missed slide onto. */
 const ROW_COUNT_MIN = 2;
+
+/**
+ * `@/game/rows.ts#ROW_SWIPE_WINDOW_MS` — how early a charted row change may be claimed, in ms.
+ *
+ * The window **leads** the change (`[change − window, change]`), so it never re-lanes a note the
+ * player has already seen. Restated here because this is a `.mjs` tool that does not go through the
+ * TS path aliases, and because the report below names it when it explains what a missed change costs.
+ */
+const ROW_SWIPE_WINDOW_MS = 700;
+
+/** `@/game/rows.ts#middleLaneOf` — the lane a folded note lands on. */
+const middleLaneOf = count => Math.floor((count - 1) / 2);
+
+/**
+ * `@/game/rows.ts#compressLane` — a note's lane once the player's count is known.
+ *
+ * The single most important function in this file, because it is what a *missed* row change does to
+ * the chart. Restated in JS (like `ROW_COUNT_MIN` above) so the generator can check its own output
+ * against the same rule the game applies, without going through TypeScript.
+ */
+const compressLane = (lane, available) => (lane < available ? lane : middleLaneOf(available));
 /**
  * `@/game/geometry#LANE_ORDER`, spelled out because this is a `.mjs` tool that does not go through
  * the TypeScript path aliases. The order is load-bearing and must match exactly: the four corners
@@ -375,23 +396,35 @@ function buildSourceNotes(events, meta) {
 /**
  * Assign every note a lane, and break notes lane 0 without consuming occupancy.
  *
- * Pure and deterministic: `freeAt` starts at zero of the song, the pick is
- * "smallest free time, then lowest index", and nothing here reads a clock or a random source.
- * Throws rather than dropping a note when every lane is busy — a chart that quietly lost notes
- * would make the density report describe a different chart.
+ * Pure and deterministic: the pick is "smallest free time, then lowest index", and nothing here
+ * reads a clock or a random source. Throws rather than dropping a note when no lane is free — a
+ * chart that quietly lost notes would make the density report describe a different chart.
  *
  * # The row count is the lane count — schema v2
  *
  * A note may only author a lane that is **live at its own time**, so the search runs over
- * `0 … rowCountAt(rows, note.timeMs) − 1` rather than over all six. That is not a restriction
- * added for safety: it is what makes the chart say what it means. A note at 10 s in the
- * three-row verse is authored `lane: 2` because three rows exist there, and the run folds it
- * against the player's own count if they missed the slide that got them to three.
+ * `0 … rowCountAt(rows, note.timeMs) − 1`. A note at 10 s in the three-row verse is authored
+ * `lane: 2` because three rows exist there, and a player who missed the slide to three has it
+ * folded onto the middle lane they hold instead.
  *
- * `freeAt` stays sized to the **whole layout**, not to the section's count, and that is the
- * point: occupancy is a property of the physical lane, so it survives a row change without being
- * recomputed. Growing from three rows to four leaves the three lanes' busy times exactly where
- * they were, and the new lane starts free.
+ * `freeAt` stays sized to the **whole layout**, not to the section's count: occupancy is a property
+ * of the physical lane, so it survives a row change without being recomputed. Growing from three
+ * rows to four leaves the three lanes' busy times exactly where they were, and the new lane starts
+ * free.
+ *
+ * # Why this optimises the *authored* chart and not every compressed one
+ *
+ * The tempting refinement is to choose lanes so that every possible fold is also gap-clean — give a
+ * note every lane it could collapse into and require them all free. It does not work on this song,
+ * and the reason is worth recording because it is a fact about the material rather than about the
+ * algorithm: the holds are **1231 ms** long (the generator derives them from a whole bass run plus
+ * its ring, see the header) and notes arrive every ~178 ms. Two lanes cannot hold six notes per
+ * second *and* a sustain; no lane choice fixes that, because the fold is a function of the notes'
+ * **times**, which the row model does not change.
+ *
+ * So the authored chart is made playable by construction, the fold stays a pure function (which is
+ * what the quote actually requires — a *consistent* chart, not an easy one), and `assertChart`
+ * measures and reports what compression costs rather than pretending it costs nothing.
  */
 function assignLanes(sources, rows) {
   const freeAt = new Array(LANE_COUNT).fill(0);
@@ -429,6 +462,54 @@ function assignLanes(sources, rows) {
   }
 
   return notes;
+}
+
+/**
+ * Fold the authored chart at every count a player could be stuck at, and measure the result.
+ *
+ * Exported into `assertChart`'s contract rather than left to a comment: the quote's requirement is
+ * that a missed slide gives **the same chart** to two players, and the only way to be sure the fold
+ * is exercised at all is to fold it. Returns one entry per reachable count, each with the worst
+ * same-lane gap and how many holds overlap a following note in their own lane.
+ *
+ * "Reachable" is every count from `ROW_COUNT_MIN` up to the count the timeline has reached at that
+ * note's instant — a player can be stuck at any of them, and a later change that raises the count
+ * cannot retroactively help notes already played.
+ */
+function foldReport(notes, rows) {
+  const report = [];
+  for (let cap = ROW_COUNT_MIN; cap <= LANE_COUNT; cap += 1) {
+    const byLane = new Map();
+    for (const note of notes) {
+      if (note.type === 'break') continue;
+      const live = Math.min(cap, rowCountAt(rows, note.timeMs));
+      const lane = compressLane(note.lane, live);
+      if (!byLane.has(lane)) byLane.set(lane, []);
+      byLane.get(lane).push(note);
+    }
+
+    let worstGapMs = Number.POSITIVE_INFINITY;
+    let worst = null;
+    let holdOverlaps = 0;
+    let sameInstant = 0;
+    for (const [lane, inLane] of byLane) {
+      for (let k = 1; k < inLane.length; k += 1) {
+        const previous = inLane[k - 1];
+        const current = inLane[k];
+        const previousEnd = previous.timeMs + (previous.durationMs ?? 0);
+        const gap = current.timeMs - previousEnd;
+        if (gap < worstGapMs) {
+          worstGapMs = gap;
+          worst = `${LANE_ORDER_NAMES[lane]}: ${previous.type} @ ${previous.timeMs} → ${current.type} @ ${current.timeMs}`;
+        }
+        if (gap < 0) holdOverlaps += 1;
+        if (current.timeMs === previous.timeMs) sameInstant += 1;
+      }
+    }
+
+    report.push({ cap, worstGapMs, worst, holdOverlaps, sameInstant });
+  }
+  return report;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -617,8 +698,14 @@ function serialiseChart(header, rows, notes) {
  *
  * Printed rather than stored: the chart file is the record, and a second copy of these
  * facts in a comment would be a number that can drift.
+ *
+ * Since the row model it also prints **what a missed row change costs** (`foldReport`): the worst
+ * same-lane gap and the number of overlapping holds at every count a player could be stuck at. Those
+ * numbers are the honest answer to "is the compressed chart playable", and printing them is what
+ * stops the feature from looking free. The authored chart is gap-clean by construction; a compressed
+ * one is not, and the report says how much rather than leaving it to be discovered on the phone.
  */
-function report(notes) {
+function report(notes, rows) {
   const counts = {};
   for (const note of notes) counts[note.type] = (counts[note.type] ?? 0) + 1;
 
@@ -660,14 +747,42 @@ function report(notes) {
     peak = Math.max(peak, live);
   }
 
-  return [
+  const lines = [
     `${notes.length} notes over ${spanSeconds.toFixed(3)} s — ${(notes.length / spanSeconds).toFixed(2)} notes/s`,
     `types: ${['tap', 'hold', 'slide', 'flick', 'break'].map(type => `${type} ${counts[type] ?? 0}`).join(', ')}`,
     `lanes: ${laneCounts.map((count, lane) => `${LANE_ORDER_NAMES[lane]} ${count}`).join(', ')}`,
+    `rows: ${rows.map(change => `${change.timeMs} ms → ${change.count}`).join(', ')}`,
     `first note ${firstMs} ms, last note ${lastMs} ms, last note end ${lastEndMs} ms`,
     `min same-lane gap ${minStartGapMs} ms between starts, ${minEndGapMs} ms after the previous end`,
     `peak simultaneous notes ${peak}, minimum lane gap enforced ${MIN_LANE_GAP_MS} ms`,
   ];
+
+  lines.push(
+    'if a row change is missed the chart folds — worst same-lane gap, per count a player can be stuck at:',
+  );
+  for (const entry of foldReport(notes, rows)) {
+    /*
+     * A negative gap means a hold's body is still ringing when the next note arrives **in the same
+     * lane** — and since a lane has one target, that note's target is the same point the held
+     * finger is on. It is not unplayable by any rule the engine enforces (a second pointer can
+     * claim it, and `holdPointers` keeps the holding finger out of the way), but it is ambiguous to
+     * a player, and the honest label says so rather than calling it "harder".
+     *
+     * It is also not fixable by lane choice: the holds are derived at 1231 ms from a whole bass run
+     * (see the header), and two lanes cannot hold six notes a second *and* a sustain. Making the
+     * fold playable in that case would mean changing the notes' times, which the row model
+     * deliberately does not do.
+     */
+    const verdict =
+      entry.holdOverlaps === 0
+        ? 'no overlapping holds'
+        : `${entry.holdOverlaps} note(s) land inside a ringing hold in their lane — ambiguous, not unplayable`;
+    lines.push(
+      `   capped at ${entry.cap} rows: worst gap ${entry.worstGapMs} ms (${entry.worst ?? 'no same-lane pair'}) — ${verdict}`,
+    );
+  }
+
+  return lines;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -731,14 +846,14 @@ function main(argv) {
       process.exit(1);
     }
     console.log(`✓ ${path.relative(REPO_ROOT, OUT_FILE)} matches the generator, byte for byte`);
-    for (const line of report(notes)) console.log(`  · ${line}`);
+    for (const line of report(notes, rows)) console.log(`  · ${line}`);
     return;
   }
 
   mkdirSync(path.dirname(OUT_FILE), { recursive: true });
   writeFileSync(OUT_FILE, text);
   console.log(`wrote ${path.relative(REPO_ROOT, OUT_FILE)}`);
-  for (const line of report(notes)) console.log(`  · ${line}`);
+  for (const line of report(notes, rows)) console.log(`  · ${line}`);
 }
 
 main(process.argv.slice(2));
