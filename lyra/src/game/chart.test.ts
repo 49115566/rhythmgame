@@ -725,7 +725,7 @@ describe('resolveSong', () => {
           chart,
           travelMs,
         }),
-      /note 4 is at 62000 ms after the chart offset 3000 ms, outside the song's 0–60000 ms/,
+      /note 4 is at 62000 ms after the chart offset 3000 ms plus the player offset 0 ms, outside the song's 0–60000 ms/,
     );
   });
 
@@ -746,7 +746,7 @@ describe('resolveSong', () => {
           travelMs,
         }),
       // Shifted: the hold is at 59000 and ends at 61000.
-      /note 1 is a hold ending at 61000 ms after the chart offset 2000 ms, past the song's 60000 ms/,
+      /note 1 is a hold ending at 61000 ms after the chart offset 2000 ms plus the player offset 0 ms, past the song's 60000 ms/,
     );
   });
 

@@ -186,12 +186,21 @@ export function chartFor(songId: SongId, difficulty: DifficultyId): Chart | unde
  * `layout` is optional and forwarded straight to `resolveSong`, so a caller that does not
  * know the canvas width gets the reference layout and every phase-3 call site keeps
  * working. `game.tsx` passes `gameplayLayout(metrics.canvas.width)`.
+ *
+ * `playerOffsetMs` is milestone 11's addition, and it follows the same additive discipline:
+ * optional and last, so every existing call site means what it meant. It is the player's
+ * Offset setting, forwarded to `resolveSong` where it is summed with the chart's author
+ * offset into one shift. **This file is one beyond milestone 11's declared list** and cannot
+ * be avoided: `app/game.tsx` reaches `resolveSong` only through here, and resolving in the
+ * route would mean importing the charts and the registry into `/game` — the coupling this
+ * module exists to prevent (see the header).
  */
 export function loadPlayableSong(
   songId: SongId,
   difficulty: DifficultyId,
   travelMs: number,
   layout?: GameplayLayout,
+  playerOffsetMs = 0,
 ): LoadedSong {
   const chart = chartFor(songId, difficulty);
   if (chart === undefined) throw new MissingChartError(songId, difficulty);
@@ -199,6 +208,6 @@ export function loadPlayableSong(
   const song = SONGS[songId];
   return {
     audio: song.audio,
-    ...resolveSong({ meta: song.meta, chart, travelMs, layout }),
+    ...resolveSong({ meta: song.meta, chart, travelMs, layout, playerOffsetMs }),
   };
 }
