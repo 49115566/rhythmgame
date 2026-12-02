@@ -196,7 +196,7 @@ import { formatScore } from '@/game/handoff';
 import { appStateOf, interruptionFor, type InterruptionAppState, type PauseReason } from '@/game/interruptions';
 import { loadPlayableSong, MissingChartError, type LoadedSong } from '@/game/playable';
 import { advanceTo, endSession, input, pause, resume, rowCount, start, type GameplayState } from '@/game/session';
-import { clearRun, clearResult, pending, publish, recordResult, recordReward, subscribe, take } from '@/game/sessionStore';
+import { beginRun, clearRun, pending, publish, recordResult, recordReward, subscribe, take } from '@/game/sessionStore';
 import { NOTE_SPEED_DEFAULT, judgementWindowsFor, travelMsFor } from '@/game/tuning';
 import type { Judgement, NoteInstance } from '@/game/types';
 import { useSongClock, type ClockIngestObservation } from '@/game/useSongClock';
@@ -1044,14 +1044,22 @@ function GameSession({
    * refusal rather than a stale menu). The card is deliberately *not* cleared:
    * `clearRun` leaves it, because `/results` is about to read it.
    *
-   * The card **is** cleared on the way in (`clearResult`), and that is the other half of one
-   * rule: "exactly one card" is a guarantee about a run, not about an app session. Without it
-   * a second song would find the first song's card — and its reward — still in the slot, the
-   * handoff below would decline to record, and the player would be left on a finished
-   * playfield. The unmount still leaves both alone, for the reason above.
+   * The card **is** cleared on the way in, and that is the other half of one rule: "exactly one
+   * card" is a guarantee about a run, not about an app session. Without it a second song would find
+   * the first song's card — and its reward — still in the slot, the handoff below would decline to
+   * record, and the player would be left on a finished playfield. The unmount still leaves both
+   * alone, for the reason above.
+   *
+   * `beginRun()` does the clearing and hands back **this run's token**. The token is what the
+   * handoff passes to `recordResult`, so the slot is scoped to this run rather than to "whatever
+   * arrived first" — the reported "the results screen only shows the first song's results" was a
+   * second run whose handoff found the first run's card still in place and was refused as a
+   * duplicate. With a token, a stale handoff is refused and this run's is always accepted, and the
+   * clearing travels with the minting instead of depending on this effect having run.
    */
+  const runTokenRef = useRef<number | null>(null);
   useEffect(() => {
-    clearResult();
+    runTokenRef.current = beginRun();
     return clearRun;
   }, []);
 
@@ -1674,7 +1682,7 @@ function GameSession({
     const ended = endSession(state, 'handoff', Date.now());
     if (ended.result === null) return;
 
-    if (!recordResult(ended.result)) return;
+    if (!recordResult(ended.result, runTokenRef.current ?? undefined)) return;
     handoffRef.current = true;
     // The reward is hoisted so the run's own income can be logged beside the award it was paid
     // from: `RunEntry.coins` is `RunReward.coinsFromRun` (the run's own income, not the mission

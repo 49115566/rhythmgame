@@ -179,7 +179,8 @@ describe('the screen reads both stores on their documented shapes', () => {
   });
 
   test('the card comes from the session store, which is not subscribed', () => {
-    // `recordResult` keeps the first card, so it cannot change under the mount; subscribing would
+    // `recordResult` keeps the first card **of the current run** — the store scopes the slot with a
+    // token minted when a run begins — so it cannot change under the mount; subscribing would
     // re-render the card on every coin or setting change for a value outside the notifying slice.
     assert.ok(/from '@\/game\/sessionStore'/.test(SCREEN), 'the session store is not imported');
     assert.ok(/\bresult\(\)/.test(SCREEN), 'the card is not read from result()');

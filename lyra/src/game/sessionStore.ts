@@ -50,6 +50,20 @@
  * empty slot, which is what makes the route's `if (!recordResult(...)) return;` mean
  * "this run has already handed over" rather than "some previous run has".
  *
+ * # A run token makes "the first card of *this* run" true by construction
+ *
+ * The scope used to depend on one effect having run — `clearResult` on `/game`'s mount — and
+ * that is what the reported "the results screen only shows the results from the first song
+ * played since app startup" broke: any path that reached a handoff without a fresh mount
+ * between them found the previous run's card still in the slot, was refused as a duplicate,
+ * and left the player on the last song's results.
+ *
+ * So a run mints a **token** when it begins (`beginRun`), and `recordResult` takes that token.
+ * A handoff whose token is not the current run's is refused, and `beginRun` clears the card
+ * itself — which is why the slot is empty whenever a new run starts, whether or not the route
+ * remembered to clear it. The token is an opaque `number`, so a caller cannot forge one by
+ * guessing; the store is the only thing that issues them.
+ *
  * `take()` **consumes** the command, so a command cannot be executed twice: the route
  * reads it on the render after the pause menu issues it, and the slot is empty on the
  * next one. `issue` overwrites an unconsumed command rather than queueing — a player who
@@ -103,6 +117,15 @@ let snapshotValue: SessionSnapshot | null = null;
 let resultValue: GameplayResult | null = null;
 let rewardValue: RunReward | null = null;
 let commandValue: SessionCommand | null = null;
+
+/**
+ * The run whose card the slot belongs to, and the token counter.
+ *
+ * `runToken` only ever increases, so a stale token can never collide with a later run's. See
+ * `beginRun`'s comment for why the slot is scoped by a token rather than by mount order.
+ */
+let runToken = 0;
+let resultTokenedFor: number | null = null;
 
 const listeners = new Set<() => void>();
 
@@ -165,14 +188,58 @@ export function result(): GameplayResult | null {
 }
 
 /**
- * Keep a finished run's card — the first one only.
+ * Begin a run, and return its token.
+ *
+ * The token is what scopes the card slot to **one** run. A run's route calls this once on mount
+ * and passes the token to its handoff; a handoff carrying any other token is refused, so a card
+ * from a finished run can never be replaced by a stale one or read as the current run's.
+ *
+ * Beginning a run **clears the card and the reward**, which is what makes the scope a fact rather
+ * than a convention: the previous run's card is already gone by the time this one finishes, so
+ * `/results` cannot draw stale numbers even if the route forgot to clear anything. That is the
+ * reported defect — a second song showed the first song's card — fixed by construction rather
+ * than by the order of two effects.
+ *
+ * The token is an opaque `number` that only this module issues. It is deliberately not derived
+ * from the card's `finishedAtMs`: two runs in the same millisecond would then share a token.
+ */
+export function beginRun(): number {
+  runToken += 1;
+  const token = runToken;
+  resultTokenedFor = null;
+  if (resultValue !== null || rewardValue !== null) {
+    resultValue = null;
+    rewardValue = null;
+    notify();
+  }
+  return token;
+}
+
+/**
+ * The token of the run the current card belongs to, or `null` when there is no card.
+ *
+ * `/results` reads this to tell "this card is mine" from "a card is here but it is not mine",
+ * which is the distinction the old `result() !== null` check could not make.
+ */
+export function resultRun(): number | null {
+  return resultTokenedFor;
+}
+
+/**
+ * Keep a finished run's card — the first one **of that run**.
+ *
+ * `run` is the token `beginRun` returned to the route that owns the run; when it is omitted the
+ * call is the unrestrained form `sessionStore.test.ts` and the pause-menu tests use, and it keeps
+ * the old "first card wins" behaviour for a caller that has no run identity to offer.
  *
  * Returns whether this call was the one that recorded it, so the caller can tell "I am
  * the handoff" from "the handoff already happened" without a second flag of its own.
  */
-export function recordResult(card: GameplayResult): boolean {
+export function recordResult(card: GameplayResult, run?: number): boolean {
   if (resultValue !== null) return false;
+  if (run !== undefined && run !== runToken) return false;
   resultValue = card;
+  resultTokenedFor = run === undefined ? runToken : run;
   notify();
   return true;
 }
@@ -180,15 +247,17 @@ export function recordResult(card: GameplayResult): boolean {
 /**
  * Forget the card and the reward, for the start of a **run**.
  *
- * `/game` calls this on mount, which is what keeps "exactly one card" a rule about one run rather
- * than about one app session: a second song would otherwise find the first song's card still in
- * place, refuse it, and leave the player on a finished playfield. Silent when the slot is empty and
- * — unlike `recordResult` — never refusing; it is the seam that makes the next `recordResult` true.
+ * `beginRun` calls this itself, so a run that begins with a token cannot inherit the previous
+ * run's card. Kept exported because `sessionStore.test.ts` and the pause-menu tests drive the slot
+ * directly, and because a screen that wants an empty slot without minting a token (a refusal
+ * screen's reset) has to be able to ask for one. Silent when the slot is empty and — unlike
+ * `recordResult` — never refusing.
  *
  * The reward goes with the card: they are one run's two facts, and a `/results` reached after a quit
  * must not draw the previous run's payout beside a refusal.
  */
 export function clearResult(): void {
+  resultTokenedFor = null;
   if (resultValue === null && rewardValue === null) return;
   resultValue = null;
   rewardValue = null;
@@ -249,6 +318,7 @@ export function clear(): void {
   resultValue = null;
   rewardValue = null;
   commandValue = null;
+  resultTokenedFor = null;
   if (had) notify();
 }
 
