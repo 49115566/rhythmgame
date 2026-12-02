@@ -45,19 +45,24 @@
  *
  * # Sold out is drawn, and inert
  *
- * `skins_grid`'s third card is Primary and `partners_grid`'s second is Partner Two; both are `SOLD`
- * in the catalogue (owned, in Primary's case — `state/cosmetics.ts` explains why those are two
- * different facts). They render hatched and slashed across the preview, their price line reads
- * `SOLD`, and they are a plain `View` — **not** a `Pressable` with a disabled flag — so there is no
- * press handler to reach, which is `PillButton`'s "absent-not-greyed" doctrine applied to a card.
- * §3.5 requires sold-out items to be non-interactive and still *visible*, and the sketch's
- * `A_TAP_POPUP` arrow pointing at the third skin card is the wireframe saying the same thing.
+ * `skins_grid`'s third card is Primary and it is `SOLD` in the catalogue — and *owned*, which
+ * `state/cosmetics.ts` explains are two different facts. It renders hatched and slashed across the
+ * preview, its price line reads `SOLD`, and it is a plain `View` — **not** a `Pressable` with a
+ * disabled flag — so there is no press handler to reach, which is `PillButton`'s
+ * "absent-not-greyed" doctrine applied to a card. §3.5 requires sold-out items to be
+ * non-interactive and still *visible*, and the sketch's `A_TAP_POPUP` arrow pointing at the third
+ * skin card is the wireframe saying the same thing.
  *
- * Vesper (Partner Two) is drawn `muted` — the greyscale treatment `./palette` defines for exactly
- * this case — and with a **frozen clock** (`useSharedValue(0)`), because a hatched, unpressable card
- * that also breathes pulls the eye toward something that cannot be pressed. `PartnerTwo.tsx` hands
- * that choice to this screen explicitly. Partner One's card gets the screen's live clock and idles,
- * because a card you can buy is a preview and not a tombstone.
+ * **Vesper (Partner Two) is no longer one of them.** `07_shop.json` draws that card SOLD, but the
+ * build sells it at 10,000 coins: kept SOLD *and* unowned it was unreachable from both the Shop and
+ * Customization, which is the reported defect. `state/cosmetics.ts`'s header records the
+ * deviation, and `docs/wireframe-mapping.md` carries it too, so the next reader comparing a
+ * screenshot to the sketch finds the reason rather than the bug.
+ *
+ * The SOLD treatment itself still has one card to run on, and the mechanism is unchanged: a
+ * hatched, unpressable card is drawn `muted` on a **frozen clock** (`useSharedValue(0)`), because
+ * something that breathes pulls the eye toward something that cannot be pressed. A card you can buy
+ * gets the live clock and idles, because it is a preview and not a tombstone.
  *
  * # Card previews, and the mapping that is stale
  *
@@ -613,10 +618,10 @@ function SoldOutOverlay({ box }: { box: StageBox }) {
 /**
  * A partner's card: the creature, its name, its price.
  *
- * Vesper is SOLD, so its card is the plain `View` and it takes the `muted` palette and the frozen
- * clock — `PartnerTwo.tsx` says this screen decides that, and a card that breathes while it cannot
- * be pressed is the wrong answer. Partner One is a 10,000-coin shelf item, so it idles on the
- * screen's live clock.
+ * The SOLD branch is generic and now runs on no partner card — Vesper is a shelf item — but it is
+ * kept because it is the treatment the sketch draws and a future SOLD partner should not have to
+ * reinvent it: a SOLD card takes the `muted` palette and the frozen clock, and a card you can buy
+ * idles on the screen's live clock.
  */
 function PartnerCard({
   balance,

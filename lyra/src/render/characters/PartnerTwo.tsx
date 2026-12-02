@@ -1,31 +1,28 @@
 /**
- * Partner Two — phase 6, milestone 5. "Vesper", the SOLD partner.
+ * Partner Two — phase 6, milestone 5. "Vesper", the bug-shaped partner.
  *
  * The brief is three documents saying the same thing in different words, and none of them
- * drawing it: `07_shop.json#partners_grid`'s second card is "bug-like creature with wings/legs"
- * with `price: "SOLD"` and "diagonal slash across preview"; `10_customization_menu.json`'s
- * `partner_two_locked` is "bug/insect creature with wings or legs", `state: locked`, overlay
- * "diagonal hatching and slash across the preview"; and the catalogue's flavour line is "Wings
- * too small, legs too many. Declines to be explained." (`@/state/cosmetics`). So: wings, more
- * than two legs, and no arms.
+ * drawing it: `07_shop.json#partners_grid`'s second card is "bug-like creature with wings/legs";
+ * `10_customization_menu.json`'s `partner_two_locked` is "bug/insect creature with wings or legs",
+ * `state: locked`, overlay "diagonal hatching and slash across the preview"; and the catalogue's
+ * flavour line is "Wings too small, legs too many. Declines to be explained."
+ * (`@/state/cosmetics`). So: wings, more than two legs, and no arms.
  *
  * # Why this file is the cheapest of the four, and what that buys
  *
- * **Vesper can never be equipped.** `CATALOGUE['partner-two']` is `soldOut: true` and
- * `price: null`, so `economy.purchase('partner-two')` answers `sold-out` and `economy.equip`
- * refuses an unowned id — there is no code path that puts it on Home. It is therefore drawn only
- * at **card size**: the Shop's partner grid, Customization's locked card, and the Skin Detail
- * pop-up's `preview_image`. Home and Results (`02_results_screen.json`'s `mascot` slot, phase
- * 7's) will never host it.
+ * Vesper was drawn for a **card-only** life: `07_shop.json` draws it SOLD, so the original
+ * milestone budgeted for card size only and said so. The bug-fix pass made it a shelf item
+ * (`state/cosmetics.ts` records why — SOLD *and* unowned made it unreachable from both the Shop and
+ * Customization), so it now also stands on Home and in Results at partner size. The drawing still
+ * holds up at both, because it was authored in its own box with the same palette and the same pose
+ * pipeline as the other three; what it does not have is a second pose, so a host that asks for a
+ * wave gets the idle it does everywhere else (`Pet.tsx` explains that fallback).
  *
- * That is a real budget difference and not an excuse for a placeholder: the drawing still has to
- * read at 128 × 110 design px, so it keeps the same path vocabulary, the same palette and the
- * same pose pipeline as the other three — but it needs **fewer groups** (no skirt, no hair, no
- * arm, no hand) and it can afford a wider, squatter box than the mascot's slot would allow. Its
- * motion is the cheapest honest version of the pose: a bob and a blink, plus a wing sway. No
- * wave, no second harmonic on the wings.
+ * The budget difference is still real: **fewer groups** (no skirt, no hair, no arm, no hand) and a
+ * wider, squatter box than the mascot's slot would allow. Its motion is the cheapest honest version
+ * of the pose: a bob and a blink, plus a wing sway. No wave, no second harmonic on the wings.
  *
- * # SOLD does not mean still
+ * # `muted` is a treatment, not a fate
  *
  * A hatched, slashed card that also breathes pulls the eye toward something unpressable, and
  * that is a real concern — but it is **milestone 8's** to solve. `Pet.tsx` documents the
@@ -176,8 +173,10 @@ export type PartnerTwoProps = {
   /** The caller's clock. A caller that passes a still clock gets a still drawing — see the header. */
   clock: SharedValue<number>;
   /**
-   * The greyscale treatment. **This is the prop Vesper is actually drawn with**: it can never be
-   * equipped, so every host is a locked or sold-out preview (decision 7's `muted`).
+   * The greyscale treatment, which the **SOLD** cards ask for: a hatched, slashed preview is drawn
+   * muted, and an owned or purchasable one is drawn in colour. Before the bug-fix pass every host
+   * passed `true`, because Vesper could never be equipped; now it is one shelf item among the
+   * others and the treatment follows ownership like every other character.
    */
   muted?: boolean;
 };

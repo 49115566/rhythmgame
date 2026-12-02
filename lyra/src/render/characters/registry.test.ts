@@ -161,20 +161,19 @@ describe('the character registry', () => {
     assert.ok(catalogue.length >= 3, `the catalogue has only ${catalogue.length} partner ids`);
   });
 
-  test('holds `partner-two`, which is SOLD and can never be worn', () => {
+  test('holds every catalogue partner, drawable whether or not it is equipped', () => {
     /*
-     * The plan's own sentence: "the map is about what can be *drawn*, not what can be *worn*". Vesper
-     * is `soldOut` and unpriced, so `economy.purchase` refuses it and `economy.equip` cannot reach it
-     * — and yet `07_shop.json` and `10_customization_menu.json` both draw it, so a registry that
-     * omitted SOLD partners would leave two cards with nothing to preview.
+     * The plan's own sentence: "the map is about what can be *drawn*, not what can be *worn*". The
+     * registry is keyed by the catalogue's partner ids and nothing else, so a partner is drawable
+     * the moment it exists — bought, owned, equipped or none of those.
      *
-     * Asserted as the pair of facts it is: the catalogue says SOLD, the map says drawable. A future
-     * reader who "tidies" the map down to equippable partners fails here and reads why.
+     * Vesper used to be the load-bearing example of the distinction: `soldOut` and unpriced, so
+     * unreachable by purchase or equip, and yet drawn on two cards. It is now a **shelf item**
+     * (`state/cosmetics.ts`'s header records why: SOLD *and* unowned made it unreachable from both
+     * screens), so the distinction no longer needs that example to hold. What still matters is the
+     * invariant: the map is total over the catalogue, and a partner leaving it would leave a card
+     * with nothing to preview.
      */
-    const partnerTwo = CATALOGUE['partner-two'];
-
-    assert.equal(partnerTwo.soldOut, true, 'partner-two is no longer SOLD; this assertion is now wrong and should change');
-    assert.equal(partnerTwo.price, null, 'a SOLD item must have no price — see cosmetics.ts’s header');
     assert.ok(
       (COSMETIC_PARTNER_IDS as readonly string[]).includes('partner-two'),
       'partner-two left the catalogue’s id tuple',
@@ -183,10 +182,12 @@ describe('the character registry', () => {
     const entries = parseRegistryEntries(LIVE);
     assert.ok(entries, 'the CHARACTERS object literal was not found');
 
-    assert.ok(
-      entries.some(entry => entry.key === 'partner-two'),
-      'CHARACTERS has no partner-two: a SOLD partner still has to be drawable, twice (Shop and Customization)',
-    );
+    for (const id of COSMETIC_PARTNER_IDS) {
+      assert.ok(
+        entries.some(entry => entry.key === id),
+        `CHARACTERS has no ${id}: every catalogue partner has to be drawable (Shop and Customization)`,
+      );
+    }
   });
 
   test('is annotated as the total Record, which is what makes it total', () => {

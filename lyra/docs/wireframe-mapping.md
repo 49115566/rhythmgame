@@ -564,6 +564,7 @@ row 2".
 1. **The item cards are derived** from their grid box and the catalogue's shelf order, on a gap
    **borrowed** from `10_customization_menu.json#skins_grid` (cards 9.5 % wide on a 2.5 % pitch).
 2. **SOLD items are drawn and inert** — hatched and slashed, a plain `View` with no press handler.
+   **Vesper is the exception:** the sketch's second partner card is SOLD, and the build sells it.
 3. **The content is taller than one canvas**, so the two tab jumps and the two scroll glyphs do
    something visible.
 4. **The price line is `purchaseActionLabel`**, the same function the pop-up's button calls.
@@ -586,6 +587,13 @@ row 2".
   edge, so the maximum scroll puts that card at the viewport's top.
 - The shared label: two functions for one price would be two places for `5000`, `SOLD` or
   `Equip` to be worded differently.
+- **Vesper is sold, and that is the one place the catalogue overrides the sketch.** Drawn SOLD
+  *and* left unowned, `partner_two` was unreachable from both directions: the Shop refused it
+  `sold-out` and Customization could only answer `not-owned`. A creature the player can never have,
+  on two screens that advertise it, is a bug rather than a shop. It is now a 10,000-coin shelf item
+  — the price the sketch prints on the partner beside it — so the buy→equip round trip exists.
+  `state/cosmetics.ts`'s header states the same, and `cosmetics.test.ts` pins it as an explicit,
+  named exception so a second unrecorded disagreement still fails.
 
 **What is preserved.**
 
