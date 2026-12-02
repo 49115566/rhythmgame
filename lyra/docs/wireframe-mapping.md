@@ -504,9 +504,13 @@ content this phase is the level and the coins.
 2. **Arrival is row 0**, not the sketch's lit third row.
 3. **The vertical divider is derived**, not a typed percentage — the midpoint between the two
    group rects in the table.
-4. **The selector's chevron and medallion sizes are invented.** The spec draws a bare `<` with no
-   rect and gives the medallions no diameter.
-5. **The chevron wraps** from `expert` back to `easy`.
+4. **The selector moved inside the card, and its one chevron became two arrows.** The spec draws
+   `difficulty_selector` at `{81, 47, 15, 6}` — off the card's right edge, in empty margin — with a
+   bare `<` at its left and no rect for the glyph and no diameter for the medallions. The build
+   derives the strip's rect from the card and the preview column (under Begin, one gutter clear,
+   the column's own width), and puts an arrow at each end. The spec's own rect stays in
+   `SELECT_LAYOUT` untouched, because the table is audited against the wireframe.
+5. **Both arrows wrap** — left from `easy` lands on `expert`, right from `expert` on `easy`.
 6. **The wash is `WASHES.cards`**, the menu family Home already draws; the screen has no wash of
    its own.
 7. **The list's clip box is derived** — from the disk's left edge to the list's right edge.
@@ -520,11 +524,19 @@ content this phase is the level and the coins.
   sketch's numbers would make the medallion and the song disagree.
 - Row 0 is what makes a clamped, non-looping carousel read correctly at **both** ends; opening on
   the sketch's middle row would put the first pair a swipe from a wall.
-- The divider, the chevron's box, the medallions' diameter and the clip box are all cases where
-  a rect is described but no element carries one — so they are **derived from the table's own
-  rects** rather than typed as new percentages, which is **decision 1**'s rule.
-- The wrapping chevron: a single affordance that is inert at one end is the dead button §3.1
-  forbids, and the medallions remain the direct path to any tier.
+- The divider, the medallions' diameter and the clip box are all cases where a rect is described
+  but no element carries one — so they are **derived from the table's own rects** rather than typed
+  as new percentages, which is **decision 1**'s rule.
+- The selector's move is a bug report, not a preference: drawn at the spec's rect it floated in the
+  screen's right margin, and because it sat outside the card's 69 % width it forced the preview
+  column to stay narrower than the space available. Inside the card it is both closer to the thing
+  it selects and no longer stealing width from the preview.
+- Two arrows, pointing the way they move. The single chevron pointed **left** and its handler added
+  one to the tier index, so the only affordance on the screen moved the selection opposite to the
+  direction it drew — the reported defect. `carousel.ts#stepDifficulty` owns the sign convention
+  (left = easier, right = harder) and `carousel.test.ts` pins it.
+- Both arrows wrap: a single affordance that is inert at one end is the dead button §3.1 forbids,
+  and the medallions remain the direct path to any tier.
 - `WASHES.cards` rather than a fourth wash: a new wash is phase-2/3 art work, not this phase's.
 - The refusal and the text-swap split are both "what a player can actually see": Begin cannot
   navigate into a missing chart, and a two-string swap at a half-row boundary would be a React

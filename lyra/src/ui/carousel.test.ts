@@ -67,6 +67,7 @@ import {
   settleDurationMs,
   settleIndex,
   snapTo,
+  stepDifficulty,
 } from '@/ui/carousel';
 
 /* -------------------------------------------------------------------------- */
@@ -482,6 +483,54 @@ describe('the drag snaps to a row', () => {
     // The per-row constant is what the two bounds are made of, so a settle of exactly two rows
     // must be twice it when that is inside the bounds.
     assert.equal(settleDurationMs(0, 2), 2 * CAROUSEL_SETTLE_MS_PER_ROW);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* 3b. The difficulty arrows                                                   */
+/* -------------------------------------------------------------------------- */
+
+describe('the difficulty arrows step along the strip they are drawn on', () => {
+  const TIERS = 4;
+
+  test('right moves one tier harder and left one tier easier', () => {
+    // The reported defect in one assertion: the old chevron pointed left and called "next".
+    assert.equal(stepDifficulty(0, 1, TIERS), 1, 'right did not move one tier harder');
+    assert.equal(stepDifficulty(2, 1, TIERS), 3, 'right did not move one tier harder');
+    assert.equal(stepDifficulty(1, -1, TIERS), 0, 'left did not move one tier easier');
+    assert.equal(stepDifficulty(3, -1, TIERS), 2, 'left did not move one tier easier');
+  });
+
+  test('both ends wrap, so neither arrow is ever a dead control', () => {
+    assert.equal(stepDifficulty(0, -1, TIERS), TIERS - 1, 'left from the easiest tier did not wrap');
+    assert.equal(stepDifficulty(TIERS - 1, 1, TIERS), 0, 'right from the hardest tier did not wrap');
+  });
+
+  test('four steps either way return to the start, and every answer is in range', () => {
+    for (let index = 0; index < TIERS; index += 1) {
+      for (const step of [-1, 1] as const) {
+        let at = index;
+        for (let n = 0; n < TIERS; n += 1) {
+          at = stepDifficulty(at, step, TIERS);
+          assert.ok(Number.isInteger(at) && at >= 0 && at < TIERS, `step landed on ${at}`);
+        }
+        assert.equal(at, index, `four ${step === 1 ? 'right' : 'left'} steps did not return to ${index}`);
+      }
+    }
+  });
+
+  test('a step is monotone until it wraps, and never skips a tier', () => {
+    for (let index = 0; index < TIERS - 1; index += 1) {
+      assert.equal(stepDifficulty(index, 1, TIERS), index + 1);
+      assert.equal(stepDifficulty(index + 1, -1, TIERS), index);
+    }
+  });
+
+  test('an unmeasurable index or an empty strip answers 0 rather than NaN', () => {
+    assert.equal(stepDifficulty(Number.NaN, 1, TIERS), 0);
+    assert.equal(stepDifficulty(0, 1, 0), 0);
+    assert.equal(stepDifficulty(-5, 1, TIERS), 1, 'a negative index is clamped before it steps');
+    assert.equal(stepDifficulty(99, 1, TIERS), 0, 'an out-of-range index is clamped before it steps');
   });
 });
 
