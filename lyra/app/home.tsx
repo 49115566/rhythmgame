@@ -89,6 +89,8 @@ import { snapshot, subscribe } from '@/state/store';
 import { CHARACTERS } from '@/render/characters/registry';
 import { Pet } from '@/render/characters/Pet';
 import { formatScore } from '@/game/handoff';
+import { KIT_CONTROLS, KIT_PROFILE_SHEET_LABEL } from '@/telemetry/testKit';
+import { noteControl } from '@/telemetry/store';
 import { CurrencyPill, IconButton, MenuCard, PillButton } from '@/ui/components';
 import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
 import { HOME_LAYOUT, menuRect, type StageBox } from '@/ui/menuLayout';
@@ -184,12 +186,24 @@ function HomeScreen({ metrics }: { metrics: StageMetrics }) {
         />
       ))}
 
+      {/*
+       * The profile pill opens the sheet, and its press is the evidence task 4 reads.
+       *
+       * Two events for one press, and that is deliberate rather than an oversight: `PillButton`
+       * emits its own `pill` tap, and this adds the `sheet` tap that `KIT_TASKS`' fourth task
+       * matches on. The strings come from `testKit.ts` rather than being written here, because
+       * that module owns the contract and a retyped `'sheet'` is the failure only a device pass
+       * would catch. Capacity is 5 000 events, so one extra per sheet open costs nothing.
+       */}
       <PillButton
         label="Profile"
         rect={boxes.profileButton}
         scale={scale}
         variant="ghost"
-        onPress={() => setProfileOpen(true)}
+        onPress={() => {
+          noteControl(KIT_CONTROLS.profileSheet, KIT_PROFILE_SHEET_LABEL);
+          setProfileOpen(true);
+        }}
         testID="home-profileButton"
       />
 

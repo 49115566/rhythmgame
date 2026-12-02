@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { TAP_CONTROLS, noteControl } from '@/telemetry/store';
 import { colors, neon } from '@/ui/theme';
 import type { StageBox } from '@/ui/menuLayout';
 
@@ -52,13 +53,22 @@ export function ToggleRow({
 }: ToggleRowProps) {
   const text = value ? 'On' : 'Off';
 
+  /*
+   * The press, with the recorder's one call in front of it. Attached only when the row is live, so
+   * a disabled row emits nothing — the same absent-not-greyed rule the kit applies everywhere.
+   */
+  function handlePress() {
+    noteControl(TAP_CONTROLS.toggle, label);
+    onToggle();
+  }
+
   return (
     <Pressable
       accessibilityRole="switch"
       accessibilityLabel={label}
       accessibilityState={{ checked: value, disabled }}
       disabled={disabled}
-      onPress={onToggle}
+      onPress={disabled ? undefined : handlePress}
       testID={testID}
       style={({ pressed }) => [
         styles.row,

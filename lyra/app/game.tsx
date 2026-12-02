@@ -172,6 +172,11 @@ import { snapshot as profileSnapshot } from '@/state/store';
 // store's other export is asserted as that exact line by `noteSkin.test.ts`, a file this milestone
 // does not own. `completeRun` is the run's payout — see the handoff effect below.
 import { completeRun } from '@/state/store';
+// A namespace rather than named imports, because this file already imports `snapshot` under an
+// alias and a bare `completeRun` above, and `telemetry.append` reads as "the recorder's append"
+// at every call site — which is the distinction that matters here (`game/sessionStore` also has
+// a `recordResult`, and a bare `recordRun` beside it would be easy to misread).
+import * as telemetry from '@/telemetry/store';
 import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
 import { deviceAspect } from '@/ui/stageMetrics';
 import { colors, fonts, type as typography } from '@/ui/theme';
@@ -611,6 +616,39 @@ function GameSession({
     if (lastJudgedTiming === undefined) return;
     diagnostics.onJudged(lastJudgedTiming satisfies JudgedTimingSample);
   }, [diagnostics, lastJudgedTiming]);
+
+  /*
+   * One `judgement` event per judged note — **including auto-misses**.
+   *
+   * Keyed on `lastJudgedIndex`, not on `lastJudgedTiming`, and the difference is the whole reason
+   * this is a second effect rather than an extension of the two above: `session.ts#resolveNote`
+   * leaves `lastJudgedTiming` `undefined` for an auto-miss (there was no input to measure), so an
+   * effect keyed on it would log only the notes the player claimed. A log that cannot say what was
+   * *missed* is a log that cannot describe a run — and a miss is the single most interesting
+   * judgement in phase 9's tuning work.
+   *
+   * `lastJudgedIndex` changes exactly when `resolveNote` finalises a note, which is once per
+   * judgement, so the effect's dependency is the note identity rather than the timing object.
+   * `timingMs` is spread conditionally: absent on a miss, which is `record.ts`'s shape for it.
+   *
+   * Nothing here touches `onSample`, `input()` or the worklet (decision 2): this runs after the
+   * reducer has already decided, on the React thread, once per note. An Expert run is ~207 events,
+   * which is the largest consumer of `EVENT_CAPACITY` and the reason `droppedEvents` exists.
+   */
+  const lastJudgedIndex = state.lastJudgedIndex;
+  const lastJudgement = state.lastJudgement;
+  useEffect(() => {
+    if (lastJudgedIndex === undefined || lastJudgement === undefined) return;
+    telemetry.append({
+      ...telemetry.stamp(),
+      kind: 'judgement',
+      songId: state.config.songId,
+      difficulty: state.config.difficulty,
+      noteIndex: lastJudgedIndex,
+      judgement: lastJudgement,
+      ...(lastJudgedTiming === undefined ? {} : { timingMs: lastJudgedTiming.deltaMs }),
+    });
+  }, [lastJudgedIndex, lastJudgement, lastJudgedTiming, state.config.songId, state.config.difficulty]);
 
   /*
    * The tap SFX — three players, one per variation, created once per run.
@@ -1204,7 +1242,21 @@ function GameSession({
 
     if (!recordResult(ended.result)) return;
     handoffRef.current = true;
-    recordReward(completeRun(ended.result));
+    // The reward is hoisted so the run's own income can be logged beside the award it was paid
+    // from: `RunEntry.coins` is `RunReward.coinsFromRun` (the run's own income, not the mission
+    // payout), so the array and the event describe one run identically.
+    const reward = completeRun(ended.result);
+    recordReward(reward);
+    /*
+     * Task 1's evidence, and the export's "gameplay results".
+     *
+     * `recordRun` writes the document's `runs` entry **and** the `run` event in one update, which
+     * is why it is this call rather than an `append` of a hand-built event: the two halves cannot
+     * disagree about a run that has happened. It sits exactly here — after `recordResult`'s guard,
+     * inside the `handoffRef` guard — so one run yields one event, and a re-render or a second
+     * handoff attempt cannot log it twice.
+     */
+    telemetry.recordRun({ result: ended.result, coins: reward.coinsFromRun });
     try {
       clock.player.pause();
     } catch {

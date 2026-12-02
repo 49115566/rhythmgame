@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { TAP_CONTROLS, noteControl } from '@/telemetry/store';
 import { colors, neon } from '@/ui/theme';
 import type { StageBox } from '@/ui/menuLayout';
 
@@ -108,7 +109,10 @@ export function Stepper({
         rect={incrementRect}
         label="+"
         accessibilityLabel={`${accessibilityLabel ?? 'value'} increase`}
-        onPress={onIncrement}
+        onPress={() => {
+          noteControl(TAP_CONTROLS.stepper, `${accessibilityLabel ?? 'value'} increase`);
+          onIncrement();
+        }}
         disabled={incrementDisabled}
         hitSlop={slop}
         testID={testID === undefined ? undefined : `${testID}-increment`}
@@ -117,7 +121,10 @@ export function Stepper({
         rect={decrementRect}
         label="−"
         accessibilityLabel={`${accessibilityLabel ?? 'value'} decrease`}
-        onPress={onDecrement}
+        onPress={() => {
+          noteControl(TAP_CONTROLS.stepper, `${accessibilityLabel ?? 'value'} decrease`);
+          onDecrement();
+        }}
         disabled={decrementDisabled}
         hitSlop={slop}
         testID={testID === undefined ? undefined : `${testID}-decrement`}
@@ -155,7 +162,7 @@ function StepButton({
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled }}
       disabled={disabled}
-      onPress={onPress}
+      onPress={disabled ? undefined : onPress}
       hitSlop={hitSlop}
       testID={testID}
       style={({ pressed }) => [
