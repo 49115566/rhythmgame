@@ -34,7 +34,15 @@ import type { StageBox } from '@/ui/menuLayout';
  */
 
 /** Every glyph this kit draws. `Record<GlyphName, …>` makes a missing path a compile error. */
-export const GLYPH_NAMES = ['hamburger', 'house', 'x', 'eye', 'updown', 'chevron-left'] as const;
+export const GLYPH_NAMES = [
+  'hamburger',
+  'house',
+  'x',
+  'eye',
+  'updown',
+  'chevron-left',
+  'coin',
+] as const;
 
 export type GlyphName = (typeof GLYPH_NAMES)[number];
 
@@ -43,7 +51,19 @@ export type GlyphName = (typeof GLYPH_NAMES)[number];
  *
  * Stroked, never filled: each is a line drawing, which is what the wireframes' pencil glyphs are.
  * `hamburger`'s three rules, `house`'s roof-and-body, `x`'s two strokes, `eye`'s lid-and-pupil,
- * `updown`'s two arrowheads on a shared pair of shafts, and `chevron-left`'s single elbow.
+ * `updown`'s two arrowheads on a shared pair of shafts, `chevron-left`'s single elbow, and `coin`'s
+ * marked disc.
+ */
+
+/**
+ * `coin` was added by milestone 9, and it is the second additive change this file has taken.
+ *
+ * `08_skin_detail_popup.json#price_button` is a "rounded rectangular price/purchase button with a
+ * small coin icon to its left", and `PillButton` draws its leading glyph from this table — so the
+ * pop-up's price button cannot have the icon the spec draws without an entry here. The alternative
+ * was a second, local glyph table in the pop-up, which is the duplication this kit exists to
+ * prevent. `hitSlop` on `IconButtonProps` is the other addition, for this spec's ~13 dp
+ * `close_button`; both are optional and neither changes an existing caller.
  */
 const GLYPH_PATHS: Record<GlyphName, string> = {
   hamburger: 'M4 7h16M4 12h16M4 17h16',
@@ -52,6 +72,9 @@ const GLYPH_PATHS: Record<GlyphName, string> = {
   eye: 'M2.5 12S6.5 5.5 12 5.5 21.5 12 21.5 12 17.5 18.5 12 18.5 2.5 12 2.5 12zM12 9.25a2.75 2.75 0 1 0 0 5.5 2.75 2.75 0 0 0 0-5.5z',
   updown: 'M8 5.5L4.5 9.5M8 5.5l3.5 4M8 5.5V18.5M16 18.5l-3.5-4M16 18.5l3.5-4M16 18.5V5.5',
   'chevron-left': 'M15.5 4.5L7.5 12l8 7.5',
+  // `08_skin_detail_popup.json#price_button`: "rounded rectangular price/purchase button with a
+  // small coin icon to its left" — a circle with a mark in it, which is what this is.
+  coin: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 8.25v7.5',
 };
 
 /** The icon box's padding as a fraction of the button's shorter side. */
@@ -108,6 +131,18 @@ export type IconButtonProps = {
   accessibilityLabel: string;
   /** A lit (`true`) or dim (`false`) edge — the active/hover state a screen may want. */
   highlighted?: boolean;
+  /**
+   * Extra touch area around the drawn rect, in dp on every side.
+   *
+   * Default 0, and the default is the honest one for most callers: the wireframes' icon buttons are
+   * 2–4 % of a 1000-px canvas (≈12–24 dp on a phone), which is already a usable target for the
+   * corner glyphs on Home, Song Select and the Shop. It exists because
+   * `08_skin_detail_popup.json#close_button` is `{48, 18, 2, 3}` — ~13 × 12 dp at a phone's
+   * `scale ≈ 0.39`, well under the 44 dp guideline — and the modal's only drawn way out is that X.
+   * The circle keeps the wireframe's rect; only the pressable grows, which is
+   * `PillButton#hitSlopVertical`'s trade in the same shape.
+   */
+  hitSlop?: number;
   disabled?: boolean;
   testID?: string;
 };
@@ -118,6 +153,7 @@ export function IconButton({
   onPress,
   accessibilityLabel,
   highlighted = false,
+  hitSlop = 0,
   disabled = false,
   testID,
 }: IconButtonProps) {
@@ -143,6 +179,7 @@ export function IconButton({
       disabled={disabled}
       onPress={onPress}
       testID={testID}
+      hitSlop={hitSlop > 0 ? { top: hitSlop, bottom: hitSlop, left: hitSlop, right: hitSlop } : undefined}
       style={({ pressed }) => [
         styles.target,
         { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
