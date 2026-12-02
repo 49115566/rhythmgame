@@ -232,15 +232,16 @@ export const space = {
 } as const;
 
 /* -------------------------------------------------------------------------- */
-/* Motion — phase 6, milestone 12                                             */
+/* Motion — phase 6, milestone 12; `stampMs` added in phase 7                  */
 /* -------------------------------------------------------------------------- */
 
 /**
- * The three animations milestone 12 builds, and nothing else.
+ * The animations milestone 12 builds, plus the one phase 7 adds.
  *
  * Every value here has a caller, on `space`'s rule ("a token with no caller is how a design
- * system starts to rot"): `pressSink`/`pressScale`/`sweepMs` are `PillButton`'s, and
- * `dividerSweepMs` is `HomeArtwork`'s in `app/home.tsx`. Route transitions are **not** here:
+ * system starts to rot"): `pressSink`/`pressScale`/`sweepMs` are `PillButton`'s,
+ * `dividerSweepMs` is `HomeArtwork`'s in `app/home.tsx`, `heroMs` is `app/shop-item.tsx`'s, and
+ * `stampMs` is `app/results.tsx`'s. Route transitions are **not** here:
  * a stack's animation is a named option (`'slide_from_right'`, `'fade_from_bottom'`) that
  * `app/_layout.tsx` declares, and `animationDuration` is not honoured by iOS's native stack, so
  * a duration token for it would name a promise the platform does not keep.
@@ -272,4 +273,14 @@ export const motion = {
    * screen has settled.
    */
   heroMs: 320,
+  /**
+   * The Results card's stamp landing, in ms — `app/results.tsx` is the one caller.
+   *
+   * The motion is a scale settle from `STAMP_START_SCALE` (1.3) down to 1, so the stamp reads as
+   * having been pressed onto the card rather than faded in. 180 ms is chosen against the card
+   * itself rather than in isolation: the player's eye arrives at `grade_value` from the stamp's own
+   * upper-left, so a settle much longer than this is still moving while the grade is being read,
+   * and a much shorter one is a jump cut rather than a landing.
+   */
+  stampMs: 180,
 } as const;
