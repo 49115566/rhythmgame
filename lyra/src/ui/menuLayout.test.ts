@@ -25,7 +25,7 @@
  * # One pure comparison function, two callers
  *
  * `auditScreen` takes a screen id, a parsed spec and a table and returns findings; it imports
- * nothing and reads no file. The first caller runs it over the seven real spec/table pairs. The
+ * nothing and reads no file. The first caller runs it over the nine real spec/table pairs. The
  * second runs it over **synthetic corrupted inputs** and asserts each corruption is refused — the
  * in-test equivalent of `check-palette-sync.mjs`'s `--self-test`, and what turns "the test would
  * catch a typo" from a claim into a proof. A green audit nobody has seen fail is a green audit that
@@ -388,12 +388,13 @@ describe('menuLayout: every rect is the wireframe’s', () => {
     });
   }
 
-  test('the seven tables cover every rect the seven specs lay out', () => {
+  test('the nine tables cover every rect the nine specs lay out', () => {
     // A count assertion, deliberately coarse: it is the one line that would notice a spec growing
     // an element *and* the audit's walker failing to see it. The number is computed here rather than
-    // written as a magic constant so the two cannot disagree — and 94 is 119 `bounds_pct` fields
-    // minus the 25 that are a `layout.*` restatement of an element's own rect, which the table
-    // deliberately keeps a single owner for.
+    // written as a magic constant so the two cannot disagree — and 117 is 132 `bounds_pct` fields
+    // (113 element-level rects plus 19 `layout.*_bounds_pct` fields) minus the 15 that are a
+    // `layout.*` restatement of an element's own rect, which the table deliberately keeps a single
+    // owner for. Of those 15, 13 are in the seven phase-6 specs and 2 in Results and Rewards.
     let total = 0;
     for (const screen of REAL_SCREENS) {
       const spec = readSpec(MENU_SCREENS[screen].specFile);
@@ -401,17 +402,17 @@ describe('menuLayout: every rect is the wireframe’s', () => {
     }
     assert.equal(
       total,
-      94,
-      'the seven specs lay out 94 rects by the key rule; a change here means a spec moved and the table must follow',
+      117,
+      'the nine specs lay out 117 rects by the key rule; a change here means a spec moved and the table must follow',
     );
   });
 
   test('every table is keyed by rects the wireframes actually carry', () => {
-    // The converse of the count above, and the reason both exist: 94 on each side plus (a) and (b)
+    // The converse of the count above, and the reason both exist: 117 on each side plus (a) and (b)
     // per screen is what makes "same size" and "same contents" two separate statements.
     let keys = 0;
     for (const screen of REAL_SCREENS) keys += Object.keys(MENU_SCREENS[screen].layout).length;
-    assert.equal(keys, 94);
+    assert.equal(keys, 117);
   });
 
   test('no screen ships an exemption', () => {
@@ -521,5 +522,50 @@ describe('menuLayout: the audit refuses a broken table', () => {
       auditScreen(screen, spec, realTable, { notARect: 'left over from an older wireframe' }),
       [`${screen}: NOT_LAID_OUT exempts notARect, which is not a rect this wireframe lays out`],
     );
+  });
+});
+
+/**
+ * The same proof for a table added after the audit was written — phase 7, milestone 1.
+ *
+ * A **sibling** describe rather than more tests in the block above, because that block closes over
+ * `const screen = 'settings'`, its spec and its table: a Rewards case written there would audit
+ * Settings and pass while proving nothing about Rewards. The locals are the statement of which
+ * screen is under test, so they are declared per block rather than shared.
+ */
+describe('menuLayout: the audit refuses a broken rewards table', () => {
+  const screen: MenuScreenId = 'rewards';
+  const spec = readSpec(MENU_SCREENS[screen].specFile);
+  const realTable = MENU_SCREENS[screen].layout;
+
+  test('the unperturbed table passes', () => {
+    // The positive control belongs to *this* table: without it, a typo that broke both the table and
+    // the perturbation assertion below would leave "the audit reaches Rewards at all" unproved.
+    assert.deepEqual(auditScreen(screen, spec, realTable, NOT_LAID_OUT[screen]), []);
+  });
+
+  test('a rect perturbed by 0.1 is refused, naming the key and both values', () => {
+    const broken = cloneTable(realTable);
+    // 18 → 18.1 on `level_gain_label`: the Rewards spec's two label rects are `{67,18,8,5}` and
+    // `{67,28,10,5}` — one column, five points apart, different widths — so a hand transcription
+    // that mixed them up, or nudged one by a tenth, is the slip this case exists for.
+    broken.levelGainLabel = { ...broken.levelGainLabel, y: 18.1 };
+
+    const findings = auditScreen(screen, spec, broken, NOT_LAID_OUT[screen]);
+    assert.equal(findings.length, 1, findings.join('\n'));
+    assert.match(findings[0], /levelGainLabel/);
+    // Anchored on `y:` so the two values cannot satisfy each other's assertion.
+    assert.match(findings[0], /y:18\.1/);
+    assert.match(findings[0], /y:18,/);
+  });
+
+  test('a deleted key is refused as an omission, naming the element it belonged to', () => {
+    const broken = cloneTable(realTable);
+    delete broken.missionRows;
+
+    const findings = auditScreen(screen, spec, broken, NOT_LAID_OUT[screen]);
+    assert.equal(findings.length, 1, findings.join('\n'));
+    assert.match(findings[0], /missionRows/);
+    assert.match(findings[0], /elements\.mission_rows\.bounds_pct/);
   });
 });
