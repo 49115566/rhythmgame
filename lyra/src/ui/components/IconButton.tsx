@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { Canvas, Group, Path } from '@shopify/react-native-skia';
 
 import { TAP_CONTROLS, noteControl } from '@/telemetry/store';
+import { GLYPH_STROKE_UNITS, glyphFit } from '@/ui/glyphMetrics';
 import { colors, neon } from '@/ui/theme';
 import type { StageBox } from '@/ui/menuLayout';
 
@@ -22,16 +23,25 @@ import type { StageBox } from '@/ui/menuLayout';
  * somebody forgot to draw. `registry.ts` uses the same device for its asset tables: totality by
  * type, because a missing icon is a blank space rather than a crash.
  *
- * `chevron-left` is here for Song Select's `<` at `difficulty_selector`'s left edge
- * (`{81, 47, 15, 6}`, described in the spec as "a left-pointing chevron sits just outside the
- * strip's left edge"), which is the one place the icon is drawn and nowhere else.
+ * `chevron-left` and `chevron-right` are Song Select's two difficulty arrows. Before the bug-fix
+ * pass only the left one existed, drawn at the strip's left edge and wired to "next difficulty",
+ * so the one arrow on the screen pointed away from the direction it moved.
  *
  * # Coordinates
  *
  * Every path is authored in a **24 × 24** box with a 2-unit stroke, which is the vocabulary an
  * icon set is usually drawn in; `GlyphMark` scales that box onto whatever stage box the caller
  * gives it. That is one number to reason about instead of one per glyph, and it means a glyph
- * drawn later is drawn to the same grid as the six here.
+ * drawn later is drawn to the same grid as the seven here.
+ *
+ * # The glyph is centred on the **content box**, and that is a fix rather than a detail
+ *
+ * A `View` with `borderWidth: 1.5` hands its absolute children a content box 3 dp smaller than
+ * its border box, and the `Canvas` fills that content box. Fitting the 24-grid to the border box
+ * therefore drew every glyph 1.5 dp right and 1.5 dp low of the circle's centre — the reported
+ * "home symbol is not centred within its centre". `@/ui/glyphMetrics#glyphFit` owns that
+ * subtraction now, and it answers in content-box px, which is why `GlyphMark` draws its **own**
+ * sized `View` instead of filling whatever parent it lands in.
  */
 
 /** Every glyph this kit draws. `Record<GlyphName, …>` makes a missing path a compile error. */
@@ -42,6 +52,7 @@ export const GLYPH_NAMES = [
   'eye',
   'updown',
   'chevron-left',
+  'chevron-right',
   'coin',
 ] as const;
 
@@ -52,8 +63,13 @@ export type GlyphName = (typeof GLYPH_NAMES)[number];
  *
  * Stroked, never filled: each is a line drawing, which is what the wireframes' pencil glyphs are.
  * `hamburger`'s three rules, `house`'s roof-and-body, `x`'s two strokes, `eye`'s lid-and-pupil,
- * `updown`'s two arrowheads on a shared pair of shafts, `chevron-left`'s single elbow, and `coin`'s
- * marked disc.
+ * `updown`'s two arrowheads on a shared pair of shafts, the two chevrons' single elbows, and
+ * `coin`'s marked disc.
+ *
+ * Every path is drawn **symmetric about (12, 12)**, which `glyphMetrics.test.ts` measures from the
+ * numbers below rather than trusting this comment. `house` was not: its roof peaked at `y 4.5`
+ * while its body's floor sat at `y 20`, so the mark rode a quarter-unit low inside its own grid —
+ * the other half of "the home symbol is not centred".
  */
 
 /**
@@ -65,21 +81,29 @@ export type GlyphName = (typeof GLYPH_NAMES)[number];
  * was a second, local glyph table in the pop-up, which is the duplication this kit exists to
  * prevent. `hitSlop` on `IconButtonProps` is the other addition, for this spec's ~13 dp
  * `close_button`; both are optional and neither changes an existing caller.
+ *
+ * `chevron-right` is the bug-fix pass's addition: Song Select needs an arrow on each end of its
+ * difficulty strip, and the left one alone was wired to move the selection right. It is the left
+ * chevron mirrored about `x = 12`, so the pair are one drawing twice.
  */
 const GLYPH_PATHS: Record<GlyphName, string> = {
   hamburger: 'M4 7h16M4 12h16M4 17h16',
-  house: 'M3.5 11.5L12 4.5l8.5 7M5.5 10.5V19a1 1 0 0 0 1 1H10v-5.5h4V20h3.5a1 1 0 0 0 1-1v-8.5',
+  // The roof runs 3.5…20.5 in x and peaks at y 4.5; the body's floor is 19.5 and its eaves are
+  // 10.5. With the 2-unit stroke that is 2.5…21.5 across and 3.5…20.5 down: centred on 12 both
+  // ways, which is the invariant `glyphMetrics.test.ts` holds this table to.
+  house: 'M3.5 11.5L12 4.5l8.5 7M5.5 10.5V18.5a1 1 0 0 0 1 1H10v-5.5h4V19.5h3.5a1 1 0 0 0 1-1v-8.5',
   x: 'M6 6l12 12M18 6L6 18',
   eye: 'M2.5 12S6.5 5.5 12 5.5 21.5 12 21.5 12 17.5 18.5 12 18.5 2.5 12 2.5 12zM12 9.25a2.75 2.75 0 1 0 0 5.5 2.75 2.75 0 0 0 0-5.5z',
   updown: 'M8 5.5L4.5 9.5M8 5.5l3.5 4M8 5.5V18.5M16 18.5l-3.5-4M16 18.5l3.5-4M16 18.5V5.5',
-  'chevron-left': 'M15.5 4.5L7.5 12l8 7.5',
+  // The elbow's point sits on x = 12 and the two ends are 4 units either side of it, so the
+  // chevron is symmetric about the grid's centre line; y runs 4.5…19.5, also centred.
+  'chevron-left': 'M16 4.5L8 12l8 7.5',
+  // The left chevron mirrored about x = 12, so the pair are one drawing twice.
+  'chevron-right': 'M8 4.5L16 12l-8 7.5',
   // `08_skin_detail_popup.json#price_button`: "rounded rectangular price/purchase button with a
   // small coin icon to its left" — a circle with a mark in it, which is what this is.
   coin: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 8.25v7.5',
 };
-
-/** The icon box's padding as a fraction of the button's shorter side. */
-const GLYPH_INSET_FRACTION = 0.22;
 
 /**
  * The glyph on its own, with no touch chrome — Skia only, so it can be dropped inside any canvas.
@@ -88,23 +112,34 @@ const GLYPH_INSET_FRACTION = 0.22;
  * the mark is inset from it so a circle's stroke and a glyph cannot collide. Exported because
  * `PillButton` puts a glyph inside itself and two copies of this arithmetic would be two chances to
  * disagree about how big a glyph is.
+ *
+ * `borderWidth` is the border **around this box**: pass it when `box` is a border box, and the fit
+ * subtracts it twice, because a border is on all four sides and the `Canvas` fills a content box.
+ * That subtraction is `glyphFit`'s job — see its header for the defect it repairs. The default of 0
+ * is right for a caller that already holds a content box (a pill's leading slot).
+ *
+ * The `Canvas` is sized explicitly rather than `absoluteFill`, and that is the point: its size is
+ * the content box the fit was computed from, so the glyph's centre is the parent's centre by
+ * construction rather than by two numbers that happen to agree.
  */
 export function GlyphMark({
   glyph,
   box,
   color = neon.edge,
+  borderWidth = 0,
 }: {
   glyph: GlyphName;
   box: { width: number; height: number };
   color?: string;
+  borderWidth?: number;
 }) {
-  const side = Math.min(box.width, box.height);
-  const inset = side * GLYPH_INSET_FRACTION;
-  const scale = Math.max(0, side - inset * 2) / 24;
+  const fit = glyphFit(Math.min(box.width, box.height), borderWidth);
 
   return (
-    <Canvas style={StyleSheet.absoluteFill} pointerEvents="none">
-      <Group transform={[{ translateX: inset }, { translateY: inset }, { scale }]}>
+    <Canvas
+      style={{ position: 'absolute', left: 0, top: 0, width: fit.inner, height: fit.inner }}
+      pointerEvents="none">
+      <Group transform={[{ translateX: fit.inset }, { translateY: fit.inset }, { scale: fit.scale }]}>
         <Path
           path={GLYPH_PATHS[glyph]}
           color={color}
@@ -205,11 +240,25 @@ export function IconButton({
             backgroundColor: highlighted ? neon.glow : 'transparent',
           },
         ]}>
-        <GlyphMark glyph={glyph} box={{ width: side, height: side }} color={highlighted ? neon.edge : colors.textPrimary} />
+        <GlyphMark
+          glyph={glyph}
+          box={{ width: side, height: side }}
+          borderWidth={BORDER_WIDTH}
+          color={highlighted ? neon.edge : colors.textPrimary}
+        />
       </View>
     </Pressable>
   );
 }
+
+/**
+ * The circle's border, in dp — one number, because it is also the number the glyph's fit subtracts.
+ *
+ * `StyleSheet.create` cannot export a value a calculation reads, so the constant lives here and
+ * both the style below and the `GlyphMark` call above use it. Two literals would be the exact drift
+ * that put every glyph 1.5 dp off centre.
+ */
+const BORDER_WIDTH = 1.5;
 
 const styles = StyleSheet.create({
   target: {
@@ -221,7 +270,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1.5,
+    borderWidth: BORDER_WIDTH,
   },
   pressed: {
     opacity: 0.7,
