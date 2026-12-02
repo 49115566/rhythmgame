@@ -3,11 +3,26 @@
  *
  * Ten statements, five points each, the standard alternating scoring, and nothing else. This module
  * is the **instrument**: the items, the closed point range, the completeness gate, the arithmetic
- * and the one written number. It is deliberately tiny and deliberately import-free — not one
- * `import` line — for the same reason `record.ts` is Node-loadable: `sus.test.ts` loading it *is* the
- * proof that no clock, no device and no React reached the formula. `answeredAtMs` is wall-clock and
- * belongs to the screen that has a clock; `SUS_ITEMS`' text does not need a resource; and the two
- * numbers `scoreSus` returns are the whole of the computation.
+ * and the one written number. It is deliberately tiny and takes **no value import at all** — one
+ * `import type`, erased before anything loads — for the same reason `record.ts` is Node-loadable:
+ * `sus.test.ts` loading it *is* the proof that no clock, no device and no React reached the formula.
+ * `answeredAtMs` is wall-clock and belongs to the screen that has a clock; `SUS_ITEMS`' text does not
+ * need a resource; and the two numbers `scoreSus` returns are the whole of the computation.
+ *
+ * # The one import is `import type`, and it is `SUS_POINTS`' tie to the record
+ *
+ * Phase 9's milestone 1 found this module in a genuine contradiction: `telemetryScreens.test.ts`
+ * requires every non-test `.ts` in this directory to parse to **at least one** import specifier (the
+ * non-vacuity guard on its device scan), while this file had none. Deleting the guard would have
+ * weakened a scan that protects five other modules, and adding an unused type would have been the
+ * fabricated import that requirement exists to forbid. What the module actually owes `record.ts` is a
+ * *tie*: `record.ts` declares `SusResponse.answers` as `readonly number[]` and says the closed point
+ * range is this milestone's to declare, so {@link SUS_POINTS} is written
+ * `as const satisfies SusResponse['answers']` — the compiler now checks that the closed tuple is
+ * exactly what the record stores, and the import is used by live code rather than counted by a scan.
+ * A type-only import is erased, so nothing is loaded and the purity proof stands; `sus.test.ts`'s
+ * scan was sharpened from "not one `import` line" to "not one *value* import, and the one type
+ * import names `./record`", which is the claim it was always trying to make.
  *
  * # The wording is Brooke's, verbatim — including "the system"
  *
@@ -65,8 +80,19 @@
  * response written from here carries the narrowing for free. Nothing in `record.ts` changes.
  */
 
-/** The five points, as a tuple so `SusPoint` is derived rather than restated. */
-export const SUS_POINTS = [1, 2, 3, 4, 5] as const;
+import type { SusResponse } from './record';
+
+/**
+ * The five points, as a tuple so `SusPoint` is derived rather than restated.
+ *
+ * The `satisfies` is the tie to the record, and the reason this file has an import: `record.ts`
+ * stores `SusResponse.answers` as `readonly number[]` and left the closed range to this module (its
+ * own comment says so). It catches the two drifts that matter — the record's field changing to a type
+ * a point cannot be stored in (`readonly string[]`, `readonly (1|2|3)[]`), and this tuple acquiring a
+ * point the record's declared range would refuse — so the narrowing the record deferred is now
+ * compiler-checked rather than promised in a comment.
+ */
+export const SUS_POINTS = [1, 2, 3, 4, 5] as const satisfies SusResponse['answers'];
 
 /** The lowest point: "Strongly disagree" on the screen. */
 export const SUS_MIN = 1;

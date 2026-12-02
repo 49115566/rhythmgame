@@ -183,6 +183,14 @@ describe('the cosmetic → atlas mapping', () => {
     const rows = Object.keys(ATLAS_SKIN_BY_COSMETIC).sort();
     assert.deepEqual(rows, [...COSMETIC_SKIN_IDS].sort());
 
+    // The catalogue's half of `render/noteSkin.test.ts`'s claim: the atlas `SkinId` tuple and the
+    // cosmetic shelf are **the same four ids in the same order**, which is what lets a cosmetic id
+    // reach an atlas row without a lookup table. Asserted here, against the live tuple, where a
+    // fifth cosmetic skin with no atlas row or a reordered pair becomes a red test rather than a
+    // note drawn in the wrong palette. This is the assertion that replaces the stale
+    // `['default', 'primary']` copy — see the namespace test below.
+    assert.deepEqual([...SKIN_IDS], [...COSMETIC_SKIN_IDS]);
+
     for (const [id, row] of Object.entries(ATLAS_SKIN_BY_COSMETIC)) {
       if (row !== null) {
         assert.ok(
@@ -267,11 +275,15 @@ describe('cosmeticFor', () => {
   });
 
   test('the partner ids are a different namespace from the atlas SkinIds', () => {
-    // A structural claim, cheap to state: no cosmetic partner id is an atlas row, and the atlas
-    // tuple is still the two it was — milestone 3 widens it, and this file must not.
+    // A structural claim, cheap to state: no cosmetic partner id is an atlas row. That is the whole
+    // of what this test was ever establishing. It used to close with
+    // `assert.deepEqual([...SKIN_IDS], ['default', 'primary'])`, which was a second, accidental copy
+    // of the atlas tuple: phase 6's milestone 3 widened `SKIN_IDS` to its four rows, so the line went
+    // red for a reason that had nothing to do with partner ids. It is gone rather than updated —
+    // `SKIN_IDS.length === 4` would be a tautology, since `as const` gives `.length` the literal type
+    // `4`, and the live claim (the two tuples are one set) is now asserted in the mapping test above.
     for (const id of COSMETIC_PARTNER_IDS as readonly CosmeticPartnerId[]) {
       assert.ok(!(SKIN_IDS as readonly string[]).includes(id), `${id} collides with a SkinId`);
     }
-    assert.deepEqual([...SKIN_IDS], ['default', 'primary']);
   });
 });
