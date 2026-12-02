@@ -155,7 +155,15 @@
  */
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import {
+  AppState,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+  type AppStateStatus,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, router, useIsFocused } from 'expo-router';
 import { Canvas, Group } from '@shopify/react-native-skia';
@@ -176,6 +184,10 @@ import { countdownLabelFor, countdownProgress, isStalled, showOutroCard } from '
 import { beatMsFor, SessionDiagnostics, type JudgedTimingSample } from '@/game/diagnostics';
 import { gameplayLayout, type GameplayLayout } from '@/game/geometry';
 import { formatScore } from '@/game/handoff';
+// Phase 9, milestone 7: the interruption decision and its words are `interruptions.ts`'s, so this
+// route decides only *where* to call them. The reason is published with the run and read by
+// `/pause`; see the AppState effect below for why the two are one effect.
+import { appStateOf, interruptionFor, type InterruptionAppState, type PauseReason } from '@/game/interruptions';
 import { loadPlayableSong, MissingChartError, type LoadedSong } from '@/game/playable';
 import { advanceTo, endSession, input, pause, resume, rowCount, start, type GameplayState } from '@/game/session';
 import { clearRun, clearResult, pending, publish, recordResult, recordReward, subscribe, take } from '@/game/sessionStore';
@@ -1019,7 +1031,7 @@ function GameSession({
    * actually changed.
    */
   useEffect(() => {
-    publish(state);
+    publish(state, pauseReasonRef.current);
   }, [state]);
 
   /*
@@ -1064,6 +1076,11 @@ function GameSession({
       .then(() => clock.player.play())
       .catch((error: unknown) => {
         console.warn('[lyra] game route could not start playback', error);
+        // Phase 9, milestone 7: record the cause so the store agrees with the card. The card
+        // itself stays the in-screen `playback-failure` notice phase 3 wrote — there is no audio
+        // position to resume from, so a pause menu would promise something the clock cannot
+        // deliver — and this only makes the two consistent rather than adding a second surface.
+        pauseReasonRef.current = 'playback-failed';
         setPlaybackFailed(true);
       });
   }, [clock.player]);
@@ -1101,6 +1118,35 @@ function GameSession({
   const resumedAtRef = useRef<number | null>(null);
   const statusRef = useRef(state.status);
   statusRef.current = state.status;
+
+  /**
+   * Why the run is paused — phase 9, milestone 7.
+   *
+   * A ref rather than state, because it is not something this screen renders: it is published to
+   * `sessionStore` with the coarse view (the publish effect below reads it) and `/pause` draws it.
+   * A ref also keeps the effect graph still — a `useState` here would add a render for a value no
+   * view on this screen reads.
+   *
+   * Set by `openPauseMenu` **before** the reducer is paused, so the `[state]`-keyed publish that
+   * follows the pause already carries the reason and `/pause` never paints a blank line; cleared
+   * by `resumeRun` and by `closeOverlay`, so a resumed run has no cause to give. `clearRun` on
+   * unmount drops it with the snapshot, which is what makes a stale reason impossible.
+   */
+  const pauseReasonRef = useRef<PauseReason | null>(null);
+
+  /*
+   * Whether `/game` is the focused route, and a ref of it for the pause path.
+   *
+   * Declared here rather than beside the command effect that first needed it because
+   * `openPauseMenu` (phase 9, milestone 7) needs the *ref*: `openPauseMenu` is a `useCallback` with
+   * a stable dependency list, and closing over `isFocused` directly would rebuild it on every focus
+   * change and re-run the stall effect that depends on it. The value is what decides whether a push
+   * during an app-state transition will land — the whole idempotence story for a double `/pause` —
+   * so it is read at call time from the ref.
+   */
+  const isFocused = useIsFocused();
+  const isFocusedRef = useRef(isFocused);
+  isFocusedRef.current = isFocused;
 
   /*
    * A latch, because a stall does not end the moment the player resumes.
@@ -1235,6 +1281,9 @@ function GameSession({
     // `stalled` goes false, i.e. when a new status sample lands.
     stallHandledRef.current = true;
     resumedAtRef.current = performance.now();
+    // Phase 9, milestone 7: a resumed run has no reason to give, so the card cannot keep saying why
+    // the *previous* pause happened if this run is paused again before the next publish.
+    pauseReasonRef.current = null;
     try {
       clock.player.play();
     } catch (error) {
@@ -1268,6 +1317,9 @@ function GameSession({
     overlayPausedRunRef.current = false;
     if (!wasPausedByUs) return;
     if (statusRef.current !== 'paused') return;
+    // Phase 9, milestone 7: closing the panel resumes through `resumeRun`, which clears the reason.
+    // Without the clear, a backgrounding *while the panel was open* would leave a reason behind and
+    // the next pause would explain itself with the wrong cause.
     resumeRun();
   }, [resumeRun]);
 
@@ -1338,19 +1390,111 @@ function GameSession({
   }, [clock.player, clock.readSongTimeMs, diagnostics]);
 
   /**
-   * Open the pause menu from the HUD: pause first, then navigate.
+   * Open the pause menu: pause first, then navigate — with the cause on the card.
    *
    * Pausing the reducer before the push is what makes the menu honest — the run is already
    * frozen when the modal fades in, so there is no frame where the player reads a paused menu
    * over a song still playing.
+   *
+   * `reason` is required rather than defaulted: every caller knows why it is pausing, and a
+   * default would let a new call site reach the push with a blank line on the card. It is recorded
+   * **before** `pauseRun`, so the `[state]`-keyed publish that the pause triggers already carries
+   * it — the card's first paint has the words, rather than showing an empty line for a frame.
+   *
+   * # Why this is the only push, and the guard that makes it safe
+   *
+   * iOS delivers `active → inactive → background`, and React may not have re-rendered between the
+   * two events, so `statusRef.current` can still read `'playing'` on the second one. `pause()` is
+   * idempotent; `router.push` is not. `isFocusedRef` is the guard: a push that succeeded makes
+   * `/game` unfocused, so the second event's push is dropped, and a push dropped because the app
+   * was `inactive` leaves `/game` focused so the return-path repair below can make it. One menu,
+   * either way.
    */
-  const openPauseMenu = useCallback(() => {
-    // A finished run has nothing to pause: `pause()` is a no-op on it, and the handoff effect is
-    // already on its way to `/results`.
-    if (statusRef.current === 'cleared' || statusRef.current === 'failed') return;
-    pauseRun();
-    router.push('/pause');
-  }, [pauseRun]);
+  const openPauseMenu = useCallback(
+    (reason: PauseReason) => {
+      // A finished run has nothing to pause: `pause()` is a no-op on it, and the handoff effect is
+      // already on its way to `/results`.
+      if (statusRef.current === 'cleared' || statusRef.current === 'failed') return;
+      pauseReasonRef.current = reason;
+      pauseRun();
+      if (isFocusedRef.current) router.push('/pause');
+    },
+    [pauseRun],
+  );
+
+  /*
+   * The app-state listener — phase 9, milestone 7.
+   *
+   * The whole hazard is in `interruptions.ts`'s header (a monotone `songTime` extrapolates a
+   * backgrounding, and no later sample can undo the jump), so this effect exists to give the
+   * decision somewhere to act. It is deliberately thin: `interruptionFor` decides, and this only
+   * carries out what it says.
+   *
+   * # Three details that are each load-bearing
+   *
+   * - **`previousAppState` is tracked here, not asked of the device.** `AppState`'s change event
+   *   delivers only the new status (React Native's handler passes the old one too, but it is
+   *   deprecated and `SaveHost.tsx` already ignores it), so the transition has to be remembered.
+   *   The ref is seeded from `AppState.currentState`, which is the only way the *first* event after
+   *   a mount can be classified — a listener that started at `'active'` would treat the initial
+   *   `unknown → active` as a return from somewhere.
+   * - **One subscription, removed on cleanup.** React 19's double-invoked effect in development
+   *   would otherwise leave two listeners, and two listeners mean two pauses and two pushes on one
+   *   call banner. `SaveHost.tsx`'s adapter is the same shape for the same reason.
+   * - **`openPauseMenu` pauses through `pauseRun`.** Not `clock.player.pause()` directly: a native
+   *   media-services reset can make the call throw, and `pauseRun` already wraps it — a throw in
+   *   this listener would take the listener with it and leave the run playing through the call.
+   *
+   * # `awaitFreshAnchor` here is not redundant with `resumeRun`'s
+   *
+   * This closes the renderer's gate at the *pause* instant. Without it, the worklet's frames between
+   * this transition and the player's Resume tap would each extrapolate from the still-frozen anchor
+   * across the whole gap — the exact monotone jump the pause is for — so the gate has to close now,
+   * not when the player comes back. `resumeRun` then closes it again with the resume's own instant;
+   * both calls are correct and neither replaces the other.
+   *
+   * # The return-path repair, which is presentation and not a resume
+   *
+   * A push issued while the app is `inactive` can be dropped by the navigator, which would leave the
+   * run paused with no card — the "stray pause" this milestone exists to remove. So on a transition
+   * **into `active`**, if the run is paused, has a reason, and this screen is still focused, the push
+   * is re-issued. `isFocused` is the whole idempotence story: a push that succeeded made `/game`
+   * unfocused, so the repair does nothing; a dropped push left it focused, so the repair lands. The
+   * decision table still returns `ignore` for every return (`interruptions.test.ts` pins it) — this
+   * opens a card, it never resumes the run.
+   */
+  const awaitFreshAnchorRef = useRef(clock.awaitFreshAnchor);
+  awaitFreshAnchorRef.current = clock.awaitFreshAnchor;
+
+  useEffect(() => {
+    let previousAppState: InterruptionAppState = appStateOf(AppState.currentState);
+
+    const subscription = AppState.addEventListener('change', (nextAppState: AppStateStatus) => {
+      const next: InterruptionAppState = appStateOf(nextAppState);
+      const decision = interruptionFor({
+        previousAppState,
+        nextAppState: next,
+        runStatus: statusRef.current,
+      });
+      previousAppState = next;
+
+      if (decision.action === 'pause') {
+        awaitFreshAnchorRef.current();
+        openPauseMenu(decision.reason);
+        return;
+      }
+
+      if (decision.action === 'refuse' || next !== 'active') return;
+
+      // Back in front: re-open the card a dropped push failed to show. See the header above for why
+      // this cannot double a successful push and why it is not a resume.
+      if (statusRef.current === 'paused' && pauseReasonRef.current !== null && isFocusedRef.current) {
+        router.push('/pause');
+      }
+    });
+
+    return () => subscription.remove();
+  }, [openPauseMenu]);
 
   /*
    * A stall auto-opens the pause menu — phase-3 plan risk 8, and milestone 7's replacement for
@@ -1387,7 +1531,7 @@ function GameSession({
     if (stallHandledRef.current) return;
     stallHandledRef.current = true;
 
-    openPauseMenu();
+    openPauseMenu('audio-stall');
   }, [stalled, openPauseMenu, overlayOpen, calibrating]);
 
   /**
@@ -1442,7 +1586,6 @@ function GameSession({
    *   and a later command in the same run still works.
    */
   const pendingCommand = useSyncExternalStore(subscribe, pending, pending);
-  const isFocused = useIsFocused();
 
   useEffect(() => {
     if (!isFocused) return;
@@ -1662,7 +1805,7 @@ function GameSession({
           // note index can tell them apart — and only a different key re-plays the pop.
           judgementKey={state.lastJudgedIndex}
           pauseEnabled={state.status === 'countdown' || state.status === 'playing'}
-          onPause={openPauseMenu}
+          onPause={() => openPauseMenu('player-pause')}
           diagnosticsOpen={overlayOpen}
           onToggleDiagnostics={toggleOverlay}
         />

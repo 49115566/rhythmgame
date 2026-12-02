@@ -60,6 +60,7 @@ import type { RunReward } from '@/state/reward';
 
 import type { DifficultyId, GameplayResult, SongId } from './types';
 import type { GameplayState, GameplayStatus } from './session';
+import type { PauseReason } from './interruptions';
 
 /**
  * The coarse view of a run that the pause menu needs — and nothing more.
@@ -68,6 +69,19 @@ import type { GameplayState, GameplayStatus } from './session';
  * status is `GameplayStatus` unchanged: a pause menu has to distinguish `paused` from
  * `cleared`/`failed` (there is nothing to resume in the latter), and those five values are
  * already the coarsest honest answer.
+ *
+ * # `reason` — phase 9, milestone 7
+ *
+ * The pause card has to say **why** the run stopped ("the app went to the background", not a
+ * stray tap), and `/pause` can only read what this store publishes. So the reason travels with
+ * the run rather than in a second store slot of its own, and that is what makes a stale reason
+ * impossible by construction: `clearRun` replaces the snapshot with `null`, so no reason can
+ * outlive the run it describes. It is `null` whenever a run is not paused *by a named cause* —
+ * a `playing` run, or a fresh `countdown`, has no reason to give.
+ *
+ * The type is imported from `interruptions.ts` as a **type** only. That file imports a type from
+ * `session.ts` and nothing at runtime, so the pair stays acyclic in value terms and this module
+ * remains loadable by `tsx --test`.
  */
 export type SessionSnapshot = {
   readonly songId: SongId;
@@ -75,6 +89,8 @@ export type SessionSnapshot = {
   readonly status: GameplayStatus;
   /** 0–100, rounded. */
   readonly health: number;
+  /** Why the run is paused, or `null` when no named cause paused it. */
+  readonly reason: PauseReason | null;
 };
 
 /** What the pause menu can ask `/game` to do. */
@@ -106,18 +122,25 @@ export function snapshot(): SessionSnapshot | null {
 }
 
 /**
- * Publish a run's coarse view.
+ * Publish a run's coarse view, with the cause of its pause.
  *
  * The identity check is the whole performance story: a new object is built on every
  * call, but it replaces the stored one (and notifies) only when a field differs. So a
  * caller may publish every frame without considering it.
+ *
+ * `reason` defaults to `null`, which is what a caller that knows no cause passes — the
+ * coarseness argument survives the extra field unchanged, because a reason only ever changes on
+ * a pause, and a pause has already changed `status`. So the fifth comparison can only be what
+ * makes a *re-pause* (same song, same health, different cause) notify, which is exactly the
+ * card refreshing its line while it is on screen.
  */
-export function publish(state: GameplayState): void {
+export function publish(state: GameplayState, reason: PauseReason | null = null): void {
   const next: SessionSnapshot = {
     songId: state.config.songId,
     difficulty: state.config.difficulty,
     status: state.status,
     health: Math.round(state.health),
+    reason,
   };
 
   const previous = snapshotValue;
@@ -126,7 +149,8 @@ export function publish(state: GameplayState): void {
     previous.songId === next.songId &&
     previous.difficulty === next.difficulty &&
     previous.status === next.status &&
-    previous.health === next.health
+    previous.health === next.health &&
+    previous.reason === next.reason
   ) {
     return;
   }

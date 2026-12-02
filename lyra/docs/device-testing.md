@@ -1173,17 +1173,17 @@ produce (§11's closing rules, and §12.4's three).
 Three things this build does **not** have, and §13 walks all three anyway. This is the awkward part of the
 section and it is stated here rather than discovered by a tester:
 
-- **Gameplay fires no haptics (phase 9, milestone 6).** `src/feedback/haptics.ts` does not exist at this
-  commit, and the only non-probe `expo-haptics` import is still `app/customization.tsx`. The five cues of
-  §3.6 are a vocabulary in `src/feedback/cues.ts` and nothing fires them during a run. §13.7's haptics step
-  is still written as a step, and today it is **unmet — milestone 6's**, in §11.1's sense: a missing call is
-  not a wrong cue. §4's haptics row and §5.2's qualified `pass` remain the record of what a probe did feel.
-- **A backgrounded run is not paused by anything (milestone 7).** There is no `AppState` listener in
-  `app/game.tsx` and no `src/game/interruptions.ts`, so pulling the notification shade mid-song today very
-  likely reproduces §12's monotone-`songTime` hazard: the worklet's `playing` gate can still read true on
-  return, the whole background interval is extrapolated into `songTime`, and every note in between
-  auto-misses. **That is a finding to record in §13.18, not something this milestone fixes.** §13.16's
-  edge-case step walks it, and §13.17's table has the row ready.
+- **Gameplay fires the five haptics — and the cues have never been felt in a run (phase 9, milestone 6).**
+  `src/feedback/haptics.ts` now exists and `app/game.tsx` fires the §3.6 map through it. §13.7's haptics
+  step is still written as a step and is still **unrun**: this section was written without a phone, and Low
+  Power Mode makes all five cues silent without rejecting, so the step records the phone's Low Power state
+  beside its verdict. §4's haptics row and §5.2's qualified `pass` remain the record of what a probe felt.
+- **A backgrounded run now pauses — and the pause has never been observed (milestone 7).**
+  `src/game/interruptions.ts` exists, `app/game.tsx` listens to `AppState` and pauses through the same
+  `pauseRun`, and `/pause` carries a named reason (`pause-reason`) drawn from the snapshot. That closes
+  §12's monotone-`songTime` hazard by construction, but it is **unrun**: §13.16's backgrounding and
+  interruption steps are still the first evidence anyone will have, and they now assert the pause rather
+  than record a hazard.
 - **No accessibility audit exists (milestone 8).** `src/ui/accessibilityAudit.test.ts` does not exist, so
   nothing in the headless gate proves a control carries a role and a label. §13.16's VoiceOver step is
   therefore the only evidence available for the other half of "every control named", and §13.1's last
@@ -1639,20 +1639,23 @@ is blank is §4's render row, and it does not block the rest of the walk.
 ### 13.16 The edge cases
 
 The four the description names, plus force-quit and VoiceOver. Each is provoked on purpose, and each is
-written to be walked **today**, while three of the five have no code behind them.
+written to be walked **today**. Milestones 6 and 7 have landed since this section was first written, so two
+of the three "no code behind them" notes below are superseded; the VoiceOver pass is still milestone 8's.
 
 1. **Backgrounding — pull the notification shade mid-song.** Start a run, play eight or ten seconds, then
    drag the shade down and leave it for ~5 seconds. Bring the app back.
-   **Expected when milestone 7 lands:** the run is **paused**, the card says the app went to the background,
+   **Expected:** the run is **paused**, the card under `pause-reason` says the app went to the background,
    and the audio and the picture agree. Press Resume and confirm it continues from where it stopped.
-   **What this build will very likely do instead:** nothing pauses the run, `songTime` extrapolates the whole
-   background interval, the note cursor jumps forward, and every note in between auto-misses. If that is what
-   you see, it is **milestone 7's absence, not a new bug**: record how many seconds you were away, whether
-   the run failed on the spot, and stop. Do not restart the walk to hide it.
+   **What this build now does:** milestone 7 pauses through the `AppState` listener before the background
+   interval can be extrapolated. **It is unrun** — this section was written without a phone — so if the note
+   cursor still jumps and the notes in between auto-miss, record the seconds you were away and whether the
+   run failed on the spot: that is a pause that did not land (a dropped navigation, or an event iOS did not
+   deliver), and §13.17's row says what it means. Do not restart the walk to hide it.
 2. **An interruption — take an incoming call (or invoke Siri).** Same observation, different trigger, and a
    different audio-session path: the call takes the session away and `expo-audio`'s status is not guaranteed
-   to flip. Record what the run did. Milestone 7 owns the pause; a call that destroys the run is this phase's
-   finding to record.
+   to flip. A call arrives as `active → inactive`, which milestone 7 treats as a pause with its own reason,
+   so record the card's line and whether Resume recovered the audio session. A call that destroys the run is
+   still this phase's finding to record.
 3. **`inactive` is not `background`.** Swipe Control Centre partly up and back down without leaving the app.
    This is the transition milestone 7 treats as a pause, and it is worth provoking separately from a full
    backgrounding because the two take different routes.
@@ -1689,7 +1692,7 @@ copied here.
 | Counts on Results do not sum to the note count | The handoff's arithmetic, not the card's layout | Record all six numbers verbatim. This is the most serious finding in the section |
 | The stamp is silent with SFX Volume up | Phase 9 milestone 5's one owner — `SfxHost`'s `stamp-hit` | Record the volume shown on Settings, and whether the UI tick was heard |
 | A refusal shows no toast | `purchaseMessage` or `equipMessage` has no line for that outcome | Record which outcome you expected and what the balance was |
-| The run jumps forward after returning from the shade or a call | `songTime` extrapolated the background interval — milestone 7's absence | Stop the run. Record the seconds away and whether it failed. Do not attempt a workaround |
+| The run jumps forward after returning from the shade or a call | `songTime` extrapolated the background interval — the pause did not land, or `AppState` never delivered the transition | Stop the run. Record the seconds away, the phone's Low Power state, and whether the card under `pause-reason` appeared at all |
 | Nothing is felt for any haptic | Low Power Mode on, Haptics off, or milestone 6's absence | Read Low Power Mode on the phone first. If both settings are right, this row is **unmet — milestone 6** |
 | A relaunch shows the pre-delete profile | `resetToFirstLaunch` never wrote to `SAVE_KEY` | Record whether the toast appeared and how long you waited before relaunching |
 | The export's `itemCount` does not equal `counts.events` | A truncated write, or a read that raced it | Record both numbers verbatim; `shareExport.ts` awaits the write, so this is a real bug |
@@ -1758,11 +1761,12 @@ Three rules for filling the block in, each of which still stands for a future se
 
 - **The walk has not been performed.** Every row in §13.18 is owed, and the phase's closing gate — "the
   playthrough ran, with its figures recorded" — is open rather than closed.
-- **Three features the script walks do not exist**: gameplay haptics (milestone 6), a backgrounding pause
-  (milestone 7) and an accessibility audit (milestone 8). §13.1 lists them, and §13.7, §13.16 and §13.16's
-  VoiceOver step record them as **unmet** rather than writing around them. A later build that lands any of
-  the three makes §13.20's milestone assertion fail, and that is correct: the record must change when the
-  code does.
+- **Two features the script walks have been built, and neither has been exercised on a phone**:
+  gameplay haptics (milestone 6) and a backgrounding pause (milestone 7). Their code exists at this commit
+  and this section says so rather than claiming an absence — §13.7 and §13.16 are now steps that assert a
+  behaviour instead of recording its lack. The **accessibility audit (milestone 8)** is still absent, so
+  §13.16's VoiceOver step remains **unmet** rather than written around. The walk itself is still owed, and
+  §13.20's route and edge-case scans hold whether the features exist or not.
 - **The SUS route is still missing** (§11.5), so one Settings button is walked and recorded as a dead press.
 - **`npm run doc:check` is still red**: `docs/gameplay-tuning.md` §9's rung is phase 4's owed device
   decision, and this milestone must not edit that document or "fix" the finding. §13.8 records a

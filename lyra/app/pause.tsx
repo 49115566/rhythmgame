@@ -49,6 +49,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 
 import { formatLevel } from '@/game/handoff';
+import { pauseReasonMessage } from '@/game/interruptions';
 import { chartFor } from '@/game/playable';
 import { issue, snapshot, subscribe, type SessionCommand, type SessionSnapshot } from '@/game/sessionStore';
 import { colors, fonts, type as typography } from '@/ui/theme';
@@ -124,6 +125,24 @@ export function PauseCard({
         {chart === undefined ? '' : ` · level ${formatLevel(chart.level, chart.levelSuffix)}`} ·
         health {session.health}
       </Text>
+
+      {/*
+       * Why the run stopped — phase 9, milestone 7.
+       *
+       * Read from the snapshot (`session.reason`, published with the run by `/game`) and worded by
+       * `pauseReasonMessage`, so the card cannot carry a local constant and cannot spell the cause a
+       * second way. Rendered for **every** non-null reason, including a HUD pause: a reason the app
+       * can publish but never draws would be a dead string, and "you tapped pause" is honest where
+       * the wireframe's bare card merely says "paused" twice.
+       *
+       * The `testID` is what milestone 10's §13 looks for when it walks the backgrounding and
+       * interruption steps; without it the device row has nothing to point at.
+       */}
+      {session.reason === null ? null : (
+        <Text style={styles.reason} testID="pause-reason">
+          {pauseReasonMessage(session.reason)}
+        </Text>
+      )}
 
       <View style={styles.row}>
         {/*
@@ -219,6 +238,17 @@ const styles = StyleSheet.create({
     fontFamily: fonts.mono,
     fontSize: 12,
     color: colors.textSecondary,
+  },
+  /**
+   * The one line that says why the run stopped. A step brighter than the subtitle and a step
+   * quieter than the title: it is the sentence the player came to this card to read, and the
+   * monospace readout above it is the run's facts rather than its cause.
+   */
+  reason: {
+    ...typography.readout,
+    fontSize: 13,
+    lineHeight: 19,
+    color: colors.textPrimary,
   },
   row: {
     flexDirection: 'row',
