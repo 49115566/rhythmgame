@@ -171,7 +171,7 @@ import {
   type AppStateStatus,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useLocalSearchParams, router, useIsFocused } from 'expo-router';
+import { useLocalSearchParams, router, useIsFocused, type ErrorBoundaryProps } from 'expo-router';
 import { Canvas, Group } from '@shopify/react-native-skia';
 import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
 import { useKeepAwake } from 'expo-keep-awake';
@@ -341,6 +341,41 @@ export default function GameRoute() {
     <DesignStage aspect={aspect}>
       {metrics => <GameStage metrics={metrics} target={target} />}
     </DesignStage>
+  );
+}
+
+/**
+ * The route's error boundary — expo-router's `ErrorBoundary` export.
+ *
+ * Gameplay had none, and that is why the reported crash was a process-level failure with no
+ * message rather than a named card: a throw inside this route's render or an effect during it
+ * becomes the navigator's unhandled error, which in a release build is the app going away. Expo
+ * Router honours this export per route, so `/game` — the one screen with an audio session, a
+ * native player and a frame loop — now names its own failure and offers the one useful way out.
+ *
+ * `error.message` is printed verbatim rather than summarised. The whole value of this card is that
+ * the next report of a gameplay crash arrives with its words attached, instead of a red box on a
+ * laptop or a silent close on a phone.
+ *
+ * The retry is deliberately *not* offered as the primary action: a thrown error in this route's
+ * run is usually a state the same mount would reproduce. **Song Select** is where the player came
+ * from and where a run can be started cleanly, and `retry` stays available for the case where the
+ * fault was a transient one.
+ */
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  return (
+    <View style={styles.cardCentred}>
+      <Text style={styles.title}>gameplay stopped</Text>
+      <Text style={styles.message}>{error.message}</Text>
+      <Text style={styles.note}>
+        The run ended because the screen hit an error. Song Select starts a fresh one; Retry
+        re-renders this mount, which is worth trying only if the cause was transient.
+      </Text>
+      <View style={styles.cardRow}>
+        <DebugButton label="song select" onPress={() => router.replace('/select')} />
+        <DebugButton label="retry" onPress={() => void retry()} />
+      </View>
+    </View>
   );
 }
 
@@ -1558,6 +1593,37 @@ function GameSession({
   }, [stalled, openPauseMenu, overlayOpen, calibrating]);
 
   /**
+   * Stop this run's audio — **the one statement every exit uses before it leaves or remounts**.
+   *
+   * Three exits need it, and the bug-fix pass's report is what happens when one of them does not
+   * have it: the in-song **restart** button went straight to `onRestart`, which bumps
+   * `Playable`'s generation and remounts `GameSession` — so for the window between that bump and
+   * the old mount's cleanup **two `expo-audio` players are live at once**, the old one still
+   * playing the song from where it was and the new one starting it again from zero. On iOS two
+   * players racing over one `doNotMix` session is an audio-session conflict that surfaces as a
+   * native abort, and this route's exits were the only thing that could produce one — which is
+   * why the reported "the app crashes whenever a song gets played" pointed here rather than at the
+   * reducer (60 seeded play-throughs, holds and pauses included, never throw).
+   *
+   * Factored rather than repeated because the three call sites previously each wrote their own
+   * `try { player.pause() } catch {}`: `leaveToSelect` (quit, and the in-song back), the pause
+   * menu's restart, and the in-song restart. Two copies of one statement are two chances to
+   * forget it, which is exactly the defect this replaces.
+   *
+   * A failure is swallowed: the unmount (or the remount) still releases the player, so a pause
+   * that throws changes nothing about the outcome — only about how long the old audio lasts. A
+   * native media-services reset can leave the player in a state that throws, and a throw here
+   * would take a navigation with it.
+   */
+  const stopAudio = useCallback(() => {
+    try {
+      clock.player.pause();
+    } catch {
+      // The unmount (or the remount's cleanup) is what releases the player.
+    }
+  }, [clock.player]);
+
+  /**
    * Leave for Song Select, stopping the audio first.
    *
    * The in-song **back** control and the playback-failure card both use this, and so does the
@@ -1571,13 +1637,22 @@ function GameSession({
    * navigation, and a song still audible over the next screen is exactly the reported defect.
    */
   const leaveToSelect = useCallback(() => {
-    try {
-      clock.player.pause();
-    } catch {
-      // The unmount below is what releases the player; a failed pause changes nothing.
-    }
+    stopAudio();
     router.replace('/select');
-  }, [clock.player]);
+  }, [stopAudio]);
+
+  /**
+   * Restart the run — **the one path both restart controls take**.
+   *
+   * The pause menu's Restart and the in-song `restart` button used to reach `onRestart` by
+   * different routes: the first paused the player, the second did not. That was the whole of the
+   * two-live-players window `stopAudio` documents, and it is why this exists rather than the two
+   * call sites being left to agree.
+   */
+  const restartRun = useCallback(() => {
+    stopAudio();
+    onRestart();
+  }, [stopAudio, onRestart]);
 
   /**
    * Leave the screen entirely — the Quit path.
@@ -1641,30 +1716,22 @@ function GameSession({
     if (command === 'restart') {
       const ended = endSession(state, 'restart');
       /*
-       * Stop the old audio **before** the remount, rather than relying on the old mount's cleanup.
+       * The remount (not a seek) is the restart: a new player seeks to 0 in its start effect,
+       * and the old one is released by the *old* mount's cleanup — which is the one
+       * `player.remove()` this milestone is allowed. `ended.next` is what says the destination
+       * is a remount rather than a route, so that decision stays in `session.ts`.
        *
-       * This is the reported "restart does not stop the old song before starting it up from the
-       * beginning again". The remount does release the old player, but release is not the same
-       * instant as the new mount's `play()`: between the generation bump and the cleanup there is
-       * a window in which the old player is still running, and any interruption that delays the
-       * cleanup leaves two songs audible at once. Pausing here is idempotent and costs nothing
-       * when the cleanup was already going to run.
+       * `restartRun` stops the old player **before** the remount, through the same helper the
+       * in-song restart uses. Release is not the same instant as the new mount's `play()`, so
+       * without that pause there is a window with two live players over one audio session — see
+       * `stopAudio`.
        */
-      try {
-        clock.player.pause();
-      } catch {
-        // The remount's cleanup still releases it; a failed pause changes nothing.
-      }
-      // The remount (not a seek) is the restart: a new player seeks to 0 in its start effect,
-      // and the old one is released by the *old* mount's cleanup — which is the one
-      // `player.remove()` this milestone is allowed. `ended.next` is what says the destination
-      // is a remount rather than a route, so that decision stays in `session.ts`.
-      if (ended.next === 'game') onRestart();
+      if (ended.next === 'game') restartRun();
       return;
     }
 
     quitRun(endSession(state, 'quit'));
-  }, [isFocused, pendingCommand, state, resumeRun, onRestart, quitRun, clock.player]);
+  }, [isFocused, pendingCommand, state, resumeRun, restartRun, quitRun]);
 
   /*
    * The results handoff.
@@ -1732,13 +1799,9 @@ function GameSession({
      * handoff attempt cannot log it twice.
      */
     telemetry.recordRun({ result: ended.result, coins: reward.coinsFromRun });
-    try {
-      clock.player.pause();
-    } catch {
-      // Releasing is the unmount's job; a failed pause only costs a few ms of tail audio.
-    }
+    stopAudio();
     router.replace('/results');
-  }, [state, outroElapsed, clock.player, fireCue]);
+  }, [state, outroElapsed, stopAudio, fireCue]);
 
   const countdownWord = countdownLabelFor(state.songTimeMs, song.countdownWindow);
   const countdownFade = 1 - countdownProgress(state.songTimeMs, song.countdownWindow) * 0.35;
@@ -1975,7 +2038,7 @@ function GameSession({
        * through `onRestart` so the run is re-keyed and replayed from the top.
        */}
       <View style={styles.debugRow} pointerEvents="box-none">
-        <DebugButton label="restart" onPress={onRestart} />
+        <DebugButton label="restart" onPress={restartRun} />
         <DebugButton label="back" onPress={leaveToSelect} />
       </View>
     </View>
