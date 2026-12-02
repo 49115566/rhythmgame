@@ -669,9 +669,10 @@ holds one SUS with its score, whose `runs` array holds the runs played, and whos
 `0`; and that the file AirDrops off the phone and opens on a Mac as valid JSON.
 
 **The session was run on 2026-12-02 and is recorded in §11.9.** Every condition above held except
-one: `surveys` holds the four SEQ answers and **no SUS**, because the SUS route does not exist
-(§11.5). That row is *unmet* rather than failed — a missing screen is not a wrong score — and §11.9
-states it as the gap it is rather than leaving it to be inferred from a count of four.
+one: `surveys` held the four SEQ answers and **no SUS**, because the SUS route did not exist at that
+head (§11.5). That row is *unmet* rather than failed — a missing screen is not a wrong score — and
+§11.9 states it as the gap it was rather than leaving it to be inferred from a count of four. The
+route exists now, so a future session fills that row in; this one cannot be retro-fitted.
 
 Five things it explicitly does **not** prove:
 
@@ -763,11 +764,13 @@ After the fourth SEQ, the panel's timings list should show four entries and its 
 
 ### 11.5 The SUS
 
-**This step cannot be completed at this head, and the gap is milestone 6's.** The Test Kit panel's
-SUS entry pill calls `router.push('/sus')` (`src/ui/TestKitPanel.tsx`), and **`app/sus.tsx` does not
+**At the 2026-12-02 session this step could not be completed, and the gap was milestone 6's.** *(That
+gap is closed — `app/sus.tsx` exists now; see the note at the end of this section. What follows is the
+record of what that session actually saw, left as it was observed.)* The Test Kit panel's
+SUS entry pill calls `router.push('/sus')` (`src/ui/TestKitPanel.tsx`), and **`app/sus.tsx` did not
 exist** — milestone 6's commit landed `src/telemetry/sus.ts` and `sus.test.ts`, the instrument and its
-formula, and not the screen, and `app/_layout.tsx` declares no `sus` screen. So the press is dead and
-there is no way to answer the ten items on the phone.
+formula, and not the screen. So the press was dead and there was no way to answer the ten items on the
+phone.
 
 **The 2026-12-02 session pressed it, and this is what happened** — the press and its result are both
 in the exported log, so the gap is an observation rather than an inference from the tree:
@@ -799,8 +802,29 @@ What that makes unavailable, precisely:
 When `app/sus.tsx` lands, the step is: **Settings → the Test Kit panel → the SUS pill**, answer all
 ten items (the submit is gated on completeness), submit, and record the score the screen shows beside
 one computed by hand from the answers. Hand-scoring is 1 point per `point − 1` on items 1, 3, 5, 7, 9
-and `5 − point` on 2, 4, 6, 8, 10, summed and × 2.5. The screen must also be added to
-`app/_layout.tsx`'s `<Stack>`, or the press will keep resolving to the not-found route.
+and `5 − point` on 2, 4, 6, 8, 10, summed and × 2.5.
+
+**The route has since landed, and this paragraph is where the gap closes.** `app/sus.tsx` now exists;
+the step is written as a step in §13.14 and the dead press above stays recorded as what the
+2026-12-02 session saw. What that session's file cannot tell a reader is whether the press works
+*now*, so the row is **still owed a device pass** — §13.18's `SUS (/sus)` row reads
+`NOT MEASURED`, not `PASS`.
+
+Two corrections to the paragraph this one replaces, both of which would have sent the next reader
+down a wrong path:
+
+- **The screen does *not* need a `<Stack.Screen>` entry.** That claim was wrong. `app/_layout.tsx`
+  declares only the routes that need options of their own — `index`'s fade, `game`'s locked gesture
+  and the three `transparentModal`s — and `/settings`, `/shop`, `/home`, `/select`, `/results` and
+  `/rewards` are all undeclared and all reachable. A file route is a route whether or not the layout
+  names it; it simply takes `screenOptions`' default `slide_from_right`. Adding a registration would
+  also have broken `telemetryScreens.test.ts`'s exact five-name assertion, so obeying the old wording
+  would have turned one missing screen into two failing tests.
+- **"Add the file" was never the whole fix.** The push and the route had no test tying them
+  together, which is *why* a whole phase shipped with a dead button. `src/ui/susScreen.test.ts` now
+  resolves every literal `router.push`/`replace` target in `app/`, `src/ui/` and `src/telemetry/`
+  against the route files on disk, so the next screen somebody links to and forgets to write fails
+  the suite on the day it lands.
 
 ### 11.6 The export
 
@@ -824,7 +848,7 @@ Open `telemetry-schema.md` beside it. Each row is checkable without the phone.
 | Four task timings | `tasks` | four entries, ids `play-a-song`, `note-speed`, `buy-and-equip`, `find-last-score`, each with `elapsedMs` and `outcome: "answered"` |
 | The first task's timing is real | `tasks[0].elapsedMs` | within a second of the stopwatch from §11.4 step 1 |
 | Four SEQ answers | `surveys`, filtered `surveyKind: "seq"` | four entries, one per task id, each `answer` 1–7 |
-| One SUS with its score | `surveys`, filtered `surveyKind: "sus"` | **one entry — or none, per §11.5's gap**; if present, ten `answers`, a `raw` 0–40 and `score === raw * 2.5` |
+| One SUS with its score | `surveys`, filtered `surveyKind: "sus"` | **one entry** — the questionnaire is built, so its absence is now a finding rather than the §11.5 gap; ten `answers`, a `raw` 0–40 and `score === raw * 2.5` |
 | The runs played | `runs` | one entry per finished run, `judgementCounts` summing to `noteCount` |
 | Nothing was lost | `droppedEvents` | `0` |
 | Nothing was truncated | `counts` against the arrays | `counts.events === events.length`, and the same for `tasks`, `surveys`, `runs` |
@@ -840,7 +864,7 @@ Open `telemetry-schema.md` beside it. Each row is checkable without the phone.
 | *Start task* does nothing, or the panel says `Timings load with the recording…` for ever | The record never loaded — `TelemetryHost`'s read is failing, or there is no session. | Metro's terminal is the first read; a `parseRecord` refusal prints a reason (`not-json`, `not-an-object`, `unknown-version`, `bad-shape`). Record the reason verbatim. |
 | A task's row reads the instruction after the action that should complete it | The completing event did not match the predicate. Task 3 is the usual one: a refusal (`already-owned`) is not an acceptance. | Check the action was *accepted* before assuming a bug. If it was, record which task and what the screen did, and check the event is in the export with the right `control`. |
 | The SEQ appears twice, or over the wrong screen | Should be impossible: the `presented` mark is set before the push. | Record it as a real failure with the screen behind the modal. |
-| The SUS pill returns you to `/` with *the page could not be found* | `app/sus.tsx` does not exist, or exists but is not declared in `app/_layout.tsx`'s `<Stack>` — Expo Router resolves the push to the not-found route. This is the 2026-12-02 session's failure (§11.5). | Not a session failure; the screen is missing. Record the `atMs` of the press and of the `/` view that follows, and leave the SUS row unmet. |
+| The SUS pill returns you to `/` with *the page could not be found* | That file does not exist — Expo Router resolves the push to its unmatched-route screen. **Not** a missing `<Stack.Screen>`: a file route needs no registration, and `/settings`, `/shop`, `/home`, `/select`, `/results` and `/rewards` are all undeclared and reachable. This is the 2026-12-02 session's failure (§11.5), and `app/sus.tsx` now exists. | A real regression now. Record the `atMs` of the press and of the `/` view that follows, and check `app/sus.tsx` is present in the build the phone is running — Metro caches a stale tree. |
 | The SEQ never appears after a completion | The host's push and the screen's own navigation raced (`app/game.tsx` replaces to `/results` in the same effect body). | The task's entry will read `awaiting-seq`. Record whether the push happened on a later navigation. |
 | The share sheet does not appear, and the toast names a reason | `shareExport.ts` returns three distinct reasons: `unavailable` (a simulator — not a device failure), `write-failed` (nothing on disk), `share-failed` (the file exists; a retry can work). | Record the reason word for word. `write-failed` is the one worth investigating; `share-failed` is worth one retry first. |
 | The file will not parse on the Mac, or `counts.events` exceeds `events.length` | A truncated write — the read of the file raced the write. | Record it. `shareExport.ts` awaits `file.write` precisely to prevent this, so a truncation here is a real bug rather than a timing accident. |
@@ -975,8 +999,9 @@ rather than the file's, and is not claimed here.
 
 ### What this leaves open
 
-- **The SUS screen does not exist** (§11.5), so "one complete session" is complete in everything the
-  shipped build can do and short exactly one survey.
+- **The SUS screen did not exist** at that head (§11.5), so "one complete session" was complete in
+  everything the shipped build could do and short exactly one survey. The screen exists now; what is
+  still owed is a device pass over it, not code.
 - **No stopwatch cross-check**, so the timings are internally consistent and externally unverified.
 - **`npm test` carries two reds that are not this phase's**: `src/telemetry/sus.ts` imports nothing,
   which fails `telemetryScreens.test.ts`'s "every non-test `.ts` in `src/telemetry/` has at least one
@@ -993,8 +1018,9 @@ Three rules for filling the block in, each of which still stands for a future se
 - **Never invented.** A plausible number in this block is the single most damaging thing this section
   can produce, because nothing downstream can tell it from a measured one. `NOT ADMINISTERED` beside a
   blank is a fact; a guess is a lie with a date on it.
-- **The SUS line stays a gap until `app/sus.tsx` exists** — not filled from `sus.test.ts`'s fixtures,
-  which are a proof of the formula and not a recording of anybody's answers.
+- **The SUS line was a gap until `app/sus.tsx` existed** — and that is no longer the condition, so a
+  future session fills it in from the screen's own score and a hand calculation, not from
+  `sus.test.ts`'s fixtures, which are a proof of the formula and not a recording of anybody's answers.
 
 ---
 
@@ -1215,9 +1241,11 @@ section and it is stated here rather than discovered by a tester:
   evidence about whether the words are any good, and it remains **unmet** — §13.1's last bullet says what
   one pass on one flow is worth.
 
-Two more inherited absences ride along, both with precedent in this document: **`app/sus.tsx` does not
-exist** (§11.5 records the dead press and calls that row *unmet, not failed*), so the SUS step is walked and
-recorded as a gap; and **the frame rate is not restated here** — §12 owns it (§13.18 says why).
+Two more inherited absences ride along, both with precedent in this document: the SUS questionnaire was
+**unreachable for a whole phase** and is now built — `app/sus.tsx` exists at this commit, so §13.14 walks it
+as a real step rather than recording a dead press, though §11.5's bounce is what the 2026-12-02 session
+actually saw and §13.18's `SUS (/sus)` row is still **not measured**; and **the frame rate is not restated
+here** — §12 owns it (§13.18 says why).
 
 Five things this section explicitly does **not** prove:
 
@@ -1613,12 +1641,28 @@ thing that may happen to the log.
    The SEQ rises over the screen by itself — it is the `/seq` route, presented as a transparent modal rather
    than pushed on the stack, so it sits over whichever screen the task completed on. Answer 1–7; it records
    the answer and returns you.
-8. **The SUS entry.** Press the **SUS questionnaire** pill at the foot of the panel. **Today this press is
-   dead**: `app/sus.tsx` does not exist, so expo-router resolves it to its not-found route and you are
-   returned to a screen the log calls `/`. Record the `atMs` of the press and of the following view; that row
-   is **unmet, not failed** — §11.5 is the precedent, and §11.9 shows the same press in an exported file.
-9. Do **not** hand-score the SUS from `sus.test.ts`'s fixtures. That test proves the formula; the block wants
-   a person's answers.
+8. **The SUS questionnaire — `/sus`.** Press the **SUS questionnaire** pill at the foot of the panel.
+   It opens a full screen over Settings: the ten Brooke statements, five answer columns per row, and the
+   scale's direction stated once at the top (`1 = Strongly disagree · 5 = Strongly agree`).
+   a. **Check the gate before answering anything.** The *Submit* pill reads `Submit` and is greyed, and the
+      footer reads `0 of 10 answered`. It must refuse a press — a submission with one row unanswered would
+      be a different instrument, not "a bit less", which is why `scoreSus` returns `null` for one.
+   b. **Answer all ten.** Every row is required; pick a spread rather than a column of 3s, because a
+      constant set scores exactly 50 by construction and proves nothing about the arithmetic.
+   c. **Write the ten answers down**, in item order, before submitting.
+   d. **Submit.** The questionnaire is replaced by a card reading `Response recorded`, a score to one
+      decimal (`SUS 72.5`), its raw sum out of 40, and one **Done** pill. Nothing on the card can be edited
+      and there is nothing left to re-submit — that is the double-press guard, since a SUS is not tied to a
+      task the way a SEQ is.
+   e. **Hand-score the ten answers** and compare: 1 point per `point − 1` on items 1, 3, 5, 7, 9 and
+      `5 − point` on 2, 4, 6, 8, 10, summed, then × 2.5. This is the cheap cross-check §11.5 asks for, and
+      it is the *only* check that catches a screen showing a number no entry backs.
+   f. **Done** returns you to Settings, at the panel, with your scroll position kept.
+   g. Do **not** fill the row in from `sus.test.ts`'s fixtures. That test proves the formula; the block
+      wants a person's answers.
+9. **The SUS is one entry, and it is the last one.** After step 8 the panel's timings list is unchanged (the
+   SUS is not a task) and the log has gained exactly one `survey` event with `surveyKind: "sus"` — check it
+   in step 13.
 
 **The export.**
 
@@ -1628,20 +1672,23 @@ thing that may happen to the log.
 12. Check the toast's `<fileName> — <characters> chars, <itemCount> events`, and that `itemCount` equals
     `counts.events` in the file you are about to open.
 13. Open it on the Mac and walk §11.7's table against it — the eleven top-level keys, the four task timings,
-    the four SEQ answers, the SUS row as unmet, the runs, `droppedEvents: 0`, and `counts` equal to the
-    arrays. **§11.6 and §11.7 are not re-derived here**: they are the checklist, and a copy in this section
-    would be a second place to keep true.
+    the four SEQ answers, the **SUS entry** with its score, the runs, `droppedEvents: 0`, and `counts` equal
+    to the arrays. **§11.6 and §11.7 are not re-derived here**: they are the checklist, and a copy in this
+    section would be a second place to keep true.
 14. Confirm the refusals are distinguishable in the log: accepted taps carry **no** `refusal` key, and a
     refused purchase carries one of the six. §13.12's refusals are what make this checkable this time —
     §11.9 records that the earlier session never exercised one.
 
 **Pass condition.** The three-step chain wipes and a relaunch shows first launch; the SEQ auto-presents and
-records; the SUS press is recorded as the gap it is; the export arrives on a Mac as valid JSON meeting
-§11.7's rows; `droppedEvents` is 0.
+records; the SUS questionnaire opens, refuses a half-filled submit, shows a score that matches the
+hand-scored one, and writes one `sus` entry; the export arrives on a Mac as valid JSON meeting §11.7's rows;
+`droppedEvents` is 0.
 
 **If it fails.** A relaunch that shows the old profile means `resetToFirstLaunch` never wrote — §13.17's
-delete row. A SUS press that *does* open a questionnaire means the route landed, and this section's unmet
-row is stale and must be updated with it.
+delete row. A SUS score that disagrees with the hand calculation is a real finding: record both numbers and
+all ten answers verbatim, and check the *screen* against `sus.test.ts` before blaming the formula — the
+screen is the newer code. A `sus` entry whose `score !== raw * 2.5` means the store wrote two different
+computations, which `store.test.ts` pins against.
 
 ### 13.15 The harness screens — `/dev/clock`, `/dev/characters`, `/spike`
 
@@ -1718,7 +1765,7 @@ copied here.
 
 | Symptom | What it means | What to do |
 | --- | --- | --- |
-| A route shows expo-router's not-found screen | That file does not exist, or exists and is not declared in `app/_layout.tsx`'s `<Stack>` | Record which route, and stop the walk past it: every later step assumes it. `app/sus.tsx` is the known case (§11.5) and is unmet, not a regression |
+| A route shows expo-router's not-found screen | That file does not exist, so Expo Router resolves the navigation to its unmatched-route screen. **Not** a `<Stack.Screen>` omission — a file route needs no registration | Record which route, and stop the walk past it: every later step assumes it. `app/sus.tsx` was the known case and now exists (§11.5); a *different* route failing here is a new finding, not a regression of that one |
 | A press does nothing on a screen whose press works elsewhere | The control's handler, or its hit box, rather than the screen's state | Record the control's spoken label and its screen; §13.17's `atMs` of the press is what makes the export legible |
 | Counts on Results do not sum to the note count | The handoff's arithmetic, not the card's layout | Record all six numbers verbatim. This is the most serious finding in the section |
 | The stamp is silent with SFX Volume up | Phase 9 milestone 5's one owner — `SfxHost`'s `stamp-hit` | Record the volume shown on Settings, and whether the UI tick was heard |
@@ -1799,7 +1846,10 @@ Three rules for filling the block in, each of which still stands for a future se
   audit proves that every control carries a name and, where it can be dimmed, a state; it does not prove
   the words are useful, so §13.16's VoiceOver step remains **unmet** rather than written around. The walk
   itself is still owed, and §13.20's route and edge-case scans hold whether the features exist or not.
-- **The SUS route is still missing** (§11.5), so one Settings button is walked and recorded as a dead press.
+- **The SUS questionnaire is built and has never been answered on a phone.** `app/sus.tsx` exists at this
+  commit, so this is no longer a dead press — §13.14 walks it as a real step. What is owed is the pass:
+  §13.18's `SUS (/sus)` row reads `NOT MEASURED`, and §11.5's bounce is the last thing anybody has actually
+  observed from that button.
 - **`npm run doc:check` is still red**: `docs/gameplay-tuning.md` §9's rung is phase 4's owed device
   decision, and this milestone must not edit that document or "fix" the finding. §13.8 records a
   first-attempt clear-or-fail observation for it, which is the most this section may contribute.

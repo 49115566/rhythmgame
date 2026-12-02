@@ -528,11 +528,20 @@ describe('the walk records what is absent rather than assuming it is there', () 
     );
   });
 
-  test('the missing SUS route is a step with the gap recorded, not a skipped button', () => {
-    // `app/sus.tsx` does not exist at this head (§11.5 records the dead press). A tester will press
-    // the pill, so the walk has to say what happens — the §11.1 framing, "unmet rather than failed".
+  test('the SUS questionnaire is a step, not a skipped button', () => {
+    // `app/sus.tsx` did not exist when this section was written (§11.5 records the dead press the
+    // 2026-12-02 session hit). It exists now, so the walk must instruct a tester through it rather
+    // than recording a bounce — a step that still says "this press is dead" would be the document
+    // lying about the build, which is the one thing §13's own rules forbid.
     assert.ok(/SUS/.test(SECTION), '§13 never walks the SUS entry, which a tester will press');
-    assert.ok(/\bunmet\b/i.test(SECTION), '§13 does not use the unmet/failed distinction §11.1 establishes');
+    assert.ok(/`\/sus`/.test(SECTION), '§13 does not name the /sus route it walks');
+    assert.ok(
+      !/this press is\s*\n?\s*dead/i.test(SECTION),
+      '§13 still calls the SUS press dead, and app/sus.tsx exists',
+    );
+    // The hand-score cross-check is the half of the step that catches a screen printing a number no
+    // entry backs, so it has to survive as an instruction rather than as a note about a past gap.
+    assert.ok(/hand-sco(re|ring)/i.test(SECTION), '§13 no longer asks for the SUS to be hand-scored');
   });
 
   test('the three phase-9 items this build lacks are named by milestone', () => {

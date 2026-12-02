@@ -137,6 +137,7 @@ import {
   type TelemetryRecord,
 } from './record';
 import { isSeqPoint, type SeqPoint } from './seq';
+import { isComplete, scoreSus, type SusAnswerInput, type SusAnswers } from './sus';
 import {
   KIT_ABANDON_REASON,
   KIT_CONTROLS,
@@ -580,6 +581,59 @@ export function recordScreenView(pathname: string): boolean {
  */
 export function recordSurvey(entry: SurveyEntry): boolean {
   const event: SurveyEvent = { ...stamp(), kind: 'survey', survey: entry };
+  return commit(event, record => appendEvent(withSurvey(record, entry), event));
+}
+
+/**
+ * Submit the SUS — the one write `app/sus.tsx` makes, and the reason the questionnaire cannot
+ * half-submit even if a screen forgets to gate its own button.
+ *
+ * `answers` is the screen's whole answer set, half-filled state included: the parameter is
+ * `SusAnswerInput` rather than `SusAnswers` precisely because it is normal for the caller to hold
+ * `readonly (SusPoint | null)[]` while a tester is still working down the ten rows.
+ *
+ * # The gate and the arithmetic are `sus.ts`'s, and they are asked here rather than trusted
+ *
+ * `recordSurvey` validates nothing — it is the *document's* writer, and a record written from a
+ * hand-edited payload has to be storable. This function is the *instrument's* writer, so it is the
+ * one that refuses. It calls `scoreSus`, which returns `null` for anything incomplete, out of range
+ * or the wrong length, and a `null` is a **refusal that writes nothing** rather than a `0` or a
+ * partial score — the same rule `answerSeq` applies to a point outside 1–7.
+ *
+ * The `satisfies SusPoint[]` is not decoration: `isComplete` is a type predicate that narrows the
+ * caller's array, and this is where the narrowing becomes the `SusAnswers` the document stores. A
+ * score that came back non-`null` therefore *cannot* be paired with an answer set the compiler has
+ * not seen through the gate.
+ *
+ * # One stamp, one update
+ *
+ * `answeredAtMs` is `stamp().wallMs` — never a second `Date.now()`, for `answerSeq`'s reason: this
+ * file has one clock seam, and the entry and its event must not disagree about when the response
+ * landed. Entry and event are committed together, so the export's `surveys` array and its `survey`
+ * events describe one response identically.
+ *
+ * # What it does *not* do
+ *
+ * No idempotency. Unlike a SEQ, which is tied to a task that flips to `answered` and so cannot be
+ * answered twice, a SUS is not attached to anything: a double tap that the screen's own `submitted`
+ * flag failed to catch would write two entries. `withSurvey`'s header says the array is never capped
+ * and never deduplicated, so this is a screen-side guard by design; `susScreen.test.ts` is what
+ * pins it.
+ */
+export function submitSus(answers: SusAnswerInput): boolean {
+  const scored = scoreSus(answers);
+  if (scored === null || !isComplete(answers)) return false;
+
+  const at = stamp();
+  const entry: SurveyEntry = {
+    surveyKind: 'sus',
+    answers: answers satisfies SusAnswers,
+    raw: scored.raw,
+    score: scored.score,
+    answeredAtMs: at.wallMs,
+  };
+  const event: SurveyEvent = { ...at, kind: 'survey', survey: entry };
+
   return commit(event, record => appendEvent(withSurvey(record, entry), event));
 }
 

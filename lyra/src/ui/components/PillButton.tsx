@@ -97,6 +97,20 @@ type CommonPillProps = {
    * that needs more says so, and the stepper is the component where that decision matters.
    */
   hitSlopVertical?: number;
+  /**
+   * Whether this pill is **one of a set the caller is choosing between** — a questionnaire's answer
+   * in a row of five, not a screen's single lit action.
+   *
+   * Added for `app/sus.tsx`, and the name is the whole reason it exists: `variant: 'primary'` means
+   * *the* one lit action on a screen (`testKitScreen.test.ts` asserts the Test Kit panel draws none),
+   * so a ten-row questionnaire expressing "this point is chosen" as `primary` would draw ten
+   * primaries and mean nothing. This is the same lit edge without that claim, and it is spoken:
+   * `accessibilityState.selected` is what tells a VoiceOver user which point they already gave.
+   *
+   * Deliberately **not** a fourth variant: a variant is how a pill *looks* on its own, and this is a
+   * state that only means anything relative to its siblings.
+   */
+  selected?: boolean;
   testID?: string;
 };
 
@@ -141,6 +155,7 @@ export function PillButton({
   variant = 'ghost',
   glyph,
   hitSlopVertical = 0,
+  selected = false,
   disabled = false,
   testID,
 }: PillButtonProps) {
@@ -150,8 +165,13 @@ export function PillButton({
 
   // A disabled pill draws the dim edge and a dim label; a primary one has no disabled state at all,
   // by type. The two branches are separate so the primary path cannot pick up the grey by accident.
-  const edge = danger ? neon.danger : primary ? neon.edge : neon.edgeDim;
-  const labelColor = inactive ? colors.textSecondary : danger ? neon.danger : primary ? neon.edge : colors.textPrimary;
+  //
+  // `selected` shares the primary *edge* and not the primary *fill*: a chosen answer should read as
+  // lit at a glance in a row of five, without claiming to be the screen's one action — and a row of
+  // five filled plates would be five primaries.
+  const lit = primary || selected;
+  const edge = danger ? neon.danger : lit ? neon.edge : neon.edgeDim;
+  const labelColor = inactive ? colors.textSecondary : danger ? neon.danger : lit ? neon.edge : colors.textPrimary;
   const radius = pillRadius(rect);
 
   /*
@@ -209,7 +229,13 @@ export function PillButton({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ disabled: inactive }}
+      /*
+       * `selected` is reported always rather than only when true — `SectionTab`'s
+       * `accessibilityState={{ selected: active }}` is the precedent, and a VoiceOver user hearing
+       * "not selected" on the other four points of a row is the information the state exists for.
+       * For the pills that never pass it, `false` is the truth rather than a fabricated claim.
+       */
+      accessibilityState={{ disabled: inactive, selected }}
       disabled={inactive}
       onPress={inactive ? undefined : handlePress}
       onPressIn={inactive ? undefined : handlePressIn}
