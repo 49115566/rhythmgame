@@ -107,6 +107,29 @@ export type SusPoint = (typeof SUS_POINTS)[number];
 export type SusAnswers = readonly SusPoint[];
 
 /**
+ * The five points' words, for the screen that draws them.
+ *
+ * `Record<SusPoint, string>` is `SEQ_ANCHORS`' shape and its reason, one instrument over: a point
+ * cannot be drawn without a word, so the compile fails rather than a column rendering blank. The
+ * screen draws these over the answer columns instead of repeating five strings in `app/sus.tsx`,
+ * which is what keeps the point *range* and the point *words* from drifting apart — a `SUS_POINTS`
+ * that grew a sixth entry would be a typecheck failure here on the same day.
+ *
+ * The wording is the conventional five-point Likert administration of the instrument. The middle
+ * point's published label is "Neither agree nor disagree", shortened to `'Neither'` because a
+ * `PillButton` column is ~57 dp wide on the phone this phase targets and two lines of that label
+ * do not fit; the *record* stores the point, so nothing a researcher reads depends on this
+ * truncation, and the screen's own header states the direction.
+ */
+export const SUS_ANCHORS = {
+  1: 'Strongly disagree',
+  2: 'Disagree',
+  3: 'Neither',
+  4: 'Agree',
+  5: 'Strongly agree',
+} as const satisfies Record<SusPoint, string>;
+
+/**
  * What the scoring functions accept: anything array-shaped, or nothing.
  *
  * Widened past `SusAnswers` on purpose. These are the **runtime** gates — a screen holds
@@ -209,6 +232,15 @@ export const SUS_SCORE_FACTOR = 2.5;
 
 /** The highest score, 100. Derived, like `SUS_RAW_MAX`. */
 export const SUS_SCORE_MAX = SUS_RAW_MAX * SUS_SCORE_FACTOR;
+
+/**
+ * The scale's direction in one line, for a screen that draws five unlabelled columns.
+ *
+ * Derived from {@link SUS_ANCHORS} rather than typed, so the sentence a tester reads and the words
+ * the table holds cannot drift apart: reword the top point and the hint follows. This is
+ * `SEQ_SCALE_HINT`'s shape, one instrument over.
+ */
+export const SUS_SCALE_HINT = `${SUS_MIN} = ${SUS_ANCHORS[SUS_MIN]} · ${SUS_MAX} = ${SUS_ANCHORS[SUS_MAX]}`;
 
 /** What the instrument produces: the 0–40 sum and the 0–100 score. */
 export type SusScore = {

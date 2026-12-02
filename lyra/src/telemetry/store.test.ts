@@ -48,6 +48,7 @@ import {
 } from './record';
 import { LOG_KEY } from './logSession';
 import { KIT_CONTROLS, KIT_NOTE_SPEED_TARGET, KIT_PROFILE_SHEET_LABEL } from './testKit';
+import { scoreSus } from './sus';
 import {
   TAP_CONTROLS,
   answerSeq,
@@ -64,6 +65,7 @@ import {
   stamp,
   startKitTask,
   startRecording,
+  submitSus,
   subscribe,
   type StartRecordingOptions,
 } from './store';
@@ -379,6 +381,89 @@ describe('recordSurvey and recordRun write the array and the event in one update
     // passed its own smaller number by accident.
     assert.equal(EVENT_CAPACITY, 5000);
     handle.stop();
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* The SUS write, and the gate it carries                                     */
+/* -------------------------------------------------------------------------- */
+
+describe('submitSus refuses an incomplete answer set and never scores one', () => {
+  /** A complete ten-point set: item 1 answered 5, item 2 answered 1, the rest 3. */
+  const COMPLETE = [5, 1, 3, 3, 3, 3, 3, 3, 3, 3] as const;
+
+  test('a complete set writes one survey entry and one event, in a single notification', async () => {
+    const handle = record(createMemoryStore());
+    await handle.load();
+
+    const counter = counted();
+    assert.equal(submitSus(COMPLETE), true, 'a complete answer set was refused');
+
+    const published = snapshot();
+    assert.ok(published !== null);
+    assert.equal(published.surveys.length, 1, `${published.surveys.length} surveys; the answer writes exactly one`);
+    assert.equal(counter.get(), 1, `the write notified ${counter.get()} times; it must be once`);
+
+    const entry = published.surveys[0];
+    assert.ok(entry.surveyKind === 'sus');
+    assert.deepEqual(entry.answers, [...COMPLETE], 'the stored answers are not the ones submitted');
+
+    // The score is `sus.ts`'s, computed here by hand from the same rule, so a store that invented its
+    // own arithmetic would fail rather than agree with itself.
+    // Odd items (1,3,5,7,9) score `point − 1`; even items score `5 − point`:
+    // (5−1) + (5−1) + 2 + 2 + 2 + 2 + 2 + 2 + 2 + 2 = 4 + 4 + 16 = 24 raw, × 2.5 = 60.
+    assert.equal(entry.raw, 24, 'the raw sum is not the instrument’s');
+    assert.equal(entry.score, 60, 'the score is not the raw sum × 2.5');
+    assert.equal(entry.answeredAtMs, WALL_MS, 'answeredAtMs did not come from the injected wall clock');
+
+    // The array entry and the event are one value, which is what one update buys.
+    const event = published.events.at(-1);
+    assert.ok(event !== undefined && event.kind === 'survey');
+    assert.deepEqual(event.survey, entry);
+    assert.equal(event.screen, '/', 'the survey event did not carry the current screen');
+    handle.stop();
+  });
+
+  test('an incomplete, out-of-range or malformed set is refused and writes nothing', async () => {
+    const handle = record(createMemoryStore());
+    await handle.load();
+
+    // Every shape a half-filled screen or a mistyped caller can produce. `isComplete` is the
+    // instrument's gate and this is the store asking it rather than trusting the screen's button.
+    const refusals: readonly [string, readonly unknown[]][] = [
+      ['nine answers', COMPLETE.slice(0, 9)],
+      ['eleven answers', [...COMPLETE, 3]],
+      ['an unanswered row', [...COMPLETE.slice(0, 4), null, ...COMPLETE.slice(5)]],
+      ['a point above the range', [...COMPLETE.slice(0, 9), 6]],
+      ['a point below the range', [...COMPLETE.slice(0, 9), 0]],
+      ['a fractional point', [...COMPLETE.slice(0, 9), 3.5]],
+      ['a numeric string', [...COMPLETE.slice(0, 9), '4']],
+      ['nothing at all', []],
+    ];
+
+    for (const [name, answers] of refusals) {
+      assert.equal(submitSus(answers), false, `a set with ${name} was accepted`);
+    }
+
+    assert.deepEqual(snapshot()?.surveys, [], 'a refused submission wrote a survey');
+    assert.deepEqual(snapshot()?.events, [], 'a refused submission wrote an event');
+    handle.stop();
+  });
+
+  test('a submission with no live recording is refused rather than throwing', async () => {
+    // `beforeEach`'s `reset()` leaves no session, which is the cold-launch state a deep link to
+    // `/sus` reaches before `TelemetryHost` has started one.
+    assert.equal(submitSus(COMPLETE), false, 'a submission with no session was accepted');
+    assert.equal(snapshot(), null, 'a refused submission published a record');
+  });
+
+  test('nothing reports a score for a refused set, so the screen cannot print an unbacked number', () => {
+    // The pairing `app/sus.tsx` depends on: it calls `scoreSus` for the number it shows and
+    // `submitSus` for the write, and both must answer "no" to the same input or the screen can show
+    // a score with no entry behind it. Asserted here because the two calls are one decision.
+    for (const partial of [COMPLETE.slice(0, 9), [...COMPLETE.slice(0, 9), 7], []]) {
+      assert.equal(scoreSus(partial), null, 'the instrument scored an incomplete set');
+    }
   });
 });
 

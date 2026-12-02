@@ -59,10 +59,16 @@
  *
  * # The SUS entry
  *
- * A ghost pill pressing `router.push('/sus')`. `app/sus.tsx` does not exist until milestone 6, so
- * the control is knowingly unreachable for one milestone — the `home.tsx` precedent, which wired
- * `/shop`, `/customization` and `/settings` before any of the three existed, and which
- * `menuScreens.test.ts` pins as *wired rather than stubbed*.
+ * A ghost pill pressing `router.push('/sus')`. It was wired before its screen existed — the
+ * `home.tsx` precedent, which wired `/shop`, `/customization` and `/settings` before any of the three
+ * existed, and which `menuScreens.test.ts` pins as *wired rather than stubbed* — and for one
+ * milestone that push was a dead end: Expo Router resolved it to its unmatched-route screen and the
+ * tester was ejected to `/` (`docs/device-testing.md` §11.5). `app/sus.tsx` now exists.
+ *
+ * The reason it stayed broken for a whole phase is that no test compared this file's literal to the
+ * route files on disk; every scan was satisfied by reading the file it was handed. `susScreen.test.ts`
+ * now resolves every literal `router.push`/`replace` target in the app against `app/*.tsx`, so the
+ * next link somebody writes to a screen nobody builds fails the suite on the day it lands.
  */
 
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
