@@ -379,8 +379,8 @@ describe('notes a thumb can see — phase 4, milestone 3', () => {
 
   test('doubling the cell leaves a hold’s drawn body length unchanged', () => {
     // A hold's body is derived in *design* px and stored in *source* px, so a bigger cell
-    // halves the stored length (`2321.06 → 1160.53` source px for the placeholder chart's
-    // 1231 ms holds) and re-multiplying by the new scale draws the same picture. That is what
+    // halves the stored length (`2321.06 → 1160.53` source px for the 1231 ms hold used here)
+    // and re-multiplying by the new scale draws the same picture. That is what
     // proves `holdBodyGeometry`'s division by `sourceScale` is the right derivation rather
     // than a coincidence that happened to hold at one cell size.
     const lane = LANES[0];
@@ -418,7 +418,8 @@ describe('notes a thumb can see — phase 4, milestone 3', () => {
     // pixels and are untouched by the cell, so their drawn width doubles with it. That is
     // inherent to a 9-slice in source px and is the recorded trade of this milestone — a
     // short hold's band narrows by exactly that growth, and `holdPieces` clamps rather than
-    // inverting. Phase 5's chart authoring owns whether that is acceptable for short holds.
+    // inverting. The chart authoring owns whether that is acceptable for short holds: the
+    // shortest hold the shipped charts carry is 200 ms, which is where the clamp does the work.
     for (const piece of ['tail', 'head'] as const) {
       assert.equal(now.pieces[piece].sourceWidth, phase3.pieces[piece].sourceWidth);
       approx(now.pieces[piece].destWidth * nowScale, 2 * phase3.pieces[piece].destWidth * phase3Scale, 1e-6);
@@ -426,7 +427,7 @@ describe('notes a thumb can see — phase 4, milestone 3', () => {
 
     // The band still shows the frame's own band as its source, never a neighbouring cell.
     assert.equal(now.pieces.band.sourceWidth, frame.w - slice.left - slice.right);
-    assert.ok(now.pieces.band.destWidth > 0, 'the placeholder chart’s 1231 ms hold must still have a band');
+    assert.ok(now.pieces.band.destWidth > 0, 'a 1231 ms hold must still have a band');
   });
 });
 
@@ -771,7 +772,7 @@ describe('holds stretch with their duration', () => {
   });
 
   test('a long hold is visibly longer than a short one on a real lane', () => {
-    // The placeholder chart's holds are all 1231 ms; a plausible short hold is 250. At the
+    // 1231 ms is a plausible long hold; 250 ms a short one. At the
     // default travel on an upper lane that has to be a difference a player sees, not a
     // rounding artefact.
     const lane = LANES[0];

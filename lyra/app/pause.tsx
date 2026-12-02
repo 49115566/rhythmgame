@@ -48,7 +48,8 @@ import { useCallback, useSyncExternalStore } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 
-import { levelFor } from '@/game/handoff';
+import { formatLevel } from '@/game/handoff';
+import { chartFor } from '@/game/playable';
 import { issue, snapshot, subscribe, type SessionCommand, type SessionSnapshot } from '@/game/sessionStore';
 import { colors, fonts, type as typography } from '@/ui/theme';
 
@@ -108,13 +109,20 @@ export function PauseCard({
 
   const over = session.status === 'cleared' || session.status === 'failed';
 
+  // The level is the chart's own header, not §3.3's table: the medallion on Song Select and
+  // the number here are the same fact, read from the same file. `undefined` means this run's
+  // pair somehow has no chart — impossible from a screen that would not have started it — so
+  // the segment is omitted rather than filled with a fabricated number.
+  const chart = chartFor(session.songId, session.difficulty);
+
   return (
     <View style={styles.card} testID="pause-card">
       <Text style={styles.eyebrow}>paused</Text>
       <Text style={styles.title}>{session.songId.replace('-', ' ')}</Text>
       <Text style={styles.subtitle}>
-        {session.difficulty} · level {levelFor(session.songId, session.difficulty)} · health{' '}
-        {session.health}
+        {session.difficulty}
+        {chart === undefined ? '' : ` · level ${formatLevel(chart.level, chart.levelSuffix)}`} ·
+        health {session.health}
       </Text>
 
       <View style={styles.row}>

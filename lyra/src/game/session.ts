@@ -472,7 +472,7 @@ function releaseAt(
   /*
    * The press's instant, not the release's: a hold's timing is when its *head* was hit,
    * and the release is the tail. Scoring at the release would make every hold read
-   * uniformly late by its duration — 1.2 s on the placeholder's holds — which would swamp
+   * uniformly late by its duration — up to 0.9 s on the charts this build ships — which would swamp
    * the session mean and make the Offset recommendation nonsense.
    *
    * True for `pause`'s settlement as well as a real release: the pause settles a hold at

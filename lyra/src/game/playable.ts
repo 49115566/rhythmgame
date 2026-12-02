@@ -1,11 +1,11 @@
 /**
  * The registry binding: the one module where a committed chart meets the asset registry
- * — phase 3, milestone 3.
+ * — phase 3, milestone 3; every pair filled in phase 5, milestone 8.
  *
- * This file is **one beyond the milestone's declared file list**, and deliberately so.
- * The milestone says `song.ts` resolves "`SONGS[songId]`'s audio module and `meta`, the
- * chart, `travelMs`, and a `NoteInstance[]`". That payload is right, but the two halves
- * of it have opposite testing needs:
+ * This file is **one beyond its milestone's declared file list**, and deliberately so
+ * (phase 3, milestone 3, which introduced it). The milestone says `song.ts` resolves
+ * "`SONGS[songId]`'s audio module and `meta`, the chart, `travelMs`, and a `NoteInstance[]`".
+ * That payload is right, but the two halves of it have opposite testing needs:
  *
  * - `@/assets/registry` calls `require('../../assets/audio/songs/neon-skyline.m4a')`,
  *   which in Node reads an AAC file as JavaScript and throws. Any module importing it is
@@ -28,22 +28,22 @@
  * missed input. `parseChart` runs once per committed chart the first time this module is
  * imported.
  *
- * If phase 4's sixteen charts make that startup work measurable, the fix is a lazy cache
+ * If the sixteen charts make that startup work measurable, the fix is a lazy cache
  * keyed on `(songId, difficulty)` with the same throwing behaviour on first use; that is
  * a change to this file alone, and the error it throws is already the loud one.
  *
- * # Every pair is filled, and the refusal outlives the gap
+ * # Every pair is filled, and the refusal remains for a file that goes missing
  *
- * This phase ships **fifteen hand-authored charts** — all four tiers on Neon Skyline, Bloom Theory,
- * Overclock and Pixel Heart — plus phase 3's generated placeholder, which still answers Neon Skyline
- * Expert. So **none of the sixteen song × difficulty pairs is missing**, and `loadPlayableSong`'s
- * `MissingChartError` branch is now unreachable from the shipped record.
+ * All **sixteen** song × difficulty pairs ship a hand-authored chart — four tiers on
+ * Neon Skyline, Bloom Theory, Overclock and Pixel Heart — so no pair is missing and
+ * `loadPlayableSong`'s `MissingChartError` branch is unreachable from the shipped record.
  *
- * It stays, deliberately, and so does the placeholder wiring for Neon Skyline Expert: milestone 8 deletes
- * `charts/placeholder/`, the tests that read it by path and `MissingChartError`'s stale message together.
- * Splitting that here would leave the placeholder on disk with nothing loading it, and the two test files
- * that assert its exact numbers (`chart.test.ts`, `session.test.ts`) would still be green against a file
- * the app no longer plays.
+ * It stays, deliberately. The record is still `Partial`, because the failure it describes
+ * has not gone away: a chart file removed by a later refactor, or a slot forgotten while a
+ * pair is moved, should still fail here — loudly, naming the pair — rather than reach the
+ * playfield as a note list that is silently short or a route that crashes. Phase 3's
+ * generated placeholder chart is gone as of phase 5 milestone 8; this is the guard that
+ * outlived it.
  */
 
 import bloomTheoryEasy from '../../charts/bloom-theory/bloom-theory.easy.json';
@@ -51,6 +51,7 @@ import bloomTheoryExpert from '../../charts/bloom-theory/bloom-theory.expert.jso
 import bloomTheoryHard from '../../charts/bloom-theory/bloom-theory.hard.json';
 import bloomTheoryNormal from '../../charts/bloom-theory/bloom-theory.normal.json';
 import neonSkylineEasy from '../../charts/neon-skyline/neon-skyline.easy.json';
+import neonSkylineExpert from '../../charts/neon-skyline/neon-skyline.expert.json';
 import neonSkylineHard from '../../charts/neon-skyline/neon-skyline.hard.json';
 import neonSkylineNormal from '../../charts/neon-skyline/neon-skyline.normal.json';
 import overclockEasy from '../../charts/overclock/overclock.easy.json';
@@ -61,7 +62,6 @@ import pixelHeartEasy from '../../charts/pixel-heart/pixel-heart.easy.json';
 import pixelHeartExpert from '../../charts/pixel-heart/pixel-heart.expert.json';
 import pixelHeartHard from '../../charts/pixel-heart/pixel-heart.hard.json';
 import pixelHeartNormal from '../../charts/pixel-heart/pixel-heart.normal.json';
-import placeholderNeonSkylineExpert from '../../charts/placeholder/neon-skyline.expert.json';
 
 import { SONGS } from '@/assets/registry';
 import type { AssetModule, DifficultyId, SongId } from '@/assets/types';
@@ -73,27 +73,23 @@ import type { Chart } from '@/game/types';
 /**
  * The chart files this build ships, keyed the way the app asks for them.
  *
- * Fifteen hand-authored entries today — all four tiers on all four songs — plus phase 3's placeholder
- * still answering Neon Skyline Expert. Milestone 8 replaces that last line with
- * `neonSkylineExpert` and deletes `placeholder/`, so the generated chart cannot quietly outlive the
- * phase that made it; until then the app plays the placeholder while `charts:check` validates the
- * hand-authored `neon-skyline.expert.json` beside it.
+ * Sixteen hand-authored entries — all four tiers on all four songs, authored in phase 5 and
+ * formatted by `tools/charts/authoring.mjs` from the schedules beside it. Phase 3's generated
+ * placeholder is gone; there is no pair this record cannot answer.
  *
  * Deliberately `Partial`: the type is what the refusal is built on, and `loadPlayableSong` throws
- * `MissingChartError` rather than returning `undefined`. Narrowing it to `Record<…, Chart>` now would
- * delete the shape milestone 8 needs to keep.
+ * `MissingChartError` rather than returning `undefined`. A chart file removed by a later refactor
+ * should still fail here, naming the pair, rather than reach the playfield as a shorter note list
+ * or a route that crashes.
  */
 const CHART_SOURCES: Record<SongId, Partial<Record<DifficultyId, unknown>>> = {
   // Every tier on every song is a hand-authored chart
-  // (`tools/charts/schedules/<song>.<tier>.mjs`) — except Neon Skyline Expert, which still points at
-  // phase 3's generated placeholder. The hand-authored `neon-skyline.expert.json` exists and passes
-  // `charts:check`; the switch is one line in milestone 8, made together with deleting `placeholder/`
-  // and the two test files that read it by path.
+  // (`tools/charts/schedules/<song>.<tier>.mjs`).
   'neon-skyline': {
     easy: neonSkylineEasy,
     normal: neonSkylineNormal,
     hard: neonSkylineHard,
-    expert: placeholderNeonSkylineExpert,
+    expert: neonSkylineExpert,
   },
   'bloom-theory': {
     easy: bloomTheoryEasy,
@@ -127,8 +123,10 @@ export class MissingChartError extends Error {
 
   constructor(songId: SongId, difficulty: DifficultyId) {
     super(
-      `chart not in this phase: ${songId} / ${difficulty}. ` +
-        'Phase 3 ships one placeholder chart (neon-skyline / expert); phase 4 authors the rest.',
+      `chart not in this build: ${songId} / ${difficulty}. ` +
+        'Every song × difficulty pair ships a hand-authored chart, so this is a wiring fault ' +
+        '(a slot missing from CHART_SOURCES) or a deleted chart file — not a pair this build ' +
+        'is waiting to author.',
     );
     this.name = 'MissingChartError';
     this.songId = songId;
@@ -152,8 +150,8 @@ const CHARTS: Record<SongId, Partial<Record<DifficultyId, Chart>>> = (() => {
   for (const songId of Object.keys(CHART_SOURCES) as SongId[]) {
     for (const [difficulty, raw] of Object.entries(CHART_SOURCES[songId])) {
       if (raw === undefined) continue;
-      // The song's own numbers come from `meta` — the same two values phase 4's Node-side
-      // validator will read out of the `meta.json` files, via the same helper.
+      // The song's own numbers come from `meta` — the same two values `charts:check` reads
+      // out of the `meta.json` files, via the same helper.
       const chart = parseChart(raw, chartTimingOf(SONGS[songId].meta));
       // A chart that names a different song or tier than the key it is filed under would
       // otherwise play one chart while the screen says another.

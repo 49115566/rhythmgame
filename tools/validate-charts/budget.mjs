@@ -147,9 +147,9 @@ export const ROW_INCREASE_STEP = 1;
  *
  * The row mechanic is a *second* difficulty axis and a *compression* risk: `rows.ts#compressLane`
  * folds notes the player could not reach onto the middle live lane, and a missed swipe therefore
- * makes a chart **harder**, not easier. The measured cost is in `lyra/charts/placeholder/README.md`
- * and reproduced by `fold.mjs --self-test`: at two rows the placeholder's worst same-lane gap is
- * −1053 ms with 8 notes landing inside a ringing hold.
+ * makes a chart **harder**, not easier. The cost is reproduced per chart by `fold.mjs --self-test`:
+ * at two rows a chart's worst same-lane gap goes negative, with notes landing inside a ringing hold
+ * in their own lane.
  *
  * So the two tiers a first-time player meets ask nothing of the mechanic:
  *

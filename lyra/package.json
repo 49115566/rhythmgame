@@ -17,8 +17,6 @@
     "assets:check": "node ../tools/build-assets.mjs --check",
     "assets:clean": "node ../tools/build-assets.mjs --clean",
     "charts:check": "tsx scripts/validate-charts.ts",
-    "charts:placeholder": "node ../tools/charts/placeholder.mjs",
-    "charts:placeholder:check": "node ../tools/charts/placeholder.mjs --check",
     "charts:expand": "node ../tools/charts/authoring.mjs",
     "charts:expand:check": "node ../tools/charts/authoring.mjs --check",
     "bundle:check": "node scripts/check-bundle-assets.mjs"

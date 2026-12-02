@@ -28,16 +28,16 @@
 // `compressLane`, `middleLaneOf`, `rowCountAt` and `ROW_COUNT_MIN` are `lyra/src/game/rows.ts`'s. They
 // are restated below for the reason `budget.mjs`'s header measures: a `.mjs` under `tools/` cannot
 // import a `.ts` file that has extensionless relative imports (`rows.ts` imports `./geometry`) or
-// `@/…` aliases, on plain `node`. `tools/charts/placeholder.mjs` already carries the same three
-// restatements (lines 121–195) with the same justification, and that is not a coincidence to
-// preserve: **milestone 8 deletes `tools/charts/placeholder.mjs`**, at which point this file becomes
-// the only copy in `tools/` and the assertion below becomes the only thing standing between it and
-// drift.
+// `@/…` aliases, on plain `node`. This file is now the only copy of those three
+// restatements in `tools/` — phase 3's `tools/charts/placeholder.mjs` carried a duplicate beside
+// them and phase 5 deleted it with the generated chart — so the assertion below is the only thing
+// standing between this file's mirrors and drift from `rows.ts`.
 //
-// The assertion that matters is the one this file can make without TypeScript, and it is a real one:
-// **the placeholder's published fold table**. `lyra/charts/placeholder/README.md` §"What a missed
-// change costs, measured" publishes five rows derived from the committed chart by the generator's own
-// `foldReport`. `--self-test` re-derives those five rows here and requires them to match, exactly:
+// The assertion that matters is the one this file can make without TypeScript, and it was a real
+// one while the chart it read existed: **the placeholder's published fold table**.
+// `lyra/charts/placeholder/README.md` §"What a missed change costs, measured" published five rows
+// derived from the committed chart by the generator's own `foldReport`; `--self-test` re-derived
+// those five rows here and required them to match, exactly:
 //
 //   | count | worst gap | overlaps |
 //   |---|---|---|
@@ -47,11 +47,12 @@
 //   | 5 | −160 ms | 2 |
 //   | 6 | 357 ms | 0 |
 //
-// That is an oracle, not a fixture: the file it reads is committed, it is not authored for this test,
-// and milestone 8 deleting it is the one thing that can make this check vacuous — so the self-test
-// **skips with a named message** rather than failing when `lyra/charts/placeholder/` is gone. A red
-// tool that milestone 8 must not "fix" by editing the assertion away is worse than a skip that says
-// what it lost.
+// Phase 5 milestone 8 deleted that chart and its generator, so the oracle is gone: the self-test
+// **skips with a named message** rather than failing. That is deliberate and is not a lost check —
+// milestone 2's `charts:check` prints the same fold report for every chart that moves its row
+// timeline, so the measurement now exists sixteen times over on charts the validator owns. A red
+// tool that a later phase must not "fix" by editing the assertion away is worse than a skip that
+// says what it lost.
 
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -84,10 +85,9 @@ export const ROW_COUNT_MAX = 6;
 export const ROW_COUNT_DEFAULT = ROW_COUNT_MAX;
 
 // The six lanes in `LANE_ORDER` order: the four corners first, then the two edge lanes. Spelled out
-// for the same reason `placeholder.mjs` spells it out — a `.mjs` cannot import `geometry.ts` — and
-// because a gap report has to name the lane a player is looking at. `chart.test.ts` compares
-// `placeholder.mjs`'s copy against `LANE_ORDER`; this copy produces only labels, so a drift here
-// would misname a lane rather than change a number.
+// because a `.mjs` cannot import `geometry.ts`, and because a gap report has to name the lane a
+// player is looking at. `chart.test.ts` compares its own copy against `LANE_ORDER`; this copy
+// produces only labels, so a drift here would misname a lane rather than change a number.
 const LANE_ORDER_NAMES = ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight', 'left', 'right'];
 
 assert(
@@ -258,12 +258,15 @@ function chartAt(file) {
 /* -------------------------------------------------------------------------- */
 
 /**
- * The five rows `lyra/charts/placeholder/README.md` publishes, transcribed.
+ * The five rows `lyra/charts/placeholder/README.md` published, transcribed — a **historical**
+ * table now that the chart is deleted.
  *
- * Published by `tools/charts/placeholder.mjs`'s own `foldReport`, from the committed chart, at the
- * time the chart was regenerated for schema v2. Two independent implementations agreeing on five
- * numbers is the evidence that this file's mirrors are the game's rule; the README row for 6 rows is
- * also a direct check on the authored chart, because nothing folds at the full count.
+ * Published by phase 3's generated chart and its `foldReport`, at the time the chart was
+ * regenerated for schema v2. While both existed, two independent implementations agreeing on five
+ * numbers was the evidence that this file's mirrors are the game's rule. Phase 5 milestone 8
+ * removed the chart, so `--self-test` skips this comparison; the table stays because deleting it
+ * would also delete the record of what the mirror was checked against, and because the skip names
+ * it.
  */
 const PUBLISHED_FOLD_TABLE = Object.freeze([
   Object.freeze({ cap: 2, worstGapMs: -1053, holdOverlaps: 8 }),
@@ -381,11 +384,11 @@ export function selfTestAlgebra() {
 /* -------------------------------------------------------------------------- */
 
 /**
- * The placeholder's five published rows, as a table a reader can compare against the README.
+ * The placeholder's five published rows, as a table a reader could compare against that README.
  *
- * Printed by `--self-test` rather than stored, for the reason `placeholder.mjs#report` gives: a second
- * copy of a measurement in a file is a number that can drift. The README is the copy, and this is the
- * re-derivation.
+ * Printed by `--self-test` rather than stored, for the usual reason: a second copy of a measurement
+ * in a file is a number that can drift. The README was the copy, and this was the re-derivation;
+ * with the chart gone the table is printed only by the branch that still finds it.
  */
 function placeholderLines(report) {
   const lines = ['what a missed row change costs — the placeholder, re-derived:'];

@@ -354,9 +354,9 @@ describe('properties at every device width', () => {
 
   test('the four corner lanes keep indices 0–3, so no committed chart re-lanes', () => {
     // The property the append ordering exists for. A chart's `lane: 0` meant "upper left" before
-    // the six-lane layout and must still mean exactly that — otherwise the regenerated placeholder
-    // would be a *different chart* rather than the same chart on a bigger field, and nothing in the
-    // file would say so.
+    // the six-lane layout and must still mean exactly that — otherwise every chart authored
+    // against the old order would be a *different chart* rather than the same chart on a bigger
+    // field, and nothing in the file would say so.
     assert.deepEqual(CORNER_LANE_ORDER, LANE_ORDER.slice(0, CORNER_LANE_ORDER.length));
     assert.deepEqual([...CORNER_LANE_ORDER], ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight']);
     CORNER_LANE_ORDER.forEach((id, index) => {

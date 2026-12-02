@@ -228,8 +228,8 @@ lane count is the minimum change that makes the rule implementable.
    two rows, 4 at three and four, 2 at five. It is ambiguous to a player rather than unplayable by
    any rule the engine enforces (a second pointer can claim the note, and `holdPointers` keeps the
    holding finger out of the way), and **no lane assignment fixes it**: the collision comes from
-   note timing, which the row model deliberately does not change. The generator prints the figure
-   for every reachable count on each run (`npm run charts:placeholder`) so the cost is measured
+   note timing, which the row model deliberately does not change. `npm run charts:check` prints the
+   figure for every reachable count on every chart that moves its timeline, so the cost is measured
    rather than assumed.
 4. **The claim window leads the change.** A swipe claims a change in
    `[change − 700 ms, change]` — never after it. A *trailing* window would append a history entry at

@@ -149,13 +149,13 @@ import { deviceAspect } from '@/ui/stageMetrics';
 import { colors, fonts, type as typography } from '@/ui/theme';
 
 /**
- * The pair this build has a chart for — `playable.ts` ships exactly one.
+ * The pair the route plays when its params name nothing.
  *
  * Named here so the default is a documented choice rather than an unexplained literal, and so
- * `/select` has one place to compare against when it decides what to do with the fifteen
- * pairs that throw `MissingChartError`. `/select` restates the pair rather than importing it
- * (a route importing another route would drag Skia into its bundle); the *availability*
- * check it uses is `chartFor`, so the two cannot disagree about what is playable.
+ * `/select` has one place to compare against when it reads `chartFor` for availability.
+ * `/select` restates the pair rather than importing it (a route importing another route would
+ * drag Skia into its bundle); the *availability* check it uses is `chartFor`, so the two cannot
+ * disagree about what is playable.
  */
 const DEFAULT_SONG_ID: SongId = 'neon-skyline';
 const DEFAULT_DIFFICULTY: DifficultyId = 'expert';
@@ -192,10 +192,10 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | und
  * What the route's params name: a pair to play, or the reason they cannot be read.
  *
  * A discriminated union rather than a thrown error out of the component, because
- * `loadPlayableSong` throws `MissingChartError` for fifteen of this build's sixteen pairs and
- * that is the *normal* state of the phase, not an exceptional one. Milestone 7's Song Select
- * draws all sixteen buttons, so this is the shape that turns a refusal into "not in this build"
- * rather than a red box.
+ * `loadPlayableSong` throws `MissingChartError` when a pair has no chart, and a route that
+ * crashed on that would be a red box instead of a named refusal. Every pair ships a chart in
+ * this build, so the `missing` case is a wiring fault rather than a normal state — but it is
+ * still the shape that turns a refusal into "not in this build" rather than a crash.
  *
  * The pair is kept *unresolved* here rather than loaded, for one reason: the resolve needs the
  * canvas width, and the width only exists inside `DesignStage`'s render prop. Resolving in
@@ -274,7 +274,8 @@ export default function GameRoute() {
  *
  * `layout` is memoised on the canvas width alone, which is what keeps `NoteLayer`'s and
  * `NoteSprite`'s `memo` premises intact: a fresh layout object every render would defeat both
- * wrappers and re-walk 116 sprites per frame, the exact cost `NoteLayer`'s header warns about.
+ * wrappers and re-walk every sprite in the chart per frame, the exact cost `NoteLayer`'s header
+ * warns about.
  *
  * The width is a dependency of the *resolve* as well as of the layout, and that is correct
  * rather than incidental: `NoteInstance.target` is baked at resolve time, so a width change
@@ -1251,23 +1252,25 @@ function GameSession({
  * The note layer.
  *
  * `useNoteSkinImage` is called **once** here rather than per sprite: `useImage` starts a decode
- * per call, and the placeholder chart has 116 notes that all draw from one 1280×512 sheet.
+ * per call, and every note in the chart draws from one 1280×512 sheet.
  *
  * `songTime` is threaded down from `GameSession`'s single `useSongClock` call rather than read
  * from a second hook. Decision 2 is one anchor and two readers — the worklet-driven renderer and
  * the JS-thread judge — so a second `useSongClock` here would create a second player and a
  * second clock, which is exactly the thing that rule forbids.
  *
- * All 116 sprites are mounted and the invisible ones are drawn at opacity 0. About five are on
- * screen at any moment (3.25 notes/s × 1455 ms of travel), so this is deliberately the simple
- * version — milestone 8's frame-rate number is what would justify Skia's `Atlas` batching, and
- * pooling before there is a measurement would be optimising a guess.
+ * Every sprite in the chart is mounted and the invisible ones are drawn at opacity 0. That is
+ * one per note, so the count is the tier the player chose: Neon Skyline Expert is 199, Easy is
+ * around a third of that, and a few are on screen at any moment (a few notes a second × 1455 ms
+ * of travel). Deliberately the simple version — a measured frame-rate number is what would
+ * justify Skia's `Atlas` batching, and pooling before there is a measurement would be
+ * optimising a guess.
  *
  * # Why this is memoised
  *
  * Milestone 6 re-renders the route every frame: the session's `songTimeMs` changes, so the
  * `GameplayState` is a new object ~60 times a second and the HUD has to redraw. Without the two
- * `memo` wrappers, every one of those renders would walk all 116 `<NoteSprite>`s and build a
+ * `memo` wrappers, every one of those renders would walk every `<NoteSprite>` and build a
  * derived value for each — JS-thread work for a picture that is already being animated on the UI
  * runtime from the shared value. `note` and `song` are stable for the run's life and `songTime`
  * is a shared value's identity, so the memo holds and the sprite tree mounts once.

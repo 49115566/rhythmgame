@@ -70,7 +70,7 @@ export type Judgement = (typeof JUDGEMENTS)[number];
 
 /**
  * Which way a slide runs relative to the lane's outward direction.
- * `outward` is the default and the only one the placeholder chart uses.
+ * `outward` is the default and `inward` is carried by half of the shipped Expert chart's slides.
  */
 export type SlideDir = 'outward' | 'inward';
 

@@ -38,9 +38,10 @@ milestone 3) and the expander is a **formatter that decides nothing** — it res
 to the song's own event and serialises. Every choice about which beats carry notes, in which lane, as
 which type lives in the schedule, in a file a person can read in one sitting.
 
-One chart is a placeholder and is not part of the sixteen: `lyra/charts/placeholder/neon-skyline.expert.json`,
-phase 3's generated chart, written by `tools/charts/placeholder.mjs` and **excluded from
-`charts:check`**. It is the fold measurement's oracle (§5.3) and milestone 8 deletes it.
+All sixteen charts are hand-authored and all sixteen are validated: `charts:check` reads every
+directory under `lyra/charts/`, with no skip list. Phase 3's generated placeholder
+(`lyra/charts/placeholder/`, written by `tools/charts/placeholder.mjs`) was excluded while it
+existed as the fold measurement's oracle (§5.3); phase 5 deleted it along with that generator.
 
 ---
 
@@ -111,8 +112,8 @@ two files disagree about.
 
 Every file is 2-space indented with a trailing newline, and `rows` sits before `notes`. The order is a
 property of the expander's serialiser, not of `JSON.stringify`'s insertion order, because
-`authoring.mjs --check` compares the committed file byte for byte with what it re-derives — the idiom
-`tools/charts/placeholder.mjs --check` established.
+`authoring.mjs --check` compares the committed file byte for byte with what it re-derives — the same
+byte-compare idiom `assets:check` applies to the committed art.
 
 ---
 

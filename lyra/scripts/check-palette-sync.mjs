@@ -8,7 +8,7 @@
 // is a Node ESM module that pulls `../lib/svg.mjs` into its graph. So the two tokens gameplay
 // draws with — each song's `glow` and `wash` — are copied into the app, and this script is
 // what makes that copy safe. **A copy is fine when a machine checks it**; that is the same
-// rule `assets:check` applies to the committed art bytes and `charts:placeholder:check` to the
+// rule `assets:check` applies to the committed art bytes and `charts:check` applies to the
 // committed charts.
 //
 // # What it checks

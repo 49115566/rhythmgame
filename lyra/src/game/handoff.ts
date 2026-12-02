@@ -14,14 +14,20 @@
  * have made a third. One exported formatter is cheaper than three that agree by luck, and
  * this is the only place it can be tested. Both callers now import it.
  *
- * # The level numbers are §3.3's, and phase 4 supersedes them
+ * # `formatLevel` prints the chart's header; `SONG_LEVELS` is what it is checked against
  *
  * `SONG_LEVELS` is the difficulty table from `project-description.md` §3.3 — the
- * medallion's number under each difficulty, `13+` and `12+` included. It is a
- * *placeholder for a chart header*: a chart file carries `level` and `levelSuffix`
- * (`types.ts#ChartHeader`), and once phase 4 authors the fifteen missing charts the real
- * number comes from the chart that is about to be played rather than from this table. It
- * lives here, not in `select.tsx`, exactly so that swap is one lookup's replacement.
+ * medallion's number under each difficulty, `13+` and `12+` included. It is **not** the
+ * display source: a chart file carries `level` and `levelSuffix` (`types.ts#ChartHeader`),
+ * and since phase 5 authors all sixteen charts, the number a player sees comes from the
+ * chart about to be played.
+ *
+ * So the table's job is now the one it already had for `charts:check` (`headerFindings`
+ * in `lyra/scripts/validate-charts.ts`): it is the **oracle** each chart's header is
+ * validated against. A chart whose header disagreed with §3.3 would fail the gate, and
+ * Song Select and Pause would print the header. Keeping the transcription here is what
+ * makes that comparison possible at all in a Node test, because `chartFor` is unimportable
+ * outside the app (its registry `require`s an `.m4a`).
  */
 
 import type { GameplayStamp, GameplayResult, Judgement } from './types';
@@ -109,12 +115,13 @@ export function judgementRows(
 /* -------------------------------------------------------------------------- */
 
 /**
- * `project-description.md` §3.3's levels, per song and tier — the medallion's number.
+ * `project-description.md` §3.3's levels, per song and tier — **the validator's oracle**.
  *
  * `Tuning choice:` none of it. These are wireframe facts (`Wireframe fact:` in
- * `tuning.ts`'s vocabulary), copied from the table rather than derived, and the two
- * suffixed entries are why the value is a `string`: `13+` is a level *and* a suffix, the
- * same pair `ChartHeader.level`/`levelSuffix` splits into a number and an optional `+`.
+ * `tuning.ts`'s vocabulary), copied from the table rather than derived. They are what a
+ * chart's `level`/`levelSuffix` header is checked against — `charts:check`'s
+ * `headerFindings` asserts the equality per chart, and `handoff.test.ts` pins the table
+ * itself. Song Select and Pause read the chart, not this.
  */
 export const SONG_LEVELS: Record<SongId, Record<DifficultyId, string>> = {
   'neon-skyline': { easy: '3', normal: '7', hard: '11', expert: '15' },
@@ -123,9 +130,20 @@ export const SONG_LEVELS: Record<SongId, Record<DifficultyId, string>> = {
   'pixel-heart': { easy: '1', normal: '5', hard: '9', expert: '12+' },
 };
 
-/** The medallion text for a pair. Phase 4 replaces this with the chart's own header. */
-export function levelFor(songId: SongId, difficulty: DifficultyId): string {
-  return SONG_LEVELS[songId][difficulty];
+/**
+ * The medallion text for a chart header's level: `13+`, `15`.
+ *
+ * A `string` rather than two fields because that is what the wireframe draws in one
+ * medallion — the same pair `ChartHeader.level`/`levelSuffix` splits into a number and an
+ * optional `+`, recombined exactly once, here.
+ *
+ * No guard for a non-finite level, unlike `formatScore` and `formatAccuracy` above: those
+ * two take numbers a run computes and can be `NaN`; a level is guaranteed positive by
+ * `parseChart`, so a guard here could only invent a display for a state the validator has
+ * already refused.
+ */
+export function formatLevel(level: number, levelSuffix?: string): string {
+  return levelSuffix === undefined ? String(level) : `${level}${levelSuffix}`;
 }
 
 /* -------------------------------------------------------------------------- */

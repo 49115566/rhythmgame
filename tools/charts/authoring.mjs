@@ -23,8 +23,8 @@
 // That is the whole list. In particular this file has **no lane assignment, no note type choice, no
 // dropping, no thinning and no rule over the event list** — it never reads `events` to decide what a
 // chart should contain, only to look up the time of a position the schedule already named. The
-// distinction is the phase's first sentence: a `buildSourceNotes`/`assignLanes` pair like
-// `tools/charts/placeholder.mjs` has would make every chart machine-derived, and the sixteen charts
+// distinction is the phase's first sentence: a `buildSourceNotes`/`assignLanes` pair such as phase 3's
+// generated placeholder had would make every chart machine-derived, and the sixteen charts
 // would be the same difficulty curve at every tier. If this file ever grows a function that takes the
 // event list and returns notes, the milestone has failed and the header is the evidence.
 //
@@ -54,7 +54,7 @@
 // # `--check`
 //
 // Re-derives every chart and compares it **byte for byte** with the committed file, printing the first
-// differing line — the discipline `charts:placeholder:check` and `assets:check` already apply. It is
+// differing line — the discipline `assets:check` already applies to the committed art. It is
 // what keeps the reviewed schedule and the shipped JSON the same document: a hand edit to the JSON
 // that is not also a schedule edit fails here rather than passing quietly.
 

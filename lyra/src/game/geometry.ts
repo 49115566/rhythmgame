@@ -370,12 +370,12 @@ export type LaneIndex = 0 | 1 | 2 | 3 | 4 | 5;
  * # Why the two edge lanes are appended rather than interleaved
  *
  * `left` and `right` could sit at indices 1 and 4 in a left-to-right reading order, and that
- * would be pleasanter to author against. It is deliberately **not** what this order does: the
- * placeholder chart is committed, and renumbering lanes 0–3 would silently re-lane all 116 of
- * its notes — a change with no visible cause, in a file whose whole invariant is that a lane
- * index means one physical lane. Appending costs a reader one sentence of this comment and
- * buys every existing chart keeping its meaning. Phase 5's 16 authored charts can use the
- * reading order they like *within* this mapping.
+ * would be pleasanter to author against. It is deliberately **not** what this order does: charts
+ * were committed against 0–3 meaning the four corners, and renumbering them would silently
+ * re-lane every note written before the edge lanes existed — a change with no visible cause, in a
+ * file whose whole invariant is that a lane index means one physical lane. Appending costs a
+ * reader one sentence of this comment and buys every existing chart keeping its meaning. The
+ * authored charts can use the reading order they like *within* this mapping.
  */
 export const LANE_ORDER = ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight', 'left', 'right'] as const;
 
