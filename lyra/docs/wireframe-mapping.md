@@ -46,6 +46,7 @@ they are what make the rows below readable:
 | Customization | `/customization` | `wireframes/10_customization_menu.json` | Five: the third partner card, the added back affordance, locked rect names not trusted for live state, taller scroll content, and no coin pill. See below. |
 | Settings | `/settings` | `wireframes/09_settings.json` | Five invented rects — export save, clear cache, the haptics row and its value box, the delete dialog — and the coordinate-space consequence they force. See below. |
 | Results | `/results` | `wireframes/02_results_screen.json` | Ten: the `Great` row, the Score and Accuracy rows, GRADE drawn once, the derived row pitch, the stamp as a PNG *or* a word, the bubble's failure line, the cover-cropped jacket, the straight divider, the local arrow glyph, and the refusal card. See below. |
+| Rewards | `/rewards` | `wireframes/03_rewards_screen.json` | Ten: the `(progress/target)` mission caption, the just-completed row's payout caption, the tick and the block arrow as local paths, the run's real coins, the level value from the live profile, the derived mission-row pitch, the derived baseline rule, the flat bar fill, the shared wash, and the refusal card. See below. |
 
 ### Gameplay — `/game` → `wireframes/01_gameplay_screen.json`
 
@@ -798,18 +799,116 @@ about how it is drawn:
 - **The card and the refusal both `replace`**, never push: a results card is a destination, not a
   step in a stack a deep link may not have built.
 
-**Recorded consequence — the stamp lands silently, and `/rewards` is unmatched.** `menuBgm.ts`
-deliberately does not allowlist `/results`, and phase 9 owns sound design, so the stamp's settle
-(`motion.stampMs`) is drawn but not heard; `SFX['stamp-hit']` exists and is phase 9's to wire. And
-the arrow is wired to milestone 5's `/rewards`, which does not exist yet — Home's precedent for its
-three unbuilt routes — so until that milestone lands the arrow reaches expo-router's unmatched-route
-screen rather than a stub. Both are named here rather than half-built.
+**Recorded consequence — the stamp lands silently, and the arrow now lands on a real route.**
+`menuBgm.ts` deliberately does not allowlist `/results`, and phase 9 owns sound design, so the stamp's
+settle (`motion.stampMs`) is drawn but not heard; `SFX['stamp-hit']` exists and is phase 9's to wire.
+That half stands. The other half — the arrow's destination — has moved: it was wired to milestone 5's
+`/rewards` before that screen existed, on Home's precedent for its three unbuilt routes, and it
+therefore reached expo-router's unmatched-route screen. Milestone 5 has landed, so the arrow now opens
+a real Rewards card. Both sentences are named here rather than left as a comment that a later reader
+would have to date.
+
+### Rewards — `/rewards` → `wireframes/03_rewards_screen.json`
+
+**What moved.** Ten things, of which the first four are about *what the card says* and the rest about
+how it is drawn:
+
+1. **A `(progress/target)` caption on each incomplete mission row**, from `MissionState`.
+2. **The just-completed row shows its payout** (`+100`) instead of a progress caption.
+3. **The mission tick and the Song Select block arrow are locally authored Skia paths.**
+4. **The run's real coins** stand where the sketch prints the literal `Coins + 10`, and the level is
+   the live profile's rather than a static `LV 21`.
+5. **The mission-row pitch is derived** from `mission_rows`' own height.
+6. **The baseline rule is derived** from the two shortcuts' rect.
+7. **The bar's fill is a flat neon rule**, where the sketch draws a teal diagonal scribble.
+8. **The wash is `WASHES.results`**, the art the Results card already draws.
+9. **The two panels are drawn as card-space backdrops**, with their contents as siblings.
+10. **A refusal card** for a `/rewards` with no paid run behind it, which has no wireframe rect at all.
+
+**Why.**
+
+- **The caption.** `03_rewards_screen.json#mission_rows` is a `checklist` element and its third `rows[]`
+  entry draws `(2/4)` — but the rows carry no `bounds_pct`, so the table does not place them and the
+  spec never says which mission is at 2/4. The build draws `(progress/target)` from `MissionState`
+  through `formatScore`, which means a four-figure target prints `(990/1,000)` rather than an
+  unseparated run of digits. That is the app's one separator (`10,123` in the sketch's own `Owned:`
+  line), and a caption that grouped differently from the balance two panels away would read as a bug.
+- **The payout caption.** §3.5 says "completion awards coins which the Rewards screen reflects", and
+  the sketch has no state for a mission this run completed. The coin panel's total is the aggregate
+  that satisfies §3.5; a per-row `+100` in the caption slot is what makes the *row* responsible for the
+  number the player is watching, so the row whose id is in `reward.missionsCompleted` shows it.
+- **The two local paths.** `GLYPH_NAMES` (`ui/components/IconButton.tsx`) contains no tick and no arrow
+  of any direction, and `IconButton.tsx` is not milestone 5's file. Both are authored in
+  `app/rewards.tsx` on the same 24 × 24 grid the kit's glyphs use, which is the trade Results' block
+  arrow already made for `next_arrow`.
+- **The real coins.** `coinsFor` and the mission payouts are `reward.ts`'s and were paid once at the
+  store's handoff; the card prints `coinsFromRun + coinsFromMissions` — one sum of two paid integers —
+  and the balance is `profile.coins` as it stands. The sketch's `Coins + 10` beside `Owned: 10,123` is
+  a drawing of "coins go up", not an amount.
+- **The level value.** A run that crossed a level has `levelBefore` ≠ `levelAfter`, and the bar is still
+  filling when the card is read. `formatLevelLabel(app.profile)` prints the level that is *true now*, so
+  the label and the bar cannot disagree once the fill lands. The sketch's `LV 21` is a static example.
+- **The row pitch.** `mission_rows` is `y: 44 h: 20` (200 design px) for three rows and the spec gives
+  no per-row height, so the pitch is `missionRows.height / missions.length` and the row font is capped
+  from it — Results' derivation, for Results' reason: three rows with captions must keep their baselines
+  apart at a phone's `scale ≈ 0.39`, and a fourth mission must shrink the type rather than overlap.
+- **The baseline.** The spec's card description says "a horizontal baseline near the bottom separates
+  the card content from the two navigation shortcuts" and then gives it no element at all. Deriving it
+  from `home_shortcut`'s and `song_select_shortcut`'s shared `y: 78` means it cannot drift away from the
+  shortcuts it exists to separate.
+- **The bar's fill.** The sketch fills the track with "teal/blue diagonal scribble". The build fills it
+  with `neon.edge` inside the track's outline, because a scribble is a drawn texture and the honest
+  cheap version of it is a `tintColor` that would flatten `TEXTURES.streak` to one hue — a visual change
+  only a phone can judge, which is the same call `theme.ts#neon.bolt` records for the Home divider.
+- **The wash.** `WASHES` has three entries and no rewards-specific one; `results` is the post-song art
+  the card's sibling already draws, so the two screens read as one family rather than as a card on a
+  bare stage.
+- **The panels.** `coin_panel` and `missions_panel` are drawn as absolutely-positioned backdrops in the
+  card's own coordinate space, with `coin_icon`, `coins_earned`, `coins_owned`, `shop_button`,
+  `missions_title` and `mission_rows` as card-space siblings rather than children. Nesting them would
+  reintroduce the double-offset trap `customization.tsx#local` and `IconButton.tsx` record, in six
+  places at once; one level of `local(box, card)` is the whole conversion.
+- **The refusal.** `reward() === null` is reachable by a deep link, a reload, a quit-then-back, a
+  hardware restart, **and by starting a new run** (`clearResult` drops the reward/card pair at the next
+  run's start). A card of zeroes would be a lie about the player's balance, so it is a named card
+  (`testID="rewards-refusal"`) with `to Song Select` as its way out — the same recorded deviation Song
+  Select's and Results' refusals are.
+
+**What is preserved.**
+
+- **All fourteen of the spec's rects** — `rewards_card`, `level_progress_bar`, `level_gain_label`,
+  `level_value`, `coin_panel`, `coin_icon`, `coins_earned`, `coins_owned`, `shop_button`,
+  `missions_panel`, `missions_title`, `mission_rows`, `home_shortcut` and `song_select_shortcut` — are
+  `REWARDS_LAYOUT`'s, converted through `menuRect`, and this screen adds **no rect** to the table.
+  `menuLayout.test.ts` audits the table against `03_rewards_screen.json`; `rewardsScreen.test.ts`
+  iterates the table's keys to prove every one of them is placed.
+- **`corner_radius_px: 26`** is `radii.rewards`, and both panels' `corner_radius_px: 14` is
+  `radii.panel` — transcribed in `theme.ts`, each with its source named.
+- **`Daily Missions` is underlined**, as the spec's `style.underline` says.
+- **Both coin figures go through `formatScore`**, so this panel and the Shop's `CurrencyPill` cannot
+  print `10,123` differently, and the coin is `ICONS.coin` — the one committed coin.
+- **The three real missions** are the snapshot's (`missions.ts`'s labels and counters), with a drawn
+  tick on a complete row and no caption on one that was already complete — which is the spec's second
+  row exactly.
+- **The bar's arithmetic is `reward.ts`'s**: `xpBarStages` supplies the legs, `formatXpGain` the label,
+  and the screen contains no division by a level span. A level-up plays a leg to full and a second from
+  empty to the carry, at `motion.xpFillMs` per leg.
+- **`shop_button` pushes**, so Back is this card; **the two shortcuts replace**, so Back cannot return
+  to a card for a run two screens ago.
+
+**Recorded consequence — the bar fills silently, and the card is session-scoped.** `menuBgm.ts` is an
+allowlist and `/rewards` is not on it, so the fill is drawn and not heard: phase 9 owns sound, and
+adding a chime here would be a second audio owner (decision 10). And the reward this screen reads is a
+`sessionStore` slot, not persisted state: it survives `clearRun` (so leaving and returning re-prints the
+same numbers rather than paying again) and is dropped by `clearResult` at the next run's start and by
+phase 7's wipe. A deep link into `/rewards` on a cold launch therefore reaches the refusal card rather
+than a restored reward, which is the honest rendering of a screen whose subject is one finished run.
 
 ---
 
 ## Cross-cutting notes
 
-Four things this phase decided that are not screen-specific and do not belong in a row.
+Eight things this phase decided that are not screen-specific and do not belong in a row.
 
 ### The settings read happens once per run (decision 6)
 
@@ -849,6 +948,44 @@ composition". Phase 6 read that as **naming** the issue, not as assigning the fi
 description owns "polish", and the HUD is not a menu. So no HUD box moved in this phase, the
 Gameplay row above is unchanged, and the composition remains a known open state rather than a
 silent one.
+
+### Both post-song screens are silent, deliberately (decision 10)
+
+`menuBgm.ts`'s allowlist has never contained `/results` and does not contain `/rewards`, so neither
+screen plays menu music and neither has a sound of its own. That is a decision rather than an
+oversight: phase 9 owns "sound design", `SFX['stamp-hit']` and the purchase chime already exist as
+assets, and a phase-7 screen that invented its own player would be a second audio owner competing
+with `useSongClock.ts`'s `doNotMix` session. What it costs is that the Results stamp lands and the
+Rewards bar fills in silence, which a tester may report; what it buys is that phase 9 has one place to
+add them — `MENU_BGM_ROUTES` plus a per-mount player following `app/shop-item.tsx`'s pattern.
+
+### The judgement rows are five where the sketch draws four
+
+`02_results_screen.json#stats_block` draws four judgement lines, and phase 6's scoring was built on
+five (`JUDGEMENTS` in `game/types.ts`, `judgementRows` in `game/handoff.ts`). Their sum equalling
+`noteCount` is the invariant the card exists to show, so the `Great` row is drawn and the sketch's
+four recorded — see the Results row above. This note exists because the deviation recurs: any later
+screen that prints the five counts inherits it, and a card that dropped a judgement to match a pencil
+drawing would break the sum rather than the layout.
+
+### The missions' progress caption is the build's, not the sketch's
+
+`03_rewards_screen.json#mission_rows` draws `(2/4)` on one row and nothing on the others, but it never
+says which mission that is and gives the rows no rects at all — so the sketch is drawing "a row can
+show progress", not a value. The build draws `(progress/target)` on every incomplete row from
+`MissionState` through `formatScore`, a `+{rewardCoins}` payout on a row this run completed, and
+nothing on a row that was already complete. The target is the mission's own (`2`, `1,000`, `500` per
+§3.5), so `(2/4)` can only appear if a mission's target is 4 — the numbers are never the literal.
+
+### The reward slot is session-scoped, and that is the payment's proof
+
+The reward `/rewards` draws lives in `sessionStore`, written once at the handoff and read
+unsubscribed; it is **not** persisted state. It survives `clearRun` — leaving to Shop or Home and
+coming back re-prints the same numbers, because reading is not paying — and is dropped by
+`clearResult` when the next run begins, and by the wipe. That scope is what makes "a second visit pays
+nothing" checkable: a force-quit on this card keeps the coins (the award landed before `/results`
+drew), while a deep link on a cold launch reaches the refusal card rather than a restored reward. A
+persisted reward would show a card for a run the save does not remember.
 
 ---
 

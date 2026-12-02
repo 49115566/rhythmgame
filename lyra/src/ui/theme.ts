@@ -181,12 +181,23 @@ export const neon = {
  * `style.corner_radius_px`, with the source named, because that is the one radius claim the
  * wireframes actually make. They are transcribed by hand rather than audited by
  * `menuLayout.test.ts`: `theme.ts` imports `react-native` (for `Platform`), so a Node test
- * cannot load it, and the audit is about rects. Nine occurrences of the field exist across
- * the seven specs, and they resolve to five distinct numbers.
+ * cannot load it, and the audit is about rects. Fourteen occurrences of the field exist across
+ * the ten specs and resolve to six distinct numbers; the five this table carries are 14, 16, 22,
+ * 24 and 26. The sixth, 12, is `01_gameplay_screen.json#playfield`'s, and it is deliberately not
+ * here: gameplay's geometry is `gameplayLayout.ts`'s, not a menu card's.
  */
 export const radii = {
   /** `06_start_screen.json#screen_card` — `corner_radius_px: 26`. */
   start: 26,
+  /**
+   * `03_rewards_screen.json#rewards_card` — `corner_radius_px: 26`.
+   *
+   * The same number as `start`, and a **separate key on purpose**: this file's rule is that every
+   * value names its own source, and one key serving two specs would make a later edit to either
+   * card's radius look safe when it moves the other card with it. The duplication is the source
+   * being named twice, not two opinions about 26.
+   */
+  rewards: 26,
   /**
    * `05_home_menu.json#screen_card`, `04_song_select.json#screen_card`,
    * `07_shop.json#shop_card_skins` / `#shop_card_partner` and
@@ -196,6 +207,13 @@ export const radii = {
   card: 24,
   /** `09_settings.json#game_settings_card` / `#app_settings_card` — `corner_radius_px: 22`. */
   settings: 22,
+  /**
+   * `03_rewards_screen.json#coin_panel` **and** `#missions_panel` — both `corner_radius_px: 14`.
+   *
+   * One token for two panels rather than one per panel: they are drawn side by side at `y: 37` and
+   * the spec rounds them identically, so a divergence between them could only be a mistake.
+   */
+  panel: 14,
   /** `08_skin_detail_popup.json#modal_card` — `corner_radius_px: 16`. */
   modal: 16,
   /**
@@ -240,8 +258,9 @@ export const space = {
  *
  * Every value here has a caller, on `space`'s rule ("a token with no caller is how a design
  * system starts to rot"): `pressSink`/`pressScale`/`sweepMs` are `PillButton`'s,
- * `dividerSweepMs` is `HomeArtwork`'s in `app/home.tsx`, `heroMs` is `app/shop-item.tsx`'s, and
- * `stampMs` is `app/results.tsx`'s. Route transitions are **not** here:
+ * `dividerSweepMs` is `HomeArtwork`'s in `app/home.tsx`, `heroMs` is `app/shop-item.tsx`'s,
+ * `stampMs` is `app/results.tsx`'s, and `xpFillMs` is `app/rewards.tsx`'s — one `withTiming` per
+ * bar stage. Route transitions are **not** here:
  * a stack's animation is a named option (`'slide_from_right'`, `'fade_from_bottom'`) that
  * `app/_layout.tsx` declares, and `animationDuration` is not honoured by iOS's native stack, so
  * a duration token for it would name a promise the platform does not keep.
@@ -283,4 +302,16 @@ export const motion = {
    * and a much shorter one is a jump cut rather than a landing.
    */
   stampMs: 180,
+  /**
+   * One leg of the Rewards screen's XP bar filling, in ms — `app/rewards.tsx` is the one caller.
+   *
+   * `Tuning choice:`. Longer than `stampMs` on purpose, because the two motions measure opposite
+   * things: the stamp is a *settle* that must be over before the grade is read, and this is a
+   * *fill* whose length is the whole point — a bar that crosses its box in 180 ms reads as a jump
+   * cut rather than as a gain. 700 ms puts a single-stage run just under a second, and a run that
+   * crosses a level plays two legs (~1.4 s) — long enough to be watched, short enough that nobody
+   * waits for it. The phase plan's on-device row asks for "roughly a second"; this is that number,
+   * per stage, and the stages are `reward.ts#xpBarStages`'.
+   */
+  xpFillMs: 700,
 } as const;
