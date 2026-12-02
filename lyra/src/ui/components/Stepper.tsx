@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { playUiSfx } from '@/audio/SfxHost';
 import { TAP_CONTROLS, noteControl } from '@/telemetry/store';
 import { colors, neon } from '@/ui/theme';
 import type { StageBox } from '@/ui/menuLayout';
@@ -112,6 +113,11 @@ export function Stepper({
         onPress={() => {
           noteControl(TAP_CONTROLS.stepper, `${accessibilityLabel ?? 'value'} increase`);
           onIncrement();
+          // After the change, so the tick a SFX-Volume step makes is heard at the level it just set
+          // (`playUiSfx` reads the gain at each play). Inside the handler and not at the seam:
+          // `tapInstrumentation.test.ts` pins `onPress={disabled ? undefined : onPress}`, and a
+          // disabled button must not tick.
+          playUiSfx('ui-tick');
         }}
         disabled={incrementDisabled}
         hitSlop={slop}
@@ -124,6 +130,8 @@ export function Stepper({
         onPress={() => {
           noteControl(TAP_CONTROLS.stepper, `${accessibilityLabel ?? 'value'} decrease`);
           onDecrement();
+          // See the increment's note: after the change, inside the handler.
+          playUiSfx('ui-tick');
         }}
         disabled={decrementDisabled}
         hitSlop={slop}

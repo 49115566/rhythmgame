@@ -38,8 +38,9 @@
  *    the two shortcuts and the refusal are destinations. A fourth replace would mean a path added
  *    without deciding what Back should do.
  * 8. **This screen writes nothing and owns no audio.** No `completeRun`, no mission advance, no
- *    purchase, no setting, no audio module — the source-level half of "a second visit pays nothing",
- *    and phase 9's silence on this route.
+ *    purchase, no setting, no audio module — the source-level half of "a second visit pays nothing".
+ *    Its chime is phase 9's, played through the one owner in `@/audio/SfxHost`; the screen creates no
+ *    player, so "owns no audio" is still exactly true.
  *
  * # The guard on the guard
  *
@@ -353,9 +354,26 @@ describe('the screen writes nothing and owns no audio', () => {
     }
   });
 
-  test('no audio: /rewards is outside the allowlist and phase 9 owns sound', () => {
+  test('plays its credit through the one owner, and owns no player of its own', () => {
+    /*
+     * Phase 7 wrote this as "no audio: /rewards is outside the allowlist and phase 9 owns sound".
+     * Phase 9, milestone 5 has now paid that debt, so the claim is replaced rather than deleted:
+     *
+     * - the screen **still** creates no player and imports no audio module — one owner is the whole
+     *   design, and `app/shop-item.tsx`'s own chime is the deliberate exception recorded elsewhere;
+     * - it **does** play the chime, through `playUiSfx` from `@/audio/SfxHost`, at the one instant the
+     *   credit lands.
+     *
+     * `SFX` stays forbidden as a bare identifier: a screen reaching the registry for an asset is how
+     * a second player gets made. The cue's file is resolved once, in the host.
+     */
     for (const forbidden of ['expo-audio', 'menuBgm', 'SFX']) {
-      assert.ok(!SCREEN.includes(forbidden), `the screen reaches for ${forbidden}; the bar is silent by decision 10`);
+      assert.ok(!SCREEN.includes(forbidden), `the screen reaches for ${forbidden}; only the host may`);
     }
+    assert.ok(
+      /import \{ playUiSfx \} from '@\/audio\/SfxHost'/.test(SCREEN),
+      'the screen does not import the one SFX owner',
+    );
+    assert.ok(/playUiSfx\('purchase-chime'\)/.test(SCREEN), 'the screen never plays the credit chime');
   });
 });

@@ -5,6 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import * as ScreenOrientation from 'expo-screen-orientation';
 
 import { MenuBgmHost } from '@/audio/MenuBgmHost';
+import { SfxHost } from '@/audio/SfxHost';
 import { SaveHost } from '@/persistence/SaveHost';
 import { TelemetryHost } from '@/telemetry/TelemetryHost';
 
@@ -43,6 +44,28 @@ export default function RootLayout() {
        * when the player is back in a menu.
        */}
       <MenuBgmHost />
+      {/*
+       * The one-shot SFX owner — phase 9, milestone 5.
+       *
+       * One reason, and it is `MenuBgmHost`'s: **one owner**, so no screen creates a player. The
+       * kit's `Stepper`, `ToggleRow` and `SectionTab` do not know which screen they are on, and a
+       * player per control would be a player per press; Results, Rewards and the break window each
+       * need one cue. So four native players live here, created on mount and released on unmount,
+       * and every caller uses `playUiSfx`'s fire-and-forget function instead.
+       *
+       * It renders `null` and holds no policy: which cue plays on which route is `sfx.ts`'s (an
+       * exclusion list, so `/results` and `/rewards` — outside the loop's allowlist — still tick),
+       * and what the SFX volume means is `@/feedback/cues#sfxGainFor`'s. It deliberately never calls
+       * `setAudioModeAsync`: the session belongs to `MenuBgmHost` (the loop) and `useSongClock` (the
+       * song's `doNotMix`), and re-configuring it here would fight both.
+       *
+       * The placement is required rather than tidy. It must sit **after `MenuBgmHost` and before
+       * `SaveHost`** so all three pre-existing order assertions survive — `menuScreens.test.ts`'s
+       * `audioAt < stackAt`, `save.test.ts`'s `audioAt < saveAt < stackAt` and
+       * `telemetryScreens.test.ts`'s four-way order — and so this host, like the other three, is a
+       * sibling of the `Stack` rather than a screen's child.
+       */}
+      <SfxHost />
       {/*
        * The save owner — phase 7, milestone 6.
        *

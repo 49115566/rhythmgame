@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { playUiSfx } from '@/audio/SfxHost';
 import { TAP_CONTROLS, noteControl } from '@/telemetry/store';
 import { colors, neon } from '@/ui/theme';
 import type { StageBox } from '@/ui/menuLayout';
@@ -60,6 +61,10 @@ export function ToggleRow({
   function handlePress() {
     noteControl(TAP_CONTROLS.toggle, label);
     onToggle();
+    // After the toggle, so a SFX-Volume-adjacent row is heard at the state it just entered, and
+    // inside the handler so a disabled row stays silent — `tapInstrumentation.test.ts` pins the
+    // `onPress={disabled ? undefined : handlePress}` seam above.
+    playUiSfx('ui-tick');
   }
 
   return (

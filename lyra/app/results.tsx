@@ -83,11 +83,13 @@
  *
  * # What this file does not do
  *
- * No audio: `/results` is outside `menuBgm.ts`'s allowlist and phase 9 owns sound, so the stamp lands
- * silently. No reward: `/rewards` is milestone 5's screen, and the arrow is wired to it now — Home's
- * precedent — so it lands on expo-router's unmatched route until then. Both exits `replace`; there is
- * no `push` in this file, because a results card is a destination rather than a step in a stack a
- * deep link may not have built.
+ * No audio **owner**: `/results` is outside `menuBgm.ts`'s allowlist, so no menu music plays here, and
+ * this file creates no player. The stamp lands audibly through phase 9's one owner —
+ * `playUiSfx('stamp-hit')` from `@/audio/SfxHost`, in `Stamp`'s settle effect, so it fires once at the
+ * impact and the refusal card (which mounts no `Stamp`) stays silent. No reward: `/rewards` is
+ * milestone 5's screen, and the arrow is wired to it now — Home's precedent — so it lands on
+ * expo-router's unmatched route until then. Both exits `replace`; there is no `push` in this file,
+ * because a results card is a destination rather than a step in a stack a deep link may not have built.
  */
 
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
@@ -102,6 +104,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { ICONS, JACKETS, SONGS, WASHES } from '@/assets/registry';
+import { playUiSfx } from '@/audio/SfxHost';
 import { STAMP_ICONS, STAMP_WORDS, resultCard, type ResultCard } from '@/game/handoff';
 import { result } from '@/game/sessionStore';
 import type { GameplayResult, GameplayStamp } from '@/game/types';
@@ -434,6 +437,22 @@ function Stamp({ box, stamp }: { box: StageBox; stamp: GameplayStamp }) {
   useEffect(() => {
     settle.value = STAMP_START_SCALE;
     settle.value = withTiming(1, { duration: motion.stampMs, easing: Easing.out(Easing.cubic) });
+    /*
+     * The stamp lands audibly — phase 9, milestone 5, the gap `wireframe-mapping.md` recorded as
+     * "drawn but not heard".
+     *
+     * In this effect rather than in the render body, for the settle's own reason: a store
+     * notification re-renders this card, and a call from the body would play the hit again on every
+     * one. Keyed on `[settle]`, so it fires exactly once per mount.
+     *
+     * At the *start* of the settle, not at its end: the settle **is** the impact, and a delayed
+     * callback would need a `setTimeout` with its own cleanup for no perceptual gain — `motion.stampMs`
+     * is short enough that the sound and the scale already read as one event.
+     *
+     * The refusal card above mounts no `Stamp`, so a `/results` with no run behind it stays silent
+     * without a second guard.
+     */
+    playUiSfx('stamp-hit');
   }, [settle]);
 
   const settleStyle = useAnimatedStyle(() => ({ transform: [{ scale: settle.value }] }));
