@@ -441,9 +441,26 @@ describe('sus.ts imports nothing and reads no clock', () => {
     assert.ok(CODE.length > 1200, `sus.ts stripped to ${CODE.length} chars — stripper broken?`);
   });
 
-  test('there is not one import statement', () => {
-    const imports = CODE.match(/^\s*import\b.*$/gm) ?? [];
-    assert.deepEqual(imports, [], `sus.ts imports: ${imports.join(' | ')}`);
+  test('there is not one value import, and the one type import names the record', () => {
+    // Phase 9 milestone 1 sharpened this from "not one `import` line", which was a proxy for the real
+    // prohibition. That proxy collided head-on with `telemetryScreens.test.ts`, which requires every
+    // non-test module in `src/telemetry/` to parse to at least one import specifier — two opposite
+    // assertions about one file, both green at the time. The prohibition this test exists for is that
+    // no *device, clock or React* reached the formula, and a type-only import is erased before
+    // anything loads, so it is not the thing being forbidden. What remains asserted here is stronger
+    // than "no imports at all": every import is type-only, and the only module it may name is the
+    // record whose field `SUS_POINTS` is tied to.
+    const imports = CODE.match(/^\s*import\b[^\n]*$/gm) ?? [];
+    const valueImports = imports.filter(line => !/^\s*import\s+type\b/.test(line));
+    assert.deepEqual(valueImports, [], `sus.ts has a value import: ${valueImports.join(' | ')}`);
+
+    // At least one, so this scan cannot pass vacuously over a file the reader failed to parse — the
+    // minimum-count discipline the rest of the suite uses, and the half `telemetryScreens.test.ts`
+    // checks from its own side.
+    assert.ok(imports.length >= 1, 'sus.ts parsed to zero imports; this scan is reading nothing');
+
+    const named = [...CODE.matchAll(/^\s*import\s+type\s+[^;]*?from\s+'([^']+)'/gm)].map(match => match[1]);
+    assert.deepEqual(named, ['./record'], `sus.ts imports types from ${named.join(', ')}`);
   });
 
   test('no clock, no device, no React', () => {
