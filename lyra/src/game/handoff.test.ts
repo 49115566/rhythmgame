@@ -1,13 +1,14 @@
 /**
  * The results card's view model and §3.3's level table — phase 3, milestone 7;
- * `formatLevel` added in phase 5, milestone 8.
+ * `formatLevel` added in phase 5, milestone 8; `STAMP_ICONS` added in phase 7, milestone 4.
  *
  * `app/results.tsx` and `app/select.tsx` need a device to render, so everything they
  * *decide* lives in `handoff.ts` and is pinned here: the accuracy string's two decimals at
  * both edges, one stamp word per stamp, the five count rows in `JUDGEMENTS` order with
  * their zeroes, the medallion text for a chart header's level, and §3.3's table — which is
  * now the value `charts:check` validates every chart header against rather than the text
- * the screens print.
+ * the screens print. Phase 7 adds the stamp's *raster*: one icon name per stamp, and `null`
+ * for the one stamp that is a word.
  */
 
 import assert from 'node:assert/strict';
@@ -16,6 +17,7 @@ import { describe, test } from 'node:test';
 import {
   JUDGEMENT_LABELS,
   SONG_LEVELS,
+  STAMP_ICONS,
   STAMP_WORDS,
   formatAccuracy,
   formatLevel,
@@ -24,7 +26,7 @@ import {
   resultCard,
   stampWordFor,
 } from '@/game/handoff';
-import { DIFFICULTY_IDS, SONG_IDS } from '@/assets/types';
+import { DIFFICULTY_IDS, ICON_NAMES, SONG_IDS } from '@/assets/types';
 import { JUDGEMENTS, type GameplayResult, type GameplayStamp } from '@/game/types';
 
 describe('formatAccuracy', () => {
@@ -74,6 +76,44 @@ describe('the stamp words', () => {
     const stamps: GameplayStamp[] = ['clear', 'fullCombo', 'allPerfect', 'failed'];
     assert.deepEqual(Object.keys(STAMP_WORDS).sort(), [...stamps].sort());
     for (const stamp of stamps) assert.equal(typeof STAMP_WORDS[stamp], 'string');
+  });
+});
+
+describe('the stamp icons', () => {
+  /** Every stamp the contract can produce, listed once here the way the words test lists them. */
+  const STAMPS: readonly GameplayStamp[] = ['clear', 'fullCombo', 'allPerfect', 'failed'];
+
+  test('the map covers every stamp, and only the four', () => {
+    // The same shape as the `STAMP_WORDS` header test: a map that lost a stamp, or gained one the
+    // contract cannot produce, is a card drawing the wrong raster or none.
+    assert.deepEqual(Object.keys(STAMP_ICONS).sort(), [...STAMPS].sort());
+    for (const stamp of STAMPS) {
+      assert.ok(stamp in STAMP_ICONS, `${stamp} has no entry in STAMP_ICONS`);
+    }
+  });
+
+  test('failed is the only stamp with no raster', () => {
+    // `failed` is a decision, not a gap: its stamp is the word `FAILED`, and a crossed-out `CLEAR`
+    // PNG under it would be two claims about one run. Every other stamp must have a PNG, because a
+    // `null` there would leave the `clear_stamp` rect empty.
+    const withoutIcon = STAMPS.filter(stamp => STAMP_ICONS[stamp] === null);
+    assert.deepEqual(withoutIcon, ['failed'], `the stamps with no icon are ${withoutIcon.join(', ')}, not just failed`);
+  });
+
+  test('every name in the map is a real icon, so a typo cannot be a blank space', () => {
+    // The map holds `IconName`s, and `ICONS` is `Record<IconName, AssetModule>`, so a name that is
+    // not in `ICON_NAMES` would be a `typecheck` failure *and* an undefined `require` at run time.
+    // Checked here as well because this test runs in Node without the registry, and a name is
+    // exactly the part a Node test can hold.
+    for (const stamp of STAMPS) {
+      const icon = STAMP_ICONS[stamp];
+      if (icon === null) continue;
+      assert.ok(
+        (ICON_NAMES as readonly string[]).includes(icon),
+        `${stamp} maps to "${icon}", which is not one of ICON_NAMES`,
+      );
+      assert.match(icon, /^stamp-/, `${stamp} maps to "${icon}", which is not a stamp raster`);
+    }
   });
 });
 

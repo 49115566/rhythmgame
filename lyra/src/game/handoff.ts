@@ -34,6 +34,7 @@ import type { GameplayStamp, GameplayResult, Judgement } from './types';
 import { JUDGEMENTS } from './types';
 import type { JudgementCounts } from './scoring';
 import type { DifficultyId, SongId } from './types';
+import type { IconName } from '@/assets/types';
 
 /* -------------------------------------------------------------------------- */
 /* Numbers                                                                    */
@@ -83,6 +84,33 @@ export const STAMP_WORDS: Record<GameplayStamp, string> = {
 export function stampWordFor(stamp: GameplayStamp): string {
   return STAMP_WORDS[stamp];
 }
+
+/**
+ * The stamp's raster: the pipeline's three badge PNGs, and `null` for the fourth stamp.
+ *
+ * The caller is `app/results.tsx`, which draws `ICONS[STAMP_ICONS[card.stamp]]` in
+ * `clear_stamp`'s rect. Three things about this map are deliberate:
+ *
+ * 1. **It holds `IconName`s, and the import is `import type`.** The names have to come from
+ *    `@/assets/types` rather than from `@/assets/registry`, because `registry.ts` `require()`s a
+ *    PNG at module scope — under `tsx --test` that throws, and every Node test that loads this
+ *    file (`handoff.test.ts`, `charts:check`'s validator) would die with it. A map of *names* is
+ *    also the honest shape: the screen is what owns the lookup, and a name is checkable in Node
+ *    while an asset handle is not.
+ * 2. **`Record<GameplayStamp, …>` rather than a ternary**, on `STAMP_WORDS`'s device: a fifth
+ *    stamp added to the contract is a `typecheck` failure here rather than a card that draws
+ *    nothing where a stamp belongs.
+ * 3. **`failed → null` is a decision, not a gap.** A failed run's stamp *is* the word `FAILED`,
+ *    and a crossed-out `CLEAR` PNG underneath it would be two claims about one run — one of which
+ *    says it cleared. The screen draws `STAMP_WORDS.failed` in that rect instead, so the rect is
+ *    never empty and never lies.
+ */
+export const STAMP_ICONS: Record<GameplayStamp, IconName | null> = {
+  clear: 'stamp-clear',
+  fullCombo: 'stamp-full-combo',
+  allPerfect: 'stamp-all-perfect',
+  failed: null,
+};
 
 /** The judgements' display names, in `JUDGEMENTS` order. */
 export const JUDGEMENT_LABELS: Record<Judgement, string> = {

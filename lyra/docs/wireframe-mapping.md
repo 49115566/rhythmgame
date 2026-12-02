@@ -45,6 +45,7 @@ they are what make the rows below readable:
 | Skin Detail pop-up | `/shop-item` | `wireframes/08_skin_detail_popup.json` | Three: the flavour box's height, the deep-link `SOLD`, and the pop-up's share of the three-modals-two-mechanisms split. See below. |
 | Customization | `/customization` | `wireframes/10_customization_menu.json` | Five: the third partner card, the added back affordance, locked rect names not trusted for live state, taller scroll content, and no coin pill. See below. |
 | Settings | `/settings` | `wireframes/09_settings.json` | Five invented rects — export save, clear cache, the haptics row and its value box, the delete dialog — and the coordinate-space consequence they force. See below. |
+| Results | `/results` | `wireframes/02_results_screen.json` | Ten: the `Great` row, the Score and Accuracy rows, GRADE drawn once, the derived row pitch, the stamp as a PNG *or* a word, the bubble's failure line, the cover-cropped jacket, the straight divider, the local arrow glyph, and the refusal card. See below. |
 
 ### Gameplay — `/game` → `wireframes/01_gameplay_screen.json`
 
@@ -723,6 +724,87 @@ step.** The delete chain's three overlays are not routes, so a back press exits 
 mid-dialog. This phase's target is iPhone in Expo Go, and the limitation is recorded rather than
 half-fixed with a `BackHandler` nothing else in the app owns.
 
+### Results — `/results` → `wireframes/02_results_screen.json`
+
+**What moved.** Ten things, of which the first three are about *what the card says* and the rest
+about how it is drawn:
+
+1. **A `Great` row.** The sketch draws four judgements; the card draws five.
+2. **Score and Accuracy rows**, which the sketch does not draw at all.
+3. **GRADE is drawn once**, at `grade_value`, not twice.
+4. **The row pitch is derived (33 design px at reference) instead of the sketch's 40.**
+5. **The stamp is a PNG for three stamps and the word `FAILED` for the fourth**, letterboxed.
+6. **The bubble's line changes on a failed run.**
+7. **The jacket is cover-cropped** into the mascot slot.
+8. **The divider is a straight rule**, where the sketch's is freehand and curves slightly.
+9. **The continue arrow is a locally authored block-arrow path.**
+10. **A refusal card** for a `/results` with no run behind it, which has no wireframe rect at all.
+
+**Why.**
+
+- **`Great`.** Phase 6's scoring is built on five judgements (`JUDGEMENTS` in `game/types.ts`,
+  `judgementRows` in `game/handoff.ts`), and their sum equalling `noteCount` is the invariant the
+  card exists to show. A card that dropped a judgement to match the sketch's pencil would break
+  that sum, so the row is drawn and the sketch's four is recorded.
+- **Score and Accuracy.** The spec's own `purpose` is a "post-song score breakdown", and the stats
+  block is the only place either number can appear — the sketch simply omitted them. Both are
+  formatted by `handoff.ts` (`formatScore`, `formatAccuracy`), so the card holds no arithmetic.
+- **GRADE once.** The spec both lists a `GRADE` entry in `stats_block.rows[]` **and** gives
+  `grade_value` its own rect at `{17, 58, 18, 6}`. Drawing the letter and the word at both would
+  print the grade twice on one card; the rect is the more specific instruction, so it wins.
+- **The pitch.** `stats_block` is `y: 24 h: 43` (240 → 670 design px) and `grade_value` starts at
+  `y: 58` (580) with `clear_stamp` at `y: 57` (570). At the spec's `line_spacing_px: 40` the ninth
+  and tenth rows land at 560 and 600 and sit *inside* the grade band. Ten rows in the 330 px between
+  the block's top and the grade's top is a 33 px pitch, so the screen computes
+  `rowPitch = (min(gradeValue.top, clearStamp.top) − statsBlock.top) / rows.length` and caps the row
+  font from it. The block therefore cannot overflow into the grade however many rows a later
+  milestone adds. The alternatives — a taller block, or a scroll inside the card — would move the
+  audit table or invent an affordance the spec does not draw.
+- **The stamp.** `STAMP_ICONS` in `handoff.ts` maps `clear`/`fullCombo`/`allPerfect` to the
+  pipeline's `stamp-*` badges and `failed` to `null`, because a failed run's stamp *is* the word:
+  a crossed-out `CLEAR` PNG under it would be two claims about one run, one of which says it
+  cleared. The badges are 256 × 256 and the rect is 8 × 9 %, so the fit is `contain` — `cover` or
+  `stretch` would squash a stamp that is meant to read as pressed on.
+- **The bubble.** `A_MASCOT` gives the slot no failure state, and congratulating a player whose
+  health bar emptied is the detail that makes a demo feel unfinished. So a failed run says
+  `Don't give up!` instead of `Great Work!!`.
+- **The jacket.** `A_MASCOT` says the off state shows "image of song disk jacket". The jacket is
+  1600 × 1600 and the slot is 19 × 40 % (304 × 400 px), so `cover` crops horizontally; the
+  alternatives were letterboxing a square into a portrait slot or distorting it, and a crop is the
+  only honest fit. The material is a sleeve, and a sleeve is meant to be cropped.
+- **The divider.** The spec calls it "faint … it curves slightly and is drawn freehand". A second
+  Skia canvas for a 1 %-wide rule would be a whole drawing path for a decorative line, so it is a
+  straight `View` on `colors.stageBorder` and the curve is not faked.
+- **The arrow.** `02_results_screen.json` draws a "large outlined right-pointing block arrow", and
+  `GLYPH_NAMES` (`ui/components/IconButton.tsx`) has no right arrow. Adding one would edit a
+  component file this milestone does not own, so the path is authored in `app/results.tsx` on the
+  same 24 × 24 grid the kit's glyphs use — the same trade milestone 5 makes for the mission tick.
+- **The refusal.** `result() === null` is reachable by a deep link, a reload, a quit-then-back or a
+  hardware restart, and a zeroed card would be a lie that looks like a bug. There is no rect for it
+  in the spec, so it is a named card (`testID="results-refusal"`) with its own route to Song Select
+  — the same recorded deviation Song Select's own refusal is.
+
+**What is preserved.**
+
+- **All nine of the spec's rects** — `results_card`, `results_title`, `stats_block`, `grade_value`,
+  `clear_stamp`, `mascot`, `mascot_speech_bubble`, `next_arrow` and `divider_line` — are
+  `RESULTS_LAYOUT`'s, converted through `menuRect`, and this screen adds **no rect** to the table.
+  `menuLayout.test.ts` audits the table against `02_results_screen.json`; `resultsScreen.test.ts`
+  iterates the table's keys to prove every one of them is placed.
+- **`corner_radius_px: 24`** is `radii.card`, already transcribed.
+- **The title is `RESULTS`**, in the spec's rectangular outline band, at its `font_size_px: 34`.
+- **The five judgement counts are `judgementRows`'**, zeroes included, in `JUDGEMENTS` order, and
+  the screen performs no counting arithmetic of its own.
+- **The card and the refusal both `replace`**, never push: a results card is a destination, not a
+  step in a stack a deep link may not have built.
+
+**Recorded consequence — the stamp lands silently, and `/rewards` is unmatched.** `menuBgm.ts`
+deliberately does not allowlist `/results`, and phase 9 owns sound design, so the stamp's settle
+(`motion.stampMs`) is drawn but not heard; `SFX['stamp-hit']` exists and is phase 9's to wire. And
+the arrow is wired to milestone 5's `/rewards`, which does not exist yet — Home's precedent for its
+three unbuilt routes — so until that milestone lands the arrow reaches expo-router's unmatched-route
+screen rather than a stub. Both are named here rather than half-built.
+
 ---
 
 ## Cross-cutting notes
@@ -748,11 +830,17 @@ that would justify a tuned offset. The deferral is recorded here rather than hal
 guessed compensation delay is worse than none: it would be a number that looks authoritative and
 cannot be checked by anything in this repository.
 
-### The Results screen has no thumbs-up pose (phase 7)
+### The Results screen's thumbs-up pose exists now (phase 7)
 
-`02_results_screen.json` draws a character pose on the Results screen. No such pose exists in
-`src/render/characters/`, because only the four menu characters were built. The pose is phase 7's
-with the rest of Results and Rewards, and `app/results.tsx` is still the phase-3 stand-in.
+`02_results_screen.json` draws a character pose on the Results screen, and when phase 6 closed no
+such pose existed in `src/render/characters/` — the note here said so and said `app/results.tsx` was
+still the phase-3 stand-in. **Both sentences are now false.** `pose.ts` has carried
+`CharacterPose = 'idle' | 'thumbs-up'` since phase 6's milestone 4, and phase 7's milestone 4 draws
+it: `app/results.tsx` mounts `Mascot pose="thumbs-up"` in the `mascot` rect, but **only when the
+equipped partner is the mascot**. The two partners have no pose, and `CharacterProps` deliberately
+omits the prop rather than let two components silently ignore it — so passing it to every partner
+would be a lie in the type. Equipping Pip or Vesper therefore draws that partner idle in the same
+slot, which is the honest rendering of a pose only one character has.
 
 ### The HUD composition is named, not taken
 
