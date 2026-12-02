@@ -1,220 +1,278 @@
 /**
- * `/` — the start screen. Phase 3, milestone 9: **the way in.**
+ * `/` — the Start screen. Phase 6, milestone 6: `wireframes/06_start_screen.json`.
  *
- * # Why this file changed hands
+ * # What replaced what
  *
- * Until this milestone `/` was the phase-1 spike harness, so the only way to reach a song was
- * to type `/select` into the URL bar of Expo Go — and the tuning session (milestone 9) is
- * supposed to be run by a person holding a phone, not by a person editing a URL. The harness
- * now lives at `/spike` (it is *linked*, which is what it was always meant to be), and `/` is
- * the screen the app opens on.
+ * Until this milestone `/` was the phase-3 stand-in: a title, one start button, a footnote that
+ * said "phase 6 replaces this screen". This file is that replacement. The wireframe draws a
+ * splash card, a cloud-shaped logo lockup, a "Tap to start" prompt near the bottom and a
+ * hamburger in the top-right corner — and every rect below is `START_LAYOUT`'s, converted
+ * through `menuRect`, so no percentage is re-stated here.
  *
- * # What it is, and what it is not
+ * The diagnostics tray that lived on this screen has **moved to `/home`**, which is where the
+ * plan puts it: an instrument tray belongs on the hub rather than on a splash a player taps
+ * through, and `/` now has no room for it that is not the card.
  *
- * `wireframes/06_start_screen.json` draws a splash: a logo lockup, a "Tap to start" prompt, and
- * a settings affordance in the corner. This is that screen's *function* and not its art — a
- * title, one prominent way in, and a diagnostic strip — because **phase 6 replaces this file**
- * along with every other menu (the real start screen, the home menu, the carousel). The route
- * path is chosen now so phase 6 inherits it rather than inventing a second one, exactly the
- * bargain `app/select.tsx` describes for Song Select.
+ * # Tap to start does two jobs, and that is the point
  *
- * # The diagnostic strip is not decoration
+ * `06_start_screen.json#tap_to_start`'s interaction is "Leave splash screen and enter the Home
+ * menu". Decision 8 adds the second job: iOS will not start an audio session before a gesture
+ * (`src/spike/AudioProbe.tsx` is the probe that proved it), and this press is the app's front
+ * door — so it **starts the menu loop and navigates**, one press, two jobs. The alternative was
+ * a second prompt asking for a second tap to prime audio, which is a worse front door.
  *
- * Milestone 9's session starts at `/dev/clock` and needs phase 1's harness block for the device
- * facts (`docs/gameplay-tuning.md` §2.4, §3.1). Both are reachable from here, by name and with
- * the reason written beside them, so the session never involves typing a path. They are drawn
- * smaller and below the start button on purpose: they are instruments, not the game.
+ * The double-tap guard is a ref, on `AudioProbe`'s `startingRef` precedent: without it a fast
+ * double tap would call `router.push('/home')` twice and create a second native player. The
+ * guard is checked and set **synchronously** before either job, so no second press can get
+ * between them; `startMenuBgm` is idempotent as well, which is the second line of defence.
  *
- * # No audio
+ * # The logo is a cloud, and the word is text
  *
- * `MENU_BGM` exists (phase 2), but iOS will not start an audio session before a gesture and this
- * screen has none to give it — a `tap to start` that also had to *prime audio* would be two
- * jobs for one press, and the audio the phase must not disturb is the song's. Menu music is
- * phase 5's; the song's own audio starts at `/game`'s own gesture.
+ * The wireframe's `logo_cloud` is "a large cloud-shaped blob drawn with a bumpy outline" with
+ * `[LOGO]` written inside it. `[LOGO]` is a placeholder, not a string to ship, so the word drawn
+ * is **`lyra`** — from `LYRA_TITLE` below, the one place the product's name is spelled. The
+ * blob is a Skia path (the committed backend, §3.6's vector requirement) and the word is a React
+ * Native `Text` over it, because the app ships no font file and `Hud.tsx` set the precedent that
+ * text stays in RN views rather than becoming a Skia paragraph.
+ *
+ * # What this file does not do
+ *
+ * No transition animation (milestone 12), no settings sheet (the hamburger navigates to
+ * `/settings`, milestone 11's route), and no audio of its own — the loop it starts is owned by
+ * `MenuBgmHost` in `app/_layout.tsx` and outlives this screen.
  */
 
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useRef } from 'react';
+import { Image, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { Canvas, Group, Path } from '@shopify/react-native-skia';
 
 import { WASHES } from '@/assets/registry';
+import { startMenuBgm } from '@/audio/MenuBgmHost';
+import { IconButton, MenuCard, PillButton } from '@/ui/components';
 import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
-import { colors, fonts, type as typography } from '@/ui/theme';
+import { START_LAYOUT, menuRect } from '@/ui/menuLayout';
+import { colors, fonts, neon, radii } from '@/ui/theme';
+
+/**
+ * The product's name, in one place.
+ *
+ * `project-description.md` §2 ties the title to this logo lockup, and the word is drawn eight
+ * characters wide with a letter-spaced lowercase face — the wordmark the sketch draws where its
+ * `[LOGO]` placeholder sits. It is exported so a later screen that needs to spell the name (the
+ * Settings "about" line, if one arrives) uses this constant rather than a second string literal.
+ */
+export const LYRA_TITLE = 'lyra';
+
+/* -------------------------------------------------------------------------- */
+/* The route                                                                  */
+/* -------------------------------------------------------------------------- */
 
 export default function StartRoute() {
   return <DesignStage>{metrics => <StartScreen metrics={metrics} />}</DesignStage>;
 }
 
+/* -------------------------------------------------------------------------- */
+/* The screen                                                                 */
+/* -------------------------------------------------------------------------- */
+
 function StartScreen({ metrics }: { metrics: StageMetrics }) {
+  const { canvas, scale } = metrics;
+
+  /**
+   * Whether this screen has already started the app.
+   *
+   * A ref, not state: the guard has to be readable and settable **within one press handler**,
+   * and a `useState` update is not visible to a second tap that arrives before the re-render.
+   * `AudioProbe`'s `startingRef` is the same device for the same reason.
+   */
+  const startedRef = useRef(false);
+
+  const card = menuRect(START_LAYOUT.screenCard, canvas, scale);
+  const settingsMenuButton = menuRect(START_LAYOUT.settingsMenuButton, canvas, scale);
+  const logoCloud = menuRect(START_LAYOUT.logoCloud, canvas, scale);
+  const tapToStart = menuRect(START_LAYOUT.tapToStart, canvas, scale);
+
+  /**
+   * The app's front door: start the loop, then go Home. One press, two jobs.
+   *
+   * The order matters and is not arbitrary. `startMenuBgm()` runs first so the audio session is
+   * requested **inside** the gesture's call stack — iOS's rule is about the gesture, not about
+   * the screen — and the navigation happens whether or not the audio succeeded, because a phone
+   * on silent or a busy audio session must not be able to trap a player on the splash screen.
+   */
+  function begin(): void {
+    // Checked and set before either job, so no second press can slip between them.
+    if (startedRef.current) return;
+    startedRef.current = true;
+
+    startMenuBgm();
+    router.push('/home');
+  }
+
   return (
     <View style={styles.root}>
       {/*
-       * The menu wash, the same art family the results card sits on. `pointerEvents="none"` and
-       * low opacity so it is a backdrop rather than a second layer of UI — and so the wash can
-       * never eat the start press.
+       * The stage wash — Start's, where Home draws `cards`. `pointerEvents="none"` and a low
+       * opacity so it is a backdrop rather than a second layer of UI, and so it can never eat
+       * the tap-to-start press.
        */}
-      <Image source={WASHES.stage} style={styles.wash} resizeMode="cover" />
+      <Image source={WASHES.stage} style={styles.wash} resizeMode="cover" pointerEvents="none" />
 
-      <View style={styles.content}>
-        <Text style={styles.brand}>lyra</Text>
-        <Text style={styles.tagline}>rhythm game · phase 3</Text>
+      <MenuCard
+        rect={card}
+        cornerRadius={radii.start * scale}
+        texture="grain"
+        testID="start-card"
+      />
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Tap to start: open Song Select"
-          accessibilityHint="Opens Song Select, where a song and difficulty are chosen"
-          onPress={() => router.push('/select')}
-          style={({ pressed }) => [styles.start, pressed && styles.pressed]}
-          testID="start">
-          <Text style={styles.startLabel}>tap to start</Text>
-        </Pressable>
-
-        {/*
-         * The one honest sentence about scope. It used to say that a single chart was playable,
-         * with Song Select refusing the other fifteen; phase 5 authored all sixteen, so the line
-         * now states what is true and a person does not read a refusal card as the normal state.
-         */}
-        <Text style={styles.note}>
-          all sixteen pairs are playable — four songs, four difficulties each. Song Select opens
-          any of them.
-        </Text>
-      </View>
+      {/* The logo lockup: the cloud blob, and the word over it. */}
+      <LogoLockup box={logoCloud} scale={scale} />
 
       {/*
-       * The instruments. Named with their route and their reason, because the milestone-9
-       * session walks exactly these two paths and nothing else reachable from a menu is
-       * expected to be correct yet.
+       * The hamburger. `06_start_screen.json`'s `A_SETTINGS` annotates it "Settings menu; should
+       * have options to transfer account + clear cache" — the annotated interactions that become
+       * export-save / clear-cache rows in milestone 11's Settings screen. The button is this
+       * milestone's; the screen behind it is not.
        */}
-      <View style={styles.diagnostics} pointerEvents="box-none">
-        <Text style={styles.diagnosticsLabel}>diagnostics</Text>
-        <DiagLink route="/dev/clock" label="audio clock" hint="status-interval distributions" />
-        <DiagLink route="/spike" label="device spike" hint="device facts · phase 1 probes" />
-      </View>
+      <IconButton
+        glyph="hamburger"
+        rect={settingsMenuButton}
+        onPress={() => router.push('/settings')}
+        accessibilityLabel="Open settings"
+        testID="start-settings"
+      />
 
-      <Text style={styles.footnote}>
-        phase 6 replaces this screen · stage {Math.round(metrics.stageWidth)} ×{' '}
-        {Math.round(metrics.stageHeight)}
-      </Text>
+      {/*
+       * Tap to start. A `PillButton` on the spec's own rect, so the drawn target is the
+       * wireframe's target rather than a hand-sized press area beside it.
+       */}
+      <PillButton
+        label="Tap to start"
+        rect={tapToStart}
+        scale={scale}
+        variant="primary"
+        onPress={begin}
+        testID="start-tapToStart"
+      />
     </View>
   );
 }
 
-/** One instrument link. A `Pressable` with a hint rather than a bare label: it states its use. */
-function DiagLink({ route, label, hint }: { route: string; label: string; hint: string }) {
+/* -------------------------------------------------------------------------- */
+/* The logo lockup                                                            */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The cloud blob, authored in a 608 × 270 design-px box — `logoCloud`'s own size at the
+ * reference canvas (`{27, 32, 38, 27}` pct of 1600 × 1000).
+ *
+ * One closed path with six lobes, drawn **once** in that box and scaled uniformly to whatever
+ * the stage allocates. It is filled with the dim neon glow and stroked with the lit edge, so the
+ * cloud reads as a lit sign rather than as a pencil outline — the neon reading of the sketch's
+ * "cloud/blob outline".
+ */
+const LOGO_CLOUD_PATH =
+  'M 150 196 ' +
+  'C 96 196 62 166 62 128 C 62 96 84 74 112 70 ' +
+  'C 118 40 148 18 182 18 C 212 18 236 34 248 58 ' +
+  'C 262 44 284 40 302 48 C 326 58 338 82 334 106 ' +
+  'C 366 112 390 138 390 168 C 390 184 384 196 372 196 ' +
+  'Z';
+
+/** The blob's authored box, in design px — `logoCloud`'s size at the reference canvas. */
+const LOGO_CLOUD_BOX = { width: 608, height: 270 } as const;
+
+/**
+ * The cloud and the word.
+ *
+ * The word is RN `Text` **over** a Skia canvas rather than Skia text inside it: the app ships no
+ * font file, system faces are what every other screen uses, and Skia's paragraph API would need
+ * a font manager for a difference nobody would see. `Hud.tsx` set that precedent and it holds
+ * here.
+ *
+ * The cloud's own canvas is the logo's box exactly, so the blob's scale is one ratio and the
+ * word is centred on the box with ordinary flexbox — two layout systems, one box, no arithmetic
+ * that has to agree between them.
+ */
+function LogoLockup({ box, scale }: { box: { left: number; top: number; width: number; height: number }; scale: number }) {
+  const blobScale = Math.min(box.width / LOGO_CLOUD_BOX.width, box.height / LOGO_CLOUD_BOX.height);
+
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Open ${label}: ${hint}`}
-      accessibilityHint={hint}
-      onPress={() => router.push(route)}
-      style={({ pressed }) => [styles.diagLink, pressed && styles.pressed]}
-      testID={`diag-${label.replace(/\s+/g, '-')}`}>
-      <Text style={styles.diagLabel}>{label}</Text>
-      <Text style={styles.diagHint} numberOfLines={1}>
-        {hint}
-      </Text>
-    </Pressable>
+    <View
+      pointerEvents="none"
+      style={{ position: 'absolute', left: box.left, top: box.top, width: box.width, height: box.height }}>
+      <Canvas style={StyleSheet.absoluteFill}>
+        {/* Centred in the box: the fit is uniform, so a box of another shape gets margins. */}
+        <Group
+          transform={[
+            { translateX: (box.width - LOGO_CLOUD_BOX.width * blobScale) / 2 },
+            { translateY: (box.height - LOGO_CLOUD_BOX.height * blobScale) / 2 },
+            { scale: blobScale },
+          ]}>
+          <Path path={LOGO_CLOUD_PATH} color={neon.glow} />
+          <Path path={LOGO_CLOUD_PATH} style="stroke" strokeWidth={4} strokeJoin="round" color={neon.edge} />
+        </Group>
+      </Canvas>
+
+      {/*
+       * The wordmark. Sized from the box's height rather than from the spec's `font_size_px: 54`,
+       * for the reason `PillButton` sizes its label from its rect: 54 design px is right on the
+       * 1600-px reference canvas and wrong on a phone, and `* scale` is the one conversion that
+       * keeps it proportional on both.
+       */}
+      <View style={styles.wordmarkLayer} pointerEvents="none">
+        <Text
+          accessibilityRole="header"
+          accessibilityLabel={LYRA_TITLE}
+          style={[
+            styles.wordmark,
+            {
+              fontSize: Math.max(18, 118 * scale),
+              letterSpacing: Math.max(2, 10 * scale),
+            },
+          ]}>
+          {LYRA_TITLE}
+        </Text>
+        <Text style={[styles.wordmarkTagline, { fontSize: Math.max(7, 15 * scale), letterSpacing: Math.max(1, 5 * scale) }]}>
+          rhythm game
+        </Text>
+      </View>
+    </View>
   );
 }
+
+/* -------------------------------------------------------------------------- */
+/* Styles                                                                     */
+/* -------------------------------------------------------------------------- */
 
 const styles = StyleSheet.create({
   root: {
     ...StyleSheet.absoluteFill,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   wash: {
     ...StyleSheet.absoluteFill,
-    opacity: 0.5,
+    opacity: 0.4,
   },
-  content: {
+  wordmarkLayer: {
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 40,
+    justifyContent: 'center',
   },
-  brand: {
-    ...typography.title,
-    fontSize: 64,
-    letterSpacing: 10,
+  wordmark: {
+    color: colors.textPrimary,
     textTransform: 'lowercase',
-    color: colors.textPrimary,
+    includeFontPadding: false,
+    // A soft neon bloom under the word, which is the only shadow in the app — Start is the one
+    // screen whose whole job is the title, and a flat word over a lit cloud reads as pasted on.
+    textShadowColor: neon.edge,
+    textShadowRadius: 18,
   },
-  tagline: {
-    ...typography.label,
-    fontSize: 12,
-    letterSpacing: 4,
-    textTransform: 'uppercase',
-    color: colors.accent,
-  },
-  start: {
-    marginTop: 18,
-    paddingHorizontal: 52,
-    paddingVertical: 14,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: colors.accent,
-    backgroundColor: colors.accent,
-  },
-  startLabel: {
-    ...typography.label,
+  wordmarkTagline: {
+    color: neon.edge,
     fontFamily: fonts.mono,
-    fontSize: 17,
-    letterSpacing: 3,
     textTransform: 'uppercase',
-    color: colors.background,
-  },
-  note: {
-    ...typography.label,
-    fontSize: 10,
-    lineHeight: 15,
-    maxWidth: 460,
-    textAlign: 'center',
-    color: colors.textSecondary,
-  },
-  /** Bottom-left, clear of the start button — an instrument tray, not a menu. */
-  diagnostics: {
-    position: 'absolute',
-    left: 16,
-    bottom: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  diagnosticsLabel: {
-    ...typography.label,
-    fontSize: 9,
-    letterSpacing: 1.4,
-    textTransform: 'uppercase',
-    color: colors.textSecondary,
-  },
-  diagLink: {
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 6,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.stageBorder,
-    backgroundColor: 'rgba(21, 21, 31, 0.72)',
-    maxWidth: 220,
-  },
-  diagLabel: {
-    ...typography.readout,
-    fontFamily: fonts.mono,
-    fontSize: 11,
-    color: colors.textPrimary,
-  },
-  diagHint: {
-    ...typography.label,
-    fontSize: 9,
-    color: colors.textSecondary,
-  },
-  footnote: {
-    position: 'absolute',
-    right: 16,
-    bottom: 8,
-    ...typography.label,
-    fontSize: 9,
-    color: colors.textSecondary,
-  },
-  pressed: {
-    opacity: 0.7,
+    marginTop: 2,
+    opacity: 0.8,
   },
 });

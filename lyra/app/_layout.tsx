@@ -4,6 +4,8 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as ScreenOrientation from 'expo-screen-orientation';
 
+import { MenuBgmHost } from '@/audio/MenuBgmHost';
+
 export default function RootLayout() {
   // `app.json`'s `orientation: "landscape"` is build-time config for a native
   // build; inside Expo Go (this phase's only target) the running app has to
@@ -24,6 +26,21 @@ export default function RootLayout() {
     <SafeAreaProvider>
       {/* Runtime twin of `app.json`'s `statusBar.hidden`: config alone is not proof. */}
       <StatusBar hidden />
+      {/*
+       * The menu BGM owner — phase 6, milestone 6.
+       *
+       * It sits **outside** the `Stack`, and that placement is the whole feature rather than a
+       * tidy-up: this is the only component that stays mounted across every menu, so the loop
+       * survives Home → Shop → back instead of restarting on each navigation (decision 8). A
+       * player owned by a screen would be released when that screen unmounted.
+       *
+       * It renders `null` and starts nothing on its own: iOS will not begin an audio session
+       * before a gesture, so the player is created by the tap-to-start press on `/`
+       * (`startMenuBgm()`). This host only decides *whether* it should be heard —
+       * `menuBgmShouldPlay(pathname)` — which is how the loop stops at `/game` and resumes
+       * when the player is back in a menu.
+       */}
+      <MenuBgmHost />
       {/*
        * `gestureEnabled: false` on `/game` only, for one concrete reason: iOS's
        * interactive back-swipe starts at the screen edge, and three of the four hit
