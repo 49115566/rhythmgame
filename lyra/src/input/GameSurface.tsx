@@ -71,6 +71,28 @@ import { samplesFromTouchEvent, type TouchEventLike } from './mapping';
  */
 export const TOUCH_TIMESTAMP_OFFSET_MS = 0;
 
+/**
+ * The playfield in one sentence — phase 9, milestone 8.
+ *
+ * The plan asks for "the playfield's four corner targets and the break target … described in one
+ * sentence the player can read before the first note", and this is that sentence, in the one place
+ * both halves can read it:
+ *
+ * - **As this view's `accessibilityHint`.** A hint is spoken when the surface takes focus, which is
+ *   the precise moment a player needs to know what the field wants.
+ * - **As a line in `Priming`** (`app/game.tsx`), above the start button. A hint is only spoken to a
+ *   screen-reader user on focus; a sighted player who has never seen this game needs the same words
+ *   on the pre-run card, and two hand-written copies would drift.
+ *
+ * It names all three things the milestone lists and no more: the **four corner rings** (where notes
+ * land), the **four gestures** the surface recognises, and the **break target at the centre** (which
+ * a note of type `break` claims instead of a corner). It is deliberately not a tutorial — the
+ * judgement rules, the timing windows and the streak are the game, and a sentence that tried to
+ * teach them would be a paragraph nobody reads.
+ */
+export const PLAYFIELD_HINT =
+  'Notes reach four corner rings: tap, hold, flick or slide as each one arrives. A break note goes to the ring at the playfield’s centre.';
+
 export type GameSurfaceProps = {
   /** Design px → stage px, from `StageMetrics.scale`. */
   scale: number;
@@ -183,7 +205,7 @@ export function GameSurface({ scale, songTimeAt, onSample, offsetMs = TOUCH_TIME
       onResponderRelease={event => emit(event, 'up')}
       onResponderTerminate={terminate}
       accessibilityLabel="Playfield"
-      accessibilityHint="Tap, hold, flick or slide the notes as they reach the corner targets"
+      accessibilityHint={PLAYFIELD_HINT}
       testID="game-surface"
     />
   );

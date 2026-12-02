@@ -757,6 +757,7 @@ function CompareSession({
             accessibilityRole="button"
             accessibilityLabel="Stop the comparison and keep the finished segments"
             onPress={abort}
+            accessibilityState={{ disabled: done }}
             disabled={done}
             style={({ pressed }) => [
               styles.button,

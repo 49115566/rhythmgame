@@ -364,20 +364,49 @@ export function Hud({
 
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+      {/*
+       * The HUD's accessible names — phase 9, milestone 8.
+       *
+       * Each **value** carries the name and the number together, and the word beside it is hidden
+       * from the reader. The reason is the alternative's cost: a label `Score` and a value `12,340`
+       * as two elements is two cursor stops per figure, and the player has to hold two things at
+       * once to learn one fact. One stop reading "Score 12,340" is the same information in the shape
+       * a screen reader can use.
+       *
+       * # The live region is deliberately opted out of, and the decision is written down
+       *
+       * The phase plan asks for `accessibilityLiveRegion="polite"` on these three values **or** an
+       * explicit opt-out with a comment. This is the opt-out, because a live region here is worse
+       * than useless: `app/game.tsx` re-renders the HUD about sixty times a second, so a region on
+       * the score changes on nearly every frame, and a polite region on the judgement word queues
+       * one announcement per judged note — at Expert density a reader hears a stream that lags the
+       * song and never catches up. A screen reader cannot play this game in real time and the HUD
+       * announcing itself sixty times a second would be the reason. The run's judgements are read
+       * at `/results`, which is a screen, not a stream.
+       *
+       * The audit in `src/ui/accessibilityAudit.test.ts` asserts this marker and the absence of a
+       * live region in this file, so the decision cannot drift back without the argument above
+       * being revisited.
+       *
+       * LIVE REGION: opted out — see the comment above and milestone 8's plan section.
+       */}
       {/* Score label and value. */}
-      <View style={[styles.box, scoreLabel]} pointerEvents="none">
+      <View style={[styles.box, scoreLabel]} pointerEvents="none" accessibilityElementsHidden>
         <Text style={[styles.label, { fontSize: scoreLabel.height * 0.55 }]} numberOfLines={1}>
           {HUD_LABELS.score}
         </Text>
       </View>
       <View style={[styles.box, scoreValue]} pointerEvents="none">
-        <Text style={[styles.value, { fontSize: scoreValue.height * 0.62 }]} numberOfLines={1}>
+        <Text
+          style={[styles.value, { fontSize: scoreValue.height * 0.62 }]}
+          numberOfLines={1}
+          accessibilityLabel={`${HUD_LABELS.score} ${formatScore(score)}`}>
           {formatScore(score)}
         </Text>
       </View>
 
       {/* Combo label and value. */}
-      <View style={[styles.box, comboLabel]} pointerEvents="none">
+      <View style={[styles.box, comboLabel]} pointerEvents="none" accessibilityElementsHidden>
         <Text style={[styles.label, { fontSize: comboLabel.height * 0.55 }]} numberOfLines={1}>
           {HUD_LABELS.combo}
         </Text>
@@ -390,7 +419,10 @@ export function Hud({
          * it, which is what makes the numeral the motion.
          */}
         <Animated.View style={[styles.motion, comboPunchStyle]}>
-          <Text style={[styles.value, { fontSize: comboValue.height * 0.72 }]} numberOfLines={1}>
+          <Text
+            style={[styles.value, { fontSize: comboValue.height * 0.72 }]}
+            numberOfLines={1}
+            accessibilityLabel={`${HUD_LABELS.combo} ${combo > 0 ? String(combo) : 'none'}`}>
             {combo > 0 ? String(combo) : '—'}
           </Text>
         </Animated.View>
@@ -400,6 +432,13 @@ export function Hud({
        * The judgement text. Empty rather than a placeholder before the first judgement: the
        * wireframe draws "Perfect!!" because the sketch shows a moment mid-song, and a HUD that
        * said "Perfect!!" at song start would be lying about a run that has not begun.
+       *
+       * Named but **not a live region**: see the block comment at the top of the render. The
+       * judgement word changes once per note rather than once per frame, so the case against
+       * announcing it is weaker than the case against announcing the score — but at Expert density
+       * it is still several words a second, and a reader that hears "Perfect, Perfect, Great,
+       * Perfect" trailing the song is not being told anything it can act on. The label is here so a
+       * player who swipes to the HUD mid-run can read the last judgement.
        */}
       <View style={[styles.box, judgementText]} pointerEvents="none">
         {judgement === null ? null : (
@@ -409,7 +448,10 @@ export function Hud({
            * `null` branch because an empty box has nothing to pop.
            */
           <Animated.View style={[styles.motion, judgementPopStyle]}>
-            <Text style={[styles.judgement, { fontSize: judgementText.height * 0.6 }]} numberOfLines={1}>
+            <Text
+              style={[styles.judgement, { fontSize: judgementText.height * 0.6 }]}
+              numberOfLines={1}
+              accessibilityLabel={`Judgement ${judgement}`}>
               {judgement}
             </Text>
           </Animated.View>
@@ -473,11 +515,18 @@ export function Hud({
         <View style={styles.pauseBar} />
       </Pressable>
 
-      {/* The health bar: an outlined track with a proportional fill. */}
+      {/*
+       * The health bar: an outlined track with a proportional fill.
+       *
+       * `accessibilityLabel` is phase 9 milestone 8's addition — the role and the value were here,
+       * and a `progressbar` with a value and no name announces a percentage of nothing. The label
+       * is the one word the wireframe draws nowhere and the player needs: `Health`.
+       */}
       <Animated.View
         style={[styles.healthTrack, healthBar, healthShakeStyle]}
         pointerEvents="none"
         accessibilityRole="progressbar"
+        accessibilityLabel="Health"
         accessibilityValue={{ min: 0, max: 100, now: Math.round(healthFraction * 100) }}>
         <View style={[styles.healthFill, { width: `${healthFraction * 100}%` }]} />
       </Animated.View>

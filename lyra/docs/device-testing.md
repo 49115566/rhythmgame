@@ -1184,10 +1184,13 @@ section and it is stated here rather than discovered by a tester:
   §12's monotone-`songTime` hazard by construction, but it is **unrun**: §13.16's backgrounding and
   interruption steps are still the first evidence anyone will have, and they now assert the pause rather
   than record a hazard.
-- **No accessibility audit exists (milestone 8).** `src/ui/accessibilityAudit.test.ts` does not exist, so
-  nothing in the headless gate proves a control carries a role and a label. §13.16's VoiceOver step is
-  therefore the only evidence available for the other half of "every control named", and §13.1's last
-  bullet says what one pass on one flow is worth.
+- **The accessibility audit exists — its second half does not (milestone 8).**
+  `src/ui/accessibilityAudit.test.ts` now exists: it lexes every `.tsx` under `app/` and `src/`, and fails
+  the build on a `<Pressable>` without a role, without a non-empty name, or without a state where the
+  component dims or selects it. What it proves is that **names and states exist**; it cannot prove they are
+  *helpful*, and a control labelled `button` passes it. §13.16's VoiceOver step is therefore still the only
+  evidence about whether the words are any good, and it remains **unmet** — §13.1's last bullet says what
+  one pass on one flow is worth.
 
 Two more inherited absences ride along, both with precedent in this document: **`app/sus.tsx` does not
 exist** (§11.5 records the dead press and calls that row *unmet, not failed*), so the SUS step is walked and
@@ -1203,8 +1206,9 @@ Five things this section explicitly does **not** prove:
 - **A release build.** Expo Go with Metro attached, the same configuration and the same caveat as §12.
 - **That the frame rate in §12 was reached again.** §12's figure stands on its own run; this section cites
   it and adds nothing, because two places holding one measurement will eventually disagree.
-- **That a screen-reader user can play the game.** §13.16 asks for VoiceOver on one flow. That is evidence
-  about one flow, not an accessibility audit, and milestone 8 owns the other half.
+- **That a screen-reader user can play the game.** §13.16 asks for VoiceOver on one flow. Milestone 8's
+  audit proves that every control has a name and, where it can be dimmed, a state — not that either is
+  useful. The listening pass is the evidence for that, and it is one flow rather than a product claim.
 
 ### 13.2 Prerequisites
 
@@ -1639,8 +1643,9 @@ is blank is §4's render row, and it does not block the rest of the walk.
 ### 13.16 The edge cases
 
 The four the description names, plus force-quit and VoiceOver. Each is provoked on purpose, and each is
-written to be walked **today**. Milestones 6 and 7 have landed since this section was first written, so two
-of the three "no code behind them" notes below are superseded; the VoiceOver pass is still milestone 8's.
+written to be walked **today**. Milestones 6, 7 and 8 have landed since this section was first written, so
+all three "no code behind them" notes below are superseded; the VoiceOver pass is still owed, because
+milestone 8's audit proves a name exists rather than that it helps.
 
 1. **Backgrounding — pull the notification shade mid-song.** Start a run, play eight or ten seconds, then
    drag the shade down and leave it for ~5 seconds. Bring the app back.
@@ -1670,8 +1675,9 @@ of the three "no code behind them" notes below are superseded; the VoiceOver pas
    song → the play button** and out again. Record what is announced for each control, whether a disabled or
    selected state is spoken, and whether the playfield's gesture hint is reachable before the first note.
    **What this proves:** one flow, one device. **What it does not:** that the app is usable with a screen
-   reader. Milestone 8's audit is the missing half, and this is the only evidence there is for the other one
-   — so it is worth doing even though it is one flow.
+   reader. Milestone 8's audit proves that a name and a state *exist* for every control; it cannot prove the
+   words are useful, so this listening pass is still the only evidence for that half — worth doing even
+   though it is one flow.
 
 **Pass condition.** Each of the six is provoked and recorded with what happened; the two refusals behave as
 §13.12 describes; the VoiceOver pass names at least the play button and one difficulty medallion.
@@ -1761,12 +1767,13 @@ Three rules for filling the block in, each of which still stands for a future se
 
 - **The walk has not been performed.** Every row in §13.18 is owed, and the phase's closing gate — "the
   playthrough ran, with its figures recorded" — is open rather than closed.
-- **Two features the script walks have been built, and neither has been exercised on a phone**:
-  gameplay haptics (milestone 6) and a backgrounding pause (milestone 7). Their code exists at this commit
-  and this section says so rather than claiming an absence — §13.7 and §13.16 are now steps that assert a
-  behaviour instead of recording its lack. The **accessibility audit (milestone 8)** is still absent, so
-  §13.16's VoiceOver step remains **unmet** rather than written around. The walk itself is still owed, and
-  §13.20's route and edge-case scans hold whether the features exist or not.
+- **Three features the script walks have been built, and none has been exercised on a phone**:
+  gameplay haptics (milestone 6), a backgrounding pause (milestone 7) and the accessibility audit
+  (milestone 8). Their code exists at this commit and this section says so rather than claiming an
+  absence — §13.7 and §13.16 are now steps that assert a behaviour instead of recording its lack. The
+  audit proves that every control carries a name and, where it can be dimmed, a state; it does not prove
+  the words are useful, so §13.16's VoiceOver step remains **unmet** rather than written around. The walk
+  itself is still owed, and §13.20's route and edge-case scans hold whether the features exist or not.
 - **The SUS route is still missing** (§11.5), so one Settings button is walked and recorded as a dead press.
 - **`npm run doc:check` is still red**: `docs/gameplay-tuning.md` §9's rung is phase 4's owed device
   decision, and this milestone must not edit that document or "fix" the finding. §13.8 records a
