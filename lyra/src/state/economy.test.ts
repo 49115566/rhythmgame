@@ -362,4 +362,21 @@ describe('the messages', () => {
     const afterVesper = purchase(before, 'partner-two').profile;
     assert.equal(purchaseActionLabel(afterVesper, 'partner', 'partner-two'), 'Equip');
   });
+
+  test('an owned item on no shelf says Equip, not SOLD', () => {
+    /*
+     * Default and Mascot are owned at first launch and have no price — they are not for sale at
+     * all. The label used to check `price === null` before ownership and answer `SOLD`, so a deep
+     * link to either said "sold out" about an item the player already has, and pressing it
+     * confirmed that lie. Same class as the pop-up's `Equip` button: the word has to match the
+     * action, and ownership is the fact that decides an equip.
+     *
+     * `primary` stays `SOLD` because it is a SOLD card on the shelf — that word describes the
+     * shelf, not the player's ownership.
+     */
+    const owned = profile();
+    assert.equal(purchaseActionLabel(owned, 'skin', 'default'), 'Equip');
+    assert.equal(purchaseActionLabel(owned, 'partner', 'mascot'), 'Equip');
+    assert.equal(purchaseActionLabel(owned, 'skin', 'primary'), 'SOLD', 'a SOLD shelf card still says SOLD');
+  });
 });

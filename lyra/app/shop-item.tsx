@@ -57,12 +57,12 @@
  * contemplates `/shop-item?item=banana` for exactly this reason: it is a state a tester reaches by
  * deep link, not a defensive branch.
  *
- * One pre-existing oddity is rendered **honestly rather than papered over**: a deep link to
- * `/shop-item?item=default` (or `?item=mascot`) shows `SOLD`, because `economy.ts#purchaseActionLabel`
- * tests `price === null` before ownership. That is milestone 2's decision about an item with no
- * shelf entry, not this milestone's to change; pressing it answers with the `sold-out` toast, which
- * is true. The alternative — a button that reads `SOLD` and cannot be pressed — would be a dead
- * control on a screen the player can actually reach.
+ * **Default and Mascot equip rather than reading `SOLD`.** They are owned at first launch and on
+ * no shelf, so the pop-up used to label them `SOLD` and answer "sold out" — the same
+ * label-lies-about-the-action defect as the `Equip` button, one row over. `economy.ts#
+ * purchaseActionLabel` now tests ownership before the missing price, so a deep link to either says
+ * `Equip` and pressing it equips. The one item that still reads `SOLD` while owned is `primary`,
+ * and that is correct: it is a SOLD card on the shelf, which is what the word describes.
  *
  * # The preview draws the real art
  *
@@ -494,7 +494,7 @@ export default function ShopItemRoute() {
       return;
     }
 
-    if (resolved.price !== null && !resolved.soldOut && owns(app.profile, resolved.kind, resolved.id)) {
+    if (!resolved.soldOut && owns(app.profile, resolved.kind, resolved.id)) {
       const result = equipItem(resolved.kind, resolved.id);
       noteControl(
         KIT_CONTROLS.equip,

@@ -287,6 +287,18 @@ export function equipConfirmationMessage(result: EquipResult, title: string): st
  * The pop-up's `price_button` reads `5000` for an unowned item (the wireframe's own text) and has
  * to say something else for an owned one, or the button offers to sell a second copy. One function
  * so the Shop's card and the pop-up's button cannot word it differently.
+ *
+ * # Ownership is checked before the shelf state, except for a SOLD card
+ *
+ * The order used to be "SOLD or no price → `SOLD`", which made **Default and Mascot** read `SOLD`
+ * on a deep link even though the player owns them and they are on no shelf at all — the same
+ * label-lies-about-the-action defect as the pop-up's `Equip` button, one row over. So:
+ *
+ * 1. a SOLD card says `SOLD` even when owned (`primary` is both — the shelf card is what that word
+ *    describes, and the card does not open);
+ * 2. an owned item says `Equip`, which is what the press now does for both pop-up and shelf;
+ * 3. an unowned, unpriced item says `SOLD` — nothing to buy, and no shelf entry to buy it from
+ *    (unreachable today: both such items are owned at first launch).
  */
 export function purchaseActionLabel(
   profile: ProfileState,
@@ -294,7 +306,8 @@ export function purchaseActionLabel(
   id: ItemId,
 ): string {
   const item = cosmeticFor(id);
-  if (item === null || item.soldOut || item.price === null) return 'SOLD';
+  if (item === null || item.soldOut) return 'SOLD';
   if (owns(profile, kind, id)) return 'Equip';
+  if (item.price === null) return 'SOLD';
   return formatScore(item.price);
 }

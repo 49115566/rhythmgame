@@ -231,14 +231,15 @@ describe('the purchase flow', () => {
   test('an owned shelf item equips, because that is what its label says', () => {
     /*
      * The reported defect: the button read `Equip` for an owned item and called `purchaseItem`,
-     * which answered `already-owned` and changed nothing. The branch has to be **owned and for
-     * sale** rather than merely owned, or `primary` (SOLD *and* owned) would stop producing the
-     * `sold-out` outcome the shelf is supposed to give.
+     * which answered `already-owned` and changed nothing. The branch is **owned and not SOLD**
+     * rather than "owned and priced", so `primary` (SOLD *and* owned) keeps producing the
+     * `sold-out` outcome the shelf promises, while Default and Mascot — owned, on no shelf, and
+     * unpriced — equip rather than being labelled and answered as sold out.
      */
     assert.ok(/equipItem\(resolved\.kind, resolved\.id\)/.test(SCREEN), 'the owned path does not equip');
     assert.ok(
-      /resolved\.price !== null && !resolved\.soldOut && owns\(app\.profile, resolved\.kind, resolved\.id\)/.test(SCREEN),
-      'the equip branch is not gated on being owned and for sale',
+      /!resolved\.soldOut && owns\(app\.profile, resolved\.kind, resolved\.id\)/.test(SCREEN),
+      'the equip branch is not gated on being owned and not SOLD',
     );
     assert.ok(
       /KIT_CONTROLS\.equip/.test(SCREEN),
