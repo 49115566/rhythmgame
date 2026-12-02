@@ -993,3 +993,146 @@ Three rules for filling the block in, each of which still stands for a future se
   blank is a fact; a guess is a lie with a date on it.
 - **The SUS line stays a gap until `app/sus.tsx` exists** — not filled from `sus.test.ts`'s fixtures,
   which are a proof of the formula and not a recording of anybody's answers.
+
+---
+
+## 12. Performance (phase 9)
+
+Added by phase 9 milestone 9. §§1–9 are phase 1's record, §10 is phase 7's and §11 is phase 8's;
+this section is untouched by any of them, and it renumbers nothing — §13, the full playthrough, is
+phase 9 milestone 10's and comes after this one.
+
+This section is the device half of "performance on-device". Its other half is
+`src/render/effects/budget.ts` and `src/render/effects/budget.test.ts`, which bound what the effects
+layer is allowed to cost and prove the bound against the sixteen committed charts. Neither half can
+do the other's job: a test can count the nodes the layer mounts, and only a phone can say what they
+cost in milliseconds.
+
+### 12.1 What this proves, and what it does not
+
+A **pass** means: on the iPhone named in §12.4, through Expo Go with Metro attached, playing
+`neon-skyline` on `expert` and then `overclock` on `expert` to the end, the diagnostics overlay's
+`frame rate` row stayed at or above the number recorded there through the three break sections — the
+moment the effects layer carries the most live nodes — and the same held for the second chart.
+
+Five things it explicitly does **not** prove.
+
+- **It is not a release-build number.** The figure is read from an **Expo Go** run with **Metro
+  attached**. A debug JS bundle with a packager watching the filesystem is slower than a release
+  build, so the recorded number is a floor rather than a typical: a release build would be at or
+  above it. It is a number for *this* configuration and nothing else.
+- **It is not the game's frame rate.** `DevOverlay.tsx`'s own header says the overlay re-renders at
+  4 Hz and that "the frame rate is therefore **the rate with this overlay open**, not the game's
+  rate" — the panel perturbs what it measures. The procedure below opens it because it is the only
+  instrument the build has; the caveat travels with the number.
+- **It does not prove a frame rate for the effects.** The budget's 145 drawable shapes is a node
+  count, and a node count is not a frame time. §12.5 says what the measurement's subject is; it does
+  not claim the subject is 60 fps because it is 145 shapes.
+- **It is not a comparison against effects-off.** §12.5 explains why no such comparison can be made
+  in this build.
+- **There is no Android figure.** Out of scope for the whole project (§1).
+
+### 12.2 Prerequisites
+
+1. Walk §3's checklist first — Expo Go current, the phone on the same Wi-Fi as Metro, ringer off,
+   **Low Power Mode off**. Low Power Mode throttles the GPU and would make the measurement a
+   measurement of the battery saver.
+2. **Auto-lock at 2 minutes or more.** An expert run of either chart is around two minutes, and a
+   screen lock mid-run is both an interruption and a stall that the run has to recover from.
+3. **`cd lyra && npm run charts:check` exits 0.** The budget is derived from these charts, so a
+   chart that fails its own validator has a note count nobody has vouched for. This is a
+   prerequisite and **not** an edit to §9 — §9 is phase 1's headless-check list and stays as it is.
+4. **`cd lyra && npx tsx --test src/render/effects/budget.test.ts` green.** It recomputes the
+   chart peak, asserts the slot count is the derivation at that peak, and prints the 145 in its
+   assertion messages if you want the number confirmed before you go looking for it on a phone.
+5. **`cd lyra && npm test` green** apart from the inherited reds named in §11.9.
+6. Metro's terminal visible on the same screen, so a reload during the session is noticed rather
+   than discovered afterwards. A reload resets the frame counter the overlay is reading.
+
+### 12.3 Procedure
+
+The two charts are the two heaviest shipped ones by note count — `overclock/expert` at 207 notes and
+`neon-skyline/expert` at 199 — and both carry three break sections, so both give the layer its
+heaviest node moment (a break's burst is the largest ring in the set, `BURST_RING_FRACTION` of a
+170 px rim).
+
+1. **Launch the run.** Song Select → Neon Skyline → **Expert** → play. Do not open the overlay yet:
+   opening it changes the render load, and the first read should be from a run already in progress.
+2. **Open the overlay after the first section**, by **long-pressing the pause button** in the HUD
+   (`Hud.tsx`'s `DIAGNOSTICS_LONG_PRESS_MS`; the button tints while the overlay is open). Do not
+   release over the pause menu — the long press is the overlay's gesture, and a press it registers
+   as a long press is suppressed so the menu does not open as well.
+3. **Read two rows, not one.** `frame rate` is the derived figure and `frames` is the raw count the
+   worklet accumulated; a frame rate with no count beside it cannot be told from a stale panel. Note
+   both, and note the run's position when you read them.
+4. **Play through all three break sections with the overlay open**, and read the `frame rate` row
+   after the third. This is the heaviest stretch: a break's burst draws the largest ring, and the
+   star path is expanding at the same time.
+5. **Pause, and read the panel once more** before quitting. A paused run freezes `songTime`, so the
+   panel is still and the read is unhurried — which is the read most likely to be accurate.
+6. **Repeat steps 1–5 on Overclock / Expert.** Two charts, because one chart's frame rate is a fact
+   about one chart.
+7. **Fill §12.4 with what the panel said**, verbatim and unrounded, and note the date.
+
+If the overlay shows a rate that falls below the pass condition through a break section, the first
+thing to establish is whether the run itself stuttered — the `late input` row and the clock table in
+the same panel distinguish a render problem from a judge problem, and only the first is this
+section's.
+
+### 12.4 The recording
+
+**Every cell below is `NOT MEASURED`.** This milestone was written and built without a phone in the
+room, on 2026-12-02, so the figures below are the section's shape and not its contents. Nothing here
+is inferred from another build, another device or another phase's numbers, and a fill-in that is
+guessed rather than read would be indistinguishable from a measurement to every reader downstream —
+the rule §11 states at its close, applied here.
+
+| Field | `neon-skyline` / expert | `overclock` / expert |
+| --- | --- | --- |
+| Device | NOT MEASURED — device session required | NOT MEASURED — device session required |
+| iOS version | NOT MEASURED — device session required | NOT MEASURED — device session required |
+| Expo Go version | NOT MEASURED — device session required | NOT MEASURED — device session required |
+| Metro attached | NOT MEASURED — device session required | NOT MEASURED — device session required |
+| Date | NOT MEASURED — device session required | NOT MEASURED — device session required |
+| `frame rate` mid-run | NOT MEASURED — device session required | NOT MEASURED — device session required |
+| `frame rate` through the third break | NOT MEASURED — device session required | NOT MEASURED — device session required |
+| `frames` counter at that read | NOT MEASURED — device session required | NOT MEASURED — device session required |
+| Overlay open for the read | NOT MEASURED — device session required | NOT MEASURED — device session required |
+
+Three rules for filling it in, each of which still stands for a future session:
+
+- **Verbatim, not rounded.** The panel's `frame rate` row is already rounded to one decimal; copy what
+  it says, and copy the `frames` count exactly. A rounded pair cannot be compared against a second
+  session's.
+- **Never invented.** A plausible number in this table is the most damaging thing this section can
+  produce. `NOT MEASURED — device session required` beside a blank is a fact; a guess is a lie with a
+  date on it.
+- **State the configuration, not just the number.** An Expo Go figure on a phone in Low Power Mode
+  with the packager attached is a different measurement from a release build's, and a table that
+  records only the fps hides which one it was.
+
+### 12.5 The two things this measurement cannot compare, and the budget it measures
+
+**The effects-off A/B is unavailable.** The plan asks for the same chart with effects disabled. There
+is **no effects toggle in `src/state/settings.ts`**: the settings that exist are Note Speed, Offset,
+Background Brightness, Tap Sounds, Mascot, the two volumes and Haptics, and none of them turn the
+bursts or the supernova off. So this section says the comparison **was not made** rather than
+describing one, and the honest options are named here rather than taken: a dev-only effects switch is
+new surface that this milestone does not own, and a comparison against a pre-milestone-2 commit would
+be two builds with different effect sets and no toggle between them, which is the same measurement
+with a different explanation. If a later phase adds the toggle, this is the paragraph it replaces.
+
+**The frame rate has a subject, and it is a node count.** `effectDrawableCount()` in
+`src/render/effects/budget.ts` says the layer always mounts **145 drawable shapes** —
+`EFFECT_BUDGET.burstSlots` (24) × `drawablesPerBurst` (1 ring + `BURST_SPARKS` 5 sparks = 6), plus
+one break-star path — live bursts or not, because a fixed child count is what keeps React's hook
+order static. The overlay's figure is the cost of those shapes plus the notes, the playfield and the
+HUD. That is what makes it a number about something: without the 145 a frame rate is a number about
+nothing in particular, and without a frame rate the 145 is a guess about milliseconds.
+
+`budget.test.ts` is what keeps both halves true — it recomputes the chart peak, asserts the slot
+count is the derivation at that peak, asserts the chart validator's own `maxConcurrent` is **1**
+everywhere (a different question: sustained hold overlap, not burst concurrency, and a budget of 2
+derived from it would drop most of the feedback a player earned), and asserts this section states
+the 145. It deliberately does **not** assert a frame rate: a test that demanded one would be pressure
+to invent it.
