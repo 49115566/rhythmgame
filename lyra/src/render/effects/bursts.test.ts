@@ -476,8 +476,17 @@ describe('the layer draws and decides nothing', () => {
 
   test('its child count is a constant, so the hook order is static', () => {
     // A `bursts.map(…)` or a `bursts.length && …` would make the number of hooks depend on data,
-    // and React forbids that. The fixed `Array.from({ length: BURST_SLOTS })` is the mitigation.
-    assert.ok(/Array\.from\(\{ length: BURST_SLOTS \}/.test(LAYER), 'the slot count is not a constant');
+    // and React forbids that. The fixed `Array.from({ length: … })` is the mitigation.
+    //
+    // The length may be `BURST_SLOTS` or `EFFECT_BUDGET.burstSlots`: phase 9 milestone 9 moved the
+    // count to the file whose purpose is that number, and `budget.test.ts` asserts the two are one
+    // number and that the layer ships the budget's spelling. This scan is widened rather than
+    // loosened — the claim it makes (the count is a constant, not data) is unchanged, and the
+    // equality it used to imply now lives in a test that can see both files.
+    assert.ok(
+      /Array\.from\(\{ length: (BURST_SLOTS|EFFECT_BUDGET\.burstSlots) \}/.test(LAYER),
+      'the slot count is not a constant',
+    );
     assert.ok(!/bursts\.map\(/.test(LAYER), 'the layer maps over the table, so its hook count follows data');
   });
 

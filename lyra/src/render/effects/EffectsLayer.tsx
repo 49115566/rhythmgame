@@ -38,14 +38,21 @@
  * `bursts.value[slot]` inside the derived value, and only the slot index (a constant) is a prop.
  * The break star is the same shape: its judged instant is a shared value, read in the worklet.
  *
- * # Why the child count is a constant
+ * # Why the child count is a constant, and whose constant it is
  *
- * `BURST_SLOTS` children are mounted once and never added to or removed, and the star is one more
- * fixed node. A `bursts.map(…)` or a `bursts.length && …` would make the number of hooks depend on
- * data, which React forbids, and the failure is a crash on the frame a burst arrives rather than
- * anything a type can catch. The cost is the honest one: `BURST_SLOTS × (1 ring + BURST_SPARKS
- * sparks) + 1` nodes always mounted, drawing at radius 0 when their slot is empty and when no
- * break is charging. That number is where milestone 7's budget starts.
+ * `EFFECT_BUDGET.burstSlots` children are mounted once and never added to or removed, and the star
+ * is one more fixed node. A `bursts.map(…)` or a `bursts.length && …` would make the number of hooks
+ * depend on data, which React forbids, and the failure is a crash on the frame a burst arrives rather
+ * than anything a type can catch. The cost is the honest one: `effectDrawableCount()` nodes always
+ * mounted — 24 × (1 ring + `BURST_SPARKS` sparks) + 1 star path, so **145** — drawing at radius 0
+ * when their slot is empty and when no break is charging.
+ *
+ * **The count is the budget's, not this file's** (phase 9, milestone 9). It used to be
+ * `bursts.ts#BURST_SLOTS` read straight into `Array.from`, which meant the ring buffer's size and
+ * the layer's node count were the same number only because one literal was written twice. `budget.ts`
+ * now owns it, derives it from the charts, and `budget.test.ts` asserts the layer mounts that number
+ * and that the ring buffer is sized from it — so a change to either is a failing test rather than a
+ * table that drops bursts nothing draws.
  *
  * # Plain `Circle` nodes and one path, and no texture
  *
@@ -66,10 +73,10 @@ import { memo, useCallback } from 'react';
 import { useDerivedValue, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { Circle, Group, Path, select } from '@shopify/react-native-skia';
 
+import { EFFECT_BUDGET } from './budget';
 import {
   BURST_COLOUR,
   BURST_RING_STROKE_PX,
-  BURST_SLOTS,
   BURST_SPARK_REACH,
   BURST_SPARKS,
   burstOpacity,
@@ -206,7 +213,7 @@ export const EffectsLayer = memo(function EffectsLayer({
         anchorX={breakAnchor.x}
         anchorY={breakAnchor.y}
       />
-      {Array.from({ length: BURST_SLOTS }, (_, slot) => (
+      {Array.from({ length: EFFECT_BUDGET.burstSlots }, (_, slot) => (
         <BurstSlot key={slot} slot={slot} songTime={songTime} bursts={bursts} />
       ))}
     </Group>
