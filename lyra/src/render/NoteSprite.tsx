@@ -7,7 +7,7 @@
  * is the translation of those numbers into Skia nodes and is the one place a rendering
  * bug can hide.
  *
- * # Drawing one cell out of a ten-cell sheet
+ * # Drawing one cell out of a twenty-cell sheet
  *
  * The installed `@shopify/react-native-skia@2.14.0` exposes **no crop or subset on the
  * drawing path**. `Image` takes a `rect` and a `fit`, and `drawImage` derives its source
@@ -20,7 +20,7 @@
  * 2. filling that box with the whole sheet positioned so the frame's own source offset
  *    lands on the clip.
  *
- * The clip does real work: the sheet is 1280×512 and a frame at most 216×224 of it, so
+ * The clip does real work: the sheet is 1280×1024 and a frame at most 234×234 of it, so
  * without the clip the neighbouring cells' ink would bleed in.
  *
  * # Units, and the one scale
@@ -70,9 +70,10 @@ import {
 /**
  * The skin gameplay draws with.
  *
- * `SKIN_IDS` has two entries and `note-skins.json` marks `primary` `"unlocked": false`, so
- * `default` is the only skin a player has. Phase 5's unlock is what makes the other
- * reachable; this constant becomes a setting then.
+ * `SKIN_IDS` has four entries and `note-skins.json` marks only `default` `"unlocked": true`, so
+ * `default` is the only skin a player has at first launch. Buying Pastel or Tropical and
+ * equipping either is phase 6's milestone 10, which replaces this constant with a setting read
+ * from the profile; until then it stays here as that seam.
  */
 export const NOTE_SKIN_ID: SkinId = 'default';
 
@@ -83,7 +84,7 @@ export const NOTE_SOURCE_SCALE = NOTE_CELL_DESIGN_PX / ATLAS_MAP.cellSize;
  * Load the atlas sheet once, for the whole scene.
  *
  * A hook rather than a `useImage` call inside `NoteSprite` on purpose: `useImage` starts a
- * separate decode per call, so a per-sprite call would decode the same 1280×512 PNG 116
+ * separate decode per call, so a per-sprite call would decode the same 1280×1024 PNG 116
  * times. The scene calls this once and passes the image down, which also makes
  * `NoteSprite` a pure function of its props and its clock.
  *

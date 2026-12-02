@@ -1,4 +1,4 @@
-// The note-skin atlas: two skins × five note types, in one transparent PNG and one frame map.
+// The note-skin atlas: four skins × five note types, in one transparent PNG and one frame map.
 //
 // # Why this module is the careful one
 //
@@ -9,10 +9,10 @@
 //
 //   every frame in bounds        — inside the sheet, and inside its own cell
 //   no two frames overlap        — absolute rects, not cell-relative ones
-//   every pair present           — five note types × two skins, by construction and asserted
+//   every pair present           — five note types × four skins, by construction and asserted
 //   no cell blank                — per-cell ink coverage, with an empty cell as the 0.000 control
 //   hold has 9-slice insets      — and its stretch band is uniform, which is what makes them work
-//   skins distinct in play       — silhouette RMSE and hue distance, §3.5
+//   skins distinct in play       — silhouette RMSE and hue distance, §3.5, on every pair
 //
 // # Frames are ink bounding boxes, not cells
 //
@@ -29,7 +29,7 @@
 // chunks `IHDR IDAT IEND` only. The opaque path every other raster uses would flatten each
 // note onto a matte and turn it into a square of that matte colour.
 //
-// # The two skins
+// # The four skins
 //
 // Default is the wireframe's own legend (`01_gameplay_screen.json`, `component_legend`), read
 // literally: a red/white donut tap, a teal ring with a white arrow, a vertical gold chevron
@@ -48,6 +48,20 @@
 //   slide  vertical chevron column        → horizontal chevron run + square terminal
 //   hold   thick capsule, star head       → thin capsule, diamond head
 //   break  five-point star                → six-point star
+//
+// Pastel and Tropical are the two skins `07_shop.json` sells (5,000 each) and
+// `10_customization_menu.json` draws beside the first two. Each is one *family* rather than five
+// unrelated answers, because a player has to recognise the skin itself at a glance in play:
+//
+//   Pastel     round and organic — rosette tap, tapered comet flick, leaf slide, wand hold,
+//              filled scalloped twelve-point break. Almost no straight edge.
+//   Tropical   saturated and directional — twin-bar tap, paired arrowheads, diagonal chevron
+//              run, capsule-with-sparkle hold, four-point sparkle break. Every answer points.
+//
+// The load-bearing constraint is the one the gates measure rather than the brief: **no pair of
+// the four may share a silhouette or a hue**, on any note type. The two holds were the sharpest
+// case and are the reason neither new hold is a plain capsule — the existing pair already sat at
+// 0.153 against a 0.12 floor, and silhouette for a capsule is mostly its aspect ratio.
 //
 // # Text is not baked
 //
@@ -92,17 +106,19 @@ import { NOTE_SKINS, NOTE_SKIN_ORDER, NOTE_TYPES } from './palettes.mjs';
 import { renderSvg } from './render.mjs';
 
 // 256 px cells at the sheet's design scale, which is the plan's stated size. Five notes across,
-// two skins down: 1280×512. Small enough to decode in a couple of hundred milliseconds, which
-// is why the whole measurement pass is in-process.
+// four skins down: 1280×1024. Small enough to decode in a few hundred milliseconds, which is why
+// the whole measurement pass is in-process.
 export const CELL = 256;
 export const ATLAS_WIDTH = CELL * NOTE_TYPES.length;
 export const ATLAS_HEIGHT = CELL * NOTE_SKIN_ORDER.length;
 
 const CENTRE = CELL / 2;
 
-// The atlas is ten small sprites on transparency: measured at ~90 KB for the sheet. The cap is
-// the pathological-render guard, not a compression target.
-const ATLAS_MAX_BYTES = 420 * 1024;
+// The sheet's own byte cap, and the reason it is not a compression target: the twenty sprites
+// measured 133,566 bytes when this milestone first built them, so the cap is the
+// pathological-render guard (a stray full-cell fill, a duplicated layer) rather than a budget the
+// art is squeezed to fit.
+const ATLAS_MAX_BYTES = 512 * 1024;
 
 // ---------------------------------------------------------------------------
 // Cell-local geometry
@@ -275,6 +291,184 @@ function primaryBreak(p, id) {
   ];
 }
 
+// A pointed lens, for a leaf: two quadratic curves through the same two tips. Written here
+// rather than as a lib helper because it is one shape in one place, and `polygonPath`/
+// `ellipse` would give a rounded blob with no point at either end — the point is what makes a
+// slide read as directional.
+function leafPath({ cx, cy, rx, ry }) {
+  return (
+    `M${cx} ${cy - ry} Q${cx + rx} ${cy} ${cx} ${cy + ry} ` + `Q${cx - rx} ${cy} ${cx} ${cy - ry} Z`
+  );
+}
+
+// Pastel's five. §3.5's second skin took Default's families and rebuilt them; Pastel and
+// Tropical are the two the Shop sells, and each is built as one *visual family* rather than
+// five unrelated answers, because a player has to recognise "this is the pastel skin" at a
+// glance in play:
+//
+//   Pastel   round and organic — rosette, comet, leaf, wand, a filled scalloped star. Almost
+//            no straight edge and no sharp corner; low chroma, thick forms.
+//   Tropical saturated and directional — twin bars, paired arrowheads, a diagonal chevron
+//            run, a capsule with a sparkle spine, a four-point sparkle. Every answer points.
+//
+// The one thing they may *not* do is repeat a shape: the two floors in `assertSkinDistinctness`
+// are measured against every other skin, so "Default's shapes, new palette" would fail on
+// silhouette, not just look lazy. The numbers are printed by every build.
+function pastelTap(p) {
+  // A rosette: eight overlapping circles whose union is a scalloped disc, with a smaller core on
+  // top. Nothing here has a corner, and the outline's eight-lobed rhythm is unlike the donut's
+  // single rim or Primary's square, which is what the silhouette gate measures. The core is
+  // deliberately smaller than the ring of petals is thick, so it reads as a separate soft centre
+  // rather than filling the scallops in.
+  const petals = [];
+  for (let i = 0; i < 8; i += 1) {
+    const angle = -Math.PI / 2 + (i / 8) * Math.PI * 2;
+    petals.push(circle(CENTRE + Math.cos(angle) * 54, CENTRE + Math.sin(angle) * 54, 36, { fill: p.ring }));
+  }
+  return [
+    ...petals,
+    circle(CENTRE, CENTRE, 26, { fill: p.core }),
+    circle(CENTRE, CENTRE, 11, { fill: p.inner }),
+  ];
+}
+
+// A comet pointing **−x**, the inward direction every flick note points (see `defaultFlick`):
+// a head disc with a tail of two shrinking discs. Directional by taper, soft by construction.
+function pastelFlick(p) {
+  return [
+    circle(158, CENTRE, 68, { fill: p.ring }),
+    circle(74, CENTRE, 40, { fill: p.arrow }),
+    circle(24, CENTRE, 22, { fill: p.arrow }),
+  ];
+}
+
+// A leaf: a vertical lens with a pointed tip at each end, and a narrower lens inside in the
+// terminal colour. The slide's own vocabulary is "a chain ending in a star"; a bought skin's
+// licence is to say the same thing in its own shapes, and a leaf is the pastel skin's word for
+// direction. Filled where Default's chevrons are sparse, which is why the silhouette gate
+// separates them by a wide margin rather than by a wobble.
+function pastelSlide(p) {
+  return [
+    svgPath(leafPath({ cx: CENTRE, cy: CENTRE, rx: 46, ry: 94 }), { fill: p.chevron }),
+    svgPath(leafPath({ cx: CENTRE, cy: CENTRE, rx: 19, ry: 60 }), { fill: p.terminal }),
+  ];
+}
+
+// A wand: a rounded capsule whose head is a **taller** pill-and-stud crossing it, so the
+// silhouette is a cross rather than a capsule. That is what makes a 184×132 frame read
+// differently from Default's 200×84 and Primary's 208×56 — three capsules of one shape with
+// different aspect ratios would have been the tightest pair in this milestone, because a
+// capsule's silhouette is dominated by its aspect and 2.4 against 3.7 is not a difference you
+// see at speed.
+//
+// Derived nine-slice numbers, the same way Default's and Primary's were: the body's flat top
+// runs x=70..158 (28 + rx=42 to 200 − 42), so everything from 158 right is cap — the body's own
+// right shoulder and the crossbar both live there, and the stretch band between the insets is
+// therefore pure rectangle.
+function pastelHold(p) {
+  return [
+    rect(28, 86, 172, 84, { rx: 42, fill: p.body }),
+    rect(168, 62, 44, 132, { rx: 22, fill: p.body }),
+    // A shade band wholly inside the stretch region: it changes colour and not a single edge,
+    // so the measured stretch-band spread stays at 0.
+    rect(74, 96, 70, 18, { rx: 9, fill: p.shade, 'fill-opacity': 0.8 }),
+    // The head: a round stud on the wand's crossbar.
+    circle(190, CENTRE, 20, { fill: p.cap }),
+  ];
+}
+
+// A filled twelve-point star with a filled twelve-point inner star. Every other break in the
+// atlas is an *outline* around a filled inner star, so this one's signature is dense where they
+// are hollow — a different silhouette by construction rather than by point count alone. The
+// shallow inner ratio (0.63) is what makes it read as a scalloped flower instead of a spike.
+function pastelBreak(p, id) {
+  return [
+    svgPath(starPath({ cx: CENTRE, cy: CENTRE, points: 12, outer: 104, inner: 66 }), { fill: p.outline }),
+    svgPath(starPath({ cx: CENTRE, cy: CENTRE, points: 12, outer: 62, inner: 40 }), { fill: `url(#${id})` }),
+  ];
+}
+
+function tropicalTap(p) {
+  // Twin bars: two rounded horizontals across the whole cell with a hub joining them, i.e. a
+  // barbell. There is no rim anywhere, which separates it from all three other taps.
+  return [
+    rect(28, 76, 200, 44, { rx: 22, fill: p.ring }),
+    rect(28, 136, 200, 44, { rx: 22, fill: p.ring }),
+    circle(CENTRE, CENTRE, 26, { fill: p.core }),
+    circle(CENTRE, CENTRE, 11, { fill: p.inner }),
+  ];
+}
+
+// Two solid arrowheads, both pointing **−x** — a "«" that reads as a double-chewed arrow at
+// speed. Solid wedges rather than an outline, and two rather than one, so it is distinct from
+// Default's thin ring-and-arrow and from Primary's single solid triangle.
+function tropicalFlick(p) {
+  return [
+    svgPath(polygonPath([[144, 66], [144, 190], [56, CENTRE]]), { fill: p.ring }),
+    svgPath(polygonPath([[232, 54], [232, 202], [150, CENTRE]]), { fill: p.inner }),
+  ];
+}
+
+// A diagonal run of chevrons climbing to the right, ending in a solid spike. Default's run is
+// vertical and Primary's is horizontal, so this is the third orientation rather than a rotation
+// of one of theirs — and the thick stroke and the spike are what keep it from reading as
+// either.
+function tropicalSlide(p) {
+  const chain = chevronChain({
+    x: 30,
+    y: 214,
+    count: 3,
+    spacing: 54,
+    length: 40,
+    spread: 34,
+    direction: -Math.PI / 4,
+  });
+  return [
+    svgPath(chain, {
+      fill: 'none',
+      stroke: p.chevron,
+      'stroke-width': 26,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+    }),
+    svgPath(polygonPath([[226, 30], [146, 68], [188, 110]]), { fill: p.terminal }),
+  ];
+}
+
+// A capsule with a **sparkle spine**: two crossed bars at the head, the long one reaching well
+// above and below the body, so the frame is 200×188 around a 200×72 body. Spikes are a
+// silhouette no other hold in the atlas has, which matters here more than anywhere else: the two
+// existing holds are 2.4- and 3.7-aspect capsules, and a third plain capsule would have been the
+// closest pair this measurement can produce.
+//
+// Derived insets, and the constraint they encode: the body's flat top runs x=56..184 (20 + rx=36
+// to 220 − 36), so the stretch band must end at 184 — *before* the spine, or the measured column
+// spread would move as the spike got stretched. Both spine bars therefore sit wholly inside
+// x = 184..220, i.e. inside the right inset.
+function tropicalHold(p) {
+  return [
+    rect(20, 92, 200, 72, { rx: 36, fill: p.body }),
+    rect(60, 104, 56, 48, { rx: 10, fill: p.shade, 'fill-opacity': 0.85 }),
+    rect(194, 34, 12, 188, { rx: 6, fill: p.cap }),
+    rect(184, 108, 32, 40, { rx: 6, fill: p.cap }),
+  ];
+}
+
+// A four-point sparkle: the deepest inner ratio in the atlas (0.26) and the fewest points, so it
+// is four long thin spikes rather than a star. Outlined like Default and Primary but ten points
+// fewer, which is the difference the signature sees.
+function tropicalBreak(p, id) {
+  return [
+    svgPath(starPath({ cx: CENTRE, cy: CENTRE, points: 4, outer: 110, inner: 29 }), {
+      fill: 'none',
+      stroke: p.outline,
+      'stroke-width': 14,
+      'stroke-linejoin': 'round',
+    }),
+    svgPath(starPath({ cx: CENTRE, cy: CENTRE, points: 4, outer: 54, inner: 15 }), { fill: `url(#${id})` }),
+  ];
+}
+
 // Which silhouette function draws which note, per skin. A missing entry is a build error
 // naming the pair, not a blank cell discovered by measurement.
 const SILHOUETTES = Object.freeze({
@@ -292,6 +486,20 @@ const SILHOUETTES = Object.freeze({
     hold: primaryHold,
     break: primaryBreak,
   }),
+  pastel: Object.freeze({
+    tap: pastelTap,
+    flick: pastelFlick,
+    slide: pastelSlide,
+    hold: pastelHold,
+    break: pastelBreak,
+  }),
+  tropical: Object.freeze({
+    tap: tropicalTap,
+    flick: tropicalFlick,
+    slide: tropicalSlide,
+    hold: tropicalHold,
+    break: tropicalBreak,
+  }),
 });
 
 // The hold's nine-slice insets, in frame-local pixels of the design scale, taken from the
@@ -303,20 +511,39 @@ const SILHOUETTES = Object.freeze({
 //            left  = 70  - 28  = 42    right = 228 - 156 = 72
 //   primary  capsule x 24..232, flat 52..204, diamond at 196 ± 30 (so 166..)
 //            left  = 52  - 24  = 28    right = 232 - 166 = 66
+//   pastel   ink x 28..212 (crossbar to 212), body flat 70..158
+//            left  = 70  - 28  = 42    right = 212 - 156 = 56
+//   tropical ink x 20..220, body flat 56..184, spine from 184
+//            left  = 56  - 20  = 36    right = 220 - 180 = 40
+//
+// The insets are stated against the **frame's own ink box**, which is what the measurement
+// below uses (`band.x = bounds.x + slice.left`, `band.w = bounds.w - left - right`). That is why
+// Pastel's right inset is 56 rather than the 42 the body's own edge would suggest: the frame
+// runs to 212 because the crossbar does, so measuring from 200 would have started the stretch
+// band 14 px inside the cap — inside the crossbar — and the column spread would have moved.
+// Both new bands stop two pixels short of their shoulders and heads for the same reason: a band
+// is flat only up to the last column that is still a rectangle.
 //
 // `top`/`bottom` are recorded for completeness: a hold stretches along its lane, not across it,
 // so the vertical insets describe the cap curvature rather than a stretch region.
 const HOLD_NINE_SLICE = Object.freeze({
   default: Object.freeze({ left: 42, right: 72, top: 42, bottom: 42, stretchAxis: 'x' }),
   primary: Object.freeze({ left: 28, right: 66, top: 28, bottom: 28, stretchAxis: 'x' }),
+  pastel: Object.freeze({ left: 42, right: 56, top: 42, bottom: 42, stretchAxis: 'x' }),
+  // Tropical's cap region is the widest in the atlas because its body shoulder curves from 184
+  // while its spine starts at 184 too — so the band has to stop short of both.
+  tropical: Object.freeze({ left: 36, right: 40, top: 36, bottom: 36, stretchAxis: 'x' }),
 });
 
 // Where the head cap's centre is, in cell coordinates — the anchor for a hold. Default's head is
-// the star; Primary's is the diamond. Recorded explicitly because the plan's decision is that a
-// hold anchors on its head, not its middle, and phase 3 must not have to guess.
+// the star, Primary's is the diamond, Pastel's is the stud on its crossbar, Tropical's is its
+// sparkle. Recorded explicitly because the plan's decision is that a hold anchors on its head,
+// not its middle, and phase 3 must not have to guess.
 const HOLD_HEAD = Object.freeze({
   default: Object.freeze({ x: 190, y: CENTRE }),
   primary: Object.freeze({ x: 196, y: CENTRE }),
+  pastel: Object.freeze({ x: 190, y: CENTRE }),
+  tropical: Object.freeze({ x: 190, y: CENTRE }),
 });
 
 // ---------------------------------------------------------------------------
@@ -386,10 +613,15 @@ const MAX_STRETCH_BAND_SPREAD = 0.02;
 //
 // So the shape floor sits well above the recolour control and well below the smallest real
 // separation. The hue floor is the circular distance in HSL hue (0..0.5): 0.083 is about 30°,
-// which is the smallest difference that survives a small phone screen at a glance. A note type
-// whose two skins share a hue fails on shape alone only if the shape is clearly different,
-// which is why the *shape* floor is the load-bearing one and the hue floor is a second gate
-// that a well-made skin passes comfortably.
+// which is the smallest difference that survives a small phone screen at a glance. A pair of
+// skins that shares a hue fails on shape alone only if the shapes are clearly different, which
+// is why the *shape* floor is the load-bearing one and the hue floor is a second gate that a
+// well-made skin passes comfortably.
+//
+// The floors did not move when the atlas went from two skins to four, and that is the point: the
+// measured worst pair is still `default`/`primary` hold at 0.153, and the closest hue pair is
+// 0.098. Raising or lowering either constant to make a new skin fit would have been the one way
+// to make this milestone's own gate say nothing.
 const MIN_SKIN_SILHOUETTE_RMSE = 0.12;
 const MIN_SKIN_HUE_DISTANCE = 0.06;
 
@@ -502,7 +734,7 @@ function measureFrames(png, assetPath) {
 
       frames[skinId][noteType] = frame;
       // The normalised 64×64 coverage grid: the only silhouette measure that is defined across
-      // two skins whose frames are different sizes.
+      // two frames of different sizes.
       signatures[skinId][noteType] = silhouetteSignature(png, bounds, 64);
       hues[skinId][noteType] = meanHue(png, bounds);
     });
@@ -577,35 +809,61 @@ function assertSkinDistinctness(png, frames, signatures, hues, assetPath) {
       `hue ${repaintedHue.toFixed(4)} = ${repaintHue.toFixed(4)}`,
   );
 
-  for (const noteType of NOTE_TYPES) {
-    // The silhouette measure is the *normalised* signature, not the raw mask: the two skins'
-    // frames are different sizes (a 200×84 hold against a 216×56 one), so a pixel-index mask
-    // comparison is not defined. The signature resamples each frame into the same 64×64 grid,
-    // which is what makes "these two read differently" a single number across different shapes.
-    const shape = signatureRmse(signatures.default[noteType], signatures.primary[noteType]);
-    const hueA = hues.default[noteType];
-    const hueB = hues.primary[noteType];
-    assert(hueA !== null && hueB !== null, assetPath, `${noteType} has no chromatic pixels to measure a hue from`);
-    const delta = hueDistance(hueA, hueB);
+  // Every unordered pair of skins, per note type. With two skins this was a single comparison
+  // written as `default` against `primary`; with four it is six, and naming the pair in the loop
+  // rather than in the body is what makes a fifth skin a measurably-checked addition instead of
+  // a cell nobody compares. Each block prints both floors' numbers and the pair it is about.
+  let pairs = 0;
+  for (let i = 0; i < NOTE_SKIN_ORDER.length; i += 1) {
+    for (let j = i + 1; j < NOTE_SKIN_ORDER.length; j += 1) {
+      const skinA = NOTE_SKIN_ORDER[i];
+      const skinB = NOTE_SKIN_ORDER[j];
+      report.push(`  ${skinA} vs ${skinB}`);
+      pairs += 1;
 
-    assert(
-      shape >= MIN_SKIN_SILHOUETTE_RMSE,
-      assetPath,
-      `the two skins' ${noteType} notes differ by only ${shape.toFixed(3)} in silhouette (floor ${MIN_SKIN_SILHOUETTE_RMSE}) — ` +
-        '§3.5 needs them told apart in play, and a recolour measures 0.000, so this is too close to a recolour',
-    );
-    assert(
-      delta >= MIN_SKIN_HUE_DISTANCE,
-      assetPath,
-      `the two skins' ${noteType} notes have hues ${hueA.toFixed(3)} and ${hueB.toFixed(3)}, ${delta.toFixed(3)} apart ` +
-        `(floor ${MIN_SKIN_HUE_DISTANCE})`,
-    );
+      for (const noteType of NOTE_TYPES) {
+        // The silhouette measure is the *normalised* signature, not the raw mask: the skins'
+        // frames are different sizes (a 200×84 hold against a 222×104 one), so a pixel-index
+        // mask comparison is not defined. The signature resamples each frame into the same
+        // 64×64 grid, which is what makes "these two read differently" a single number across
+        // different shapes.
+        const shape = signatureRmse(signatures[skinA][noteType], signatures[skinB][noteType]);
+        const hueA = hues[skinA][noteType];
+        const hueB = hues[skinB][noteType];
+        assert(hueA !== null && hueB !== null, assetPath, `${noteType} has no chromatic pixels to measure a hue from`);
+        const delta = hueDistance(hueA, hueB);
 
-    report.push(
-      `  ${noteType.padEnd(6)} silhouette RMSE ${shape.toFixed(3)}  ` +
-        `hue ${hueA.toFixed(3)}→${hueB.toFixed(3)}  Δ ${delta.toFixed(3)}`,
-    );
+        assert(
+          shape >= MIN_SKIN_SILHOUETTE_RMSE,
+          assetPath,
+          `${skinA} and ${skinB}'s ${noteType} notes differ by only ${shape.toFixed(3)} in silhouette ` +
+            `(floor ${MIN_SKIN_SILHOUETTE_RMSE}) — §3.5 needs every pair told apart in play, and a recolour ` +
+            'measures 0.000, so this is too close to a recolour',
+        );
+        assert(
+          delta >= MIN_SKIN_HUE_DISTANCE,
+          assetPath,
+          `${skinA} and ${skinB}'s ${noteType} notes have hues ${hueA.toFixed(3)} and ${hueB.toFixed(3)}, ` +
+            `${delta.toFixed(3)} apart (floor ${MIN_SKIN_HUE_DISTANCE})`,
+        );
+
+        report.push(
+          `    ${noteType.padEnd(6)} silhouette RMSE ${shape.toFixed(3)}  ` +
+            `hue ${hueA.toFixed(3)}→${hueB.toFixed(3)}  Δ ${delta.toFixed(3)}`,
+        );
+      }
+    }
   }
+
+  // The guard on the guard: the loop above covered every pair §3.5 asks about. A loop that
+  // iterated nothing would otherwise print a clean report.
+  const expectedPairs = (NOTE_SKIN_ORDER.length * (NOTE_SKIN_ORDER.length - 1)) / 2;
+  assert(pairs === expectedPairs, assetPath,
+    `distinctness compared ${pairs} skin pairs; ${NOTE_SKIN_ORDER.length} skins have ${expectedPairs}`);
+  report.push(
+    `  ${pairs} pair(s) × ${NOTE_TYPES.length} note types compared, both floors on every one ` +
+      `(silhouette ≥ ${MIN_SKIN_SILHOUETTE_RMSE}, hue Δ ≥ ${MIN_SKIN_HUE_DISTANCE})`,
+  );
 
   return report;
 }

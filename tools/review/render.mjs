@@ -66,7 +66,7 @@ export const REVIEW_TOOLS = Object.freeze(['ffmpeg', 'convert', 'montage']);
 //   spectrogram    800×256  303 KB   (measured 245 KB at 640×256, 301 KB at 720×288, 564 KB at 960×400)
 //   jackets sheet  760×760  332 KB   at 300 px tiles, 374 KB at 320, 2.7 MB at full 1600 px
 //   backgrounds    1130×506 251 KB   at 560×233 tiles
-//   atlas sheet   1280×512   74 KB   (two 1280×256 skin rows, so each skin is one row)
+//   atlas sheet   1280×1024 133 KB   (four 1280×256 skin rows, so each skin is one row)
 //   icons sheet    568×288   75 KB   at 128×128 tiles
 //
 // Five spectrograms is the budget risk: at 800×256 the five cost ~1.5 MB, which is the largest
@@ -260,9 +260,11 @@ export function renderSheet({ label, inputs, outFile, tempDir, assetPath }) {
 
 // The atlas is the one sheet that is cropped rather than tiled, and the crop direction is a
 // measured fact rather than a reading of the layout code: `note-skins.json` says `columns: 5,
-// rows: 2`, and the sheet is 1280×512 with 256 px cells, so a **skin is one 1280×256 row** — not
-// a 640×512 column. Asserting the row geometry here means a crop that showed half of each skin
-// fails instead of shipping a misleading picture.
+// rows: 4`, and the sheet is 1280×1024 with 256 px cells, so a **skin is one 1280×256 row** — not
+// a 320×1024 column. Asserting the row geometry here means a crop that showed half of each skin
+// fails instead of shipping a misleading picture. Nothing about the grid is typed into this
+// function: rows, columns and the cell size all come off the map, so the fourth skin made the
+// figure taller without a second edit.
 export function renderAtlasSheet({ atlasFile, mapFile, outFile, tempDir, assetPath }) {
   requireTools(REVIEW_TOOLS);
   const map = JSON.parse(readFileSync(mapFile, 'utf8'));

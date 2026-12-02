@@ -194,8 +194,8 @@ channel ≤ 0.431). If you can see the art competing with an imagined note lane,
 
 ### 3.3 The note-skin atlas — `review/sheet-atlas.png`, with the frame map open
 
-`review/sheet-atlas.png` is 1280×512 and shows **both skins as rows**: `default` on top, `primary`
-below, five note types across each row (tap, flick, slide, hold, break).
+`review/sheet-atlas.png` is 1280×1024 and shows **all four skins as rows**: `default` on top, then
+`primary`, `pastel` and `tropical`, five note types across each row (tap, flick, slide, hold, break).
 
 **Open `img/atlas/note-skins.json` beside it.** The numbers there are what phase 3 draws from, and a
 wrong rect is a gameplay bug three phases later that nobody would notice today.
@@ -203,20 +203,29 @@ wrong rect is a gameplay bug three phases later that nobody would notice today.
 **What to look for:**
 
 - **Does each of the five note types read at speed?** Play the tap SFX while looking at the tap cell.
-  The wireframes specify: tap = concentric red/white donut, flick = teal ring with a white arrow
-  pointing **inward**, toward the centre (the direction the player swipes),
+  The wireframes specify Default's five: tap = concentric red/white donut, flick = teal ring with a white
+  arrow pointing **inward**, toward the centre (the direction the player swipes),
   slide = gold chevron chain ending in a star, hold = purple capsule with a white star cap, break =
-  large outlined star with a rainbow inner star.
-- **Are the two skins distinct in shape as well as colour?** §3.5 requires "visually distinct in play, so
-  the Shop has a visible payoff". Measured silhouette difference is **0.153–0.702** RMSE per note type
-  (floor 0.12) with hue distances of **0.149–0.481** (floor 0.06). A recolour measures 0.000 — that is
-  the control, and it is asserted on every build. So the shapes *are* different; whether they are
-  different enough to tell apart in 200 ms is the judgement. The weakest pair is **hold** at 0.153,
-  which is the one to look at hardest: it is a capsule in both skins, so it has the least room to differ.
+  large outlined star with a rainbow inner star. **Only `default` is specified** — `primary`, `pastel`
+  and `tropical` are this pipeline's own art, and the judgement below is the only gate on it.
+- **Are any two skins distinct in shape as well as colour?** §3.5 requires "visually distinct in play, so
+  the Shop has a visible payoff", and with four skins that is now **six pairs** rather than one. Measured
+  silhouette difference is **0.153–0.755** RMSE per pair per note type (floor 0.12) with hue distances of
+  **0.098–0.495** (floor 0.06). A recolour measures 0.000 — that is the control, and it is asserted on
+  every build, along with the six blocks of numbers under the atlas step's line. So the shapes *are*
+  different; whether they are different enough to tell apart in 200 ms is the judgement. The weakest
+  silhouette pair is still `default`/`primary` **hold** at 0.153, and the closest hue pair is
+  `primary`/`tropical` **flick** at 0.098 — those two are what to look at hardest.
+- **Do Pastel and Tropical look like their names?** This is the one question nothing measured can
+  answer. Pastel should read soft and round (a rosette, a comet, a leaf, a wand, a filled scalloped
+  star) and Tropical saturated and directional (twin bars, paired arrowheads, a diagonal chevron run, a
+  capsule with a sparkle spine, a four-point sparkle). If either looks like a recolour of Default, that
+  is the finding — the gates would not have caught it, because shape and hue are measured separately.
 - **The hold is the one with a 9-slice.** Its body must stretch to its duration, so the middle band
-  repeats. Measured `stretchBandSpread` is 0.0 for both skins, meaning a naive stretch shows no seam —
-  but look at the hold cell and ask whether the cap will still read when the body is stretched to four
-  times its drawn length.
+  repeats. Measured `stretchBandSpread` is 0.0 for all four skins, meaning a naive stretch shows no
+  seam — but look at each hold cell and ask whether the cap will still read when the body is stretched
+  to four times its drawn length. `pastel` (a cross) and `tropical` (a capsule with a spine) are the two
+  whose caps are least like the two older capsules, and so the two most worth a look.
 - **Nothing is blank and nothing overlaps.** Asserted by the build; verified by eye here.
 
 ### 3.4 The icons and textures — `review/sheet-icons.png`
@@ -314,7 +323,7 @@ These have no audible or visible surface. Their verdict is "does the shape suit 
 | `audio/songs/pixel-heart.meta.json` | schema 1 · 5 sections |  |
 | `audio/menu/menu-loop.events.json` | schema 1 · 30 events |  |
 | `audio/menu/menu-loop.meta.json` | schema 1 · 2 sections |  |
-| `img/atlas/note-skins.json` | schema 1 · 2 skins |  |
+| `img/atlas/note-skins.json` | schema 1 · 4 skins |  |
 
 ### Jackets and backgrounds
 
@@ -333,7 +342,7 @@ These have no audible or visible surface. Their verdict is "does the shape suit 
 
 | Asset | Size | Dominant hue | Verdict |
 |---|---|---|---|
-| `img/atlas/note-skins.png` | 1280×512 | (per-cell; see §3.3) |  |
+| `img/atlas/note-skins.png` | 1280×1024 | (per-cell; see §3.3) |  |
 | `img/washes/stage.png` | 1600×1000 | blue (248°) |  |
 | `img/washes/cards.png` | 1600×1000 | violet (263°) |  |
 | `img/washes/results.png` | 1600×1000 | blue (255°) |  |

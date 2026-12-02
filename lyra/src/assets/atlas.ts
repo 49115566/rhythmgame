@@ -338,7 +338,7 @@ export const ATLAS_SIZE: { width: number; height: number } = Object.freeze({
 });
 
 /**
- * 2 skins × 5 note types. Exported because it is the number a bundle check can assert
+ * 4 skins × 5 note types. Exported because it is the number a bundle check can assert
  * (`app/spike/index.tsx` prints it) and a reviewer can read off the map.
  */
 export const ATLAS_FRAME_COUNT: number = SKIN_IDS.length * NOTE_TYPES.length;

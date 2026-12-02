@@ -92,6 +92,12 @@ assert(
 
 // One self-delivering step. `render` writes its single output into `outDir` and returns the
 // output record plus the summary the build prints.
+//
+// `meta` may be an object or a function of the measured figure. The atlas sheet needs the
+// second form: its grid (rows, columns, cell size) is a property of the sheet it just cropped,
+// and declaring it here meant a hand-written `rows: 2` that went stale the moment the atlas
+// gained two rows — a false claim in the manifest, about an asset whose whole point is that
+// nothing about it is hand-maintained.
 function figureStep({ id, kind, outputPath, assetPath, meta, draw, summary }) {
   return {
     id,
@@ -132,7 +138,7 @@ function figureStep({ id, kind, outputPath, assetPath, meta, draw, summary }) {
               mean: drawn.mean,
               standardDeviation: drawn.standardDeviation,
               matte: REVIEW_MATTE,
-              ...meta,
+              ...(typeof meta === 'function' ? meta(measured) : meta),
             },
           },
         ],
@@ -251,7 +257,16 @@ export function reviewSteps() {
       kind: 'review-sheet',
       outputPath: 'review/sheet-atlas.png',
       assetPath: 'lyra/assets/review/sheet-atlas.png',
-      meta: { figure: 'sheet', label: 'atlas', rows: 2, columns: 5, cellSize: 256 },
+      meta: measured => ({
+        figure: 'sheet',
+        label: 'atlas',
+        // Taken from the crop, not typed: `renderAtlasSheet` measures these off the map it read
+        // and the rows it actually cropped, so the manifest cannot claim a grid the figure does
+        // not show.
+        rows: measured.rows,
+        columns: measured.columns,
+        cellSize: measured.cellSize,
+      }),
       draw: ({ outFile, tempDir, assetPath }) =>
         renderAtlasSheet({
           atlasFile: assetFile('img/atlas/note-skins.png'),
