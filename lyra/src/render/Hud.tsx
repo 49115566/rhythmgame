@@ -28,12 +28,38 @@
  * wireframe's own arithmetic and the second is the device's; folding them together would make
  * a wireframe change and a device change look the same.
  *
- * # What this milestone shows, and what it does not
+ * # The three motions — phase 9, milestone 4
  *
- * Plain values with constants: score 0, combo 0, a static health fill at full, and no
- * judgement text until something has been judged. The judgement pop, the combo punch and the
- * score's count-up are phase 8's, and this milestone's job is that the state is *legible* —
- * a label, a value, and a bar whose fill is proportional to a number.
+ * §3.6 asks the HUD for three motions, and this milestone gives it all three: the combo value
+ * punches when the combo grows, the judgement word pops when a new judgement lands, and the health
+ * track shakes when the bar falls. **The decisions are not here.** They are in
+ * `@/render/hudMotion` — `punchCueFor`, `popCueFor`, `shakeCueFor`, plus the six amplitude and
+ * duration constants — because this component cannot be loaded by a `tsx --test` and that module
+ * can. What lives here is only the animation: three shared values, three effects that ask a decider
+ * whether to move, and three animated styles.
+ *
+ * That split is forced rather than tidy. **A worklet may not call a plain function** (`bursts.ts`'s
+ * `BURST_PEAK_RADIUS_PX` lesson), so the arithmetic cannot run on the UI runtime — the decider runs
+ * on the JS thread in an effect, and the worklet reads nothing but its own shared value. The
+ * consequence is that a cue fires **one frame after** the judgement, because effects run
+ * post-commit: at 60 Hz that is ≤ 17 ms, under the shortest duration here and under the note spacing
+ * of any shipped chart.
+ *
+ * Each shared value is an **amount**, 0 at rest, and its animated style is the only place that turns
+ * an amount into a scale or a translate — so `COMBO_PUNCH_SCALE` and `HEALTH_SHAKE_PX` are each read
+ * once, and an effect only ever says "the full amount, then settle".
+ *
+ * # What this milestone still does not do
+ *
+ * The **score's count-up**. §3.6 names it, no milestone in this phase plan claims it, and this one
+ * would not be the right home for it in any case: it is a per-frame interpolation of a
+ * continuously-changing value, not a cue on a change, so it has no decision to put in the pure
+ * module. The previous version of this header promised it as "phase 8's" and phase 8 did not build
+ * it. It is recorded here as still undone rather than deleted, so the next reader knows the gap is
+ * real and unclaimed.
+ *
+ * The **score's count-up** aside, the HUD is what phase 3 made it: a label, a value, and a bar whose
+ * fill is proportional to a number.
  *
  * The pause button renders and opens `/pause` (milestone 7). Before that it was a plain
  * `View`: a button that opened a route that was not there would have been worse than one
@@ -59,11 +85,23 @@
  * the HUD is drawn by screens with no run to pause.
  */
 
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withSequence, withTiming } from 'react-native-reanimated';
 
 import { canvasRectToStage, pctRectToCanvas, type Pct, type Rect, type Size } from '@/game/geometry';
 import { formatScore } from '@/game/handoff';
+import {
+  COMBO_PUNCH_MS,
+  COMBO_PUNCH_SCALE,
+  HEALTH_SHAKE_MS,
+  HEALTH_SHAKE_PX,
+  JUDGEMENT_POP_MS,
+  JUDGEMENT_POP_SCALE,
+  popCueFor,
+  punchCueFor,
+  shakeCueFor,
+} from '@/render/hudMotion';
 import { colors, fonts } from '@/ui/theme';
 
 /**
@@ -166,6 +204,18 @@ export type HudProps = HudState & {
    * advertising a gesture that does nothing.
    */
   onToggleDiagnostics?: () => void;
+  /**
+   * The judged note's index for the most recent judgement — `state.lastJudgedIndex` in the route.
+   *
+   * A **key**, not the judgement text, because two consecutive `Perfect`s are one string: an effect
+   * keyed on the word would pop once and then sit still for the rest of a perfect run. The index
+   * changes exactly once per judgement, including an auto-miss. `undefined` means nothing has been
+   * judged yet, which is the run's starting state, and `popCueFor` refuses it.
+   *
+   * Optional so that a screen drawing the HUD with no run (its phase-3 contract) need not invent
+   * one; absent means no pop ever fires, which is correct for a HUD with nothing to react to.
+   */
+  judgementKey?: number;
 };
 
 /**
@@ -189,6 +239,7 @@ export function Hud({
   onPause,
   diagnosticsOpen = false,
   onToggleDiagnostics,
+  judgementKey,
 }: HudProps) {
   const scoreLabel = stageStyle(HUD_PCT.scoreLabel, canvas, scale);
   const scoreValue = stageStyle(HUD_PCT.scoreValue, canvas, scale);
@@ -211,6 +262,106 @@ export function Hud({
   // would be a visible bug at a failure, which is exactly when the screen must stay honest.
   const healthFraction = Math.max(0, Math.min(100, health)) / 100;
 
+  /*
+   * The three motions, as amounts: 0 at rest, 1 at the peak of the cue. Each animated style below
+   * is the only place that turns an amount into a distance, so a constant like `COMBO_PUNCH_SCALE`
+   * is read once and an effect only ever says "the full amount, then settle".
+   *
+   * Three shared values rather than one is deliberate: the cues are independent (a note can judge
+   * without the combo changing, and a miss can move health with no pop of its own) and a shared
+   * value with two owners would let one motion cancel the other mid-flight.
+   */
+  const comboPunch = useSharedValue(0);
+  const judgementPop = useSharedValue(0);
+  const healthShake = useSharedValue(0);
+
+  /*
+   * The previous values, for the deciders. Initialised **from the live props**, not from `0` /
+   * `undefined`: `Hud` unmounts and remounts while calibrating and on a restart's `generation`
+   * change, and a ref seeded with a constant would fire a phantom cue on the first frame of a
+   * resumed run — a shake for a health the player already had, or a punch for a combo already on
+   * screen.
+   *
+   * Each effect is keyed on **one primitive**. `app/game.tsx` re-renders this component about
+   * sixty times a second while a song plays, so a dependency on an object would run these far more
+   * often than the underlying value changes; a primitive runs them exactly when it moves.
+   *
+   * The order inside each effect is the load-bearing part, and it is the same in all three: decide,
+   * return without touching the shared value when the answer is false, and then **advance the ref
+   * unconditionally**. Advancing only on `true` looks correct and breaks the combo punch for the
+   * rest of the run — a `40 → 0` miss would leave the ref at 40, so the next `0 → 1` would compare
+   * against 40 and never punch. Writing the shared value on a false decision is the mirror bug: it
+   * would restart a motion that is already in flight.
+   *
+   * `withTiming` rather than `withSpring`, which is the one place this departs from the phase
+   * plan's prose. The plan names durations; a spring takes no duration, so `COMBO_PUNCH_MS` and
+   * `JUDGEMENT_POP_MS` would become tokens with no caller — the exact thing
+   * `theme.ts#motion`'s header forbids. The overshoot the eye wants is the **direct assignment**
+   * below: the jump *is* the punch, and the named duration is then the length of the settle, not a
+   * leg of some longer motion.
+   *
+   * This mirrors `PillButton.tsx`'s "assign, then `withTiming`" restart, and React 19's
+   * StrictMode double-invocation is survivable only because of it: a second run sees
+   * `previous === next` and does nothing at all.
+   */
+  const previousComboRef = useRef(combo);
+  const previousJudgementKeyRef = useRef(judgementKey);
+  const previousHealthRef = useRef(health);
+
+  useEffect(() => {
+    const previous = previousComboRef.current;
+    previousComboRef.current = combo;
+    if (!punchCueFor(previous, combo)) return;
+    comboPunch.value = COMBO_PUNCH_SCALE - 1;
+    comboPunch.value = withTiming(0, { duration: COMBO_PUNCH_MS });
+  }, [combo, comboPunch]);
+
+  useEffect(() => {
+    const previous = previousJudgementKeyRef.current;
+    previousJudgementKeyRef.current = judgementKey;
+    if (!popCueFor(previous, judgementKey)) return;
+    judgementPop.value = JUDGEMENT_POP_SCALE - 1;
+    judgementPop.value = withTiming(0, { duration: JUDGEMENT_POP_MS });
+  }, [judgementKey, judgementPop]);
+
+  useEffect(() => {
+    const previous = previousHealthRef.current;
+    previousHealthRef.current = health;
+    if (!shakeCueFor(previous, health)) return;
+    /*
+     * Two legs, `−1` and back, each half of `HEALTH_SHAKE_MS` so the whole motion is exactly the
+     * named duration. Out first and back second because the nudge is the reaction to a hit: the
+     * bar recoils and then returns, where returning first would read as a twitch. Splitting the
+     * duration in halves rather than adding a third constant keeps the module's six constants the
+     * whole vocabulary of this milestone.
+     *
+     * **`withSequence` rather than two assignments**, unlike the two scales above. Two
+     * `withTiming`s written back to back would have the second cancel the first before it starts —
+     * the bar would animate from 0 to 0 and never move at all. The scales avoid that because their
+     * first write is a *plain number*, which lands instantly; a sequence is the only way to chain
+     * two animated legs on one value.
+     */
+    healthShake.value = withSequence(
+      withTiming(-1, { duration: HEALTH_SHAKE_MS / 2 }),
+      withTiming(0, { duration: HEALTH_SHAKE_MS / 2 }),
+    );
+  }, [health, healthShake]);
+
+  /*
+   * The three worklets. Each reads **only its own shared value** — never a prop, never state — so
+   * the worklet bodies are created once and never re-created on a re-render. `PillButton.tsx` makes
+   * the same trade for the same reason.
+   */
+  const comboPunchStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: 1 + comboPunch.value }],
+  }));
+  const judgementPopStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: 1 + judgementPop.value }],
+  }));
+  const healthShakeStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: healthShake.value * HEALTH_SHAKE_PX }],
+  }));
+
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
       {/* Score label and value. */}
@@ -232,9 +383,17 @@ export function Hud({
         </Text>
       </View>
       <View style={[styles.box, comboValue]} pointerEvents="none">
-        <Text style={[styles.value, { fontSize: comboValue.height * 0.72 }]} numberOfLines={1}>
-          {combo > 0 ? String(combo) : '—'}
-        </Text>
+        {/*
+         * The punch wraps the **value**, not the box and not the label. The box is a `bounds_pct`
+         * rect from the wireframe and must not move; the label (`Combo`) never changes, so it
+         * cannot be the thing that reacts. The inner `Animated.View` scales with the digit inside
+         * it, which is what makes the numeral the motion.
+         */}
+        <Animated.View style={[styles.motion, comboPunchStyle]}>
+          <Text style={[styles.value, { fontSize: comboValue.height * 0.72 }]} numberOfLines={1}>
+            {combo > 0 ? String(combo) : '—'}
+          </Text>
+        </Animated.View>
       </View>
 
       {/*
@@ -244,9 +403,16 @@ export function Hud({
        */}
       <View style={[styles.box, judgementText]} pointerEvents="none">
         {judgement === null ? null : (
-          <Text style={[styles.judgement, { fontSize: judgementText.height * 0.6 }]} numberOfLines={1}>
-            {judgement}
-          </Text>
+          /*
+           * The pop is keyed on `judgementKey`, not on the word, so it replays for a second
+           * `Perfect` that renders character-identical text. The animation lives inside the
+           * `null` branch because an empty box has nothing to pop.
+           */
+          <Animated.View style={[styles.motion, judgementPopStyle]}>
+            <Text style={[styles.judgement, { fontSize: judgementText.height * 0.6 }]} numberOfLines={1}>
+              {judgement}
+            </Text>
+          </Animated.View>
         )}
       </View>
 
@@ -308,13 +474,13 @@ export function Hud({
       </Pressable>
 
       {/* The health bar: an outlined track with a proportional fill. */}
-      <View
-        style={[styles.healthTrack, healthBar]}
+      <Animated.View
+        style={[styles.healthTrack, healthBar, healthShakeStyle]}
         pointerEvents="none"
         accessibilityRole="progressbar"
         accessibilityValue={{ min: 0, max: 100, now: Math.round(healthFraction * 100) }}>
         <View style={[styles.healthFill, { width: `${healthFraction * 100}%` }]} />
-      </View>
+      </Animated.View>
     </View>
   );
 }
@@ -337,6 +503,18 @@ const styles = StyleSheet.create({
   label: {
     color: colors.textSecondary,
     letterSpacing: 0.6,
+  },
+  /**
+   * The wrapper an animated HUD value lives in.
+   *
+   * It only centres its child: the box above it is the `bounds_pct` rect and the transform happens
+   * here, so a scaled digit grows around its own middle and a shaken bar moves as one object. No
+   * `overflow: 'hidden'` anywhere on this path — a scaled `Text` should spill visibly rather than
+   * truncate, and React Native transforms do not relayout their parent.
+   */
+  motion: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   value: {
     color: colors.textPrimary,

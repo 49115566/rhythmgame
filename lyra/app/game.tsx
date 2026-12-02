@@ -1497,6 +1497,9 @@ function GameSession({
           {...hud}
           canvas={metrics.canvas}
           scale={metrics.scale}
+          // A keyed judgement, not the word: two consecutive `Perfect`s are one string, so only the
+          // note index can tell them apart — and only a different key re-plays the pop.
+          judgementKey={state.lastJudgedIndex}
           pauseEnabled={state.status === 'countdown' || state.status === 'playing'}
           onPause={openPauseMenu}
           diagnosticsOpen={overlayOpen}
