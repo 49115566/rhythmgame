@@ -92,9 +92,31 @@
  * looks exactly like a sprite bug. The idle card is therefore the gesture iOS requires, not a
  * stand-in for a menu.
  *
- * # What this milestone deliberately does not do
+ * # What this file does with the Settings screen — phase 6, milestone 11
  *
- * No haptics and no tap SFX (phase 8). No tuning changes (milestone 9). Milestone 6's failure
+ * Four of the eight settings reach a run, and all four are **read once per run** (the phase-6
+ * plan's decision 6), because a value that changed mid-song would move notes under a thumb:
+ *
+ * - **Note Speed** → `travelMsFor(settings.noteSpeed)`, at resolve time. It is read in the same
+ *   `useMemo` that resolves the song, so a Restart or a fresh run picks up a new value and a
+ *   mounted run never does.
+ * - **Offset** → `loadPlayableSong`'s `playerOffsetMs`, so `resolveSong` sums it with the chart's
+ *   author offset into one shift. The run's own `rowTimeline` reads `song.offsetMs` (the combined
+ *   value), **never** `song.chart.offsetMs` — that restatement is the one place a partial change
+ *   would pass `typecheck` and every test, because all sixteen charts ship `offsetMs: 0`.
+ * - **Background Brightness** → `Playfield`'s `brightness` prop, frozen at mount beside `runSkin`.
+ * - **Tap Sounds** and **SFX Volume** → the three `TAP_VARIATIONS` players this file now owns.
+ *   They are created once per run, released with the run's other teardown, and one plays when a
+ *   note is claimed by an *input* — `lastJudgedTiming` is `undefined` for an auto-miss, so the
+ *   existing effect that feeds the diagnostics is exactly "a claimed note". The variation is
+ *   `noteIndex % TAP_VARIATIONS.length` and there is no pan: both are phase-9 tuning, stated here
+ *   rather than half-built.
+ *
+ * **Still phase 8/9's, and deliberately absent:** haptics, particles, hit effects, latency
+ * compensation and per-lane pan. "No haptics and no tap SFX" was this header's claim through
+ * phase 5 and half of it is now false; the half that remains is haptics.
+ *
+ * No tuning changes (milestone 9). Milestone 6's failure
  * card is gone: a failure now **routes to `/results`** immediately, which is what the milestone
  * mandates, and the cost is that "retry from the failure card" no longer exists — Results offers
  * Continue to Song Select, and Restart is one pause away from the next run.
@@ -122,10 +144,11 @@ import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-na
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, router, useIsFocused } from 'expo-router';
 import { Canvas, Group } from '@shopify/react-native-skia';
+import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
 import { useKeepAwake } from 'expo-keep-awake';
 import type { SharedValue } from 'react-native-reanimated';
 
-import { BACKGROUNDS } from '@/assets/registry';
+import { BACKGROUNDS, TAP_VARIATIONS } from '@/assets/registry';
 import { DIFFICULTY_IDS, SONG_IDS, type DifficultyId, type SkinId, type SongId } from '@/assets/types';
 import { RENDER_BACKEND } from '@/config/renderBackend';
 import { countdownLabelFor, countdownProgress, isStalled, showOutroCard } from '@/game/countdown';
@@ -142,7 +165,7 @@ import { GameSurface } from '@/input/GameSurface';
 import { DevOverlay } from '@/render/DevOverlay';
 import { Hud, type HudState } from '@/render/Hud';
 import { NoteSprite, useNoteSkinImage } from '@/render/NoteSprite';
-import { BACKGROUND_BRIGHTNESS_DEFAULT, Playfield } from '@/render/Playfield';
+import { Playfield } from '@/render/Playfield';
 import { SONG_PALETTE } from '@/render/songPalette';
 import { snapshot as profileSnapshot } from '@/state/store';
 import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
@@ -300,15 +323,25 @@ function GameStage({ metrics, target }: { metrics: StageMetrics; target: RouteTa
     }
 
     try {
-      // The note speed is the settings default (phase 5 owns the slider); `tuning.ts` owns the
-      // formula, so `travelMs` has exactly one spelling in the app.
+      /*
+       * Note speed and Offset, read **once per resolve** — see this file's header.
+       *
+       * `profileSnapshot()` is the aliased profile store (`sessionStore` owns the bare name
+       * `snapshot` here, and `state/store.ts` prescribes the alias). It is read rather than
+       * subscribed: a slider drag on `/settings` must not re-resolve a run that is not mounted,
+       * and a mounted run must not re-resolve at all. A Restart remounts `Playable`, which is
+       * where the next read happens.
+       */
+      const settings = profileSnapshot().settings;
       return {
         kind: 'ready',
         tune: loadPlayableSong(
           target.songId,
           target.difficulty,
-          travelMsFor(NOTE_SPEED_DEFAULT),
+          // `tuning.ts` owns the formula, so `travelMs` has exactly one spelling in the app.
+          travelMsFor(settings.noteSpeed),
           layout,
+          settings.offsetMs,
         ),
       };
     } catch (error) {
@@ -495,6 +528,19 @@ function GameSession({
   const [runSkin] = useState(() => profileSnapshot().profile.equipped.skin);
 
   /*
+   * Background Brightness and Tap Sounds, frozen at mount — the same idiom, for the same reason.
+   *
+   * Brightness reaches `Playfield` as a prop whose value feeds a Skia overlay's opacity; changing
+   * it mid-song would redraw the whole playfield's overlay for a menu setting the player is not
+   * looking at. The tap players' gain is set at creation for the mirrored reason: a run's SFX
+   * level is decided when the run starts, and re-reading it per note would be a store read in the
+   * judgement path. (Unlike `shop-item.tsx`, which must track the slider *live* — that screen is
+   * the menu the slider is on.)
+   */
+  const [runBrightness] = useState(() => profileSnapshot().settings.brightness);
+  const [runTapSounds] = useState(() => profileSnapshot().settings.tapSounds);
+
+  /*
    * The run. Built once per mount from the resolved chart.
    *
    * `countdownEndMs` is the *derived* pre-roll's end (`song.ts`'s `countdownWindow`), so the
@@ -510,15 +556,21 @@ function GameSession({
       breakSection: song.meta.breakSection,
       countdownEndMs: song.countdownWindow.endMs,
       /*
-       * Schema v2's row timeline, with the chart's own offset already folded into its instants by
-       * `song.ts` — the same shifted timeline the resolver folded `song.notes` with, so the run's
-       * first fold reproduces the notes the resolver produced rather than shifting them again.
+       * Schema v2's row timeline, shifted by the **resolved** offset — `song.offsetMs`, which is
+       * `chart.offsetMs + playerOffsetMs` as `song.ts` summed it. The same shifted timeline the
+       * resolver folded `song.notes` with, so the run's first fold reproduces the notes the
+       * resolver produced rather than shifting them again.
+       *
+       * Reading `song.chart.offsetMs` here would be the phase-6 plan's risk 6: the notes would
+       * move with the player's Offset setting and the rows would not. It typechecks and every
+       * existing test passes, because all sixteen committed charts ship `offsetMs: 0` — so this
+       * one word is the whole fix and nothing but a device run would catch it regressing.
        *
        * `lanes` and `centre` are the device layout's, not the reference one: a fold re-derives
        * `target` from a lane, and the judge tests a touch against it.
        */
       rowTimeline: song.chart.rows.map(change => ({
-        timeMs: change.timeMs + song.chart.offsetMs,
+        timeMs: change.timeMs + song.offsetMs,
         count: change.count,
       })),
       lanes: layout.lanes,
@@ -555,6 +607,93 @@ function GameSession({
     if (lastJudgedTiming === undefined) return;
     diagnostics.onJudged(lastJudgedTiming satisfies JudgedTimingSample);
   }, [diagnostics, lastJudgedTiming]);
+
+  /*
+   * The tap SFX — three players, one per variation, created once per run.
+   *
+   * `createAudioPlayer` **never releases itself** (`useSongClock.ts`), so the cleanup is the
+   * load-bearing half and it is the same `try/catch` `shop-item.tsx` uses: a native media-services
+   * reset can have taken a player already, and that must not throw out of an unmount.
+   *
+   * Created in one effect keyed on `runTapSounds`, which is itself frozen at mount — so in
+   * practice this runs once per mounted run, and the dependency is there only to keep the
+   * condition honest rather than to invite a re-run. The run is remounted by `Playable`'s
+   * `generation` on a restart, so a restart re-reads the settings, which is decision 6's "once per
+   * run" read at its natural boundary. Nothing is created when the player has Tap Sounds off:
+   * three silent native players are three things to release for no sound, and flipping the setting
+   * on takes a restart anyway.
+   *
+   * **What this deliberately does not do**, because phase 9 owns it: per-lane pan, latency
+   * compensation, a gain envelope, and any variation policy better than "the note's index picks
+   * one of three". Those are written down in the phase-6 plan's risk list rather than half-built
+   * here, which is the same call `wireframe-mapping.md` records for the game's other tunables.
+   */
+  const tapPlayers = useRef<AudioPlayer[]>([]);
+  useEffect(() => {
+    if (!runTapSounds) return undefined;
+
+    /*
+     * The gain is `sfxVolume / 100`, read once — see `runBrightness` above. A non-finite value
+     * reads as silence rather than as a blast, which is `shop-item.tsx`'s `sfxGain` rule.
+     */
+    const sfxVolume = profileSnapshot().settings.sfxVolume;
+    const gain = Number.isFinite(sfxVolume) ? Math.min(1, Math.max(0, sfxVolume / 100)) : 0;
+
+    const created: AudioPlayer[] = [];
+    for (const variation of TAP_VARIATIONS) {
+      try {
+        const player = createAudioPlayer(variation);
+        player.volume = gain;
+        created.push(player);
+      } catch (error: unknown) {
+        // A missing audio session must not cost the run: the notes still draw and judge, they
+        // are just silent. The warn is the only trace, and it names what was lost.
+        console.warn('[lyra] tap sound could not be created', error);
+      }
+    }
+    tapPlayers.current = created;
+
+    return () => {
+      tapPlayers.current = [];
+      for (const player of created) {
+        try {
+          player.remove();
+        } catch {
+          // Already released — a native media-services reset can have taken it.
+        }
+      }
+    };
+  }, [runTapSounds]);
+
+  /*
+   * One tap sound per **claimed** note.
+   *
+   * `lastJudgedTiming` is `undefined` after an auto-miss (`session.ts#resolveNote`'s
+   * `inputTimeMs` rule), so this effect fires exactly when an input hit a note — which is what
+   * "tap sounds" means. It is the same signal the diagnostics effect above reads, so the sound
+   * and the timing sample cannot disagree about which note was just played.
+   *
+   * `noteIndex % TAP_VARIATIONS.length` is deterministic on purpose: a random variation would
+   * make the same chart sound different on every run, and the note index is already the game's
+   * stable identity for a note. `seekTo(0)` first so a second tap restarts the sample rather than
+   * finding it already at its end; the promise is caught because a failed tap sound must never
+   * cost the judgement that caused it.
+   */
+  useEffect(() => {
+    if (lastJudgedTiming === undefined) return;
+    const players = tapPlayers.current;
+    if (players.length === 0) return;
+
+    const player = players[lastJudgedTiming.noteIndex % TAP_VARIATIONS.length];
+    if (player === undefined) return;
+
+    player
+      .seekTo(0)
+      .then(() => player.play())
+      .catch((error: unknown) => {
+        console.warn('[lyra] tap sound did not play', error);
+      });
+  }, [lastJudgedTiming]);
 
   useEffect(() => {
     diagnostics.observeLateMisses(state.lateInputCount);
@@ -1084,7 +1223,7 @@ function GameSession({
         <Group transform={[{ scale: metrics.scale }]}>
           <Playfield
             background={BACKGROUNDS[song.songId]}
-            brightness={BACKGROUND_BRIGHTNESS_DEFAULT}
+            brightness={runBrightness}
             layout={layout}
             /*
              * The player's row count, from the session — not the chart's. These differ exactly

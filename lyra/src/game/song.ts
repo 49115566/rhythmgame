@@ -28,6 +28,34 @@
  * below: a nonzero offset is the one way a note can leave the song after validation, so
  * the shifted times are checked again and a note pushed outside fails naming its index.
  *
+ * # Two offsets, summed once — phase 6, milestone 11
+ *
+ * The combined shift is `chart.offsetMs + playerOffsetMs`: the chart's author offset (a
+ * build-time fact, `0` on all sixteen shipped charts) and the player's Offset setting (a
+ * run-time choice, ±100 ms by 0.1). They are **summed in exactly one place**, into the one
+ * `offsetMs` local that every downstream use reads — every note's `timeMs`, every hold's
+ * `endTimeMs`, and the shifted row timeline. A second `+ playerOffsetMs` anywhere would be
+ * the bug this milestone's plan names as its one trap: with a player offset on, a note
+ * would move and the rows would not, and every committed chart having `offsetMs: 0` means
+ * no existing test would notice.
+ *
+ * The combined value is also carried out on `PlayableSong.offsetMs`, because `app/game.tsx`
+ * builds the run's `rowTimeline` from `song.chart.rows` and must shift it by the *resolved*
+ * total rather than re-deriving it from the chart. That restatement is the trap; the field
+ * is what makes reading it the only option.
+ *
+ * # The throw is a guard, not a policy
+ *
+ * A note pushed outside `0…lengthMs` by the *chart's* offset is an authoring mistake and
+ * throwing is right. A player offset can reach the same check, and with `OFFSET_MAX_MS =
+ * 100` no shipped chart can: measured against the committed files, the tightest headroom is
+ * **172 ms** (Overclock Expert's last note's end to its song's end) and the earliest first
+ * note is **5517 ms** (the same chart) against a −100 ms floor, so the guard stays
+ * unreachable in practice. It is kept — a future chart authored within 100 ms of its song's
+ * edge would make it reachable, and a red box naming both offsets is a better failure than a
+ * note silently outside the song. But the message names **both** offsets rather than only
+ * the chart's, so a player setting is never reported as an authoring bug.
+ *
  * # Rows: resolving against a history, not against a count
  *
  * Schema v2 makes the number of live lanes a function of time, and a player who misses an
@@ -89,6 +117,15 @@ export type PlayableSong = {
   chart: Chart;
   /** How long a note is on screen before its hit time, from the note-speed setting. */
   travelMs: number;
+  /**
+   * The shift applied to every instant in this song, in ms: `chart.offsetMs + playerOffsetMs`.
+   *
+   * Carried because the run builds its own row timeline from `chart.rows` and must shift it by
+   * the same total the notes got (`app/game.tsx`), and because a caller asking "how far did this
+   * song move?" should read the answer rather than recompute it. `0` for a chart with no author
+   * offset at the default setting.
+   */
+  offsetMs: number;
   notes: NoteInstance[];
   /** Pre-roll: song start to the first note minus `LEAD_IN_MS`. */
   countdownWindow: TimeWindow;
@@ -129,6 +166,18 @@ export type ResolveSongInput = {
    * authored at 30 s must fold against the rows live at 30 s, not against the rows live now.
    */
   rowHistory?: readonly RowChange[];
+  /**
+   * The **player's** Offset setting, in ms — the `09_settings.json` row, ±100 by 0.1.
+   *
+   * Optional and defaulting to `0`, so `resolveSong({meta, chart, travelMs})` keeps meaning what
+   * it has meant since phase 3 and `chart.test.ts` / `session.test.ts` need no change. It is
+   * summed with `chart.offsetMs` into one shift (see the header) and never used on its own.
+   *
+   * A non-finite value `fail()`s rather than landing in every note's time as `NaN`: a `NaN` time
+   * fails every comparison, so no note would ever be judged and the run would look like a render
+   * bug. The guard is `travelMs`'s, for `travelMs`'s reason.
+   */
+  playerOffsetMs?: number;
 };
 
 /**
@@ -164,6 +213,7 @@ export function resolveSong({
   travelMs,
   layout = REFERENCE_LAYOUT,
   rowHistory,
+  playerOffsetMs = 0,
 }: ResolveSongInput): PlayableSong {
   if (chart.songId !== (meta.song.split('/')[1] as SongId)) {
     fail(
@@ -174,9 +224,19 @@ export function resolveSong({
   if (!(travelMs > 0) || !Number.isFinite(travelMs)) {
     fail(`travelMs is ${travelMs}; a note must be on screen for a positive, finite time`);
   }
+  if (!Number.isFinite(playerOffsetMs)) {
+    fail(
+      `playerOffsetMs is ${playerOffsetMs}; the offset setting must be a finite number of milliseconds ` +
+        '(a NaN would land in every note’s time and no note would ever be judged)',
+    );
+  }
 
   const lengthMs = meta.schema.lengthMs;
-  const offsetMs = chart.offsetMs;
+  /*
+   * The one sum. Every use below — a note's time, a hold's end, the shifted row timeline — reads
+   * this local, so the two offsets cannot be applied to one and not another. See the header.
+   */
+  const offsetMs = chart.offsetMs + playerOffsetMs;
 
   /*
    * First pass: time, type and duration. No lane geometry yet, because a note's lane depends on
@@ -188,8 +248,8 @@ export function resolveSong({
 
     if (timeMs < 0 || timeMs > lengthMs) {
       fail(
-        `note ${index} is at ${timeMs} ms after the chart offset ${offsetMs} ms, ` +
-          `outside the song's 0–${lengthMs} ms`,
+        `note ${index} is at ${timeMs} ms after the chart offset ${chart.offsetMs} ms ` +
+          `plus the player offset ${playerOffsetMs} ms, outside the song's 0–${lengthMs} ms`,
       );
     }
 
@@ -205,8 +265,8 @@ export function resolveSong({
       endTimeMs = timeMs + durationMs;
       if (endTimeMs > lengthMs) {
         fail(
-          `note ${index} is a hold ending at ${endTimeMs} ms after the chart offset ${offsetMs} ms, ` +
-            `past the song's ${lengthMs} ms`,
+          `note ${index} is a hold ending at ${endTimeMs} ms after the chart offset ${chart.offsetMs} ms ` +
+            `plus the player offset ${playerOffsetMs} ms, past the song's ${lengthMs} ms`,
         );
       }
     }
@@ -228,6 +288,9 @@ export function resolveSong({
    * `offsetMs` would fold each note against the rows live at the *authored* time rather than at
    * the time the player hears it. The shift is a plain translation of every change's instant; a
    * change pushed before 0 simply means "from the start", which is what it already was.
+   *
+   * `offsetMs` is the combined chart-plus-player shift, so a player offset moves the rows with
+   * the notes. It is read from the same local the notes read, on purpose.
    */
   const authoredHistory = rowHistory ?? chart.rows;
   const shiftedHistory: RowChange[] = authoredHistory.map(change => ({
@@ -261,6 +324,7 @@ export function resolveSong({
     meta,
     chart,
     travelMs,
+    offsetMs,
     notes,
     countdownWindow,
     outroWindow,
