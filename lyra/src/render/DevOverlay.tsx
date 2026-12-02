@@ -335,6 +335,29 @@ export function DevOverlay({
               <Row label="frames" value={String(frameInfo.count)} />
               <Text style={styles.hint}>frame rate is with this panel open, not the game’s rate.</Text>
             </Panel>
+
+            {/*
+             * The haptics chain — bug-fix pass.
+             *
+             * Three counts, because "never felt" can fail at three different links and the code
+             * cannot tell which: `gated` means the player's toggle refused the cue (a save
+             * problem), `fired` means it reached the native call (so the device, the audio session
+             * or Low Power Mode is the suspect), and `failed` means the call threw or rejected.
+             * None of them is a sensation — no JS can know whether a phone hummed — so they are
+             * printed side by side with no arithmetic combining them.
+             */}
+            <Panel title="haptics · the chain, not a sensation">
+              <Row label="gated (toggle off)" value={String(snapshot.haptics.gated)} />
+              <Row label="fired (device call)" value={String(snapshot.haptics.fired)} />
+              <Row
+                label="failed (threw/rejected)"
+                value={String(snapshot.haptics.failed)}
+                tone={snapshot.haptics.failed > 0 ? 'warn' : 'normal'}
+              />
+              <Text style={styles.hint}>
+                fired with nothing felt points at the phone: Low Power Mode, the ringer, or the audio session.
+              </Text>
+            </Panel>
           </View>
         </View>
 

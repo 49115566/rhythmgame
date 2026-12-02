@@ -1178,6 +1178,29 @@ section and it is stated here rather than discovered by a tester:
   step is still written as a step and is still **unrun**: this section was written without a phone, and Low
   Power Mode makes all five cues silent without rejecting, so the step records the phone's Low Power state
   beside its verdict. §4's haptics row and §5.2's qualified `pass` remain the record of what a probe felt.
+
+  **The bug-fix pass added instrumentation rather than a guess.** A player reported the cues are never felt
+  in the app even with the setting on, having felt them in the spike. The wiring reads correct end to end —
+  `fireCue` gates on `shouldFireHaptic`, which is a strict `=== true`, `settings.ts` defaults `haptics: true`,
+  and the judgement effect fires the note cue — so nothing was changed on the strength of a hunch. Instead
+  the long-press diagnostics overlay gained a **haptics panel** with three independent counts:
+
+  | Row | Meaning | What a non-zero value points at |
+  |---|---|---|
+  | `gated` | the toggle refused the cue | the save — a `haptics` value that is not literally `true` |
+  | `fired` | the cue reached `fireHaptic` | the device, the audio session or Low Power Mode, not the route |
+  | `failed` | the native call threw or rejected | the same `console.warn` line, made visible |
+
+  Read them together with a finger on the phone: `gated > 0` with the Settings row reading On is a
+  save-parsing problem; `fired > 0` with nothing felt is the device or the audio session. Neither counter is
+  a sensation — nothing in JS can know whether a phone hummed, which is why no arithmetic combines them.
+
+  One candidate cause was checked and **ruled out rather than patched**: `parseSettings` refuses the whole
+  save when a settings key is missing or the wrong type, so a save written before the Haptics row existed
+  would be dropped wholesale and the toggle would fall back to its default. The `haptics` key and
+  `SAVE_SCHEMA_VERSION` both landed in the same commit (`4cbc06c`, phase 6 milestone 2), so no save this
+  build can read predates the key. That removes it as an explanation for this report; it remains a real
+  forward-compatibility risk for the next settings row, and it is named here rather than silently relied on.
 - **A backgrounded run now pauses — and the pause has never been observed (milestone 7).**
   `src/game/interruptions.ts` exists, `app/game.tsx` listens to `AppState` and pauses through the same
   `pauseRun`, and `/pause` carries a named reason (`pause-reason`) drawn from the snapshot. That closes

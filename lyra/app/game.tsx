@@ -759,12 +759,26 @@ function GameSession({
    *
    * `null` is accepted because `hapticCueForNote` returns it for a miss and a bad (a note that was
    * not hit has nothing to confirm), so a call site can pass the lookup's result straight in.
+   *
+   * # Instrumented, because "never felt in the app" cannot be answered from the code (bug-fix pass)
+   *
+   * The wiring here reads correct end to end, so the reported "haptics worked in the spike but never
+   * during the app" is a question for a device. Each cue therefore records which link it reached in
+   * the diagnostics accumulator — `gated` when the toggle refused it, `fired` when it reached the
+   * native call, `failed` when the call threw or rejected — and the long-press overlay prints the
+   * three counts. That is instrumentation rather than a change: no threshold, no audio-session
+   * edit, and no speculative "fix" for a cause nobody has measured. See
+   * `docs/device-testing.md` §13.7 for the walk that reads it.
    */
   const fireCue = useCallback((cue: HapticCue | null) => {
     if (cue === null) return;
-    if (!shouldFireHaptic(profileSnapshot().settings)) return;
-    fireHaptic(cue);
-  }, []);
+    if (!shouldFireHaptic(profileSnapshot().settings)) {
+      diagnostics.observeHaptic('gated');
+      return;
+    }
+    diagnostics.observeHaptic('fired');
+    fireHaptic(cue, () => diagnostics.observeHaptic('failed'));
+  }, [diagnostics]);
 
   useEffect(() => {
     if (lastJudgedIndex === undefined || lastJudgement === undefined) return;

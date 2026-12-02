@@ -133,15 +133,24 @@ function callFor(cue: HapticCue): Promise<void> {
  * The caller owns the question "should this fire at all" — `shouldFireHaptic(profileSnapshot()
  * .settings)` — because that is a decision `cues.ts` makes and a test can hold. This function owns
  * only "make the phone do the thing, and never let it be the reason something else breaks".
+ *
+ * `onFailure` is for **instrumentation, not recovery**: the diagnostics overlay counts a failed
+ * native call so "haptics are never felt" can be answered from a device. It is called with the
+ * same error that reaches {@link warn}, and a caller that omits it changes nothing. Recovery would
+ * be the wrong use — there is nothing to recover, which is why the return type stays `void`.
  */
-export function fireHaptic(cue: HapticCue): void {
+export function fireHaptic(cue: HapticCue, onFailure?: (error: unknown) => void): void {
   try {
     // `void` because the value is deliberately dropped: nothing waits on a vibration, and the
     // rejection is handled here rather than by an unhandled-rejection warning.
-    void callFor(cue).catch(warn);
+    void callFor(cue).catch(error => {
+      warn(error);
+      onFailure?.(error);
+    });
   } catch (error: unknown) {
     // A synchronous throw from the native module — see the header. In an effect this is the
     // difference between a missed buzz and a broken run.
     warn(error);
+    onFailure?.(error);
   }
 }
