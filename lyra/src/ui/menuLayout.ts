@@ -1,9 +1,12 @@
 /**
- * Every menu screen's wireframe `bounds_pct`, transcribed once — phase 6, milestone 1.
+ * Every menu screen's wireframe `bounds_pct`, transcribed once — phase 6, milestone 1; extended by
+ * phase 7, milestone 1 with the two post-song screens.
  *
  * `project-description.md`'s phase 6 requires the seven menu screens "to the wireframe `bounds_pct`
- * layouts". This module is where that requirement becomes a table, and `menuLayout.test.ts` is what
- * makes it a claim a machine checks rather than a claim someone eyeballed.
+ * layouts", and phase 7 requires Results and Rewards at the same fidelity. This module is where that
+ * requirement becomes a table, and `menuLayout.test.ts` is what makes it a claim a machine checks
+ * rather than a claim someone eyeballed. **All 113 element-level rects across the nine files** plus
+ * the four `layout.*` group rects are here — 117 keys.
  *
  * # The table holds wireframe-derived rects only, and the rule that keeps it that way
  *
@@ -41,12 +44,14 @@
  *
  * # The four `layout.*_bounds_pct` rects that are *not* here
  *
- * Eleven of the seventeen `layout.*_bounds_pct` rects are character-identical to an element's own
- * `bounds_pct` (Start's card, Home's card, Song Select's card, both Shop cards, the modal, both
- * Settings cards, the Skins grid, the Partner grid and both `scroll_hint`s). Transcribing those
+ * Thirteen of the seventeen `layout.*_bounds_pct` rects of the seven phase-6 specs are character-identical
+ * to an element's own `bounds_pct` (Start's card, Home's card, Song Select's card, both Shop cards, the
+ * modal, both Settings cards, the Skins grid, the Partner grid and both `scroll_hint`s), and Results and
+ * Rewards each add one more such restatement — fifteen of nineteen. Transcribing those
  * would give the same rectangle two keys and two chances to drift, so the table keeps **one owner**
  * and the audit asserts the duplication as a property of the spec instead — direction (d) of
- * `menuLayout.test.ts`. Only the four group rects below are genuinely new information.
+ * `menuLayout.test.ts`. Only the four group rects below are genuinely new information, and that stays
+ * four after Results and Rewards: both of their `layout` blocks are the card over again.
  *
  * # Why this module is safe to load outside the bundler
  *
@@ -60,12 +65,13 @@ import { canvasRectToStage, pctRectToCanvas, type Pct } from '@/game/geometry';
 import type { Size } from '@/game/geometry';
 
 /* -------------------------------------------------------------------------- */
-/* The seven screens                                                          */
+/* The nine screens                                                           */
 /* -------------------------------------------------------------------------- */
 
 /**
- * The seven menu screens, in the plan's order. The ids are local names for the screens, not
- * wireframe ids — `06_start_screen.json`'s `wireframe_id` is `start_screen`, and the mapping from
+ * The nine screens with a wireframe spec: phase 6's seven menu screens in the plan's order, then the
+ * two post-song screens phase 7 adds. The ids are local names for the screens, not wireframe ids —
+ * `06_start_screen.json`'s `wireframe_id` is `start_screen`, and the mapping from
  * this union to a spec file lives in `MENU_SCREENS` below so no test or screen has to restate it.
  */
 export type MenuScreenId =
@@ -75,7 +81,9 @@ export type MenuScreenId =
   | 'shop'
   | 'skinDetail'
   | 'settings'
-  | 'customization';
+  | 'customization'
+  | 'results'
+  | 'rewards';
 
 /** What every table is: a key per wireframe rect, in percentage-of-canvas units. */
 export type MenuLayout = Readonly<Record<string, Pct>>;
@@ -276,6 +284,64 @@ export const CUSTOMIZATION_LAYOUT = {
   partnerTwoLocked: { x: 30, y: 55.5, w: 10.5, h: 17 },
 } as const satisfies Record<string, Pct>;
 
+/**
+ * `02_results_screen.json` — nine rects, and the first table added after phase 6 closed.
+ *
+ * The eight `stats_block.rows[]` have **no** `bounds_pct`: they are drawn as rows inside the block's
+ * rect, so the walker in `menuLayout.test.ts#expectedRects` never reaches them and there is nothing
+ * to transcribe and nothing to exempt. `stats_block` itself is the container box, which the spec does
+ * state, so it is a key.
+ *
+ * No `resultsCardGroup`: `layout.card_bounds_pct` is character-identical to `results_card`'s own
+ * rect, which is the audit's direction (d) — one owner, and the audit proves the repetition.
+ */
+export const RESULTS_LAYOUT = {
+  resultsCard: { x: 13, y: 15, w: 56, h: 66 },
+  resultsTitle: { x: 30, y: 15, w: 18, h: 6 },
+  statsBlock: { x: 16, y: 24, w: 31, h: 43 },
+  gradeValue: { x: 17, y: 58, w: 18, h: 6 },
+  clearStamp: { x: 31, y: 57, w: 8, h: 9 },
+  mascot: { x: 47, y: 24, w: 19, h: 40 },
+  mascotSpeechBubble: { x: 53, y: 52, w: 13, h: 11 },
+  nextArrow: { x: 57, y: 66, w: 7, h: 8 },
+  dividerLine: { x: 45, y: 19, w: 1, h: 58 },
+} as const satisfies Record<string, Pct>;
+
+/**
+ * `03_rewards_screen.json` — fourteen rects.
+ *
+ * The three `mission_rows.rows[]` carry no `bounds_pct`, for `stats_block`'s reason: they are drawn
+ * inside the block. `layout.card_bounds_pct` repeats `rewards_card`'s own rect, so again no group key.
+ *
+ * **`mascot` and `shopButton` deliberately repeat keys that exist in other tables.** Both are also
+ * keys in `HOME_LAYOUT`, and `screenCard` recurs in four tables. That is not a collision:
+ * directions (a)–(c) of the audit compare **one screen's table against one spec file**, so two
+ * screens may each own a key of the same name and both be proved. Deduplicating across tables would
+ * have to pick one screen's rectangle for both and would silently break the other — if a future
+ * screen's `mascot` really is Home's mascot, that belongs in the screen's component, not here.
+ *
+ * `levelGainLabel` (`{67,18,8,5}`) and `levelValue` (`{67,28,10,5}`) are the same column five points
+ * apart with different widths, and `coinsEarned` (`{29,41,11,4}`) / `coinsOwned` (`{26,48,15,6}`) are
+ * the pair whose `x` and `y` a transcriber could plausibly swap: those are the two slips
+ * `menuLayout.test.ts`'s Rewards self-tests target.
+ */
+export const REWARDS_LAYOUT = {
+  rewardsCard: { x: 12, y: 14, w: 76, h: 70 },
+  levelProgressBar: { x: 25, y: 22, w: 48, h: 7 },
+  levelGainLabel: { x: 67, y: 18, w: 8, h: 5 },
+  levelValue: { x: 67, y: 28, w: 10, h: 5 },
+  coinPanel: { x: 24, y: 37, w: 18, h: 30 },
+  coinIcon: { x: 26, y: 45, w: 3, h: 4 },
+  coinsEarned: { x: 29, y: 41, w: 11, h: 4 },
+  coinsOwned: { x: 26, y: 48, w: 15, h: 6 },
+  shopButton: { x: 27, y: 57, w: 11, h: 6 },
+  missionsPanel: { x: 47, y: 37, w: 33, h: 30 },
+  missionsTitle: { x: 50, y: 38, w: 17, h: 4 },
+  missionRows: { x: 50, y: 44, w: 27, h: 20 },
+  homeShortcut: { x: 14, y: 78, w: 18, h: 6 },
+  songSelectShortcut: { x: 64, y: 78, w: 22, h: 6 },
+} as const satisfies Record<string, Pct>;
+
 /* -------------------------------------------------------------------------- */
 /* The registry, and the exemption lists                                      */
 /* -------------------------------------------------------------------------- */
@@ -284,7 +350,7 @@ export const CUSTOMIZATION_LAYOUT = {
  * Which spec file each screen's table is proved against.
  *
  * One owner for the screen → file mapping, so `menuLayout.test.ts` iterates rather than restating
- * seven filenames, and a screen added to `MenuScreenId` fails to compile until its spec is named.
+ * nine filenames, and a screen added to `MenuScreenId` fails to compile until its spec is named.
  *
  * The path is `../../../wireframes/…` **from this file** and is resolved by the test against
  * `import.meta.url`, not against the process's cwd: `lyra/src/ui/` → `lyra/src/` → `lyra/` →
@@ -301,18 +367,21 @@ export const MENU_SCREENS: Readonly<
   skinDetail: { specFile: '08_skin_detail_popup.json', layout: SKIN_DETAIL_LAYOUT },
   settings: { specFile: '09_settings.json', layout: SETTINGS_LAYOUT },
   customization: { specFile: '10_customization_menu.json', layout: CUSTOMIZATION_LAYOUT },
+  results: { specFile: '02_results_screen.json', layout: RESULTS_LAYOUT },
+  rewards: { specFile: '03_rewards_screen.json', layout: REWARDS_LAYOUT },
 };
 
 /**
  * Rects a spec lays out that this table deliberately does **not** carry, with a one-line reason.
  *
- * All seven maps are **empty**, and that is the result of walking every spec rather than a
- * placeholder: all 94 element-level rects across the seven files are transcribable, including the
+ * All nine maps are **empty**, and that is the result of walking every spec rather than a
+ * placeholder: all 113 element-level rects across the nine files are transcribable, including the
  * four gesture hints the plan's prose expected to exempt (`07_shop.json#scroll_down_hint`,
  * `07_shop.json#scroll_icon`, `09_settings.json#scroll_hint`, `10_customization_menu.json#scroll_hint`)
  * — they are things Shop, Settings and Customization actually draw, so exempting them would mean
  * placing four rects by hand. The plan's stated example, the carousel's four `rows[]`, does not
- * arise: those rows carry no `bounds_pct` at all, so the audit never sees them.
+ * arise: those rows carry no `bounds_pct` at all, so the audit never sees them. The same holds for
+ * `02_results_screen.json#stats_block.rows[]` and `03_rewards_screen.json#mission_rows.rows[]`.
  *
  * The map is kept, and its handling is proved in the test's self-test cases, because the first
  * genuine exemption a later milestone needs must land in a checked mechanism rather than in a
@@ -326,10 +395,12 @@ export const NOT_LAID_OUT: Readonly<Record<MenuScreenId, Readonly<Record<string,
   skinDetail: {},
   settings: {},
   customization: {},
+  results: {},
+  rewards: {},
 };
 
 /* -------------------------------------------------------------------------- */
-/* One conversion, because seven screens would otherwise write it seven times */
+/* One conversion, because nine screens would otherwise write it nine times   */
 /* -------------------------------------------------------------------------- */
 
 /** A converted rect, in the vocabulary React Native positions with. */
@@ -353,7 +424,7 @@ export type StageBox = {
  * spreading a `Rect` into a style: a `Rect` typechecks as a style object, because `x` and `y` are
  * simply not style properties, and every box silently lands at the stage's top-left corner.
  *
- * It lives here rather than in `Hud.tsx` because `Hud.tsx`'s copy is private to gameplay and seven
+ * It lives here rather than in `Hud.tsx` because `Hud.tsx`'s copy is private to gameplay and nine
  * menu screens would otherwise re-derive it. Gameplay is untouched.
  */
 export function menuRect(pct: Pct, canvas: Size, scale: number): StageBox {
