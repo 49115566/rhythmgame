@@ -10,40 +10,40 @@
       "outputs": [
         {
           "path": "img/atlas/note-skins.json",
-          "bytes": 2783,
-          "sha256": "9b463738143aa86cd2de4c50c56f4a811d0e3c401e7a3af2aeb200b3e8e90129",
+          "bytes": 5392,
+          "sha256": "67c7dec58ff3560413049368c10e7f5b7a8eba3c44b9b9f954878bd0917bab60",
           "kind": "atlas-map",
           "meta": {
             "schemaVersion": 1,
             "width": 1280,
-            "height": 512,
+            "height": 1024,
             "cellSize": 256,
             "anchorUnits": "frame",
-            "skinCount": 2,
+            "skinCount": 4,
             "noteTypeCount": 5,
-            "frameCount": 10,
+            "frameCount": 20,
             "holdNineSlice": true
           }
         },
         {
           "path": "img/atlas/note-skins.png",
-          "bytes": 72991,
-          "sha256": "6e3aa9f28287c5ba6a5fc9d53a5bbfc4c16bb3498bbd8eada653c44f1ffeaa7b",
+          "bytes": 133566,
+          "sha256": "5f1850e35005132c76c8ac8cbb17ec4c46ada4e5baf2cae8c5620e535374ec32",
           "kind": "atlas",
           "meta": {
             "width": 1280,
-            "height": 512,
+            "height": 1024,
             "cellSize": 256,
-            "skinCount": 2,
+            "skinCount": 4,
             "noteTypeCount": 5,
             "bitDepth": 8,
             "colourType": 6,
-            "inkCoverage": 0.2055,
-            "standardDeviation": 0.28,
-            "colours": 3976,
-            "hfEnergy": 0.1975,
+            "inkCoverage": 0.2207,
+            "standardDeviation": 0.2971,
+            "colours": 6904,
+            "hfEnergy": 0.1944,
             "matte": "#0d0a16",
-            "svgBytes": 4123
+            "svgBytes": 8251
           }
         }
       ]
@@ -1104,20 +1104,20 @@
       "outputs": [
         {
           "path": "review/sheet-atlas.png",
-          "bytes": 73692,
-          "sha256": "a575cd2dfea76d634129e480b9caf5b2c0886c7137d4731f341a496e483931b9",
+          "bytes": 132472,
+          "sha256": "7640b1996ed51d46d7fc118d21b269a4fe9687fb7947dbd91de1ed4e8a349794",
           "kind": "review-sheet",
           "meta": {
             "width": 1280,
-            "height": 512,
+            "height": 1024,
             "bitDepth": 8,
             "colourType": 2,
-            "mean": 0.1656,
-            "standardDeviation": 0.2591,
+            "mean": 0.1896,
+            "standardDeviation": 0.2872,
             "matte": "#0d0a16",
             "figure": "sheet",
             "label": "atlas",
-            "rows": 2,
+            "rows": 4,
             "columns": 5,
             "cellSize": 256
           }

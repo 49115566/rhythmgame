@@ -1252,7 +1252,7 @@ function GameSession({
  * The note layer.
  *
  * `useNoteSkinImage` is called **once** here rather than per sprite: `useImage` starts a decode
- * per call, and every note in the chart draws from one 1280×512 sheet.
+ * per call, and every note in the chart draws from one 1280×1024 sheet.
  *
  * `songTime` is threaded down from `GameSession`'s single `useSongClock` call rather than read
  * from a second hook. Decision 2 is one anchor and two readers — the worklet-driven renderer and

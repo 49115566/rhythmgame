@@ -132,10 +132,68 @@ export const NOTE_SKINS = Object.freeze({
       inner: Object.freeze(['#e8253a', '#ffd23f', '#2f6bff']),
     }),
   }),
+  // Pastel and Tropical are the two skins `wireframes/07_shop.json` prices (5,000 each, both
+  // `state: "available"`), and `10_customization_menu.json` draws all four skins with Default
+  // selected. Neither wireframe names their colours — the sketch is graphite on white and its
+  // `preview_doodle`s are "abstract shell/leaf-like scribble" (Pastel) and "leaf/flower sketch"
+  // (Tropical) — so the palettes are this project's reading of those two words, exactly as
+  // Primary's three colours were.
+  //
+  // Both are placed on the *hue circle* rather than picked by eye, because `atlas.mjs` gates
+  // every pair of skins on hue distance (≥ 0.06 of the circle, ≈22°) as well as on silhouette.
+  // The four taps therefore sit at roughly 353° (Default), 47° (Primary), 171° (Pastel) and
+  // 272° (Tropical) — four anchors spread over the circle, so no pair is closer than 80°. The
+  // other note types were placed the same way, one at a time, against the three that already
+  // existed; the measured means are printed by every `assets:build` rather than restated here.
+  //
+  // Both are `unlocked: false`: they are bought, and `playfield.test.ts` requires exactly one
+  // unlocked skin to be the one gameplay draws.
+  pastel: Object.freeze({
+    id: 'pastel',
+    // The Shop's own spelling of the name (`07_shop.json` `items[0].name`), so the art's title
+    // and the card's label are one string and cannot drift into two.
+    title: 'Pastel',
+    unlocked: false,
+    // Soft and low-chroma, but deliberately *not* below the saturation floor `png.mjs#meanHue`
+    // skips (0.15): a note wheeled all the way down to near-white measures no hue at all, and a
+    // skin that measures no hue cannot prove it is distinct. Every colour here keeps ~0.3–0.5
+    // chroma, which is what reads as "pastel" against a near-black playfield.
+    tap: Object.freeze({ ring: '#7fe3d4', inner: '#e8fbf6', core: '#4fc9b8' }),
+    flick: Object.freeze({ ring: '#a3e07a', inner: '#eefbe2', arrow: '#eefbe2' }),
+    slide: Object.freeze({ chevron: '#f79ac8', terminal: '#e56ba8' }),
+    hold: Object.freeze({ body: '#7fd6e0', cap: '#f2fdff', shade: '#4fb6c4' }),
+    break: Object.freeze({
+      outline: '#fdf4fa',
+      // Two bands, both on the pink/violet side of the circle: the break is the one note whose
+      // fill is a gradient, and a wide spread would make its *mean* hue a number nobody can
+      // point at on the wheel, which is what the hue gate compares.
+      inner: Object.freeze(['#f7a8d8', '#c9a7f2']),
+    }),
+  }),
+  tropical: Object.freeze({
+    id: 'tropical',
+    title: 'Tropical',
+    unlocked: false,
+    // The opposite brief: saturated and high-contrast, violet against gold against teal against
+    // palm green, so the skin reads at speed on a small screen where a low-chroma skin would not.
+    tap: Object.freeze({ ring: '#b45cff', inner: '#e9d4ff', core: '#8b2be0' }),
+    flick: Object.freeze({ ring: '#ffc23d', inner: '#e08a1e', arrow: '#e08a1e' }),
+    slide: Object.freeze({ chevron: '#2fe0d2', terminal: '#0fb8a8' }),
+    hold: Object.freeze({ body: '#3ddc84', cap: '#f0fff4', shade: '#1f9e58' }),
+    break: Object.freeze({
+      outline: '#f2fff0',
+      // Lime into spring green: adjacent on the circle, so the gradient reads as one ripe colour
+      // rather than confetti, and its mean lands where the hue gate can measure it.
+      inner: Object.freeze(['#c8f04a', '#a8e878']),
+    }),
+  }),
 });
 
-// The order the atlas lays skins out in rows, and the order the Shop lists them.
-export const NOTE_SKIN_ORDER = Object.freeze(['default', 'primary']);
+// The order the atlas lays skins out in rows, and the order the Shop lists them. This order is
+// also `lyra/src/assets/types.ts#SKIN_IDS`, and the two must be identical: the frame map's rows
+// are validated against `SKIN_IDS` at app start, so a swapped pair fails as an overflow rather
+// than as a difference of opinion. Default first because it is the one unlocked skin.
+export const NOTE_SKIN_ORDER = Object.freeze(['default', 'primary', 'pastel', 'tropical']);
 
 // The five note types, in the legend's own order, which is also the atlas's column order.
 export const NOTE_TYPES = Object.freeze(['tap', 'flick', 'slide', 'hold', 'break']);
@@ -384,11 +442,31 @@ export function assertPaletteTokens() {
     if (!listedSkins.has(skinId)) throw new Error(`palettes: NOTE_SKINS has ${skinId} but NOTE_SKIN_ORDER does not list it`);
   }
 
-  // The tap is the note the player taps most, so it is the one the two skins must not share a
-  // hue on. This is the cheap half of §3.5's "visually distinct in play"; the expensive half
-  // is the silhouette comparison in `atlas.mjs`.
-  if (NOTE_SKINS.default.tap.ring === NOTE_SKINS.primary.tap.ring) {
-    throw new Error('palettes: both skins draw the tap note in the same ring colour — §3.5 needs the skins told apart in play');
+  // The tap is the note the player taps most, so it is the one no two skins may share a hue on.
+  // This is the cheap half of §3.5's "visually distinct in play"; the expensive half is the
+  // measured pairwise comparison in `atlas.mjs`.
+  //
+  // Pairwise over `NOTE_SKIN_ORDER` rather than `default`-vs-`primary`, because that hard-coded
+  // pair is exactly how a skin added later would slip past this check without a word: it was
+  // written when there were two skins and named both, so with four it would have compared the
+  // two *old* ones and passed.
+  for (let i = 0; i < NOTE_SKIN_ORDER.length; i += 1) {
+    for (let j = i + 1; j < NOTE_SKIN_ORDER.length; j += 1) {
+      const a = NOTE_SKINS[NOTE_SKIN_ORDER[i]];
+      const b = NOTE_SKINS[NOTE_SKIN_ORDER[j]];
+      for (const noteType of NOTE_TYPES) {
+        // Every note type, not only the tap: two skins whose taps differ but whose holds match
+        // are one skin with a swapped opening note, and the measured gate would still catch that
+        // — but naming it here points at the palette file instead of at a silhouette.
+        const field = noteType === 'break' ? 'outline' : Object.keys(a[noteType])[0];
+        if (a[noteType][field] === b[noteType][field]) {
+          throw new Error(
+            `palettes: skins ${a.id} and ${b.id} draw the ${noteType} note in the same ${field} ` +
+              `colour (${a[noteType][field]}) — §3.5 needs every pair of skins told apart in play`,
+          );
+        }
+      }
+    }
   }
 
   for (const washId of WASH_ORDER) {

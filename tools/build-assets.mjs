@@ -727,6 +727,14 @@ function buildSteps(steps, { tempDir }) {
           `png ${summary.width}×${summary.height}  mid ${summary.mean.toFixed(3)}  ` +
           `sd ${summary.standardDeviation.toFixed(3)}${hf}${colours}${alpha}${frames}${playfield}${brightness}`,
       );
+      // A step may also return a `report`: lines that are evidence rather than a one-line
+      // summary, and that no reviewer can read off the delivered PNG. The atlas is the one that
+      // needs this — its distinctness numbers are the §3.5 gate, measured per note type per pair
+      // of skins, and a build that printed only "20 frames" would be hiding the gate it passed.
+      // Printed indented under the step's own line so the two read as one entry.
+      if (Array.isArray(result.report)) {
+        for (const line of result.report) console.log(line);
+      }
       continue;
     }
 

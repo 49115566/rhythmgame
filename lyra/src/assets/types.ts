@@ -72,8 +72,20 @@ export type SectionName = (typeof SECTION_NAMES)[number];
 /* Note skins                                                                 */
 /* -------------------------------------------------------------------------- */
 
-/** Mirrors `tools/artgen/palettes.mjs#NOTE_SKIN_ORDER`: the two shipped skins. */
-export const SKIN_IDS = ['default', 'primary'] as const;
+/**
+ * Mirrors `tools/artgen/palettes.mjs#NOTE_SKIN_ORDER`: the four shipped skins, in the atlas's
+ * row order.
+ *
+ * The order is not cosmetic. `atlas.ts` validates the committed map by walking this tuple and
+ * pairing entry *n* with cell row *n*, so a swapped pair here does not typecheck-fail — it fails
+ * at app start as a frame overflowing its cell, which names the note type and not the reorder.
+ * Keep this list and `NOTE_SKIN_ORDER` byte-identical.
+ *
+ * `default` is the one `unlocked: true` entry, and `playfield.test.ts` requires exactly one
+ * unlocked skin to be the one gameplay draws. `pastel` and `tropical` are the two the Shop sells;
+ * buying one flips its flag in the store, not here.
+ */
+export const SKIN_IDS = ['default', 'primary', 'pastel', 'tropical'] as const;
 
 export type SkinId = (typeof SKIN_IDS)[number];
 

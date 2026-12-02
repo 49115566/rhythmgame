@@ -428,10 +428,11 @@ Two things a consumer must know:
 - `x`/`y`/`w`/`h` bound the **ink**, not the 256 px cell. A cell is mostly transparent padding, and an
   anchor expressed against the padding would mean "tap the centre of the nothing". `anchorX`/`anchorY`
   are relative to the frame's top-left, which is what `anchorUnits: "frame"` states.
-- **A skin is one 1280×256 row**, not a 640×512 column. `columns: 5, rows: 2` with 256 px cells and a
-  1280×512 sheet means the five note types run horizontally within a skin's row. A tool that crops a
+- **A skin is one 1280×256 row**, not a 320×1024 column. `columns: 5, rows: 4` with 256 px cells and a
+  1280×1024 sheet means the five note types run horizontally within a skin's row. A tool that crops a
   column shows half of each skin; the review packet's atlas sheet asserts the row geometry for exactly
-  this reason.
+  this reason, and takes rows/columns/cell size off the map rather than declaring them, so adding a skin
+  makes the figure taller without a second edit.
 
 The hold's `nineSlice` exists because a hold body stretches to its duration, so its cap art cannot be
 one rect: the band between `left` and `right` repeats. `stretchBandSpread` is the measured column-coverage
