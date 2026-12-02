@@ -94,6 +94,7 @@ import { noteControl } from '@/telemetry/store';
 import { CurrencyPill, IconButton, MenuCard, PillButton } from '@/ui/components';
 import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
 import { HOME_LAYOUT, menuRect, type StageBox } from '@/ui/menuLayout';
+import { SHELL_KEYS } from '@/ui/screenShell';
 import { colors, fonts, motion, neon, radii } from '@/ui/theme';
 
 /* -------------------------------------------------------------------------- */
@@ -101,7 +102,11 @@ import { colors, fonts, motion, neon, radii } from '@/ui/theme';
 /* -------------------------------------------------------------------------- */
 
 export default function HomeRoute() {
-  return <DesignStage>{metrics => <HomeScreen metrics={metrics} />}</DesignStage>;
+  return (
+    <DesignStage shell={{ layout: HOME_LAYOUT, keys: SHELL_KEYS.home }}>
+      {metrics => <HomeScreen metrics={metrics} />}
+    </DesignStage>
+  );
 }
 
 /**

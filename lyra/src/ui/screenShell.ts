@@ -97,12 +97,21 @@ export function unionOf(
 }
 
 /**
- * The fit that maps a screen's own rects onto a near-full-bleed shell of `canvas`.
+ * The fit that maps a screen's own rects onto a near-full-bleed shell.
  *
  * `keys` names the rects that must end up filling the screen — the screen's card, or both cards on
  * Shop and Settings. Everything else the screen draws is mapped through the same fit, which is why
  * this takes a list rather than one rect: Shop's two cards are 42 pct apart and a per-card fit would
  * tear the screen in half.
+ *
+ * # `shell` is the stage, expressed in the canvas's own units
+ *
+ * The default is the canvas itself, which is what a caller that has not measured a separate stage
+ * wants. A menu passes the **phone's safe area converted into canvas units**
+ * (`stageWidth / scale`, `stageHeight / scale`), because the two rectangles are different shapes:
+ * the canvas stays at the wireframe's 16:10 so the pct grid keeps its proportions, while the stage
+ * is the phone, which is wider. Without that distinction either the layout stretches (a pct grid on
+ * a 2.17-aspect canvas makes a 2.01-aspect card 2.71) or it letterboxes.
  *
  * Answers {@link IDENTITY_FIT} for a screen that has nothing to fit or a canvas that has not been
  * measured yet, so the first frame draws the wireframe's own layout and is corrected as soon as the
@@ -112,6 +121,7 @@ export function fitFor(
   layout: Readonly<Record<string, Pct>>,
   keys: readonly string[],
   canvas: Size,
+  shell: Size = canvas,
   inset = SHELL_INSET,
 ): Fit {
   const unionPct = unionOf(layout, keys);
@@ -119,25 +129,30 @@ export function fitFor(
 
   const union = pctRectToCanvas(unionPct, canvas);
   if (!(union.width > 0) || !(union.height > 0)) return IDENTITY_FIT;
-  if (!(canvas.width > 0) || !(canvas.height > 0)) return IDENTITY_FIT;
-
-  // The shell, in canvas px: the canvas less a margin on every side.
-  const margin = Math.max(0, Math.min(1, inset)) * Math.min(canvas.width, canvas.height);
-  const shell = {
-    x: margin,
-    y: margin,
-    width: Math.max(0, canvas.width - 2 * margin),
-    height: Math.max(0, canvas.height - 2 * margin),
-  };
   if (!(shell.width > 0) || !(shell.height > 0)) return IDENTITY_FIT;
 
-  const scale = Math.min(shell.width / union.width, shell.height / union.height);
+  // The shell, in canvas px: the stage less a margin on every side. The margin is measured against
+  // the union's own shorter side rather than the stage's, so it is the same optical gap between the
+  // card and the glass on a phone as on the reference shape.
+  const margin = Math.max(0, Math.min(1, inset)) * Math.min(shell.width, shell.height);
+  const box = {
+    x: margin,
+    y: margin,
+    width: Math.max(0, shell.width - 2 * margin),
+    height: Math.max(0, shell.height - 2 * margin),
+  };
+  if (!(box.width > 0) || !(box.height > 0)) return IDENTITY_FIT;
+
+  // **One** scale for both axes — contain, never cover. A fit that stretched to fill a wider stage
+  // would make the card's round corners ellipses and its text wider than tall, which is the defect
+  // this module exists to avoid rather than to introduce.
+  const scale = Math.min(box.width / union.width, box.height / union.height);
   if (!Number.isFinite(scale) || !(scale > 0)) return IDENTITY_FIT;
 
   // Centre the union on the shell: one origin per axis, so the drawing grows about its own middle
   // rather than away from the stage's top-left corner.
-  const originX = shell.x + (shell.width - union.width * scale) / 2 - union.x * scale;
-  const originY = shell.y + (shell.height - union.height * scale) / 2 - union.y * scale;
+  const originX = box.x + (box.width - union.width * scale) / 2 - union.x * scale;
+  const originY = box.y + (box.height - union.height * scale) / 2 - union.y * scale;
 
   return { scale, originX, originY };
 }
@@ -151,3 +166,33 @@ export function fitRect(rect: Rect, fit: Fit): Rect {
     height: rect.height * fit.scale,
   };
 }
+
+/**
+ * The rects each menu screen must fill the phone with — its card, or both cards.
+ *
+ * Named per screen rather than derived by "take the biggest rect", because the biggest rect is not
+ * always the page: Song Select's `screenCard` is the page but `songList` is taller, and Home's
+ * `mascot` is nearly the card's height. A list of key names is checkable against the table
+ * (`screenShell.test.ts` does), and "which rect is the page" is a decision a screen owns rather
+ * than a heuristic this module guesses.
+ *
+ * `start` is here even though Start's card was already enlarged by the last pass: it was enlarged
+ * by filling the *stage*, and the card still covers 58 % × 62 % of that stage. The fit is what
+ * takes it the rest of the way.
+ *
+ * The Skin Detail pop-up is deliberately **absent**: it is a modal over the Shop, and a modal that
+ * filled the screen would hide the screen it is a modal *of*. It keeps its wireframe rect, which is
+ * the same call `skinDetailScreen.test.ts` makes about its root.
+ */
+export const SHELL_KEYS: Readonly<Record<string, readonly string[]>> = {
+  start: ['screenCard'],
+  home: ['screenCard'],
+  select: ['screenCard'],
+  // One union of both cards, so the two stay in registration: a per-card fit would tear the screen
+  // apart at the gap between them.
+  shop: ['shopCardSkins', 'shopCardPartner'],
+  settings: ['gameSettingsCard', 'appSettingsCard'],
+  customization: ['screenCard'],
+  results: ['resultsCard'],
+  rewards: ['rewardsCard'],
+};

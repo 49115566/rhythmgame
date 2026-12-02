@@ -117,6 +117,7 @@ import * as profileStore from '@/state/store';
 import { MenuCard } from '@/ui/components';
 import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
 import { RESULTS_LAYOUT, menuRect, type StageBox } from '@/ui/menuLayout';
+import { SHELL_KEYS } from '@/ui/screenShell';
 import { colors, fonts, motion, neon, radii, type as typography } from '@/ui/theme';
 
 /* -------------------------------------------------------------------------- */
@@ -170,7 +171,11 @@ const ARROW_INSET_FRACTION = 0.12;
 /* -------------------------------------------------------------------------- */
 
 export default function ResultsRoute() {
-  return <DesignStage>{metrics => <ResultsScreen metrics={metrics} />}</DesignStage>;
+  return (
+    <DesignStage shell={{ layout: RESULTS_LAYOUT, keys: SHELL_KEYS.results }}>
+      {metrics => <ResultsScreen metrics={metrics} />}
+    </DesignStage>
+  );
 }
 
 /* -------------------------------------------------------------------------- */

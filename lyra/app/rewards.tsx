@@ -136,6 +136,7 @@ import * as profileStore from '@/state/store';
 import { GlyphMark, MenuCard, PillButton } from '@/ui/components';
 import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
 import { REWARDS_LAYOUT, menuRect, type StageBox } from '@/ui/menuLayout';
+import { SHELL_KEYS } from '@/ui/screenShell';
 import { colors, fonts, motion, neon, radii, type as typography } from '@/ui/theme';
 
 /* -------------------------------------------------------------------------- */
@@ -196,7 +197,11 @@ const ARROW_INSET_FRACTION = 0.12;
 /* -------------------------------------------------------------------------- */
 
 export default function RewardsRoute() {
-  return <DesignStage>{metrics => <RewardsScreen metrics={metrics} />}</DesignStage>;
+  return (
+    <DesignStage shell={{ layout: REWARDS_LAYOUT, keys: SHELL_KEYS.rewards }}>
+      {metrics => <RewardsScreen metrics={metrics} />}
+    </DesignStage>
+  );
 }
 
 /* -------------------------------------------------------------------------- */
