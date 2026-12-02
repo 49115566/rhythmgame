@@ -336,3 +336,39 @@ describe('the menu BGM owner is mounted once, outside the stack', () => {
     }
   });
 });
+
+/* -------------------------------------------------------------------------- */
+/* 7. The one-shot owner lives beside it — phase 9, milestone 5               */
+/* -------------------------------------------------------------------------- */
+
+describe('the one-shot SFX owner is mounted once, beside the menu loop', () => {
+  test('the layout imports and mounts SfxHost exactly once', () => {
+    // The same claim as the loop's, made where a machine can check it: one owner means no screen
+    // creates a player, and `playUiSfx` is the only way a cue is heard. A second mount would be two
+    // sets of four native players and two `remove()`s for one cue.
+    assert.ok(/import \{ SfxHost \} from '@\/audio\/SfxHost'/.test(LAYOUT), 'the layout does not import SfxHost');
+    const mounts = LAYOUT.match(/<SfxHost \/>/g) ?? [];
+    assert.equal(mounts.length, 1, `SfxHost is mounted ${mounts.length} time(s); it must be exactly once`);
+  });
+
+  test('the host is a sibling of the Stack, not inside it', () => {
+    // A one-shot player owned by a screen would be released when that screen unmounted — and the
+    // press that plays a tick happens on a *different* screen from the one holding the host.
+    const hostAt = LAYOUT.indexOf('<SfxHost />');
+    const stackAt = LAYOUT.indexOf('<Stack ');
+    assert.ok(hostAt !== -1 && stackAt !== -1, 'the host or the stack is missing');
+    assert.ok(hostAt < stackAt, 'SfxHost is inside or after the Stack, so it would not outlive a screen');
+  });
+
+  test('the three hosts keep their order, so the existing index assertions survive', () => {
+    // `save.test.ts` pins `audioAt < saveAt < stackAt` and `telemetryScreens.test.ts` pins the
+    // four-way order. The one-shot host sits immediately after the loop and before the save host so
+    // neither has to change; anywhere else risks one, for no behavioural gain.
+    const menuAt = LAYOUT.indexOf('<MenuBgmHost />');
+    const sfxAt = LAYOUT.indexOf('<SfxHost />');
+    const saveAt = LAYOUT.indexOf('<SaveHost />');
+    assert.ok(menuAt !== -1 && sfxAt !== -1 && saveAt !== -1, 'one of the three hosts is missing');
+    assert.ok(menuAt < sfxAt, 'SfxHost is mounted before MenuBgmHost');
+    assert.ok(sfxAt < saveAt, 'SfxHost is mounted after SaveHost');
+  });
+});

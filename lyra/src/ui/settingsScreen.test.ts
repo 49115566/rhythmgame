@@ -469,12 +469,20 @@ describe('export, clear-cache and export-session do what their toasts say', () =
 /* -------------------------------------------------------------------------- */
 
 describe('the screen stays out of phase 7 and phase 9 territory', () => {
-  test('no audio owner of its own', () => {
+  test('no audio owner of its own, and no one-shot either', () => {
     // `src/audio/menuBgm.ts` already allowlists `/settings`, and `MenuBgmHost` is mounted outside
     // the stack — a player here would fight it (decision 8).
     assert.ok(!/setAudioModeAsync/.test(SCREEN), 'the screen sets an audio mode');
     assert.ok(!/createAudioPlayer/.test(SCREEN), 'the screen creates an audio player');
     assert.ok(!/useSongClock/.test(SCREEN), 'the screen owns a song clock');
+
+    /*
+     * And no one-shot of its own — phase 9, milestone 5. This screen is where SFX Volume lives, so a
+     * `playUiSfx` here would be a tick on top of the tick its `Stepper` and `ToggleRow` already play,
+     * and the SFX-VOLUME row would double-tick everything a player does. The kit's controls are the
+     * screen's only source of ticks, which is the claim this assertion keeps true.
+     */
+    assert.ok(!/playUiSfx/.test(SCREEN), 'the screen plays a one-shot itself, so its rows would double-tick');
   });
 
   test('no persistence', () => {

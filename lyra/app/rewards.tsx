@@ -105,13 +105,15 @@
  *
  * # What this file does not do
  *
- * No audio: `/rewards` is outside `menuBgm.ts`'s allowlist (an allowlist, so a new route is silent
- * until someone says otherwise), and phase 9 owns sound — the bar fills silently. No payout: the award
- * happened at the handoff, before `/results` drew, which is what makes a force-quit here keep the
- * coins.
+ * No audio **owner**: `/rewards` is outside `menuBgm.ts`'s allowlist, so no menu music plays here, and
+ * this file creates no player. It plays its credit through phase 9's one owner instead —
+ * `playUiSfx('purchase-chime')` from `@/audio/SfxHost` — when the bar's last leg lands, which is why
+ * `sfx.ts`'s route gate is an exclusion list: an allowlist copied from the loop's would have kept this
+ * screen silent. No payout: the award happened at the handoff, before `/results` drew, which is what
+ * makes a force-quit here keep the coins.
  */
 
-import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Canvas, Group, Path } from '@shopify/react-native-skia';
@@ -125,6 +127,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { ICONS, WASHES } from '@/assets/registry';
+import { playUiSfx } from '@/audio/SfxHost';
 import { formatScore } from '@/game/handoff';
 import { result, reward as rewardFromSession } from '@/game/sessionStore';
 import { formatLevelLabel } from '@/state/profile';
@@ -357,7 +360,7 @@ function RewardsCard({
          * track's inner width, never a percentage, so the animated value is a plain number that cannot
          * be interpolated as a string.
          */}
-        <XpBar box={boxes.bar} stages={stages} scale={scale} />
+        <XpBar box={boxes.bar} stages={stages} scale={scale} onFilled={() => playUiSfx('purchase-chime')} />
 
         {/* `+125`-shaped gain, right-aligned per the spec's `align: right`. */}
         <View style={[styles.labelBox, boxStyle(boxes.gain)]} pointerEvents="none">
@@ -466,15 +469,28 @@ function XpBar({
   box,
   stages,
   scale,
+  onFilled,
 }: {
   box: StageBox;
   stages: readonly XpBarStage[];
   scale: number;
+  /**
+   * Called once the last leg has finished — phase 9, milestone 5's chime hook.
+   *
+   * Optional, and held in a ref below rather than added to the effect's dependencies: the card's
+   * caller passes a closure, and a fresh closure per render would re-run the effect and restart the
+   * fill mid-flight. The ref keeps the effect keyed on `[fill, stages]` — which is what makes a
+   * store notification harmless — while letting the callback see the current prop.
+   */
+  onFilled?: () => void;
 }) {
   const inset = Math.max(1, box.height * BAR_INSET_FRACTION);
   const innerWidth = Math.max(0, box.width - inset * 2);
   const innerHeight = Math.max(0, box.height - inset * 2);
   const fill = useSharedValue(stages[0]?.from ?? 0);
+
+  const onFilledRef = useRef(onFilled);
+  onFilledRef.current = onFilled;
 
   useEffect(() => {
     let cancelled = false;
@@ -483,7 +499,19 @@ function XpBar({
     const play = (index: number): void => {
       if (cancelled) return;
       const stage: XpBarStage | undefined = stages[index];
-      if (stage === undefined) return;
+      if (stage === undefined) {
+        /*
+         * The chain is over, so the credit has landed. This is the exact instant and the reason the
+         * callback lives here rather than on a timer or a mount effect: a level-up plays two legs, so
+         * a chime at mount would arrive while the bar was still filling and one at a fixed delay would
+         * need a duration this screen does not own — `motion.xpFillMs × stages.length` — with its own
+         * cleanup for an unmount mid-fill. Placed **after** the `cancelled` guard, so a fill that was
+         * cut short by leaving the screen is silent, and before the return, so it does not depend on
+         * what the caller does with the value.
+         */
+        onFilledRef.current?.();
+        return;
+      }
 
       fill.value = stage.from;
       fill.value = withTiming(

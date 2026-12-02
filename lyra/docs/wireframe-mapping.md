@@ -799,14 +799,25 @@ about how it is drawn:
 - **The card and the refusal both `replace`**, never push: a results card is a destination, not a
   step in a stack a deep link may not have built.
 
-**Recorded consequence — the stamp lands silently, and the arrow now lands on a real route.**
-`menuBgm.ts` deliberately does not allowlist `/results`, and phase 9 owns sound design, so the stamp's
-settle (`motion.stampMs`) is drawn but not heard; `SFX['stamp-hit']` exists and is phase 9's to wire.
-That half stands. The other half — the arrow's destination — has moved: it was wired to milestone 5's
-`/rewards` before that screen existed, on Home's precedent for its three unbuilt routes, and it
-therefore reached expo-router's unmatched-route screen. Milestone 5 has landed, so the arrow now opens
-a real Rewards card. Both sentences are named here rather than left as a comment that a later reader
-would have to date.
+**Recorded consequence — the stamp lands audibly now, and it is heard once.**
+Phase 7 recorded that the stamp's settle (`motion.stampMs`) was drawn but not heard, because
+`menuBgm.ts` deliberately does not allowlist `/results` and phase 9 owned sound design. **Phase 9's
+milestone 5 has paid that.** `/results` still plays no menu music — it is not a menu route, and the
+allowlist has not moved — but the stamp is now heard: `Stamp`'s settle effect calls
+`playUiSfx('stamp-hit')` from `@/audio/SfxHost`, which is the app's one owner of the one-shots.
+
+Three properties of that placement are deliberate rather than incidental:
+
+- **In the settle effect, keyed on `[settle]`**, so it fires once per stamp mount. A store
+  notification re-renders the card, and a call from the render body would replay the hit every time.
+- **At the start of the settle, not at its end.** The settle *is* the impact; a delayed callback
+  would need a `setTimeout` with its own cleanup for no perceptual gain.
+- **The refusal card mounts no `Stamp`**, so a `/results` reached with no run behind it stays silent
+  without a second guard — the refusal has no impact to sound.
+
+The other half of what phase 7 recorded — the arrow's destination — moved earlier: `next_arrow` was
+wired to milestone 5's `/rewards` before that screen existed, on Home's precedent for its three
+unbuilt routes, and now opens a real Rewards card.
 
 ### Rewards — `/rewards` → `wireframes/03_rewards_screen.json`
 
@@ -896,13 +907,26 @@ how it is drawn:
 - **`shop_button` pushes**, so Back is this card; **the two shortcuts replace**, so Back cannot return
   to a card for a run two screens ago.
 
-**Recorded consequence — the bar fills silently, and the card is session-scoped.** `menuBgm.ts` is an
-allowlist and `/rewards` is not on it, so the fill is drawn and not heard: phase 9 owns sound, and
-adding a chime here would be a second audio owner (decision 10). And the reward this screen reads is a
-`sessionStore` slot, not persisted state: it survives `clearRun` (so leaving and returning re-prints the
-same numbers rather than paying again) and is dropped by `clearResult` at the next run's start and by
-phase 7's wipe. A deep link into `/rewards` on a cold launch therefore reaches the refusal card rather
-than a restored reward, which is the honest rendering of a screen whose subject is one finished run.
+**Recorded consequence — the bar fills audibly at the end, and the card is session-scoped.** Phase 7
+recorded that the fill was drawn and not heard, and named the reason it must not be fixed with a player
+of this screen's own. Phase 9's milestone 5 has fixed it the other way: `RewardsCard` passes
+`onFilled={() => playUiSfx('purchase-chime')}` to its `XpBar`, and `XpBar` calls it where its leg chain
+finds `stage === undefined` — after the `cancelled` guard and before the return.
+
+That position is exact rather than approximate, and it is why the callback is on the chain rather than
+on a mount effect or a timer: a level-up plays **two** legs (`xpBarStages`), so a chime at mount would
+arrive while the bar was still filling, and one at a fixed delay would need `motion.xpFillMs ×
+stages.length` — a duration this screen does not own — with its own cleanup for an unmount mid-fill. The
+`cancelled` guard's precedence is the other half: a fill cut short by leaving the screen is silent. A
+second visit to `/rewards` re-chimes without re-paying, which is consistent with this card's "a second
+visit pays nothing" claim and cosmetic enough to leave.
+
+`/rewards` still plays no menu music — it is not in `MENU_BGM_ROUTES`, and that allowlist has not
+moved. The reward this screen reads is still a `sessionStore` slot, not persisted state: it survives
+`clearRun` (so leaving and returning re-prints the same numbers rather than paying again) and is dropped
+by `clearResult` at the next run's start and by phase 7's wipe. A deep link into `/rewards` on a cold
+launch therefore reaches the refusal card rather than a restored reward, which is the honest rendering
+of a screen whose subject is one finished run.
 
 ---
 
@@ -918,6 +942,18 @@ are all resolved at run mount in `app/game.tsx`; BGM Volume is the one that is l
 menu loop is a menu concern and dragging the slider there should be audible. That split is
 decision 6, and it is why a mid-song settings change cannot make a run behave differently from the
 run before it.
+
+**One divergence, added deliberately by phase 9's milestone 5: the *one-shots* read SFX Volume
+live.** `playUiSfx` assigns `player.volume = sfxGainFor(snapshot().settings)` **at each play**, not
+at mount, so dragging the SFX Volume slider in Settings is heard on the very next tick instead of
+after a restart. The reason it does not conflict with decision 6 is that it is the same setting
+answering a different question: a tap sound's gain is part of a run's *behaviour* (it is played
+under the judgement arithmetic, and a mid-song change would make one run sound different from the
+last), while a one-shot's gain is not an input to anything — no judgement, no score, no timing. A
+volume slider that only took effect after a restart is the bug the slider exists to avoid, and the
+host is the only place the two rules could have been confused, so the divergence is named here.
+Milestone 10's playthrough should check it: drag SFX Volume to 0 and the next tick is silent, drag
+it back and the tick after it is audible, with no restart in between.
 
 ### Tap-sound latency is deferred to phase 9 (risk 4)
 
@@ -951,13 +987,38 @@ silent one.
 
 ### Both post-song screens are silent, deliberately (decision 10)
 
-`menuBgm.ts`'s allowlist has never contained `/results` and does not contain `/rewards`, so neither
-screen plays menu music and neither has a sound of its own. That is a decision rather than an
-oversight: phase 9 owns "sound design", `SFX['stamp-hit']` and the purchase chime already exist as
-assets, and a phase-7 screen that invented its own player would be a second audio owner competing
-with `useSongClock.ts`'s `doNotMix` session. What it costs is that the Results stamp lands and the
-Rewards bar fills in silence, which a tester may report; what it buys is that phase 9 has one place to
-add them — `MENU_BGM_ROUTES` plus a per-mount player following `app/shop-item.tsx`'s pattern.
+**This is superseded — phase 9, milestone 5.** The paragraph this section was written with said both
+screens were deliberately silent and that phase 9 had "one place to add them — `MENU_BGM_ROUTES` plus a
+per-mount player following `app/shop-item.tsx`'s pattern". The first half is no longer true and the
+second half is not the shape that was taken, so both are replaced here rather than left to be read as
+current.
+
+**What is now true.** `/results` plays `stamp-hit` and `/rewards` plays `purchase-chime`, through one
+owner: `src/audio/SfxHost.tsx`, mounted once in `app/_layout.tsx` immediately after `MenuBgmHost` and
+before `SaveHost`. No screen creates a player; `playUiSfx(cue)` is a module function that four call sites
+use (the kit's `Stepper`/`ToggleRow`/`SectionTab`, Results' stamp, Rewards' bar, and the break window in
+`app/game.tsx`), and the four native players are created on the host's mount and released on its unmount.
+
+**What is still true, and why it was never the same question.** `/results` and `/rewards` remain outside
+`MENU_BGM_ROUTES`, so **no menu music plays there** — the loop is a menu's, and neither screen is a menu.
+A one-shot is the opposite kind of sound: it belongs to an event on the screen rather than to the screen
+itself, which is why `sfx.ts`'s route gate is an **exclusion list** (`['/game']`) rather than a copy of
+the loop's allowlist. Copying the allowlist would have kept exactly these two screens silent — the
+reasoning this section used to record is the failure mode the new policy is shaped to avoid.
+
+**And the phase-7 warning was right about the shape, wrong about nothing else.** A per-screen player
+would indeed have been a second audio owner competing with `useSongClock.ts`'s `doNotMix` session. So
+the host **never calls `setAudioModeAsync`**: the session belongs to `MenuBgmHost` (the loop) and the
+song clock, and the one-shots inherit whatever exists. The cost is named rather than hidden — a tick
+pressed before the tap-to-start gesture may be inaudible on a cold start, because iOS has not been given
+a session yet — and it belongs in the playthrough, not in a fix here.
+
+**Two players still exist for `purchase-chime`, and the second one is deliberate.**
+`app/shop-item.tsx` keeps its own chime, created and released per mount, with its own `sfxGain` clamp.
+It is phase 6's screen, `skinDetailScreen.test.ts` asserts the player it creates, and migrating it would
+edit a phase-6 file and a phase-6 assertion for no behavioural gain. A reader who counts two players for
+one asset has found the recorded reason rather than a bug; collapsing them is a later cleanup, not a
+missed detail of this milestone.
 
 ### The judgement rows are five where the sketch draws four
 

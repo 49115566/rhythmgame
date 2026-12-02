@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Canvas, Group, Path } from '@shopify/react-native-skia';
 
+import { playUiSfx } from '@/audio/SfxHost';
 import { TAP_CONTROLS, noteControl } from '@/telemetry/store';
 import { colors, neon, radii } from '@/ui/theme';
 import type { StageBox } from '@/ui/menuLayout';
@@ -146,6 +147,9 @@ export function SectionTab({
   function handlePress() {
     noteControl(TAP_CONTROLS.tab, label);
     onPress?.();
+    // Never in the header branch above: that returns before this function exists, so a label tab
+    // cannot tick. `tapInstrumentation.test.ts` pins the early return.
+    playUiSfx('ui-tick');
   }
 
   return (

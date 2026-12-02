@@ -150,6 +150,7 @@ import type { SharedValue } from 'react-native-reanimated';
 
 import { BACKGROUNDS, TAP_VARIATIONS } from '@/assets/registry';
 import { DIFFICULTY_IDS, SONG_IDS, type DifficultyId, type SkinId, type SongId } from '@/assets/types';
+import { playUiSfx } from '@/audio/SfxHost';
 import { RENDER_BACKEND } from '@/config/renderBackend';
 import { countdownLabelFor, countdownProgress, isStalled, showOutroCard } from '@/game/countdown';
 import { beatMsFor, SessionDiagnostics, type JudgedTimingSample } from '@/game/diagnostics';
@@ -164,7 +165,7 @@ import { useSongClock, type ClockIngestObservation } from '@/game/useSongClock';
 import { GameSurface } from '@/input/GameSurface';
 import { DevOverlay } from '@/render/DevOverlay';
 import { EffectsLayer, useBreakStar, useBursts } from '@/render/effects/EffectsLayer';
-import { breakNoteTimesMs, breakStarAnchor } from '@/render/effects/breakStar';
+import { activeBreakWindow, breakNoteTimesMs, breakStarAnchor } from '@/render/effects/breakStar';
 import { burstFor } from '@/render/effects/bursts';
 import { Hud, type HudState } from '@/render/Hud';
 import { NoteSprite, useNoteSkinImage } from '@/render/NoteSprite';
@@ -852,6 +853,40 @@ function GameSession({
         console.warn('[lyra] tap sound did not play', error);
       });
   }, [lastJudgedTiming]);
+
+  /*
+   * The break charge's one-shot — phase 9, milestone 5.
+   *
+   * `activeBreakWindow` answers "which break, if any, is on screen right now", and it is the same
+   * function `EffectsLayer` draws the star from, so the sound and the charge cannot disagree about
+   * when a break is approaching. Its `breakAtMs` is a **number that changes once per break**, which
+   * is what makes this safe to compute in the render body: the route re-renders every frame, and an
+   * effect keyed on `state.songTimeMs` would fire the cue sixty times a second.
+   *
+   * Three properties, each load-bearing:
+   *
+   * - **The latch is written before the calibration check.** Ending a 30-second pass over a window
+   *   that had already opened would otherwise replay the charge for a break that is long gone.
+   * - **`calibrating` silences it.** The pass is the player measuring latency, not playing, and the
+   *   run's reducer is not advancing — a charge cue there would be feedback for a break that is not
+   *   moving.
+   * - **No reset on the way down.** Nothing clears the latch when the window closes: the next window
+   *   has a different `breakAtMs`, which is the only thing the comparison needs, and a restart
+   *   remounts `GameSession` (keyed on the song pair and the generation), so a fresh run starts with
+   *   an empty ref for free.
+   *
+   * `break-charge` is the one cue `sfx.ts` allows on `/game` — `ui-tick` is refused there, because a
+   * menu tick under the song is a second voice under the judgement arithmetic.
+   */
+  const chargedAtMs = activeBreakWindow(breakTimesMs, state.songTimeMs)?.breakAtMs ?? null;
+  const chargedRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (chargedAtMs === null) return;
+    if (chargedRef.current === chargedAtMs) return;
+    chargedRef.current = chargedAtMs;
+    if (calibrating) return;
+    playUiSfx('break-charge');
+  }, [chargedAtMs, calibrating]);
 
   useEffect(() => {
     diagnostics.observeLateMisses(state.lateInputCount);
