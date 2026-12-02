@@ -34,21 +34,26 @@
  *
  * # Every pair without a chart has a named refusal
  *
- * This phase ships nine charts now — hand-authored Easy and Normal charts on all four songs (Neon
- * Skyline, Bloom Theory, Overclock, Pixel Heart), plus Neon Skyline Expert, which is still the phase 3
- * placeholder — so seven of the sixteen song × difficulty pairs have none. `loadPlayableSong` throws
- * `MissingChartError` for those rather than returning `undefined`, because milestone 7's stand-in Song
- * Select draws all sixteen buttons: the moment a player taps Bloom Theory on Hard, the honest result is a
- * named error the caller can turn into "not in this build", not a blank gameplay screen.
+ * This phase ships thirteen charts now — hand-authored Easy, Normal and Hard charts on all four songs
+ * (Neon Skyline, Bloom Theory, Overclock, Pixel Heart), plus Neon Skyline Expert, which is still the phase
+ * 3 placeholder — so three of the sixteen song × difficulty pairs have none: the other three Experts.
+ * `loadPlayableSong` throws `MissingChartError` for those rather than returning `undefined`, because
+ * milestone 7's stand-in Song Select draws all sixteen buttons: the moment a player taps Bloom Theory on
+ * Expert, the honest result is a named error the caller can turn into "not in this build", not a blank
+ * gameplay screen.
  */
 
 import bloomTheoryEasy from '../../charts/bloom-theory/bloom-theory.easy.json';
+import bloomTheoryHard from '../../charts/bloom-theory/bloom-theory.hard.json';
 import bloomTheoryNormal from '../../charts/bloom-theory/bloom-theory.normal.json';
 import neonSkylineEasy from '../../charts/neon-skyline/neon-skyline.easy.json';
+import neonSkylineHard from '../../charts/neon-skyline/neon-skyline.hard.json';
 import neonSkylineNormal from '../../charts/neon-skyline/neon-skyline.normal.json';
 import overclockEasy from '../../charts/overclock/overclock.easy.json';
+import overclockHard from '../../charts/overclock/overclock.hard.json';
 import overclockNormal from '../../charts/overclock/overclock.normal.json';
 import pixelHeartEasy from '../../charts/pixel-heart/pixel-heart.easy.json';
+import pixelHeartHard from '../../charts/pixel-heart/pixel-heart.hard.json';
 import pixelHeartNormal from '../../charts/pixel-heart/pixel-heart.normal.json';
 import placeholderNeonSkylineExpert from '../../charts/placeholder/neon-skyline.expert.json';
 
@@ -62,24 +67,29 @@ import type { Chart } from '@/game/types';
 /**
  * The chart files this build ships, keyed the way the app asks for them.
  *
- * Nine entries today: hand-authored Easy and Normal charts on all four songs, and Neon Skyline Expert.
- * Phase 4 fills the record with the 16 hand-authored charts at `lyra/charts/` — which is also the point
- * at which `placeholder/` should be dropped from it, so the placeholder cannot quietly outlive the phase
- * that made it.
+ * Thirteen entries today: hand-authored Easy, Normal and Hard charts on all four songs, and Neon Skyline
+ * Expert. Phase 4 fills the record with the 16 hand-authored charts at `lyra/charts/` — which is also the
+ * point at which `placeholder/` should be dropped from it, so the placeholder cannot quietly outlive the
+ * phase that made it.
  *
  * Deliberately `Partial`: a missing pair is the normal state of this phase, not an
  * anomaly, and `Record<…, Chart>` would make "Bloom Theory Expert" a `typecheck` failure
  * for a build that is supposed to say so at run time instead.
  */
 const CHART_SOURCES: Record<SongId, Partial<Record<DifficultyId, unknown>>> = {
-  // Easy and Normal are hand-authored charts on every song (`tools/charts/schedules/<song>.<tier>.mjs`);
-  // Neon Skyline's expert is still phase 3's generated placeholder. They coexist deliberately until
-  // milestone 8 deletes the placeholder, so the same song is playable at three tiers while the other
-  // eight pairs are authored.
-  'neon-skyline': { easy: neonSkylineEasy, normal: neonSkylineNormal, expert: placeholderNeonSkylineExpert },
-  'bloom-theory': { easy: bloomTheoryEasy, normal: bloomTheoryNormal },
-  overclock: { easy: overclockEasy, normal: overclockNormal },
-  'pixel-heart': { easy: pixelHeartEasy, normal: pixelHeartNormal },
+  // Easy, Normal and Hard are hand-authored charts on every song
+  // (`tools/charts/schedules/<song>.<tier>.mjs`); Neon Skyline's Expert is still phase 3's generated
+  // placeholder. They coexist deliberately until milestone 8 deletes the placeholder, so the same song is
+  // playable at all four tiers while the other three Experts are authored.
+  'neon-skyline': {
+    easy: neonSkylineEasy,
+    normal: neonSkylineNormal,
+    hard: neonSkylineHard,
+    expert: placeholderNeonSkylineExpert,
+  },
+  'bloom-theory': { easy: bloomTheoryEasy, normal: bloomTheoryNormal, hard: bloomTheoryHard },
+  overclock: { easy: overclockEasy, normal: overclockNormal, hard: overclockHard },
+  'pixel-heart': { easy: pixelHeartEasy, normal: pixelHeartNormal, hard: pixelHeartHard },
 };
 
 /**
