@@ -164,8 +164,27 @@ preference:
 - **`wallMs` — `Date.now()`.** "When in the day did this happen." A researcher reads it as a date
   and a time; it is what you compare against a video recording or a session diary.
 
-`atMs` restarts at zero **in each process**. `wallMs` does not. Both are needed, and neither is a
-substitute for the other: `atMs` is meaningless across a relaunch, and `wallMs` can step.
+`atMs` is **not comparable between two files**. Across a relaunch it is, and that is not what
+`store.ts` says: the measured 2026-12-02 session began at `48 259 729.543083` (13.4 hours), and the
+shipped React Native source settles why. `performance.now()` on iOS resolves to React Native's
+`NativePerformance::now()`, whose own comment reads *"this is the duration from system boot to now,
+instead of from app startup"* (`ReactCommon/react/nativemodule/webperformance/NativePerformance.cpp`),
+and that resolves to `std::chrono::steady_clock` — `mach_absolute_time` on Apple platforms
+(`ReactCommon/react/timing/primitives.h`). It is a **boot-relative** clock, not a process-relative
+one.
+
+The consequences, which are the opposite of the "restarts in each process" reading:
+
+- Two events from two **launches** of the app are comparable, because both read the same
+  boot-anchored clock. A log spanning a relaunch has **one** monotonic segment.
+- The seam is a **device reboot**, not a relaunch: `mach_absolute_time` restarts at boot, so a task
+  that spans a reboot reports `clockWentBackwards: true` (§4.1).
+- Nothing about this makes `atMs` comparable between two *files* — two phones boot at different
+  times, and one phone's second boot starts over. `session.startedAtMs` and `wallMs` remain the only
+  cross-file anchors.
+
+`wallMs` does not restart and can step. Both clocks are needed, and neither substitutes for the
+other.
 
 | Field | Type | Units | Meaning |
 |---|---|---|---|
@@ -314,9 +333,18 @@ it for one case:
 > than a number to be silently corrected.
 
 `clockWentBackwards` is the regression case: the monotonic clock stepped back, so `elapsedMs` is
-clamped to 0 rather than reported as a negative duration nobody can interpret. A task that spans a
-**relaunch** always has this flag set — `performance.now()` restarts at zero in each process — and a
-0 ms timing with the flag raised is the honest reading of a timer that did not survive.
+clamped to 0 rather than reported as a negative duration nobody can interpret. On iOS the clock is
+boot-relative (§3.1), so **the seam that raises this flag is a device reboot**, not an app relaunch: a
+relaunch continues the same boot clock, and a task spanning it reports a real span. A task spanning a
+**reboot** reports `elapsedMs: 0` with the flag raised, which is the honest reading of a timer whose
+clock restarted underneath it.
+
+This is worth stating carefully because the comment in `store.ts` predicts the other behaviour — that
+`performance.now()` restarts at zero in each process, so a relaunch would raise the flag. The
+measurement in §3.1 and the React Native source both contradict it. No session has yet spanned either a
+relaunch or a reboot, so *neither* behaviour has been observed on a device; what changed is that the
+expected one is now the boot-relative one, and `device-testing.md` §11.9 lists the observation as
+outstanding.
 
 ### 4.2 The four outcomes
 
@@ -583,11 +611,21 @@ app launches and a force-quit.
 
 What that means in practice:
 
-- `atMs` restarts at 0 in each process, so a log spanning two launches has two monotonic segments. A
-  task that spans the boundary reports `elapsedMs: 0` with `clockWentBackwards: true` — the flag is
-  how a reader sees the seam.
+- `atMs` is **boot-relative** on iOS (§3.1), so a log spanning several *launches* has **one**
+  monotonic segment: two events from two launches are directly comparable. A task that spans a device
+  **reboot** is the case that reports `elapsedMs: 0` with `clockWentBackwards: true` — the flag is how
+  a reader sees that seam. `store.ts`'s comment predicts the per-process reading; the measurement in
+  §3.1 and the React Native source both contradict it.
 - `wallMs` and `session.startedAtMs` are continuous, so the day and time of the whole session are
   readable even across the seam.
+- **`session.startedAtMs` is the moment the record was *minted*, not the earliest event in the file.**
+  This was measured, not reasoned about: in the 2026-12-02 session the first event's `wallMs` is
+  **68 ms earlier** than `session.startedAtMs`. The cause is `store.ts`'s "the first view is not lost"
+  seam — the `screenView` is stamped when the route is reached and held while the read is in flight,
+  and `startedAtMs` is a wall reading taken inside `load()` after `storage.getItem` returns. So a
+  reader treating `[startedAtMs, exportedAtMs]` as the session's bounds **clips its own first event**.
+  `min(events[].wallMs)` is the earliest instant; `startedAtMs` is when the record began. Both are
+  wanted, and the difference is tens of milliseconds in practice.
 - The Test Kit's **running task is not persisted**: a relaunch forgets a half-finished run and keeps
   whatever the record already says about it, which is why a task's entry can carry `awaiting-seq`
   with no answer — a force-quit mid-modal leaves exactly that.

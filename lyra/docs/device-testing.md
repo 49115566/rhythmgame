@@ -666,6 +666,11 @@ exported JSON file whose `tasks` array holds four timings with four SEQ answers,
 holds one SUS with its score, whose `runs` array holds the runs played, and whose `droppedEvents` is
 `0`; and that the file AirDrops off the phone and opens on a Mac as valid JSON.
 
+**The session was run on 2026-12-02 and is recorded in §11.9.** Every condition above held except
+one: `surveys` holds the four SEQ answers and **no SUS**, because the SUS route does not exist
+(§11.5). That row is *unmet* rather than failed — a missing screen is not a wrong score — and §11.9
+states it as the gap it is rather than leaving it to be inferred from a count of four.
+
 Five things it explicitly does **not** prove:
 
 - **That the log is a researcher's data.** It is one session on one phone. `droppedEvents: 0` says
@@ -735,8 +740,10 @@ is a session whose timings are all visible and half its questions not.
 1. **`play-a-song`.** Press *Start task* on the first row. Note the clock. **Song Select → any song →
    play it to the end** (or fail it — a failed run reaches Results too). When Results appears the SEQ
    rises over it. Answer it, and record the elapsed time the panel shows against your stopwatch.
-   **`quit` does not complete this task**: leaving from the pause menu writes a run record and leaves
-   the timer running.
+   **`quit` does not complete this task**, and it leaves **no run record** either:
+   `endSession(state, 'quit')` returns `result: null`, so neither a `run` event nor a `runs` entry is
+   written — the timer simply keeps running. The 2026-12-02 session shows it: a run started and then
+   quit from the pause menu (§11.9) added nothing to `runs`.
 2. **`note-speed`.** *Start task* on the second row. **Settings → Note Speed → press `+` until it
    reads `12.0`** — ten presses from `11.0`. The SEQ rises as the value lands. Overshooting and
    stepping back is fine: it is the value that completes the task, not the direction.
@@ -760,18 +767,38 @@ exist** — milestone 6's commit landed `src/telemetry/sus.ts` and `sus.test.ts`
 formula, and not the screen, and `app/_layout.tsx` declares no `sus` screen. So the press is dead and
 there is no way to answer the ten items on the phone.
 
+**The 2026-12-02 session pressed it, and this is what happened** — the press and its result are both
+in the exported log, so the gap is an observation rather than an inference from the tree:
+
+- `events[166]` (zero-based) is a `tap` with `control: "pill"`, `label: "SUS questionnaire"`,
+  `screen: "/settings"`, at `atMs` `48407904.71225`.
+- The **next** event is a `screenView` of `pathname: "/"` at `atMs` `48409801.399041` — 1 896.686791 ms
+  later. The tester reports that the screen said **the page could not be found**.
+- There is **no `/sus` among the file's 36 `screenView` entries**, and no `survey` event with
+  `surveyKind: "sus"` anywhere in it.
+- Getting back needed the *Tap to start* front door: a `tap` at `48412069.045416`, then a `screenView`
+  of `/home`. So the tester did not land on the SUS screen and stay there; they were returned to a
+  screen the log calls `/` and had to re-enter the app from the start.
+
 What that makes unavailable, precisely:
 
-- `surveys` cannot contain a `sus` entry from a phone session.
+- `surveys` cannot contain a `sus` entry from a phone session. This session's `surveys` has four
+  entries, all `seq`.
 - The SUS row of §11.7's check table is **unmet, not failed** — a missing screen is not a wrong score.
 - The SUS's own arithmetic is *not* unproven by this: `sus.test.ts` pins the formula against the
   per-item sweep that catches a reversed parity rule, and §11.5's hand-check is redundant with it.
-  What is unproven is that a screen exists.
+  What is unproven is that a screen exists — and now, additionally, that the panel's press leads
+  anywhere.
+- One thing it does show: the **telemetry around the failure is sound**. The dead press is logged with
+  its screen and its control, and the navigation that followed is logged as its own view. A researcher
+  reading this file can see that the SUS was attempted and never offered, which is exactly the kind of
+  UI error the log exists to record.
 
 When `app/sus.tsx` lands, the step is: **Settings → the Test Kit panel → the SUS pill**, answer all
 ten items (the submit is gated on completeness), submit, and record the score the screen shows beside
 one computed by hand from the answers. Hand-scoring is 1 point per `point − 1` on items 1, 3, 5, 7, 9
-and `5 − point` on 2, 4, 6, 8, 10, summed and × 2.5.
+and `5 − point` on 2, 4, 6, 8, 10, summed and × 2.5. The screen must also be added to
+`app/_layout.tsx`'s `<Stack>`, or the press will keep resolving to the not-found route.
 
 ### 11.6 The export
 
@@ -811,6 +838,7 @@ Open `telemetry-schema.md` beside it. Each row is checkable without the phone.
 | *Start task* does nothing, or the panel says `Timings load with the recording…` for ever | The record never loaded — `TelemetryHost`'s read is failing, or there is no session. | Metro's terminal is the first read; a `parseRecord` refusal prints a reason (`not-json`, `not-an-object`, `unknown-version`, `bad-shape`). Record the reason verbatim. |
 | A task's row reads the instruction after the action that should complete it | The completing event did not match the predicate. Task 3 is the usual one: a refusal (`already-owned`) is not an acceptance. | Check the action was *accepted* before assuming a bug. If it was, record which task and what the screen did, and check the event is in the export with the right `control`. |
 | The SEQ appears twice, or over the wrong screen | Should be impossible: the `presented` mark is set before the push. | Record it as a real failure with the screen behind the modal. |
+| The SUS pill returns you to `/` with *the page could not be found* | `app/sus.tsx` does not exist, or exists but is not declared in `app/_layout.tsx`'s `<Stack>` — Expo Router resolves the push to the not-found route. This is the 2026-12-02 session's failure (§11.5). | Not a session failure; the screen is missing. Record the `atMs` of the press and of the `/` view that follows, and leave the SUS row unmet. |
 | The SEQ never appears after a completion | The host's push and the screen's own navigation raced (`app/game.tsx` replaces to `/results` in the same effect body). | The task's entry will read `awaiting-seq`. Record whether the push happened on a later navigation. |
 | The share sheet does not appear, and the toast names a reason | `shareExport.ts` returns three distinct reasons: `unavailable` (a simulator — not a device failure), `write-failed` (nothing on disk), `share-failed` (the file exists; a retry can work). | Record the reason word for word. `write-failed` is the one worth investigating; `share-failed` is worth one retry first. |
 | The file will not parse on the Mac, or `counts.events` exceeds `events.length` | A truncated write — the read of the file raced the write. | Record it. `shareExport.ts` awaits `file.write` precisely to prevent this, so a truncation here is a real bug rather than a timing accident. |
@@ -819,48 +847,149 @@ Open `telemetry-schema.md` beside it. Each row is checkable without the phone.
 
 ### 11.9 What was recorded
 
-**This session has not been run.** It needs a person, a phone and a stopwatch, none of which the turn
-that wrote this section had — so the block below is a **template with the state stated**, and the
-figures are absent rather than plausible. Nothing in this file's §11 is a measurement.
-
-State of the milestone's three deliverables at this head:
-
-- **The schema document** is written and gated: `npm run telemetry:check` exits 0, and its
-  `--self-test` proves the gate refuses a document with a field row removed, a bogus field added, a
-  constant off by one, and a paraphrased SUS statement.
-- **§11 itself** is written, in the order a tester walks it, and its check table is §11.7's.
-- **The session it describes** has not been run, and the SUS step of it cannot be run: `app/sus.tsx`
-  does not exist (§11.5). That is milestone 6's outstanding half, named here rather than absorbed.
-
-Two inherited red checks are worth naming so a reader of `npm test` does not read them as this
-section's: `src/telemetry/sus.ts` imports nothing, which fails `telemetryScreens.test.ts`'s
-"every non-test `.ts` in `src/telemetry/` has at least one import specifier" scan; and
-`src/state/cosmetics.test.ts` asserts `SKIN_IDS` is the two it was, which phase 7 widened to four.
-Neither is phase 8's and neither is fixed here.
-
-Fill this in **after** a session, from the file and from the stopwatch, and in the past tense:
+**The session ran on 2026-12-02.** Every figure below is read out of the exported file
+`lyra-mx622p3g-u7fb-20261202-114430.json` and is quoted verbatim, to the digit the file carries. Two
+things are **not** measurements and are labelled as such: the stopwatch cross-check, which nobody
+supplied a reading for, and the SUS, which could not be administered (§11.5).
 
 ```
-session run on:        <date>, iPhone <modelName> / iOS <osVersion>, Expo Go <expoVersion>
-export file:           lyra-<sessionId>-<YYYYMMDD-HHmmss>.json  (<characters> chars, <itemCount> events)
-task play-a-song:      <elapsedMs> ms — panel said <…>, stopwatch said <…> — SEQ <answer>
-task note-speed:       <elapsedMs> ms — SEQ <answer>
-task buy-and-equip:    <elapsedMs> ms — SEQ <answer>
-task find-last-score:  <elapsedMs> ms — SEQ <answer>
-SUS:                   <score> — NOT RUN at this head (app/sus.tsx missing, §11.5)
-runs in the file:      <n> — <songId>/<difficulty> <grade> <score>
-droppedEvents:         <0 or the count>
-counts:                events <n> / tasks 4 / surveys <n> / runs <n>
-opened on a Mac:       PASS|FAIL — <what the Mac showed>
+session run on:        2026-12-02, iPhone 13 (iPhone14,5) / iOS 27.2.1 (24B156),
+                       Expo Go 1017894, SDK 58.0.0, executionEnvironment "storeClient", isDevice true
+export file:           lyra-mx622p3g-u7fb-20261202-114430.json  (28151 chars, 173 events)
+                       — the filename's 20261202-114430 is exportedAtMs 1796211870901 in UTC,
+                         so the name and the document agree to the second
+task play-a-song:      56361.71645899862 ms  elapsedWallMs 56361 — SEQ 7
+                       — stopwatch: NOT TAKEN (see below)
+task note-speed:       7913.7768330052495 ms  elapsedWallMs 7913  — SEQ 7
+task buy-and-equip:    16002.4782499969 ms    elapsedWallMs 16003 — SEQ 7
+task find-last-score:  2166.4034999981523 ms  elapsedWallMs 2166  — SEQ 7
+SUS:                   NOT ADMINISTERED — the press resolved to a "page could not be found"
+                       screen, no /sus view and no sus entry in the file (§11.5)
+runs in the file:      1 — pixel-heart/easy, grade B, stamp clear, score 801600,
+                       accuracy 0.9146666666666666, 57/16/1/0/1, maxCombo 64, noteCount 75, coins 30
+droppedEvents:         0
+counts:                events 173 / tasks 4 / surveys 4 / runs 1
+parses as JSON:        PASS — 28151 chars, eleven top-level keys in §2's order
+                       (exportSchemaVersion … counts). Verified against §3 on a Mac by the turn
+                       that wrote this record; whether the tester opened it there is not recorded,
+                       so this row is about the file rather than about §11.6's step 3.
 ```
 
-Three rules for filling it in, and each exists because the alternative has happened on a project
-like this one:
+The panel's timing text is `(entry.elapsedMs / 1000).toFixed(1)`
+(`TestKitPanel.tsx#elapsedText`), so the panel showed `56.4`, `7.9`, `16.0` and `2.2` seconds for those
+four numbers. Those are **derived from the file, not read off the screen by the tester** — the panel is
+a pure function of `elapsedMs`, so the derivation is exact, but it is a derivation and is labelled as
+one. A reader who wants the screen's own word has to be shown the screen.
 
-- **Verbatim, not rounded.** `16840` rather than "about 17 seconds". A rounded timing cannot be
-  compared against a second session's.
+**The stopwatch row of §11.7 is unmet, and it is the one row this record cannot answer.** No stopwatch
+reading was supplied with the file, so no cross-check against an independent clock was made. That row
+is not "passed by the panel agreeing with itself" — the file and the panel are one source, and the
+whole point of the stopwatch is a second one. It needs a re-run with a timer running, or it stays an
+honest gap.
+
+### The seven pass conditions of §11.1, against the file
+
+| Condition | Result | Evidence |
+|---|---|---|
+| Four timed tasks | **PASS** | `tasks` has four entries, ids in the kit's order, every one `outcome: "answered"`, `clockWentBackwards: false`. |
+| Four SEQ answers | **PASS** | Four `surveys` entries, all `surveyKind: "seq"`, one per task id, each `answer: 7` (SEQ's `Very easy` — higher is easier). |
+| One SUS with its score | **UNMET** | No `sus` entry; §11.5 records the bounce and the events around it. |
+| The runs played | **PASS** | One `runs` entry; its `judgementCounts` sum to 75, which equals its `noteCount`. |
+| `droppedEvents` is 0 | **PASS** | `0`, against a cap of 5 000 and 173 events held. |
+| `counts` equals the arrays | **PASS** | `counts.events` 173 = `events.length`; `tasks` 4, `surveys` 4, `runs` 1 likewise. |
+| Opens on a Mac as JSON | **PASS (by this record, not by a tester)** | Parsed without error; eleven keys in the documented order; the filename's timestamp matches `exportedAtMs`. That the file left the phone is shown by it arriving on a Mac; that a *tester* opened it there is not recorded. |
+
+Two further rows from §11.7, which are not in the pass list but are worth the space:
+
+- **The refusals are half-observed.** Every one of the 39 `tap` events has **no** `refusal` key, so
+  accepted taps are distinguishable as designed. But no refused press was exercised — the one purchase
+  (`Pip`, `control: "purchase"`, 10,000 coins) was **accepted** — so the six-word refusal vocabulary
+  was never seen in a real file. The half that was testable passed; the other half was not tested.
+- **The clocks agree.** `elapsedWallMs` and `elapsedMs` differ by less than 1 ms on all four tasks
+  (56361 vs 56361.716…, 7913 vs 7913.776…, 16003 vs 16002.478…, 2166 vs 2166.403…), which is the
+  integer-wall-clock-versus-float-monotonic rounding rather than a suspension. **No task was
+  interrupted**, so §4.1's sleep case is still untested on a device.
+
+### What the file taught us that the instructions did not say
+
+Four observations, each verifiable in the file rather than asserted by the tester.
+
+**1. Quitting a run writes no `runs` entry and no `run` event.** Between the first task's SEQ and
+task 2 there is a second attempt: `/rewards` → `/select` → `/game` → `/pause` → `/game` → `/select`.
+It judged nothing and left no `run` event and no `runs` entry — `endSession(state, 'quit')` returns
+`result: null` by rule. §11.4's step 1 previously said a quit "writes a run record"; that was wrong and
+is corrected there.
+
+**2. The dead SUS press is fully legible in the log.** A `tap` labelled `SUS questionnaire`, then a
+`screenView` of `/` 1 896.686791 ms later. §11.5 records the sequence. This is the strongest evidence
+that the instrumentation is doing its job: the UI error is *in the data*, not only in a tester's note.
+
+**3. The earliest `wallMs` precedes `session.startedAtMs` by 68 ms.** The file's first event is stamped
+`wallMs` 1796211709256; `session.startedAtMs` is 1796211709324. That is not a clock stepping backwards
+— it is `store.ts`'s "first view is not lost" seam: the screen view is stamped when the route is
+reached, held, and replayed after the read resolves, while `startedAtMs` is the wall reading taken
+inside `load()` **after** `storage.getItem` returns. A reader taking `[startedAtMs, exportedAtMs]` as
+the session's bounds therefore clips its own first event. Use `min(events[].wallMs)` if the true
+earliest instant matters; `startedAtMs` is the moment the record was minted. `telemetry-schema.md`
+§9.3 says this too.
+
+**4. `atMs` began at 48 259 729.543083, not near zero — because the monotonic clock is
+boot-relative, not process-relative.** `store.ts` says `performance.now()` "restarts at zero in each
+process" (its header, and the field comment at `store.ts:173`), and `telemetry-schema.md` inherited
+that. The measurement disagrees with it: 48 259 729.543 ms is 13.4 hours, which for a process started
+from Expo Go minutes earlier is not a plausible process age.
+
+**The shipped React Native source settles which is right.** `performance.now()` resolves through
+`NativePerformance::now()`, whose comment is explicit:
+
+```
+// This is not spec-compliant, as this is the duration from system boot to
+// now, instead of from app startup to now.
+```
+
+(`node_modules/react-native/ReactCommon/react/nativemodule/webperformance/NativePerformance.cpp:145`.)
+That in turn resolves to `std::chrono::steady_clock` — `mach_absolute_time` on Apple platforms
+(`ReactCommon/react/timing/primitives.h`) — which is time since **boot**.
+
+So the inherited sentence is wrong in its consequence, and the consequence matters for a researcher:
+**a relaunch does not raise `clockWentBackwards`** and does not zero a task's `elapsedMs`; a **device
+reboot** does. `store.ts`'s comments are left as they are here — correcting a source comment is not
+this milestone's file list — and are named as follow-up work in the report rather than silently
+absorbed. `telemetry-schema.md` §3.1 and §4.1 carry the corrected reading with its evidence.
+
+This session still did not observe either seam: it had no relaunch and no reboot. What changed is that
+the *expected* behaviour is now derived from the library rather than assumed, and the observation that
+would confirm it on a device — start task 1, force-quit, relaunch, finish task 1 — belongs to a future
+pass.
+
+**The fresh state of §11.3 was real, and three things in the file say so.** `session.startedAtMs` is
+1796211709324 and the first event's `wallMs` is 1796211709256 — 68 ms earlier and in the same second,
+so the record was minted at this launch rather than adopted from a previous one (a stored log would
+carry that launch's `startedAtMs`, hours or days earlier). The first event is a `screenView` of `/`,
+the front door. And the one purchase was **accepted** rather than refused `already-owned`, which a
+profile that already owned `Pip` would not have produced. The panel's own wording before the first
+task was pressed is **not** in the export, so that half of §11.3's confirmation is the tester's word
+rather than the file's, and is not claimed here.
+
+### What this leaves open
+
+- **The SUS screen does not exist** (§11.5), so "one complete session" is complete in everything the
+  shipped build can do and short exactly one survey.
+- **No stopwatch cross-check**, so the timings are internally consistent and externally unverified.
+- **`npm test` carries two reds that are not this phase's**: `src/telemetry/sus.ts` imports nothing,
+  which fails `telemetryScreens.test.ts`'s "every non-test `.ts` in `src/telemetry/` has at least one
+  import specifier" scan; and `src/state/cosmetics.test.ts` asserts `SKIN_IDS` is the two it was, which
+  phase 7 widened to four. Neither is phase 8's and neither is fixed here.
+- **The exported file is deliberately not committed.** It is one tester's session and it belongs beside
+  this record, not inside the repository; `lyra-*.json` is ignored at the root so it cannot be added by
+  accident. The figures above are the part that is meant to be kept.
+
+Three rules for filling the block in, each of which still stands for a future session:
+
+- **Verbatim, not rounded.** `56361.71645899862` rather than "about 56 seconds". A rounded timing
+  cannot be compared against a second session's.
 - **Never invented.** A plausible number in this block is the single most damaging thing this section
-  can produce, because nothing downstream can tell it from a measured one. A blank with
-  `NOT RUN` beside it is a fact; a guess is a lie with a date on it.
-- **The SUS line is left as a gap until `app/sus.tsx` exists** — not filled from `sus.test.ts`'s
-  fixtures, which are a proof of the formula and not a recording of anybody's answers.
+  can produce, because nothing downstream can tell it from a measured one. `NOT ADMINISTERED` beside a
+  blank is a fact; a guess is a lie with a date on it.
+- **The SUS line stays a gap until `app/sus.tsx` exists** — not filled from `sus.test.ts`'s fixtures,
+  which are a proof of the formula and not a recording of anybody's answers.
