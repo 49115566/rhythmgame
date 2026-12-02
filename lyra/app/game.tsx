@@ -126,7 +126,7 @@ import { useKeepAwake } from 'expo-keep-awake';
 import type { SharedValue } from 'react-native-reanimated';
 
 import { BACKGROUNDS } from '@/assets/registry';
-import { DIFFICULTY_IDS, SONG_IDS, type DifficultyId, type SongId } from '@/assets/types';
+import { DIFFICULTY_IDS, SONG_IDS, type DifficultyId, type SkinId, type SongId } from '@/assets/types';
 import { RENDER_BACKEND } from '@/config/renderBackend';
 import { countdownLabelFor, countdownProgress, isStalled, showOutroCard } from '@/game/countdown';
 import { beatMsFor, SessionDiagnostics, type JudgedTimingSample } from '@/game/diagnostics';
@@ -144,6 +144,7 @@ import { Hud, type HudState } from '@/render/Hud';
 import { NoteSprite, useNoteSkinImage } from '@/render/NoteSprite';
 import { BACKGROUND_BRIGHTNESS_DEFAULT, Playfield } from '@/render/Playfield';
 import { SONG_PALETTE } from '@/render/songPalette';
+import { snapshot as profileSnapshot } from '@/state/store';
 import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
 import { deviceAspect } from '@/ui/stageMetrics';
 import { colors, fonts, type as typography } from '@/ui/theme';
@@ -474,6 +475,24 @@ function GameSession({
    * width-independent.
    */
   const runSong = useRef(song).current;
+
+  /*
+   * The skin the *run* draws with, frozen at mount — phase 6, milestone 10.
+   *
+   * The same idiom as `runSong` above, for the same class of reason. `NoteSprite`'s `frame` feeds
+   * `holdBodyFor` and the clip rects, so it has to stay a per-mount constant: a sprite that
+   * re-laid itself out mid-song would jump, and the four skins' holds are genuinely different
+   * geometry. Reading the profile "once per run" here rather than subscribing in the note path is
+   * what phase 6's decision 6 asks for, and `GameSession` is keyed on the song pair and the
+   * generation — so a restart reads the skin again and pressing Restart after equipping something
+   * new draws it.
+   *
+   * A `useState` initializer rather than a `useRef`, deliberately: this is the file's documented
+   * idiom for "freeze at mount" and it says so in the type, where a ref would read as a cache.
+   * `profileSnapshot` is aliased because `@/game/sessionStore` already owns the name `snapshot`
+   * here (`state/store.ts` prescribes exactly this alias).
+   */
+  const [runSkin] = useState(() => profileSnapshot().profile.equipped.skin);
 
   /*
    * The run. Built once per mount from the resolved chart.
@@ -1080,7 +1099,14 @@ function GameSession({
            * background, lanes and corner targets stay — they are the tap target — and a note
            * flying past unjudged would read as a missed note the player was never meant to hit.
            */}
-          {calibrating ? null : <NoteLayer song={runSong} notes={state.notes} songTime={clock.songTime} />}
+          {calibrating ? null : (
+            <NoteLayer
+              song={runSong}
+              notes={state.notes}
+              songTime={clock.songTime}
+              skin={runSkin}
+            />
+          )}
         </Group>
       </Canvas>
 
@@ -1279,11 +1305,19 @@ const NoteLayer = memo(function NoteLayer({
   song,
   notes,
   songTime,
+  skin,
 }: {
   song: LoadedSong;
   /** The run's folded notes — `state.notes`, not `song.notes`. See the header. */
   notes: readonly NoteInstance[];
   songTime: SharedValue<number>;
+  /**
+   * The atlas row this run draws with — the equipped skin, frozen by `GameSession` at mount.
+   *
+   * A prop rather than a store read here, so the layer stays a pure function of what it is given
+   * and no sprite in the tree can be handed a different skin from its neighbour's.
+   */
+  skin: SkinId;
 }) {
   const image = useNoteSkinImage();
 
@@ -1307,6 +1341,7 @@ const NoteLayer = memo(function NoteLayer({
           image={image}
           songTime={songTime}
           travelMs={song.travelMs}
+          skin={skin}
         />
       ))}
     </>
