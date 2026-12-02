@@ -441,19 +441,20 @@ function CustomizationScreen({ metrics }: { metrics: StageMetrics }) {
 
           {/*
             * The way back to Home, which the spec's `flows` require and its sketch does not draw.
-            * `canGoBack` first so a deep link straight to `/customization` does not strand the
-            * player on a screen with nothing to pop — `shop-item.tsx` records the same shape.
+            *
+            * The glyph is a **house**, and it now goes to the house: `replace('/home')`, always.
+            * It used to try `back()` first, which made the one control on the screen that draws a
+            * home symbol behave like a browser back button — from `/shop` it went to `/shop`, from
+            * a deep-linked `/customization` it went to Home only by fallback. The report was
+            * exactly that mismatch, and a house that means "wherever you came from" is a lie the
+            * icon cannot tell. `replace` rather than `push` for `app/select.tsx`'s recorded reason:
+            * Home is a destination, not a step, and pushing it would stack a second `/home` under
+            * a later back gesture.
             */}
           <IconButton
             glyph="house"
             rect={boxes.back}
-            onPress={() => {
-              if (router.canGoBack()) {
-                router.back();
-                return;
-              }
-              router.replace('/home');
-            }}
+            onPress={() => router.replace('/home')}
             accessibilityLabel="Back to the Home menu"
             testID="customization-back"
           />

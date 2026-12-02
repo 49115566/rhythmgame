@@ -605,15 +605,16 @@ function SelectScreen({ metrics }: { metrics: StageMetrics }) {
        * The house glyph, in the card's top-right corner, returning to the Home menu
        * (`home_button`'s interaction, and `flows`' `song_select → home_menu`).
        *
-       * `back` when there is a screen to go back to and `replace('/home')` when there is not:
-       * `/pause` reaches this screen with a `replace`, and a deep-linked `/select` has an empty
-       * stack, so `back` alone would be a dead button on both. Home did not exist when the
-       * previous version of this file wrote `replace('/')`.
+       * `replace('/home')`, always — **not** `canGoBack() ? back() : …`. This control draws a
+       * house, so it goes to the house; the old version popped the stack first, which made the one
+       * home symbol on the screen behave like a back button (from `/shop` it went to `/shop`).
+       * `replace` rather than `push` for the reason `/result`'s exits use it: Home is a
+       * destination, not a step, and a deep-linked `/select` has no history to go back through.
        */}
       <IconButton
         glyph="house"
         rect={boxes.homeButton}
-        onPress={() => (router.canGoBack() ? router.back() : router.replace('/home'))}
+        onPress={() => router.replace('/home')}
         accessibilityLabel="Return to the Home menu"
         testID="select-home"
       />

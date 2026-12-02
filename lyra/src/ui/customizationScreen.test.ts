@@ -358,12 +358,19 @@ describe('the screen’s controls', () => {
     assert.ok(!/router\.replace\('\/shop'\)/.test(SCREEN), 'to Shop replaces rather than pushes, so back could not return here');
   });
 
-  test('the back control falls back to Home when there is no history', () => {
-    // A deep link straight to `/customization` has nothing to pop; a bare `back()` would strand
-    // the player. `shop-item.tsx` records the same shape.
-    assert.ok(/router\.canGoBack\(\)/.test(SCREEN), 'the back control does not check for history');
-    assert.ok(/router\.back\(\)/.test(SCREEN), 'the back control does not pop');
-    assert.ok(/router\.replace\('\/home'\)/.test(SCREEN), 'the back control has no fallback to Home');
+  test('the back control goes to Home, always — a house glyph is not a browser back button', () => {
+    /*
+     * The control draws a house, so it goes to the house. The previous version tried
+     * `canGoBack() ? back() : replace('/home')`, which made the one home symbol on the screen
+     * behave like a stack pop: from `/shop` it returned to `/shop`, and from a deeper stack it
+     * went anywhere but Home. That mismatch is what the bug report named.
+     *
+     * `replace` rather than `push` because Home is a destination, not a step, and a deep-linked
+     * `/customization` has no history to go back through — `app/select.tsx` records the same.
+     */
+    assert.ok(/router\.replace\('\/home'\)/.test(SCREEN), 'the back control does not go to Home');
+    assert.ok(!/router\.canGoBack\(\)/.test(SCREEN), 'the back control still branches on history');
+    assert.ok(!/router\.back\(\)/.test(SCREEN), 'the back control still pops the stack');
     assert.ok(/glyph="house"/.test(SCREEN), 'the back affordance does not draw the house glyph');
   });
 
