@@ -24,6 +24,7 @@ import { INITIAL_OWNED_PARTNERS, INITIAL_OWNED_SKINS } from '@/state/cosmetics';
 import {
   PURCHASE_OUTCOME_KINDS,
   equip,
+  equipConfirmationMessage,
   equipMessage,
   owns,
   purchase,
@@ -321,6 +322,26 @@ describe('the messages', () => {
     assert.notEqual(equipMessage({ ok: false, reason: 'not-owned' }), null);
     assert.notEqual(equipMessage({ ok: false, reason: 'unknown-item' }), null);
     assert.ok(equipMessage({ ok: false, reason: 'not-owned' })?.includes('Shop'));
+  });
+
+  test('the Shop pop-up’s equip confirmation names the item, and a refusal keeps its own words', () => {
+    /*
+     * The pop-up has no selected-state ring, so a silent success there is indistinguishable from
+     * the button doing nothing — the reported "the equip button doesn't actually work". This line
+     * is the evidence, and the refusal half is delegated so the two screens cannot disagree about
+     * why an equip failed.
+     */
+    const ok = equipConfirmationMessage({ ok: true, profile: profile() }, 'Pip');
+    assert.ok(ok.includes('Pip'), `"${ok}" does not name the item`);
+    assert.equal(
+      equipConfirmationMessage({ ok: false, reason: 'not-owned' }, 'Pip'),
+      equipMessage({ ok: false, reason: 'not-owned' }),
+      'a refused equip was reworded rather than delegated',
+    );
+    assert.equal(
+      equipConfirmationMessage({ ok: false, reason: 'unknown-item' }, 'banana'),
+      equipMessage({ ok: false, reason: 'unknown-item' }),
+    );
   });
 
   test('the pop-up’s button says the price, Equip, or SOLD', () => {

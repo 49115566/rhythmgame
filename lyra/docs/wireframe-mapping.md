@@ -619,13 +619,17 @@ every preview at 60 Hz while a thumb is down.
 
 ### Skin Detail pop-up — `/shop-item` → `wireframes/08_skin_detail_popup.json`
 
-**What moved.** Three:
+**What moved.** Four:
 
 1. **The flavour box grows from 3 % to 5 % tall** (`y: 36 → 41`), keeping the spec's top and
    width exactly.
 2. **A deep link to a sold-out item renders `SOLD`**, and pressing it answers with the
    `sold-out` toast rather than being inert.
-3. **This pop-up is one of three modals built with two different mechanisms** — see below.
+3. **The confirm button equips an item the player owns**, rather than attempting a second
+   purchase. This is a bug fix, recorded because it changes the button's *meaning*, not just its
+   action: the label has read `Equip` for an owned item since milestone 2, while the press still
+   called `purchaseItem` and answered `already-owned`.
+4. **This pop-up is one of three modals built with two different mechanisms** — see below.
 
 **Why.**
 
@@ -638,6 +642,12 @@ every preview at 60 Hz while a thumb is down.
   ownership; that is milestone 2's decision about an item with no shelf entry, not this screen's
   to change. Pressing answers with the `sold-out` toast, which is true — the alternative, a button
   that reads `SOLD` and cannot be pressed, is a dead control on a screen the player can reach.
+- The equip: a button whose word is `Equip` and whose effect is nothing is the reported defect, and
+  the "do not pre-empt milestone 10" reason the old header gave has expired — Customization has
+  owned the equip write since milestone 10, and this screen now calls the same `store.equipItem`.
+  The branch is *owned and for sale*, not merely owned, so a SOLD-but-owned skin (`primary`) still
+  produces the `sold-out` outcome the shelf promises. A confirmation toast is needed here and not
+  on Customization, because there is no ring on this screen to show that anything happened.
 - The modal split is **phase-6 plan risk 11**: `/pause` and `/shop-item` are `transparentModal`
   routes, while Settings' three-step delete chain is an in-screen overlay. Both are deliberate.
   The pop-up is a route because the Shop must stay **mounted** under it (plan **decision 4**), so

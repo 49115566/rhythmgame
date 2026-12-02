@@ -361,18 +361,40 @@ describe('the seams outside the kit each emit exactly what their task reads', ()
     // Task 3 completes on `tap{equip, refusal: undefined}` after `tap{purchase, refusal: undefined}`,
     // and the refusals are the economy's own return values. Both files tie their mapping to
     // `RefusalKind` by type, so a renamed refusal fails `typecheck` rather than producing an event
-    // the export cannot explain. The trade each file made is different and deliberate:
+    // the export cannot explain.
     //
-    // - `/customization` passes `result.reason` straight through, so its tie is inline.
-    // - `/shop-item` may not add a second `outcome.kind ===` comparison — `skinDetailScreen.test.ts`
-    //   pins exactly one, and it is the chime's — so its tie is a total table instead.
+    // **`/shop-item` is the file that can complete task 3 alone**, and that is the bug-fix pass's
+    // change: its button now equips an owned shelf item, so the buy→equip pair can both happen
+    // inside this one route. Its equip call takes `result.reason` through `satisfies RefusalKind`
+    // like `/customization`'s does — the two files share one tie for the same action — while its
+    // purchase call keeps the total-table tie, because the purchase outcome is a *kind* and
+    // `skinDetailScreen.test.ts` pins exactly one `outcome.kind ===` comparison (the chime's).
     const cases = [
-      { name: 'app/shop-item.tsx', source: SHOP_ITEM, control: 'KIT_CONTROLS.purchase', tie: 'satisfies Record<PurchaseOutcomeKind, RefusalKind | undefined>' },
-      { name: 'app/customization.tsx', source: CUSTOMIZATION, control: 'KIT_CONTROLS.equip', tie: 'satisfies RefusalKind' },
+      {
+        name: 'app/shop-item.tsx',
+        source: SHOP_ITEM,
+        controls: ['KIT_CONTROLS.purchase', 'KIT_CONTROLS.equip'],
+        ties: ['satisfies Record<PurchaseOutcomeKind, RefusalKind | undefined>', 'satisfies RefusalKind'],
+      },
+      {
+        name: 'app/customization.tsx',
+        source: CUSTOMIZATION,
+        controls: ['KIT_CONTROLS.equip'],
+        ties: ['satisfies RefusalKind'],
+      },
     ] as const;
-    for (const { name, source, control, tie } of cases) {
-      assert.ok(source.includes(`noteControl(\n      ${control},`), `${name} does not emit ${control}`);
-      assert.ok(source.includes(tie), `${name} does not tie its refusal to the record’s vocabulary`);
+    for (const { name, source, controls, ties } of cases) {
+      for (const control of controls) {
+        // The call's opening line only — a `noteControl(` directly above the control, at whatever
+        // indent the branch sits at, so a reformat does not read as a missing emitter.
+        assert.ok(
+          new RegExp(`noteControl\\(\\s*${control.replace('.', '\\.')}`).test(source),
+          `${name} does not emit ${control}`,
+        );
+      }
+      for (const tie of ties) {
+        assert.ok(source.includes(tie), `${name} does not tie its refusal to the record’s vocabulary`);
+      }
     }
     assert.ok(/import \{[^}]*KIT_CONTROLS[^}]*\} from '@\/telemetry\/testKit'/.test(SHOP_ITEM), 'app/shop-item.tsx retypes the control string');
     assert.ok(/import \{[^}]*KIT_CONTROLS[^}]*\} from '@\/telemetry\/testKit'/.test(CUSTOMIZATION), 'app/customization.tsx retypes the control string');

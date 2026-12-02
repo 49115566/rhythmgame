@@ -95,22 +95,35 @@
  * art rather than throwing (`shop.tsx:499` is the precedent), because a throw here would take the
  * whole modal down for a picture.
  *
- * # The purchase, and all five outcomes
+ * # The confirm button buys a shelf item, and equips one you own
  *
- * The price button always calls `store.purchaseItem(id)` — including on an item the profile
- * already owns — and answers with `purchaseMessage(outcome)`. That is the only reading in which
- * every one of `PURCHASE_OUTCOME_KINDS` stays reachable **from the screen**, which is this
- * milestone's stated gate:
+ * The label is always `purchaseActionLabel(profile, kind, id)`, which reads a price for an unowned
+ * shelf item and `Equip` for an owned one. The **action** now matches the word:
  *
- * - `purchased` → the chime plays, the toast confirms, and the button re-renders into its owned
- *   state from the store notification (no second navigation).
+ * - an owned, for-sale item calls `store.equipItem(item.kind, item.id)` and toasts
+ *   `equipConfirmationMessage`, because this pop-up has no ring to move and the button would
+ *   otherwise keep saying `Equip` with no evidence anything happened;
+ * - everything else calls `store.purchaseItem(id)`, exactly as before, and answers with
+ *   `purchaseMessage(outcome)`.
+ *
+ * Before this, the button called `purchaseItem` in **both** cases, so pressing `Equip` answered
+ * `already-owned` and changed nothing — the reported "the equip button doesn't actually work".
+ *
+ * `sold-out` stays reachable from the screen, and that is why the branch is "owned **and** for
+ * sale" rather than merely "owned": `primary` is SOLD *and* owned (see `state/cosmetics.ts`), so
+ * routing owned items to equip unconditionally would retire the one outcome this milestone's gate
+ * says must stay reachable. A SOLD card keeps refusing, which is what the shelf says it does.
+ *
+ * Every one of `PURCHASE_OUTCOME_KINDS` therefore still has a route from this screen:
+ *
+ * - `purchased` → any unowned shelf item; the chime plays, the toast confirms, and the button
+ *   re-renders into its owned state from the store notification (no second navigation).
  * - `insufficient` → the toast names both numbers ("need 10,000 · you have 123"); nothing is
  *   deducted and the button stays pressable.
- * - `already-owned` → the toast says so; the label has read `Equip` since the purchase landed.
- *   The button does **not** equip: equipping is milestone 10's screen, and writing
- *   `profile.equipped` from the Shop's pop-up would pre-empt its seam.
+ * - `already-owned` → unreachable through the button now (an owned, for-sale item equips instead),
+ *   and still reachable through `equip`, which is the outcome that *is* this screen's equip path.
  * - `sold-out` → a toast. Unreachable from a card that does not open, reachable by deep link
- *   (`primary`, `partner-two`), and answered rather than crashed.
+ *   (`primary`, and `default`/`mascot` which are on no shelf), and answered rather than crashed.
  * - `unknown-item` → the refusal card above; the toast is never reached.
  *
  * # The chime is the one audio thing here, and it owns as little as possible
@@ -136,11 +149,11 @@
  *
  * # What this file does not do
  *
- * No equip and no write to `profile.equipped` (milestone 10). No `NoteSprite` prop and no
- * `skinSkin` helper (milestone 10). No press-depth or sweep animation of its own — those live in
- * `PillButton` and `IconButton` now (milestone 12), so every button here inherits them without a
- * line in this file. The one motion this file owns beyond the preview-swap emphasis is the **hero
- * hand-off**: when the Shop's card passed its preview rect, a copy of the preview flies from that
+ * No `skinSkin` helper and no `NoteSprite` prop (milestone 10's). No press-depth or sweep
+ * animation of its own — those live in `PillButton` and `IconButton` now (milestone 12), so every
+ * button here inherits them without a line in this file. The one motion this file owns beyond the
+ * preview-swap emphasis is the **hero hand-off**: when the Shop's card passed its preview rect, a
+ * copy of the preview flies from that
  * rect to this pop-up's `preview_image` and hands off; a deep link has no rect and gets no flight,
  * which is the `parseHeroRect` fallback. No persistence
  * (phase 7). The hatch-and-slash treatment is a **third** local copy of a drawing `shop.tsx` and
@@ -170,13 +183,13 @@ import { NOTE_TYPES, type AtlasFrame } from '@/assets/types';
 import { CHARACTERS } from '@/render/characters/registry';
 import { useNoteSkinImage } from '@/render/NoteSprite';
 import { cosmeticFor, titleFor, type CosmeticItem } from '@/state/cosmetics';
-import { purchaseActionLabel, purchaseMessage } from '@/state/economy';
+import { equipConfirmationMessage, owns, purchaseActionLabel, purchaseMessage } from '@/state/economy';
 // A second statement rather than one more name in the brace above: `skinDetailScreen.test.ts`
 // (milestone 9's file, not this milestone's) pins that import line verbatim, and the type is only
 // needed for the refusal table below.
 import type { PurchaseOutcomeKind } from '@/state/economy';
 import type { ProfileState } from '@/state/profile';
-import { purchaseItem, snapshot, subscribe } from '@/state/store';
+import { equipItem, purchaseItem, snapshot, subscribe } from '@/state/store';
 import { KIT_CONTROLS } from '@/telemetry/testKit';
 import { noteControl, type RefusalKind } from '@/telemetry/store';
 import { IconButton, MenuCard, PillButton, Toast } from '@/ui/components';
@@ -455,29 +468,48 @@ export default function ShopItemRoute() {
   /* ------------------------------------------------------------------------ */
 
   /**
-   * Buy, and say what happened.
+   * Buy or equip, and say what happened.
    *
-   * The outcome is passed straight to `purchaseMessage`, which is total over the five kinds, so
-   * this screen cannot word an outcome differently from the economy. Only `purchased` needs a
-   * branch of its own, and it is for the sound rather than for the words.
+   * The label already reads `Equip` for an owned shelf item (`purchaseActionLabel`), so the action
+   * has to be an equip or the button is a lie — the reported "the equip button doesn't actually
+   * work". The branch is **owned and for sale**, not merely owned, so a SOLD-but-owned item
+   * (`primary`) keeps refusing with the shelf's own outcome; see the header.
    *
-   * The recorder gets the outcome too, as a **refusal** on the tap that caused it — this is phase
-   * 8's "every refusal" half, and task 3 of the Test Kit is its main reader: `purchased` is the
-   * accepted press (`refusal` omitted) and the other four are exactly
-   * `PURCHASE_OUTCOME_KINDS`'s failures. The mapping is `PURCHASE_REFUSAL` above rather than a
-   * second `===` here, so this stays the one place a kind is compared — see that constant.
+   * Both halves log through `KIT_CONTROLS`, and the two families are distinct on purpose: a
+   * purchase is `purchase` with the economy's refusal, an equip is `equip` with `EquipRefusal`'s
+   * two members. Test Kit task 3 ("buy, then equip") reads exactly that pair, so an equip that
+   * logged `purchase` would make the task unreachable while looking implemented.
+   *
+   * The chime is the only outcome-dependent branch, and it stays on `purchased`: an equip makes no
+   * sound on Customization either, and a second sound for the same action on a different screen is
+   * the kind of detail that reads as a bug.
    */
   const buy = useCallback(() => {
-    const outcome = purchaseItem(itemId);
     const resolved = cosmeticFor(itemId);
-    noteControl(
-      KIT_CONTROLS.purchase,
-      resolved === null ? itemId : resolved.title,
-      PURCHASE_REFUSAL[outcome.kind],
-    );
+    if (resolved === null) {
+      // Unreachable: `item` is already null-checked before the card renders. Handled through the
+      // same words a race would get rather than by a cast.
+      noteControl(KIT_CONTROLS.purchase, itemId, PURCHASE_REFUSAL['unknown-item']);
+      setToast(purchaseMessage({ kind: 'unknown-item', itemId }));
+      return;
+    }
+
+    if (resolved.price !== null && !resolved.soldOut && owns(app.profile, resolved.kind, resolved.id)) {
+      const result = equipItem(resolved.kind, resolved.id);
+      noteControl(
+        KIT_CONTROLS.equip,
+        resolved.title,
+        result.ok ? undefined : (result.reason satisfies RefusalKind),
+      );
+      setToast(equipConfirmationMessage(result, resolved.title));
+      return;
+    }
+
+    const outcome = purchaseItem(itemId);
+    noteControl(KIT_CONTROLS.purchase, resolved.title, PURCHASE_REFUSAL[outcome.kind]);
     setToast(purchaseMessage(outcome));
     if (outcome.kind === 'purchased') void playChime();
-  }, [itemId, playChime]);
+  }, [app.profile, itemId, playChime]);
 
   /** Toggle the preview and pulse it once. A toggle, not a one-way button: the state is visible. */
   const togglePreview = useCallback(() => {
