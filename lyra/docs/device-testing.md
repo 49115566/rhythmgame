@@ -12,6 +12,10 @@ because the device drew with Skia (§6).
 Related: `project-description.md` §5.1 (stack and known risks), §3.6 (art direction), and
 `phase-1-implementation-plan.md` (the milestone list this document belongs to).
 
+**A later section is not phase 1's:** §10 is phase 7's persistence script ("Persistence across
+restarts"), added by phase 7 milestone 7. Everything in §1–§9 is phase 1's record and is unchanged;
+a reader who came here for the save-file check can go straight to §10.
+
 ---
 
 ## 1. What this document proves, and what it does not
@@ -469,3 +473,169 @@ cd lyra && npx expo export --platform ios --output-dir dist
 `expo export` is the load-bearing one: it bundles the whole app graph offline, so a missing module, a broken
 route or an unresolvable asset fails here instead of during the session. `dist/` is git-ignored and is not a
 deliverable.
+
+---
+
+## 10. Persistence across restarts (phase 7)
+
+Added by phase 7 milestone 7. §§1–9 are phase 1's record and are untouched by this section.
+
+The save file lands in `src/persistence/`: `save.ts` is the format, the migration, the refusal handling
+and the write policy, `AsyncStorageAdapter.ts` is the one import of the native module, and `SaveHost.tsx`
+is the one component, mounted once in `app/_layout.tsx`. Everything in it that is a claim about *order*
+or *count* is `save.test.ts`'s (`cd lyra && npm test`). This section is the half no Node test can reach:
+**does the file actually survive Expo Go being killed?**
+
+### 10.1 What this proves, and what it does not
+
+A pass proves: on this iPhone, in this Expo Go build, coins, purchases, the equipped skin and partner,
+the eight settings and the daily mission set are what they were before a force-quit; and the delete
+chain leaves first launch behind on the next launch.
+
+Four things it explicitly does **not** prove:
+
+- **A kill inside a storage write.** The `AppState` `'background'`/`'inactive'` flush *starts* the write
+  immediately rather than waiting out the 400 ms coalescing window, but `AsyncStorage.setItem` completes
+  later. A force-quit inside that latency still loses the last change. `save.test.ts` claims only
+  "immediate, not deferred to the window", and this script cannot say more than that either.
+- **The corrupt-save path.** There is no import route: "Export save data" copies *out* to the clipboard
+  and nothing pastes *in*, so a tester cannot manufacture a payload this build refuses. That case —
+  refuse, keep first launch, do not overwrite until the player changes something — is `save.test.ts`'s,
+  and its only device-visible symptom is named in §10.7.
+- **Android**, and **an installable build**. Both are out of scope for the whole project (§1).
+- **Anything about a second phone, iOS version or Expo Go build.** One device, one build, one verdict.
+
+### 10.2 Prerequisites
+
+1. Walk §3's checklist first. Expo Go current, same Wi-Fi, ringer off, Low Power Mode off.
+2. **Auto-lock at 2 minutes or more** matters more here than in §2: a screen lock mid-script is a
+   backgrounding event, and this script's whole subject is what a backgrounding event writes.
+3. `cd lyra && npm test` green, and `cd lyra && npm run deps:check` passing at
+   `@react-native-async-storage/async-storage` 2.2.0 — the one new native dependency this phase added.
+4. Metro's terminal visible. Two lines from the save's console output are worth watching for:
+   `[lyra] save refused (<reason>); starting at first launch` and `[lyra] save write failed`.
+
+### 10.3 Establish a known state
+
+Write these down; every later step compares against them.
+
+1. From Home, open the **profile sheet** (the level button). Record **`LV 21`** and the coin pill's
+   **`10,123`**. Every song row reads `—` on a genuinely fresh install.
+2. Open **Settings**. Record **Note Speed `11.0`**, **Mascot `On`**, and both volumes.
+3. Open **Rewards**. On a fresh launch this shows the **refusal card** — "no reward to show" — because a
+   reward is paid once by a finished run (`app/rewards.tsx` returns `<RewardsRefusal />` when
+   `reward() === null`). Mission rows are therefore **not readable yet**. That is expected, not a bug,
+   and it is why §10.5 exists.
+
+If step 1 does not read 10,123 / LV 21, the device already holds a save from an earlier session. That is
+fine for §10.3–§10.5, but the wipe in §10.8 must then start from Delete account, or the result will not
+be distinguishable from what was already there.
+
+### 10.4 Spend, equip, change a setting
+
+1. **Shop → Pastel (5,000) → confirm.** The coin pill on the Shop should read **`5,123`** and Pastel's
+   card should switch from a price to owned.
+2. **Customization → Pastel → equip.** Pastel is now the selected skin card. Leave the partner alone.
+3. **Settings → Note Speed → `+` down to `12.0`.**
+
+All three of those went through the store, so the writer has already queued at least three writes; each
+one lands within 400 ms of the last change. Wait a beat before the next step so the debounce is not the
+thing under test.
+
+### 10.5 Play one song, and record what a run pays
+
+1. **Song Select → any song → play it through** (or fail it — a failed run earns 0 coins and records no
+   best, which is its own useful variant, but do the clearing run first).
+2. **Results** is the run's: the counts sum to the note count, and the grade letter and stamp are real.
+3. **Results → Rewards.** Record **three things**:
+   - the coin balance the Rewards coin panel shows;
+   - the `+N` XP label;
+   - the three mission rows' `(progress/target)` captions. **This is the only place they are visible
+     before the process dies** — write them down character for character.
+
+Do **not** try to predict the new balance. A run credits coins for the grade and a full combo and may
+also pay a 100-coin completion bonus for a mission that flipped to complete, so the arithmetic is not
+`5,123 + something you can guess`. Record, then compare.
+
+### 10.6 The two checks, in this order — Reload proves the read, force-quit proves the write
+
+**Check A — Reload (the read path).** Expo Go's dev menu → **Reload**.
+
+The bundle restarts and `SaveHost` reads `lyra.save`. If what you recorded in §10.4–§10.5 is all back,
+then **the file exists, parses, and hydrates**. This proves nothing yet about a force-quit: Reload is a
+graceful restart and the previous process had time to finish every write.
+
+**Check B — force-quit (the write path).** Swipe up into the app switcher and swipe Expo Go away. Open
+Expo Go and load the project from the same dev server again.
+
+This is the check the milestone exists for. Verify, against your recorded values:
+
+| What to check | Where | Expected |
+|---|---|---|
+| Coins | Home → profile sheet | the balance you recorded in §10.5, unchanged |
+| Level | Home → profile sheet | whatever §10.5 showed — a run may have crossed a level |
+| Best score | Home → profile sheet, the song you played | `<score> · <grade>` for that song, `—` for every other row |
+| Equipped skin | Customization | Pastel selected; the partner unchanged |
+| Note speed | Settings | `12.0` |
+| Mascot and volumes | Settings | `On`, and the volumes you recorded |
+| Missions | Rewards, **after playing one more short run** | the three `(progress/target)` captions match §10.5's |
+
+**The missions row needs that extra run, and the script says so out loud.** `/rewards` refuses without a
+`RunReward` (`app/rewards.tsx`: `if (reward === null || card === null) return <RewardsRefusal />`), so
+immediately after a relaunch it shows the refusal card regardless of how perfectly the missions were
+saved. Play one short run — a quit leaves no card at all, so play it through or fail it — then open
+Rewards and read the captions. They match §10.5's **provided the local day key has not changed**; see
+the midnight row in §10.7.
+
+### 10.7 What a failure looks like
+
+| Symptom | What it means | What to do |
+|---|---|---|
+| Coins back at `10,123` after relaunch, everything at first launch, and Metro shows `save refused (…)` | The write landed but this build cannot read it — or never wrote and the file is from an older build. The reason names which: `not-json`, `not-an-object`, `unknown-version`, `bad-shape`. | Read the reason first. `unknown-version` is a bundle mismatch (wrong build on the phone); `bad-shape` is a payload written by a different build. Record it verbatim in §10.9 and re-run from §10.3. |
+| Coins back at `10,123`, no refusal line, and the device had a save before this session | The read found nothing: the write genuinely never happened. | Check Metro for `save write failed`. If there is none, the store subscription is the suspect — record it, it is a real bug. |
+| Coins changed but the purchase is gone, or the skin is back to Default while the coins are lower | A partial write, or a write of a **stale** payload: the debounce kept something older than the state on screen. | Record both numbers exactly. This is the class of bug the coalescing tests are about. |
+| The app opens at first launch **only after a force-quit**, never after Reload | The read path works and the write path does not — a different bug from the rows above. | Record which of Reload / force-quit failed. That distinction is the whole diagnosis. |
+| Missions reset but coins and everything else kept | Almost certainly midnight passed in the device's **local** day. The set is daily by design. | Confirm the time. If it is not near midnight, record it as a real failure. |
+| Rewards shows the refusal card right after a relaunch | Expected. Restarting the process clears `sessionStore`'s reward slot, which is per-run, not per-save. | Play one short run, then check the captions. |
+
+### 10.8 The wipe: Delete account, then relaunch
+
+1. **Settings → Delete account.** Three steps: "Delete account?", then "Are you sure?", then type
+   `DELETE` (the field capitalises; case and surrounding spaces are forgiven, spelling is not). The
+   destructive press is disabled until the word matches.
+2. Confirm. The toast reads **"Account deleted. Everything is back to first launch."** and after about
+   900 ms the app returns to `/`. The screen behind the toast already shows first-launch values — a
+   second confirmation, and the one the tester sees first.
+3. **Force-quit Expo Go, then relaunch.** This is the half that matters: the wipe reaches the store
+   immediately, but only the writer's subscription puts it on disk.
+4. Verify: **`10,123`** coins, **`LV 21`**, **Default** equipped, note speed **`11.0`**, mascot **`On`**,
+   every song row **`—`**, and **exactly one ticked mission** on Rewards (which refuses until you play
+   once — the same rule as §10.6).
+
+**Clear local cache must NOT wipe the save**, and checking that is cheap: **Settings → Clear local
+cache**, read the toast ("Local cache cleared: the run snapshot, pending command and result card."),
+then force-quit and relaunch. Coins, purchases, skin and settings must **all still be there**. A
+clear-cache that returned the app to 10,123 would be the most expensive bug in that screen, which is why
+`save.test.ts` pins it twice — once at the session level with a removal-recording store, once by scanning
+`app/settings.tsx`'s comment-stripped live code for `SAVE_KEY`, `removeItem`, `asyncStorageStore` and
+`AsyncStorage`.
+
+One accepted, documented limitation: the delete chain waits 900 ms before `router.replace('/')`, which is
+comfortably longer than the 400 ms coalescing window, so the ordinary path lands. A hard kill inside the
+first 400 ms after confirming does not, and there is no flush seam from the screen to close it — a seam
+would need a session singleton that `SaveHost.tsx` deliberately does not expose.
+
+### 10.9 What to record
+
+In the session log, one row per check, in §5.2's shape:
+
+```
+save across restart: PASS|FAIL — <the coins/level/skin/speed values, before and after>
+delete wipes:        PASS|FAIL — <coins/level/skin/missions after the relaunch>
+clear-cache keeps:   PASS|FAIL — <whether the profile survived a clear-cache and relaunch>
+network:             LAN|tunnel
+```
+
+The `(progress/target)` captions from §10.5 and §10.6 are the only place mission persistence is visible,
+so paste them as recorded rather than summarised.
+

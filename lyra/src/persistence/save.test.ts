@@ -1,5 +1,5 @@
 /**
- * The save file — phase 7, milestone 6.
+ * The save file — phase 7, milestones 6 and 7.
  *
  * The milestone's gate. Every claim here is about an ordering or a count, which is why none of them
  * is provable on a screenshot:
@@ -12,11 +12,25 @@
  *   here and is silent when it happens;
  * - ten schedules inside the window are one write of the last payload, so a slider drag is not a
  *   disk write per frame;
- * - `flush()` writes immediately, and a failed write warns instead of throwing.
+ * - `flush()` writes immediately, and a failed write warns instead of throwing;
+ * - **milestone 7** — the lifecycle flush: a `'background'`/`'inactive'` event writes a pending
+ *   payload without waiting out the window, `'active'` does not, the listener is not installed until
+ *   the read resolves, and `stop()` removes it. The claim is "immediate, not deferred to the
+ *   debounce"; it is **not** "a force-quit cannot lose the write", which no Node test can say and
+ *   which the phone script in `docs/device-testing.md` is for;
+ * - **milestone 7** — a refused save is not overwritten until the player changes something, and then
+ *   a valid payload replaces it;
+ * - **milestone 7** — the delete chain's reset reaches the **file**: asserted through `parseSave` of
+ *   the stored string, not through `saveData()`, so the claim is about what a relaunch reads;
+ * - **milestone 7** — clear-cache never removes `SAVE_KEY`, at the session level and in the screen's
+ *   own live code, because that button is the one place this milestone could delete a purchase;
+ * - **milestone 7** — a restart simulated as two sessions over one storage: what A wrote is what B
+ *   reads.
  *
- * The three source scans at the end are the ones that rot silently: **no file in this directory but
+ * The source scans at the end are the ones that rot silently: **no file in this directory but
  * `AsyncStorageAdapter.ts` may mention `async-storage`**, `save.ts`/`storage.ts` must import nothing
- * from a device, and `app/_layout.tsx` must mount `<SaveHost />` once and before `<Stack>`.
+ * from a device, `AppState` belongs to `SaveHost.tsx` alone, and `app/_layout.tsx` must mount
+ * `<SaveHost />` once and before `<Stack>`.
  *
  * They read **text**, never a module: importing `AsyncStorageAdapter.ts` or `SaveHost.tsx` under
  * `tsx --test` throws on the missing native module and would take the whole suite down with it.
@@ -27,10 +41,31 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, test } from 'node:test';
 
+import { NOTE_SPEED_DEFAULT } from '@/game/tuning';
 import { dayKeyOf } from '@/state/missions';
-import { resetToFirstLaunch, saveData, SAVE_SCHEMA_VERSION, type SaveData } from '@/state/store';
+import { INITIAL_COINS } from '@/state/profile';
+import {
+  equipItem,
+  hydrateFrom,
+  purchaseItem,
+  resetToFirstLaunch,
+  saveData,
+  setSetting,
+  snapshot,
+  subscribe,
+  SAVE_SCHEMA_VERSION,
+  type SaveData,
+} from '@/state/store';
 
-import { SAVE_KEY, createSaveSession, migrate, parseSave, serializeSave, type SaveStore } from './save';
+import {
+  FLUSH_APP_STATES,
+  SAVE_KEY,
+  createSaveSession,
+  migrate,
+  parseSave,
+  serializeSave,
+  type SaveStore,
+} from './save';
 import { createMemoryStore, type MemoryStore } from './storage';
 
 /* -------------------------------------------------------------------------- */
@@ -119,6 +154,60 @@ function gatedStorage(initial: string | null): { storage: MemoryStore; release()
       },
     },
     release: () => release(),
+  };
+}
+
+/**
+ * A stand-in for `react-native`'s `AppState`, in the shape `save.ts` asks for.
+ *
+ * A plain emitter, because the whole point of the injected `subscribeAppState` option is that the
+ * lifecycle policy is drivable in Node with no device: a test can say "the app was backgrounded"
+ * without an app. `listeners()` is how "the listener is not installed before the read resolves" and
+ * "`stop()` removes it" become counts rather than comments.
+ */
+type FakeAppState = {
+  subscribe: (listener: (state: string) => void) => () => void;
+  emit(state: string): void;
+  listeners: () => number;
+};
+
+function fakeAppState(): FakeAppState {
+  const listeners = new Set<(state: string) => void>();
+  return {
+    subscribe: (listener: (state: string) => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    emit: (state: string) => {
+      for (const listener of listeners) listener(state);
+    },
+    listeners: () => listeners.size,
+  };
+}
+
+/**
+ * A storage that records every key it was asked to remove — the clear-cache guard's instrument.
+ *
+ * `createMemoryStore` already has `removeItem`; what this adds is the *record*, so "clear-cache never
+ * removes `SAVE_KEY`" can be asserted as "nothing was removed" rather than inferred from the key
+ * still being present (a delete-then-rewrite would leave the key present and the purchases gone).
+ */
+type RemovalRecordingStore = MemoryStore & { removed: readonly string[] };
+
+function removalRecordingStore(): RemovalRecordingStore {
+  const inner = createMemoryStore();
+  const removed: string[] = [];
+  return {
+    ...inner,
+    removeItem: (key: string) => {
+      removed.push(key);
+      return inner.removeItem(key);
+    },
+    get removed() {
+      return removed;
+    },
   };
 }
 
@@ -353,15 +442,379 @@ describe('load()', () => {
     session.stop();
   });
 
-  test('a refused save keeps first launch and hydrates nothing', async () => {
+  test('a refused save keeps first launch, hydrates nothing, and is overwritten only by a real change', async () => {
     const storage = createMemoryStore({ [SAVE_KEY]: '{"saveSchemaVersion": 99}' });
     const store = fakeStore(aSave());
-    const session = createSaveSession({ storage, store, now: () => NOW_MS });
+    const session = createSaveSession({ storage, store, now: () => NOW_MS, delayMs: 5 });
 
     assert.deepEqual(await session.load(), { ok: false, reason: 'unknown-version' });
     assert.equal(store.hydrations.length, 0, 'a save this build cannot read was adopted anyway');
     assert.equal(storage.writeCount(), 0, 'and it was overwritten before the player changed anything');
+
+    // The second half, and the milestone-7 claim: the refusal is not permanent. The corrupt payload
+    // survives until the player *does* something, and then a valid one replaces it.
+    await wait(30);
+    assert.equal(storage.writeCount(), 0, 'the refusal wrote after the window closed, with nothing pending');
+    assert.equal(storage.peek(SAVE_KEY), '{"saveSchemaVersion": 99}', 'the corrupt payload was replaced');
+
+    store.set(aSave());
+    store.notify();
+    await wait(30);
+
+    assert.equal(storage.writeCount(), 1, 'a player-initiated change after a refusal did not write');
+    const reparsed = parseSave(storage.peek(SAVE_KEY) ?? '', NOW_MS);
+    assert.ok(reparsed.ok, reparsed.ok ? '' : `the replacing save was itself refused: ${reparsed.reason}`);
+    assert.equal(reparsed.save.profile.coins, INITIAL_COINS, 'the replacing save is not first launch');
     session.stop();
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* The lifecycle flush — phase 7, milestone 7                                 */
+/* -------------------------------------------------------------------------- */
+
+describe('the AppState flush', () => {
+  test('FLUSH_APP_STATES is the set of states that mean "leaving"', () => {
+    // Asserted as a set rather than left as a literal inside the callback, so "which transitions
+    // count as leaving" is a reviewable claim. `background` is the one that matters; `inactive`
+    // fires first on iOS and is therefore one earlier safety point for free.
+    assert.deepEqual([...FLUSH_APP_STATES].sort(), ['background', 'inactive']);
+    assert.ok(!(FLUSH_APP_STATES as readonly string[]).includes('active'), 'a return to the app flushes');
+  });
+
+  test('a background event writes a pending payload without waiting out the window', async () => {
+    const storage = createMemoryStore();
+    const store = fakeStore(aSave());
+    const appState = fakeAppState();
+    // A window far longer than the test: a write that lands can only be the flush's.
+    const session = createSaveSession({
+      storage,
+      store,
+      now: () => NOW_MS,
+      delayMs: 60_000,
+      subscribeAppState: appState.subscribe,
+    });
+    await session.load();
+
+    const save = aSave({ missionsDay: YESTERDAY });
+    session.schedule(save);
+    assert.equal(storage.writeCount(), 0, 'the schedule wrote before the window closed');
+
+    appState.emit('background');
+    // One turn of the timer queue: `flush()` starts the write synchronously and the fake storage
+    // resolves immediately. Deliberately not `wait(delayMs)` — the point is that the write does not
+    // wait for the window. (This proves "immediate, not deferred"; it does not claim a force-quit
+    // inside `setItem`'s own latency is safe. Nothing headless can.)
+    await wait(0);
+
+    assert.equal(storage.writeCount(), 1, 'a background event did not write the pending payload');
+    assert.equal(storage.peek(SAVE_KEY), serializeSave(save));
+    session.stop();
+  });
+
+  test('inactive also flushes — the earlier of iOS’s two leaving events', async () => {
+    const storage = createMemoryStore();
+    const store = fakeStore(aSave());
+    const appState = fakeAppState();
+    const session = createSaveSession({
+      storage,
+      store,
+      now: () => NOW_MS,
+      delayMs: 60_000,
+      subscribeAppState: appState.subscribe,
+    });
+    await session.load();
+
+    session.schedule(aSave({ missionsDay: YESTERDAY }));
+    appState.emit('inactive');
+    await wait(0);
+
+    assert.equal(storage.writeCount(), 1);
+    session.stop();
+  });
+
+  test('active writes nothing — the return to the app is not a leaving event', async () => {
+    const storage = createMemoryStore();
+    const store = fakeStore(aSave());
+    const appState = fakeAppState();
+    const session = createSaveSession({
+      storage,
+      store,
+      now: () => NOW_MS,
+      delayMs: 60_000,
+      subscribeAppState: appState.subscribe,
+    });
+    await session.load();
+
+    session.schedule(aSave());
+    appState.emit('active');
+    await wait(20);
+
+    assert.equal(storage.writeCount(), 0, 'a return to the foreground wrote');
+    session.stop();
+  });
+
+  test('a background event with nothing pending writes nothing', async () => {
+    // A backgrounded idle app must not churn a disk write per lock/unlock cycle. This is also why
+    // `'inactive'` arriving after `'background'` is free rather than a second write.
+    const storage = createMemoryStore({ [SAVE_KEY]: serializeSave(aSave()) });
+    const store = fakeStore(aSave());
+    const appState = fakeAppState();
+    const session = createSaveSession({
+      storage,
+      store,
+      now: () => NOW_MS,
+      delayMs: 60_000,
+      subscribeAppState: appState.subscribe,
+    });
+    await session.load();
+
+    appState.emit('background');
+    appState.emit('inactive');
+    await wait(20);
+
+    assert.equal(storage.writeCount(), 0, 'a background event with nothing pending wrote');
+    session.stop();
+  });
+
+  test('the listener is not installed until load() has resolved', async () => {
+    // The exact mirror of the store-subscription test above, and for the same reason: the listener
+    // is a second writer, so it must sit behind the same `loaded` guard.
+    const save = aSave();
+    const gated = gatedStorage(serializeSave(save));
+    const store = fakeStore(save);
+    const appState = fakeAppState();
+    const session = createSaveSession({
+      storage: gated.storage,
+      store,
+      now: () => NOW_MS,
+      subscribeAppState: appState.subscribe,
+    });
+
+    const loading = session.load();
+    assert.equal(appState.listeners(), 0, 'the lifecycle listener was installed before the read resolved');
+
+    gated.release();
+    await loading;
+    assert.equal(appState.listeners(), 1, 'the lifecycle listener was never installed');
+
+    session.stop();
+    assert.equal(appState.listeners(), 0, 'stop() left the lifecycle listener attached');
+  });
+
+  test('stop() removes the listener, so a remount cannot double-flush', async () => {
+    // React 19's development effects are double-invoked: create, stop, create. A listener left
+    // behind by the stopped session would flush a session nobody owns.
+    const storage = createMemoryStore();
+    const store = fakeStore(aSave());
+    const appState = fakeAppState();
+    const session = createSaveSession({
+      storage,
+      store,
+      now: () => NOW_MS,
+      delayMs: 60_000,
+      subscribeAppState: appState.subscribe,
+    });
+    await session.load();
+    assert.equal(appState.listeners(), 1);
+
+    session.stop();
+    assert.equal(appState.listeners(), 0, 'stop() did not remove the lifecycle listener');
+
+    // And an event after the stop is inert rather than a write from a dead session.
+    appState.emit('background');
+    await wait(20);
+    assert.equal(storage.writeCount(), 0, 'a stopped session still flushed');
+  });
+
+  test('a session with no lifecycle source behaves exactly as it always did', async () => {
+    // The option is optional: every call in this file that predates milestone 7 omits it, so the
+    // absence must be a supported arrangement rather than a missing dependency.
+    const storage = createMemoryStore();
+    const store = fakeStore(aSave());
+    const session = createSaveSession({ storage, store, now: () => NOW_MS, delayMs: 5 });
+    await session.load();
+
+    session.schedule(aSave());
+    await wait(30);
+    assert.equal(storage.writeCount(), 1);
+    session.stop();
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* The wipe — the delete chain reaches the file                               */
+/* -------------------------------------------------------------------------- */
+
+describe('the delete chain persists', () => {
+  test('resetToFirstLaunch writes first-launch state, proved through parseSave of the file', async () => {
+    // The real store, not `fakeStore`: the claim is that the store's own notification is what the
+    // writer persists, and a fake notifying on command would prove nothing about the chain.
+    //
+    // `node:test` runs a file's tests sequentially, so seeding and consuming the singleton here is
+    // safe. Each test in this block calls `resetToFirstLaunch` at its own start anyway, so the
+    // ordering is a convenience rather than a dependency — said out loud because a future
+    // `--test-concurrency` change would break it.
+    resetToFirstLaunch(NOW_MS);
+
+    // A save the player has played: Pastel bought and equipped, coins spent, a setting moved.
+    const base = aSave();
+    const seeded: SaveData = {
+      ...base,
+      profile: {
+        ...base.profile,
+        coins: 5123,
+        ownedSkins: [...base.profile.ownedSkins, 'pastel'],
+        equipped: { ...base.profile.equipped, skin: 'pastel' },
+      },
+      settings: { ...base.settings, noteSpeed: 12 },
+    };
+    const storage = createMemoryStore({ [SAVE_KEY]: serializeSave(seeded) });
+    const session = createSaveSession({
+      storage,
+      store: { saveData, subscribe, hydrateFrom },
+      now: () => NOW_MS,
+      delayMs: 5,
+    });
+
+    assert.deepEqual(await session.load(), { ok: true, source: 'stored' });
+    assert.equal(snapshot().profile.coins, 5123, 'the seeded save was not hydrated');
+    assert.equal(snapshot().profile.equipped.skin, 'pastel');
+
+    resetToFirstLaunch(NOW_MS);
+    await wait(30);
+
+    // Through the parser, not `saveData()`: the claim is about what a relaunch *reads*, and an
+    // assertion on the live object would pass even if the write never happened.
+    const parsed = parseSave(storage.peek(SAVE_KEY) ?? '', NOW_MS);
+    assert.ok(parsed.ok, parsed.ok ? '' : `the wiped save is itself refused: ${parsed.reason}`);
+    assert.equal(parsed.save.profile.coins, INITIAL_COINS, 'the file still holds the spent balance');
+    assert.equal(parsed.save.profile.level, 21, 'the file is not back at LV 21');
+    assert.equal(parsed.save.profile.equipped.skin, 'default', 'the file still has Pastel equipped');
+    assert.deepEqual([...parsed.save.profile.ownedSkins], ['default', 'primary'], 'the purchases survived');
+    assert.equal(parsed.save.settings.noteSpeed, NOTE_SPEED_DEFAULT, 'the note speed did not reset');
+    assert.equal(parsed.save.settings.mascot, true, 'the mascot reset the wrong way');
+    // A valid day key, and today's: a reset that left the old key would write a save whose missions
+    // belong to a day that is not the date it was written.
+    assert.match(parsed.save.missionsDay, /^\d{4}-\d{2}-\d{2}$/);
+    assert.equal(parsed.save.missionsDay, TODAY);
+    // The sketch's one ticked mission, from `MISSION_CHECKED_AT_FIRST_LAUNCH`.
+    assert.deepEqual(
+      parsed.save.missions.filter(mission => mission.complete).map(mission => mission.id),
+      ['hit-notes'],
+    );
+
+    session.stop();
+    resetToFirstLaunch(NOW_MS);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Clear-cache never removes the save                                         */
+/* -------------------------------------------------------------------------- */
+
+describe('clear-cache cannot delete a save', () => {
+  test('a whole session cycle removes nothing', async () => {
+    // `storage.ts`'s header warns about `AsyncStorage.clear()`: it is the call that would delete a
+    // tester's purchases. This is the session-level half of the guard — nothing in the policy's own
+    // lifecycle removes a key, and the save is still there at the end.
+    const storage = removalRecordingStore();
+    const store = fakeStore(aSave());
+    const appState = fakeAppState();
+    const session = createSaveSession({
+      storage,
+      store,
+      now: () => NOW_MS,
+      delayMs: 5,
+      subscribeAppState: appState.subscribe,
+    });
+    await session.load();
+
+    session.schedule(aSave());
+    await session.flush();
+    appState.emit('background');
+    await wait(20);
+    session.stop();
+
+    assert.deepEqual([...storage.removed], [], `the session removed: ${storage.removed.join(', ')}`);
+    assert.ok(storage.keys().includes(SAVE_KEY), 'the save key is gone after a session cycle');
+    assert.equal(storage.peek(SAVE_KEY), serializeSave(aSave()), 'the save key holds something else');
+  });
+
+  test('app/settings.tsx’s live code never names the save or a removal', () => {
+    // The screen-level half. `settingsScreen.test.ts` established the idiom — strip the comments,
+    // then scan — because this file's prose legitimately names `AsyncStorage` and the save file in
+    // the explanation of why the screen does not use them. The rule is about code, not prose.
+    const source = readFileSync(new URL('../../app/settings.tsx', import.meta.url), 'utf8');
+    const live = stripComments(source);
+    assert.ok(live.length > 6000, `app/settings.tsx stripped to ${live.length} chars — stripper broken?`);
+
+    for (const forbidden of ['SAVE_KEY', 'removeItem', 'asyncStorageStore', 'AsyncStorage']) {
+      assert.ok(!live.includes(forbidden), `app/settings.tsx’s live code mentions ${forbidden}`);
+    }
+
+    // And the handler still does exactly one thing: hand the run store to `clear()`.
+    const start = live.indexOf('const clearCache = useCallback');
+    assert.ok(start !== -1, 'clear-cache is no longer a useCallback');
+    const body = live.slice(start, live.indexOf('}, []', start));
+    assert.ok(/clearSessionStore\(\);/.test(body), 'clear-cache no longer clears the session store');
+    assert.ok(!/await|\.then\(/.test(body), 'clear-cache became asynchronous, so it may now reach storage');
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* The restart, simulated — two sessions over one storage                     */
+/* -------------------------------------------------------------------------- */
+
+describe('a relaunch is a read', () => {
+  test('what one session wrote, the next session loads', async () => {
+    // The cheapest honest "a relaunch is a read" claim available headlessly: two sessions and one
+    // storage, with a `resetToFirstLaunch()` between them standing in for the process dying. The
+    // phone script in `docs/device-testing.md` is what confirms this for real; this is what makes
+    // that script a confirmation rather than the only evidence.
+    resetToFirstLaunch(NOW_MS);
+    const storage = createMemoryStore();
+
+    const first = createSaveSession({
+      storage,
+      store: { saveData, subscribe, hydrateFrom },
+      now: () => NOW_MS,
+      delayMs: 5,
+    });
+    assert.deepEqual(await first.load(), { ok: true, source: 'first-launch' });
+
+    // A player's session: buy Pastel, equip it, move a setting.
+    assert.equal(purchaseItem('pastel').kind, 'purchased');
+    equipItem('skin', 'pastel');
+    setSetting('noteSpeed', 12);
+    const coins = snapshot().profile.coins;
+    assert.notEqual(coins, INITIAL_COINS, 'the purchase did not move the balance');
+
+    await first.flush();
+    first.stop();
+
+    // Process death: the stored string survives, the memory does not.
+    resetToFirstLaunch(NOW_MS);
+    assert.equal(snapshot().profile.coins, INITIAL_COINS, 'the reset did not clear the live store');
+
+    const second = createSaveSession({
+      storage,
+      store: { saveData, subscribe, hydrateFrom },
+      now: () => NOW_MS,
+      delayMs: 5,
+    });
+    assert.deepEqual(await second.load(), { ok: true, source: 'stored' });
+
+    assert.equal(snapshot().profile.coins, coins, 'the second session did not read the balance back');
+    assert.equal(snapshot().profile.equipped.skin, 'pastel', 'the equipped skin did not survive');
+    assert.equal(snapshot().settings.noteSpeed, 12, 'the note speed did not survive');
+    assert.ok(snapshot().profile.ownedSkins.includes('pastel'), 'the purchase did not survive');
+    // The stored day is today's, so the hydrated set is the one that was written rather than a
+    // rolled-over one — the rollover itself is `store.test.ts`'s claim, not this file's.
+    assert.equal(snapshot().missionsDay, TODAY);
+
+    second.stop();
+    resetToFirstLaunch(NOW_MS);
   });
 });
 
@@ -562,6 +1015,25 @@ describe('createMemoryStore', () => {
 const PERSISTENCE_DIRECTORY = fileURLToPath(new URL('.', import.meta.url));
 const LAYOUT_SOURCE = readFileSync(new URL('../../app/_layout.tsx', import.meta.url), 'utf8');
 
+/**
+ * A file's live code: block comments, then line comments, removed.
+ *
+ * `settingsScreen.test.ts`'s idiom, reused here for the same reason it exists there: a file whose
+ * *prose* names the thing it must not *use* cannot be scanned as raw text. `save.ts` discusses
+ * `AppState` at length and `app/settings.tsx` discusses `AsyncStorage` at length — both correctly —
+ * so a raw-text scan would forbid explaining the boundary it is checking.
+ */
+function stripComments(source: string): string {
+  const withoutBlocks = source.replace(/\/\*[\s\S]*?\*\//g, '\n');
+  return withoutBlocks
+    .split('\n')
+    .map(line => {
+      const index = line.indexOf('//');
+      return index === -1 ? line : line.slice(0, index);
+    })
+    .join('\n');
+}
+
 describe('the device boundary is one file deep', () => {
   test('AsyncStorageAdapter.ts is the only module whose imports reach async-storage', () => {
     const files = readdirSync(PERSISTENCE_DIRECTORY).filter(
@@ -599,6 +1071,40 @@ describe('the device boundary is one file deep', () => {
         assert.ok(!/assets\/registry/.test(specifier), `${file} reaches the asset registry`);
       }
     }
+  });
+
+  test('AppState belongs to SaveHost.tsx alone', () => {
+    // The lifecycle listener is a writer, so it has to sit behind `save.ts`'s `loaded` guard; that is
+    // why the *policy* is in `save.ts` and only the adapter is in the host. The other direction is
+    // what this pins: the three Node-loadable modules must not reach for the device API, because a
+    // `react-native` import there would take the whole suite down at load time.
+    //
+    // Comment-stripping is mandatory rather than stylistic: `save.ts` already discusses `AppState` in
+    // prose (twice, to explain exactly this boundary), so a raw-text scan would forbid the
+    // explanation and invite someone to delete it.
+    const devices = ['AsyncStorageAdapter.ts', 'SaveHost.tsx'];
+    const stripped = Object.fromEntries(
+      [...devices, 'save.ts', 'storage.ts'].map(file => [
+        file,
+        stripComments(readFileSync(`${PERSISTENCE_DIRECTORY}${file}`, 'utf8')),
+      ]),
+    );
+
+    assert.ok(stripped['SaveHost.tsx'].length > 1000, 'SaveHost.tsx stripped to nothing — stripper broken?');
+    assert.ok(/\bAppState\b/.test(stripped['SaveHost.tsx']), 'SaveHost.tsx does not use AppState');
+    for (const file of ['save.ts', 'storage.ts', 'AsyncStorageAdapter.ts']) {
+      assert.ok(!/\bAppState\b/.test(stripped[file]), `${file} reaches for AppState in live code`);
+    }
+
+    // The host passes the adapter and nothing else: the state's *meaning* is `save.ts`'s.
+    assert.ok(
+      /AppState\.addEventListener\('change'/.test(stripped['SaveHost.tsx']),
+      'SaveHost.tsx does not subscribe to AppState changes',
+    );
+    assert.ok(
+      /subscribeAppState/.test(stripped['SaveHost.tsx']),
+      'SaveHost.tsx does not hand the lifecycle source to the session',
+    );
   });
 
   test('no file in src/state/ imports this directory back', () => {
