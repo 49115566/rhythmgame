@@ -908,7 +908,7 @@ than a restored reward, which is the honest rendering of a screen whose subject 
 
 ## Cross-cutting notes
 
-Eight things this phase decided that are not screen-specific and do not belong in a row.
+Nine things this phase decided that are not screen-specific and do not belong in a row.
 
 ### The settings read happens once per run (decision 6)
 
@@ -986,6 +986,33 @@ coming back re-prints the same numbers, because reading is not paying — and is
 nothing" checkable: a force-quit on this card keeps the coins (the award landed before `/results`
 drew), while a deep link on a cold launch reaches the refusal card rather than a restored reward. A
 persisted reward would show a card for a run the save does not remember.
+
+### The survey screens have no wireframe of their own (phase 8, decision 8)
+
+Phase 8 adds three screens the sketches do not draw: `/seq`, the Single Ease Question modal, and
+`/sus`, the System Usability Scale questionnaire (with the survey screens' entry point being the
+Test Kit panel in Settings). Neither is a wireframe screen, so **the screens table gains no row** —
+it stays at ten, and `wireframeMapping.test.ts` asserts that number. The sketches are a record of
+the menu flow as it was drawn; a questionnaire is research instrumentation rather than a screen the
+design brief covers, and adding a row for one would make the table's own claim ("one row per
+wireframed screen") false while looking more complete.
+
+Two smaller departures ride with it, both in Settings and both inside the invented band below the
+Haptics row rather than in any rect the sketch draws:
+
+- **Settings gained a Test Kit panel** — §3.7's four tasks, *Start task*, the last timings — and a
+  **SUS entry** pill beneath it. Both are drawn from local `StageRect` constants in
+  `src/ui/TestKitPanel.tsx` rather than from `src/ui/menuLayout.ts`, which is what keeps
+  `menuLayout.test.ts`'s 117 unchanged. Their positions are a build decision, not a sketch's.
+- **The panel extends the scroll content past the wireframe's.** `09_settings.json` draws a card
+  stack that ends at the Haptics row; the build's Settings now scrolls further, and the scroll hint
+  in the gap between the two cards is the affordance that says so. A tester following the sketch
+  alone would not scroll and would not find the kit.
+
+**Recorded consequence.** The mapping record now describes a screen whose content is longer than its
+drawing, which means a reader comparing the two will find more on the phone than on the sketch. That
+is intended and this note is the reason — but it is a **prose** claim that a test can only check
+structurally (the needle below is present), not a sentence anything verifies is true.
 
 ---
 

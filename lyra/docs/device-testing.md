@@ -639,3 +639,228 @@ network:             LAN|tunnel
 The `(progress/target)` captions from §10.5 and §10.6 are the only place mission persistence is visible,
 so paste them as recorded rather than summarised.
 
+
+---
+
+## 11. One complete session (phase 8)
+
+Added by phase 8 milestone 8. §§1–9 are phase 1's record and §10 is phase 7's; this section is
+untouched by either.
+
+The telemetry lives in `src/telemetry/`: `record.ts` is the document and the ring buffer,
+`logSession.ts` the write policy, `store.ts` the one recorder every screen calls, `exportPayload.ts`
+the pure export builder and `shareExport.ts` the one file that touches `expo-file-system` and
+`expo-sharing`. `TelemetryHost.tsx` is mounted once in `app/_layout.tsx`, beside the audio and save
+hosts. The document this section produces is described field by field in
+`lyra/docs/telemetry-schema.md`, and `cd lyra && npm run telemetry:check` is what keeps that
+description true.
+
+Everything in the log that is a claim about *order*, *count* or *arithmetic* is already a Node test.
+This section is the half no Node test can reach: **does a tester's session come off the phone as one
+file that a Mac opens, with the four tasks timed and both surveys answered?**
+
+### 11.1 What this proves, and what it does not
+
+A pass proves: on this iPhone, in this Expo Go build, a session walked in the order below leaves one
+exported JSON file whose `tasks` array holds four timings with four SEQ answers, whose `surveys` array
+holds one SUS with its score, whose `runs` array holds the runs played, and whose `droppedEvents` is
+`0`; and that the file AirDrops off the phone and opens on a Mac as valid JSON.
+
+Five things it explicitly does **not** prove:
+
+- **That the log is a researcher's data.** It is one session on one phone. `droppedEvents: 0` says
+  nothing was lost from *this* session; `record.test.ts` is what proves the cap behaves at 5 000.
+- **Anything about a different phone, iOS version or Expo Go build.** One device, one build, one
+  verdict, as in §1.
+- **That an exported file can be read back into the app.** Nothing in this build imports an export —
+  `exportPayload.ts` writes and nothing reads (§1.1 of the schema document says so plainly).
+- **That the SUS is the standard instrument on the screen.** `sus.test.ts` pins the ten statements,
+  the alternating polarity and the formula; this section's SUS step is a *recording* of what a person
+  answered, not a proof that the arithmetic is right. It is worth doing both: a hand-computed score
+  beside the phone's is the cheap cross-check §11.5 asks for.
+- **Android.** Out of scope for the whole project (§1).
+
+### 11.2 Prerequisites
+
+1. Walk §3's checklist first — Expo Go current, same Wi-Fi, ringer off, Low Power Mode off.
+2. **Auto-lock at 2 minutes or more.** This session runs several minutes of deliberate interaction,
+   and a screen lock in the middle of a timed task is an interruption the timings will record.
+3. **`cd lyra && npm run telemetry:check` exits 0.** It compares `docs/telemetry-schema.md` against
+   the export builder in both directions: a field the code writes and the document omits, and a field
+   the document names and the code does not write. A failure here means the build on the phone and
+   the document in your hand describe different files, and the session would produce a file nobody
+   can read against the schema. **This is a prerequisite and not an edit to §9** — §9 is phase 1's
+   headless-check list and stays as it is.
+4. `cd lyra && npm test` green apart from the two inherited reds named in §11.9. Metro's terminal
+   visible.
+5. A stopwatch, or the phone's own timer, for §11.4's first task. The timings are checked against it
+   and the check is the point — see §11.9 on why an unmeasured number is worse than a missing one.
+
+### 11.3 Establish a fresh state
+
+The log is one `AsyncStorage` entry under `lyra.telemetry`, adopted on load: a relaunch **continues**
+the same session rather than starting a new one, so a session that begins from an existing log is not
+a fresh session and its `counts` are not a fresh session's counts.
+
+**There is no in-app way to clear it.** `store.ts#reset()` forgets the *live* session and its header
+records that the record's key belongs to the delete-everything chain, but `app/settings.tsx`'s
+`completeDelete` calls only `resetToFirstLaunch()` and never reaches `LOG_KEY`. So the three-step
+Delete account wipes the player's profile and **leaves the telemetry log behind**, and the fresh-state
+recipe is a device-level one:
+
+1. **Export first if the log holds anything you want** — once cleared it is gone, and there is no
+   import route back.
+2. Delete Expo Go's stored data for this project: in Expo Go's own project list, remove the project
+   (swipe its card), or delete and reinstall Expo Go. Either drops everything under
+   `lyra.telemetry` along with `lyra.save`.
+3. Re-open the project from Metro. Note that this also returns the **player** to first launch, which
+   is what §11.4's step 3 and step 4 need — a profile that already owns both skins cannot complete
+   task 3.
+4. Open **Settings** once and read the Test Kit panel: all four rows should read `Not started · …`.
+   That is the fresh-state confirmation, and it is the panel reading the record rather than a cached
+   value.
+
+If you cannot clear it, record the session's starting `counts` from a first export and treat every
+figure in §11.9 as relative to that baseline. Say so in the record block: a session with a
+pre-existing log is a different measurement, not a wrong one.
+
+### 11.4 The four tasks, in order, with the SEQ after each
+
+The kit's order is fixed and the panel draws it: `play-a-song`, `note-speed`, `buy-and-equip`,
+`find-last-score`. Each is started with *Start task* on its own row, and each raises the SEQ **by
+itself** when it completes. Answer the SEQ before starting the next task — a task completed and then
+killed leaves `awaiting-seq`, which the export shows rather than hides, but a session full of those
+is a session whose timings are all visible and half its questions not.
+
+1. **`play-a-song`.** Press *Start task* on the first row. Note the clock. **Song Select → any song →
+   play it to the end** (or fail it — a failed run reaches Results too). When Results appears the SEQ
+   rises over it. Answer it, and record the elapsed time the panel shows against your stopwatch.
+   **`quit` does not complete this task**: leaving from the pause menu writes a run record and leaves
+   the timer running.
+2. **`note-speed`.** *Start task* on the second row. **Settings → Note Speed → press `+` until it
+   reads `12.0`** — ten presses from `11.0`. The SEQ rises as the value lands. Overshooting and
+   stepping back is fine: it is the value that completes the task, not the direction.
+3. **`buy-and-equip`.** *Start task* on the third row. **Shop → any skin → buy it**, then
+   **Customization → that skin → equip**. Both halves must be *accepted*: a purchase refused as
+   `already-owned`, `insufficient` or `sold-out` does **not** complete the task, and the panel keeps
+   the instruction showing. If the profile already owns both purchasable skins, §11.3's fresh state
+   is the fix rather than a second attempt.
+4. **`find-last-score`.** *Start task* on the fourth row. **Home → the level button (the profile
+   sheet)** and read the score of your last play. The tap completes it, and it needs a run in the
+   session — step 1 supplies one.
+
+After the fourth SEQ, the panel's timings list should show four entries and its rows should read
+`Answered · …` rather than `Awaiting SEQ · …`.
+
+### 11.5 The SUS
+
+**This step cannot be completed at this head, and the gap is milestone 6's.** The Test Kit panel's
+SUS entry pill calls `router.push('/sus')` (`src/ui/TestKitPanel.tsx`), and **`app/sus.tsx` does not
+exist** — milestone 6's commit landed `src/telemetry/sus.ts` and `sus.test.ts`, the instrument and its
+formula, and not the screen, and `app/_layout.tsx` declares no `sus` screen. So the press is dead and
+there is no way to answer the ten items on the phone.
+
+What that makes unavailable, precisely:
+
+- `surveys` cannot contain a `sus` entry from a phone session.
+- The SUS row of §11.7's check table is **unmet, not failed** — a missing screen is not a wrong score.
+- The SUS's own arithmetic is *not* unproven by this: `sus.test.ts` pins the formula against the
+  per-item sweep that catches a reversed parity rule, and §11.5's hand-check is redundant with it.
+  What is unproven is that a screen exists.
+
+When `app/sus.tsx` lands, the step is: **Settings → the Test Kit panel → the SUS pill**, answer all
+ten items (the submit is gated on completeness), submit, and record the score the screen shows beside
+one computed by hand from the answers. Hand-scoring is 1 point per `point − 1` on items 1, 3, 5, 7, 9
+and `5 − point` on 2, 4, 6, 8, 10, summed and × 2.5.
+
+### 11.6 The export
+
+1. **Settings → Export session data.** One press. The iOS share sheet appears over the app.
+2. **AirDrop the file to a Mac** (or mail it to yourself). Record the filename exactly — it is
+   `lyra-<sessionId>-<YYYYMMDD-HHmmss>.json`, and the timestamp is **UTC**.
+3. Open it on the Mac. It must parse as JSON and its first keys must be `exportSchemaVersion`,
+   `exportedAtMs`, `device`, `app`, `session`, `events`, `tasks`, `surveys`, `runs`, `droppedEvents`,
+   `counts` — the eleven in §2 of `telemetry-schema.md`.
+
+The toast prints `<fileName> — <characters> chars, <itemCount> events`, and the `itemCount` is
+`counts.events` from the file you are about to open. Write both down; they are the two easiest
+numbers to check and the two that reveal a truncated write fastest.
+
+### 11.7 What to check in the file
+
+Open `telemetry-schema.md` beside it. Each row is checkable without the phone.
+
+| What to check | Where in the file | Expected |
+|---|---|---|
+| Four task timings | `tasks` | four entries, ids `play-a-song`, `note-speed`, `buy-and-equip`, `find-last-score`, each with `elapsedMs` and `outcome: "answered"` |
+| The first task's timing is real | `tasks[0].elapsedMs` | within a second of the stopwatch from §11.4 step 1 |
+| Four SEQ answers | `surveys`, filtered `surveyKind: "seq"` | four entries, one per task id, each `answer` 1–7 |
+| One SUS with its score | `surveys`, filtered `surveyKind: "sus"` | **one entry — or none, per §11.5's gap**; if present, ten `answers`, a `raw` 0–40 and `score === raw * 2.5` |
+| The runs played | `runs` | one entry per finished run, `judgementCounts` summing to `noteCount` |
+| Nothing was lost | `droppedEvents` | `0` |
+| Nothing was truncated | `counts` against the arrays | `counts.events === events.length`, and the same for `tasks`, `surveys`, `runs` |
+| The log is real | `events`, filtered by `kind` | `screenView` entries with plausible monotonic `atMs`, `tap` entries with the right `screen`, and a `survey` event for every `surveys` entry |
+| The refusals are distinguishable | `events`, filtered `kind: "tap"` | accepted taps have **no `refusal` key**; a refused purchase has one of the six |
+| The clocks agree | `session.startedAtMs`, `exportedAtMs`, `tasks[].elapsedWallMs` | the wall span is plausible for the session; `elapsedWallMs` exceeding `elapsedMs` means the app was suspended mid-task, which is a fact to record rather than a failure |
+| The file knows what it ran on | `device`, `app` | `modelName` names your phone; `isDevice` is `true` |
+
+### 11.8 What a failure looks like
+
+| Symptom | What it means | What to do |
+|---|---|---|
+| *Start task* does nothing, or the panel says `Timings load with the recording…` for ever | The record never loaded — `TelemetryHost`'s read is failing, or there is no session. | Metro's terminal is the first read; a `parseRecord` refusal prints a reason (`not-json`, `not-an-object`, `unknown-version`, `bad-shape`). Record the reason verbatim. |
+| A task's row reads the instruction after the action that should complete it | The completing event did not match the predicate. Task 3 is the usual one: a refusal (`already-owned`) is not an acceptance. | Check the action was *accepted* before assuming a bug. If it was, record which task and what the screen did, and check the event is in the export with the right `control`. |
+| The SEQ appears twice, or over the wrong screen | Should be impossible: the `presented` mark is set before the push. | Record it as a real failure with the screen behind the modal. |
+| The SEQ never appears after a completion | The host's push and the screen's own navigation raced (`app/game.tsx` replaces to `/results` in the same effect body). | The task's entry will read `awaiting-seq`. Record whether the push happened on a later navigation. |
+| The share sheet does not appear, and the toast names a reason | `shareExport.ts` returns three distinct reasons: `unavailable` (a simulator — not a device failure), `write-failed` (nothing on disk), `share-failed` (the file exists; a retry can work). | Record the reason word for word. `write-failed` is the one worth investigating; `share-failed` is worth one retry first. |
+| The file will not parse on the Mac, or `counts.events` exceeds `events.length` | A truncated write — the read of the file raced the write. | Record it. `shareExport.ts` awaits `file.write` precisely to prevent this, so a truncation here is a real bug rather than a timing accident. |
+| `droppedEvents` is not `0` | The session exceeded 5 000 events. A four-task session does not; several long Expert runs in one log might. | Not a failure of the session — expand the log's history in the record block and treat the beginning of the session as unavailable. |
+| Four timings, but one `outcome: "awaiting-seq"` | A SEQ was not answered. | Expected if the modal was dismissed on purpose; record which task, and note that the file shows the question rather than hiding it. |
+
+### 11.9 What was recorded
+
+**This session has not been run.** It needs a person, a phone and a stopwatch, none of which the turn
+that wrote this section had — so the block below is a **template with the state stated**, and the
+figures are absent rather than plausible. Nothing in this file's §11 is a measurement.
+
+State of the milestone's three deliverables at this head:
+
+- **The schema document** is written and gated: `npm run telemetry:check` exits 0, and its
+  `--self-test` proves the gate refuses a document with a field row removed, a bogus field added, a
+  constant off by one, and a paraphrased SUS statement.
+- **§11 itself** is written, in the order a tester walks it, and its check table is §11.7's.
+- **The session it describes** has not been run, and the SUS step of it cannot be run: `app/sus.tsx`
+  does not exist (§11.5). That is milestone 6's outstanding half, named here rather than absorbed.
+
+Two inherited red checks are worth naming so a reader of `npm test` does not read them as this
+section's: `src/telemetry/sus.ts` imports nothing, which fails `telemetryScreens.test.ts`'s
+"every non-test `.ts` in `src/telemetry/` has at least one import specifier" scan; and
+`src/state/cosmetics.test.ts` asserts `SKIN_IDS` is the two it was, which phase 7 widened to four.
+Neither is phase 8's and neither is fixed here.
+
+Fill this in **after** a session, from the file and from the stopwatch, and in the past tense:
+
+```
+session run on:        <date>, iPhone <modelName> / iOS <osVersion>, Expo Go <expoVersion>
+export file:           lyra-<sessionId>-<YYYYMMDD-HHmmss>.json  (<characters> chars, <itemCount> events)
+task play-a-song:      <elapsedMs> ms — panel said <…>, stopwatch said <…> — SEQ <answer>
+task note-speed:       <elapsedMs> ms — SEQ <answer>
+task buy-and-equip:    <elapsedMs> ms — SEQ <answer>
+task find-last-score:  <elapsedMs> ms — SEQ <answer>
+SUS:                   <score> — NOT RUN at this head (app/sus.tsx missing, §11.5)
+runs in the file:      <n> — <songId>/<difficulty> <grade> <score>
+droppedEvents:         <0 or the count>
+counts:                events <n> / tasks 4 / surveys <n> / runs <n>
+opened on a Mac:       PASS|FAIL — <what the Mac showed>
+```
+
+Three rules for filling it in, and each exists because the alternative has happened on a project
+like this one:
+
+- **Verbatim, not rounded.** `16840` rather than "about 17 seconds". A rounded timing cannot be
+  compared against a second session's.
+- **Never invented.** A plausible number in this block is the single most damaging thing this section
+  can produce, because nothing downstream can tell it from a measured one. A blank with
+  `NOT RUN` beside it is a fact; a guess is a lie with a date on it.
+- **The SUS line is left as a gap until `app/sus.tsx` exists** — not filled from `sus.test.ts`'s
+  fixtures, which are a proof of the formula and not a recording of anybody's answers.
