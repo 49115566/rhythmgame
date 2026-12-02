@@ -28,6 +28,11 @@
  *    Back must not return to a screen that was just deleted.
  * 6. **No second audio owner and no persistence.** `setAudioModeAsync` absent (the menu loop is
  *    `MenuBgmHost`'s, outside the stack) and `AsyncStorage` absent (phase 7's).
+ * 7. **The two exports stay two entries** — phase 8, milestone 7. The session export goes through
+ *    `shareSessionExport` (a file and a share sheet) and never the clipboard; the save-data entry keeps
+ *    `Clipboard.setStringAsync`; neither imports `expo-file-system` or `expo-sharing` from a route; the
+ *    entry is a press rather than an effect (iOS will not present a sheet without a gesture) with a
+ *    re-entry guard; and every failure reason reaches the toast as words.
  *
  * # The guard on the guard
  *
@@ -150,9 +155,15 @@ describe('every one of the settings screen’s 36 rects is placed through menuRe
   });
 
   test('the invented rects are local constants, not keys in the table', () => {
-    // Decision 1's rule: the table holds wireframe-derived rects only. The two account entries and
-    // the haptics row have no rect in `09_settings.json`, so they must be here.
-    for (const name of ['EXPORT_SAVE_ENTRY', 'CLEAR_CACHE_ENTRY', 'HAPTICS_ROW', 'HAPTICS_VALUE_BOX']) {
+    // Decision 1's rule: the table holds wireframe-derived rects only. The two account entries, the
+    // haptics row and phase 8's session export have no rect in `09_settings.json`, so they must be here.
+    for (const name of [
+      'EXPORT_SAVE_ENTRY',
+      'CLEAR_CACHE_ENTRY',
+      'HAPTICS_ROW',
+      'HAPTICS_VALUE_BOX',
+      'EXPORT_SESSION_ENTRY',
+    ]) {
       assert.ok(new RegExp(`const ${name} = \\{`).test(SCREEN), `${name} is not declared as a local rect`);
       assert.ok(!(name in SETTINGS_LAYOUT), `${name} leaked into menuLayout.ts`);
     }
@@ -310,10 +321,10 @@ describe('the delete chain is three sequential confirmations', () => {
 });
 
 /* -------------------------------------------------------------------------- */
-/* 5. The two account entries, and what they claim                            */
+/* 5. The three account entries, and what they claim                          */
 /* -------------------------------------------------------------------------- */
 
-describe('export and clear-cache do what their toasts say', () => {
+describe('export, clear-cache and export-session do what their toasts say', () => {
   test('export serialises saveData() through the clipboard, and checks the boolean', () => {
     assert.ok(/JSON\.stringify\(saveData\(\)\)/.test(SCREEN), 'export does not serialise saveData()');
     assert.ok(/Clipboard\.setStringAsync\(/.test(SCREEN), 'export does not use the clipboard');
@@ -338,9 +349,118 @@ describe('export and clear-cache do what their toasts say', () => {
   test('both entries are ghost pills, and Delete account is the only danger', () => {
     assert.equal((SCREEN.match(/variant="danger"/g) ?? []).length >= 1, true, 'nothing is drawn as destructive');
     assert.ok(
-      (SCREEN.match(/variant="ghost"/g) ?? []).length >= 2,
-      'the two account entries are not both ghost pills',
+      (SCREEN.match(/variant="ghost"/g) ?? []).length >= 3,
+      'the three quiet entries (save, cache, session export) are not all ghost pills',
     );
+  });
+
+  /* ------------------------------------------------------------------------ */
+  /* The session export — phase 8, milestone 7                                 */
+  /* ------------------------------------------------------------------------ */
+
+  test('the session export calls shareSessionExport, and not the clipboard', () => {
+    // The two exports are two documents and two mechanisms: `shareSessionExport` writes a file and
+    // opens the share sheet, `Clipboard.setStringAsync` copies the profile's text. A session export
+    // that went through the clipboard would be the wrong document behind the wrong label, and it is
+    // the one mistake a "make Export do the new thing" edit would make.
+    const calls = SCREEN.match(/shareSessionExport\(/g) ?? [];
+    assert.ok(calls.length >= 1, 'the screen never calls shareSessionExport');
+    assert.ok(
+      /import \{[^}]*shareSessionExport[^}]*\} from '@\/telemetry\/shareExport'/.test(SCREEN),
+      'shareSessionExport is not imported from @/telemetry/shareExport',
+    );
+
+    // Scoped, not global: `exportSave` legitimately uses the clipboard, so the claim is that *this*
+    // callback's body does not. Slicing from the callback's own declaration to its dependency array is
+    // the same shape `testKitScreen.test.ts` uses to bound a handler.
+    const start = SCREEN.indexOf('const shareSession = useCallback(');
+    assert.ok(start !== -1, 'shareSession is not a useCallback as documented');
+    const end = SCREEN.indexOf('}, [sharing]);', start);
+    assert.ok(end > start, 'shareSession’s callback body could not be bounded');
+    const body = SCREEN.slice(start, end);
+    assert.ok(!/Clipboard/.test(body), 'the session export reaches the clipboard, which is the save entry’s mechanism');
+    assert.ok(!/JSON\.stringify/.test(body), 'the session export serialises its own document instead of the builder’s');
+
+    // And it does not import either native module directly: `telemetryScreens.test.ts` forbids
+    // `expo-file-system` in every top-level `app/` file, and this is the same rule stated where the
+    // mistake would be made.
+    assert.ok(!/expo-file-system/.test(SCREEN), 'the screen imports expo-file-system');
+    assert.ok(!/expo-sharing/.test(SCREEN), 'the screen imports expo-sharing');
+  });
+
+  test('the export is a press, not an effect, and it refuses a double press', () => {
+    // iOS will not present a share sheet without a gesture, so an export in a `useEffect` would do
+    // nothing at all — a subtle failure that only the phone shows. The `disabled` and the state guard
+    // are the double-tap fix for the one control whose whole job is a modal.
+    const start = SCREEN.indexOf('const shareSession = useCallback(');
+    const end = SCREEN.indexOf('}, [sharing]);', start);
+    const body = SCREEN.slice(start, end);
+    assert.ok(/if \(sharing\) return;/.test(body), 'shareSession has no re-entry guard');
+    assert.ok(/setSharing\(true\)/.test(body) && /setSharing\(false\)/.test(body), 'shareSession does not track its in-flight state');
+    assert.ok(/disabled=\{sharing\}/.test(SCREEN), 'the export pill is not disabled while an export is in flight');
+    assert.ok(!/useEffect\([\s\S]{0,400}shareSessionExport/.test(SCREEN), 'the export runs from an effect');
+  });
+
+  test('one stamp serves the document and the export event', () => {
+    // The load-bearing arithmetic of the entry: `telemetryStamp()` is read once, its `wallMs` is the
+    // document's `exportedAtMs`, and the same object is spread into the `export` event. Two reads would
+    // let the file and the log disagree about when the export happened.
+    const start = SCREEN.indexOf('const shareSession = useCallback(');
+    const end = SCREEN.indexOf('}, [sharing]);', start);
+    const body = SCREEN.slice(start, end);
+    assert.equal((body.match(/telemetryStamp\(\)/g) ?? []).length, 1, 'the export reads the clock more than once');
+    assert.ok(/exportedAtMs: at\.wallMs/.test(body), 'the document’s exportedAtMs is not the read stamp’s wall clock');
+    assert.ok(/\.\.\.at,/.test(body), 'the export event is stamped from a second reading rather than the same one');
+    assert.ok(/kind: 'export'/.test(body), 'no export event is appended');
+    assert.ok(!/Date\.now\(\)/.test(SCREEN), 'the screen reads a clock of its own');
+  });
+
+  test('the two entries are distinct: two labels, two testIDs, two rects', () => {
+    // Merging them would make one label a lie — the plan says so, and this is what keeps it true.
+    assert.ok(/label="Export save data"/.test(SCREEN), 'the save-data entry lost its label');
+    assert.ok(/label="Export session data"/.test(SCREEN), 'the session export has no distinct label');
+    assert.ok(/testID="settings-export"/.test(SCREEN), 'the save-data entry lost its testID');
+    assert.ok(/testID="settings-exportSession"/.test(SCREEN), 'the session export has no testID of its own');
+    assert.ok(/rect=\{boxes\.exportSave\}/.test(SCREEN), 'the save-data entry lost its rect');
+    assert.ok(/rect=\{boxes\.exportSession\}/.test(SCREEN), 'the session export is not placed at its own rect');
+  });
+
+  test('the export reports what a researcher checks first, in characters', () => {
+    // The filename and the two counts are what a tester reads back to whoever is holding the phone, and
+    // `chars` rather than `bytes` is this screen's established unit (see the assertion above, which the
+    // `Toast` line must keep satisfying).
+    const start = SCREEN.indexOf('const shareSession = useCallback(');
+    const end = SCREEN.indexOf('}, [sharing]);', start);
+    const body = SCREEN.slice(start, end);
+    assert.ok(/result\.fileName/.test(body), 'the toast does not report the filename');
+    assert.ok(/result\.characters/.test(body), 'the toast does not report the character count');
+    assert.ok(/result\.itemCount/.test(body), 'the toast does not report the event count');
+    assert.ok(/chars/.test(body), 'the export toast does not say "chars"');
+    assert.ok((body.match(/setToast\(/g) ?? []).length >= 2, 'the export never toasts a refusal');
+  });
+
+  test('every failure reason reaches the toast as words, and the union is exhausted', () => {
+    // A refused share that said nothing would be indistinguishable from a dead button. The `switch`
+    // with a `never` default is what makes a fourth reason a `typecheck` failure rather than
+    // `undefined` on the toast.
+    for (const reason of ['unavailable', 'write-failed', 'share-failed']) {
+      assert.ok(new RegExp(`case '${reason}':`).test(SCREEN), `no sentence for the ${reason} reason`);
+    }
+    assert.ok(/const exhaustive: never = reason/.test(SCREEN), 'the reason switch is not exhaustive by type');
+    const start = SCREEN.indexOf('const shareSession = useCallback(');
+    const end = SCREEN.indexOf('}, [sharing]);', start);
+    assert.ok(/if \(!result\.ok\) \{[\s\S]{0,200}setToast\(shareFailureText\(result\.reason\)\)/.test(SCREEN.slice(start, end)), 'a failed export does not reach the toast');
+  });
+
+  test('a snapshot that has not resolved yet is spoken rather than silently ignored', () => {
+    // Reachable for the first few milliseconds of every cold launch, and by a tester who opens Settings
+    // and presses immediately: `telemetrySnapshot()` is `null` until the recorder's read resolves.
+    const start = SCREEN.indexOf('const shareSession = useCallback(');
+    const end = SCREEN.indexOf('}, [sharing]);', start);
+    const body = SCREEN.slice(start, end);
+    assert.ok(/const record = telemetrySnapshot\(\)/.test(body), 'the export does not read the recorder’s snapshot');
+    assert.ok(/if \(record === null\)/.test(body), 'the export does not guard an unresolved snapshot');
+    assert.ok(/still starting/.test(body), 'an unresolved snapshot is silent rather than explained');
   });
 });
 

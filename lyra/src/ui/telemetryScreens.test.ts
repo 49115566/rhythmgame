@@ -24,8 +24,9 @@
  *    `logSession.ts`'s. A host that built its own event would be the one file no test could check.
  * 3. **The device boundary is one file deep.** No top-level route imports the native storage module,
  *    the adapter, the write policy or `expo-file-system`; and every non-test `.ts` under
- *    `src/telemetry/` imports nothing from React, React Native, Skia, an `expo-` package or the asset
- *    registry (whose `require()` of a `.png` would fail under `tsx --test`).
+ *    `src/telemetry/` is device-free **except `shareExport.ts`, named in one place below** — no React,
+ *    no React Native, no Skia, no `expo-` package and no asset registry (whose `require()` of a `.png`
+ *    would fail under `tsx --test`).
  *
  * # The guard on the guard
  *
@@ -277,15 +278,23 @@ describe('no route and no policy module reaches a device', () => {
     }
   });
 
-  test('every non-test .ts in src/telemetry/ is device-free, enumerated rather than listed', () => {
+  test('every non-test .ts in src/telemetry/ is device-free except the named share half', () => {
     // Enumerated with `readdirSync`, so the rule is **total**: a fourth module added to this directory
     // is covered the day it lands, rather than being caught only if someone remembers to add it to a
     // list. `logSession.test.ts` keeps its own narrower two-name check; this is the directory-wide
     // claim that check's header leaves open.
+    //
+    // **One named exception**, phase 8 milestone 7: `shareExport.ts` is the export's device half and
+    // imports `expo-file-system` and `expo-sharing`, which is how it earns its place beside the pure
+    // builder — the same one-file-deep split `AsyncStorageAdapter.ts` gives `src/persistence/`, and the
+    // shape `save.test.ts` encodes with its `AsyncStorageAdapter.ts` carve-out. It is a single name in
+    // a single place, and the non-vacuity assertion at the foot of this test proves the exemption is
+    // *needed* rather than lingering after a refactor moved the imports elsewhere.
+    const DEVICE_EXCEPTIONS = ['shareExport.ts'] as const;
     const entries = readdirSync(TELEMETRY_DIRECTORY, { withFileTypes: true });
 
-    // No subdirectories: one would escape the flat scan silently, and this directory is four files by
-    // design (`record.ts`, `logSession.ts`, `store.ts` and the host).
+    // No subdirectories: one would escape the flat scan silently, and this directory is flat by design
+    // (`record.ts`, `logSession.ts`, `store.ts`, `shareExport.ts` and the host).
     const directories = entries.filter(entry => entry.isDirectory()).map(entry => entry.name);
     assert.deepEqual(directories, [], `src/telemetry/ gained subdirectories, which this scan does not reach`);
 
@@ -301,14 +310,51 @@ describe('no route and no policy module reaches a device', () => {
     }
     assert.deepEqual(hosts, ['TelemetryHost.tsx'], `the directory holds unexpected components: ${hosts.join(', ')}`);
 
+    // The exception must name a file that is actually there — an exemption for a module that no longer
+    // exists would make the loop below *look* like it covers six files while covering five.
+    for (const exception of DEVICE_EXCEPTIONS) {
+      assert.ok(modules.includes(exception), `${exception} is exempted from this scan but is not in src/telemetry/`);
+    }
+
     for (const file of modules) {
       const specifiers = importedSpecifiers(readText(new URL(`../../src/telemetry/${file}`, import.meta.url)));
       // At least one import, so a file the reader failed to parse cannot pass by having no specifiers
       // at all — the vacuous case the minimum counts elsewhere in this file exist to prevent.
       assert.ok(specifiers.length >= 1, `${file} parsed to zero imports; the import scan is broken`);
+      if ((DEVICE_EXCEPTIONS as readonly string[]).includes(file)) continue;
       const offenders = specifiers.filter(isDeviceSpecifier);
       assert.deepEqual(offenders, [], `${file} imports a device module: ${offenders.join(', ')}`);
     }
+
+    // And the exception is the exception, not the rule: it **does** import the two device modules it
+    // exists for. Without this half a refactor could move both imports into the pure builder — taking
+    // the suite down at load — and the exemption left behind would silently cover a device-free file.
+    // `TelemetryHost.tsx` gets the same treatment just below.
+    const shareSpecifiers = importedSpecifiers(
+      readText(new URL('../../src/telemetry/shareExport.ts', import.meta.url)),
+    );
+    for (const expected of ['expo-file-system', 'expo-sharing']) {
+      assert.ok(
+        shareSpecifiers.includes(expected),
+        `shareExport.ts does not import ${expected}; its exemption from the scan above is no longer justified`,
+      );
+    }
+
+    // The pure half stays pure, and the scan above would catch it anyway: this names the file so a
+    // reader of the failure sees which half of the split broke.
+    const payloadSpecifiers = importedSpecifiers(
+      readText(new URL('../../src/telemetry/exportPayload.ts', import.meta.url)),
+    );
+    assert.ok(
+      payloadSpecifiers.includes('@/spike/deviceFacts'),
+      'exportPayload.ts does not name deviceFacts, so the `import type` rung may have been dropped',
+    );
+    const payloadOffenders = payloadSpecifiers.filter(isDeviceSpecifier);
+    assert.deepEqual(
+      payloadOffenders,
+      [],
+      `exportPayload.ts imports a device module: ${payloadOffenders.join(', ')} — the builder must stay pure`,
+    );
 
     // And the host is the exception, not the rule: it does import a device module, which is what
     // makes the exclusion above a decision rather than an accident.
