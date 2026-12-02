@@ -157,16 +157,20 @@ describe('the host is mounted once, in the layout, after the other two hosts', (
     assert.ok(telemetryAt < stackAt, 'TelemetryHost is inside or after the Stack, so it would not outlive a route');
   });
 
-  test('the layout declares exactly the four screens that existed before this milestone', () => {
-    // Phase 8's survey screens are milestones 4–6's, and each is a decision of its own (`/seq` is a
-    // `transparentModal`, decision 7). Asserting the **names** rather than a count is the stronger
-    // claim: a count of four would still pass if someone swapped `/shop-item` for `/seq`.
+  test('the layout declares exactly the five screens this phase has', () => {
+    // Phase 8's survey screens are milestones 4–6's, and each is a decision of its own: `/seq` is a
+    // `transparentModal` (decision 7) and joined the four screens that existed before this phase in
+    // milestone 5. **This assertion is milestone 2's and milestone 5 makes it change** — it is not a
+    // tidy-up, and the milestone's commit message says so.
+    //
+    // Asserting the **names** rather than a count is the stronger claim: a count of five would still
+    // pass if someone swapped `/shop-item` for `/seq`.
     const names = [...LAYOUT.matchAll(/<Stack\.Screen\s+name="([^"]+)"/g)].map(match => match[1]);
-    assert.ok(names.length >= 4, `the layout declares only ${names.length} named screens; the scan is looking at the wrong text`);
+    assert.ok(names.length >= 5, `the layout declares only ${names.length} named screens; the scan is looking at the wrong text`);
     assert.deepEqual(
       names.slice().sort(),
-      ['game', 'index', 'pause', 'shop-item'],
-      `the layout declares ${JSON.stringify(names)}; milestone 2 adds and removes no screen`,
+      ['game', 'index', 'pause', 'seq', 'shop-item'],
+      `the layout declares ${JSON.stringify(names)}; milestone 5 adds /seq and nothing else`,
     );
   });
 });

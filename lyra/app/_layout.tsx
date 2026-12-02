@@ -108,6 +108,20 @@ export default function RootLayout() {
        *
        * `/select` and `/results` need no options of their own: they are ordinary push/replace
        * targets and take the stack default below.
+       *
+       * `/seq` is the third `transparentModal`, and phase 8 milestone 5's — the Single Ease Question
+       * the Test Kit raises when a task reaches its target (decision 7). `gestureEnabled: false` is
+       * **stronger** here than on `/pause`: a swipe-dismissed pause menu leaves a paused game with no
+       * way back, which is bad; a swipe-dismissed SEQ leaves a task `awaiting-seq` with no response,
+       * which deletes a data point the phase exists to collect. The screen underneath must also stay
+       * mounted, because the task completes *on* that screen — `/settings` after a note-speed change,
+       * `/customization` after an equip, `/home` after a profile tap — and unmounting it would lose
+       * the state the tester just created. `animation: 'fade'` for the reason both other modals give.
+       *
+       * The menu loop dips while it is up: `/seq` is not in `MENU_BGM_ROUTES` and this phase adds no
+       * route to it (decision 11), so `usePathname()` reporting `/seq` stops the loop and answering
+       * resumes it at the paused position. That is the allowlist working as designed, recorded in
+       * `app/seq.tsx`'s header rather than discovered.
        */}
       {/*
        * Every push/replace between menus slides in horizontally — phase 6, milestone 12, §3.6.
@@ -143,6 +157,16 @@ export default function RootLayout() {
         {/* The Shop's Skin Detail pop-up — milestone 9. A second fade-over modal; see above. */}
         <Stack.Screen
           name="shop-item"
+          options={{
+            presentation: 'transparentModal',
+            animation: 'fade',
+            headerShown: false,
+            gestureEnabled: false,
+          }}
+        />
+        {/* The SEQ — phase 8, milestone 5. A third fade-over modal; see the note above. */}
+        <Stack.Screen
+          name="seq"
           options={{
             presentation: 'transparentModal',
             animation: 'fade',

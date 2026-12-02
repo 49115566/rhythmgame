@@ -29,11 +29,12 @@
  * That is a layout consequence rather than a style, and it is why the JSX does not nest a row's
  * label inside the row's control: the two are in different coordinate spaces.
  *
- * # Four invented rects, and why they are not in `menuLayout.ts`
+ * # Five invented rects, and why they are not in `menuLayout.ts`
  *
- * Decision 1's rule is that the table holds wireframe-derived rects only, and five things this
- * milestone must draw have **no** rect in `09_settings.json`. All five live here as local
- * constants, and all five are owed to `docs/wireframe-mapping.md`, which milestone 12 writes:
+ * Decision 1's rule is that the table holds wireframe-derived rects only, and six things this
+ * milestone must draw have **no** rect in `09_settings.json`. All of them live here or in
+ * `src/ui/TestKitPanel.tsx` as local constants, and all are owed to `docs/wireframe-mapping.md`,
+ * which milestone 8 writes — **owed, not written**: that document is not this milestone's file:
  *
  * 1. **Export save data** (`exportSaveEntry`) and 2. **Clear local cache**
  *    (`clearCacheEntry`). §3.5's annotation says "transfer account + clear cache" and asks for
@@ -52,6 +53,12 @@
  * 4. **The three-step delete dialog** is drawn in fractions of the stage (`DIALOG_*` below)
  *    rather than at rects, because it is a modal the sketch only annotates ("prompt MULTIPLE
  *    TIMES to make sure") and never draws.
+ * 5. **The Test Kit band** — phase 8, milestone 5. §3.7 asks for a panel with four tasks and a
+ *    *Start task* control, and the sketch draws no such thing. Its rects are
+ *    `src/ui/TestKitPanel.tsx`'s own (`TEST_KIT_PANEL` and the four boxes inside it), because the
+ *    panel is a component with its own store read — `settingsScreen.test.ts`'s "exactly one store
+ *    read" is a claim about *this* file. What stays here is the ScrollView's height, which is this
+ *    file's: the band below Haptics is what the content grows by.
  *
  * # All eight rows are live, and each writes through the store
  *
@@ -182,6 +189,7 @@ import { append as appendTelemetryEvent, stamp as telemetryStamp } from '@/telem
 import { IconButton, MenuCard, PillButton, SectionTab, Stepper, Toast, ToggleRow, VolumeSlider } from '@/ui/components';
 import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
 import { SETTINGS_LAYOUT, menuRect, type StageBox } from '@/ui/menuLayout';
+import { TestKitPanel, TEST_KIT_PANEL } from '@/ui/TestKitPanel';
 import { colors, fonts, neon, radii } from '@/ui/theme';
 
 /* -------------------------------------------------------------------------- */
@@ -439,10 +447,13 @@ function SettingsScreen({ metrics }: { metrics: StageMetrics }) {
 
   /*
    * The content is the wireframe's composition plus enough below it for the App card's top edge to
-   * reach the viewport's top — see the header. That extra travel is what makes `scroll_hint` and
-   * the tab's jump do something visible.
+   * reach the viewport's top — see the header — **plus the Test Kit band**, which phase 8 adds below
+   * the Haptics row and which therefore has to be scrollable-to. That extra travel is what makes
+   * `scroll_hint` and the tab's jump do something visible; the band's own height comes from the
+   * panel, so the scroll length and what is drawn cannot disagree.
    */
-  const contentHeight = metrics.stageHeight + boxes.appTop;
+  const contentHeight =
+    metrics.stageHeight + boxes.appTop + menuRect(TEST_KIT_PANEL, canvas, scale).height;
 
   /**
    * Follow the scroll into the active tab, and only when the section actually changed.
@@ -567,12 +578,17 @@ function SettingsScreen({ metrics }: { metrics: StageMetrics }) {
         showsVerticalScrollIndicator={false}
         testID="settings-scroll">
         {/*
-          * One stage-sized child holding the cards **and** the stage-space controls, so the two
-          * share an origin. Nesting the controls inside a card would double-offset them; see the
-          * header.
+          * One child holding the cards **and** the stage-space controls, so the two share an origin.
+          * Nesting the controls inside a card would double-offset them; see the header.
+          *
+          * It is `contentHeight` tall rather than one stage tall — phase 8's change. The Test Kit
+          * band sits *below* the stage's own composition (`y: 97`), so a stage-sized child would
+          * leave the panel drawn outside the content box: React Native renders an overflowing child
+          * but does not reliably route touches to it, and a panel whose *Start task* pills did not
+          * respond would be a worse bug than the extra scroll it costs.
           */}
         <View
-          style={{ width: metrics.stageWidth, height: metrics.stageHeight }}
+          style={{ width: metrics.stageWidth, height: contentHeight }}
           pointerEvents="box-none"
           testID="settings-content">
           {/* ---------------------------------------------------------------- */}
@@ -798,6 +814,15 @@ function SettingsScreen({ metrics }: { metrics: StageMetrics }) {
             onToggle={() => setSetting('haptics', !app.settings.haptics)}
             testID="settings-haptics"
           />
+
+          {/*
+            * Phase 8's Test Kit panel, in the invented band below the Haptics row — §3.7's four
+            * tasks, *Start task*, the last timings and the SUS entry. It is a component rather than
+            * JSX here because it reads the recorder store, and this screen's "exactly one store
+            * read" (`settingsScreen.test.ts`) is a claim about this file. Absolutely positioned
+            * like every other invented rect, so it is a sibling of the cards rather than a child.
+            */}
+          <TestKitPanel metrics={metrics} />
 
           {/* In the gap between the two cards, so it belongs to neither. */}
           <ScrollHint box={boxes.scrollHint} onPress={() => jumpTo('app')} />
