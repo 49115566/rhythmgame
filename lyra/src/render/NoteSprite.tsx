@@ -41,10 +41,10 @@
  *
  * # What is not here
  *
- * No judgement, no input, no hit test, no pooling. The placeholder chart mounts 116 sprites
- * and at most ~5 are visible at once; drawing them all with a per-sprite opacity is the
- * honest first version, and milestone 8's frame-rate number is what would justify Skia's
- * `Atlas` batching.
+ * No judgement, no input, no hit test, no pooling. A chart mounts one sprite per note — 199 on
+ * Neon Skyline Expert — and a handful are visible at once; drawing them all with a per-sprite
+ * opacity is the honest first version, and a measured frame-rate number is what would justify
+ * Skia's `Atlas` batching.
  */
 
 import { useDerivedValue, type SharedValue } from 'react-native-reanimated';

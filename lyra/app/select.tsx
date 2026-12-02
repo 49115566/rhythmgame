@@ -1,27 +1,30 @@
 /**
- * `/select` — Song Select, as a minimal stand-in. Phase 3, milestone 7.
+ * `/select` — Song Select, as a minimal stand-in. Phase 3, milestone 7; all sixteen pairs
+ * available and the medallion from the chart since phase 5, milestone 8.
  *
- * **Phase 5 replaces this file.** `project-description.md` §4 draws Song Select as a
+ * **Phase 6 replaces this file.** `project-description.md` §4 draws Song Select as a
  * carousel of jackets with a difficulty row and a play panel; this screen is the smallest
  * thing that closes the loop so a run has a beginning: four jackets, four medallions, and
- * one Begin. The route path is chosen now so phase 5 inherits it rather than inventing a
- * second one.
+ * one Begin. The route path is already chosen so phase 6 inherits it rather than inventing
+ * a second one.
  *
- * # Fifteen of the sixteen pairs say so, in words
+ * # All sixteen pairs are playable, and the check still asks
  *
- * This build ships exactly one chart (`playable.ts`), and the milestone's rule is that
- * anything else shows "chart not in this phase yet" rather than navigating into a missing
- * file. The availability query is `chartFor` — the same function `/game` uses to decide
- * whether a pair is playable — rather than a second copy of "which one exists" that could
- * drift from it. So tapping Bloom Theory Expert and pressing Begin cannot produce a
- * gameplay screen that refuses the pair one navigation later.
+ * This build ships a hand-authored chart for every song × difficulty pair (`playable.ts`),
+ * so the refusal card below is unreachable from the shipped record. The availability query
+ * is still `chartFor` — the same function `/game` uses to decide whether a pair is
+ * playable — rather than a second copy of "which ones exist" that could drift from it. A
+ * pair with no chart must not produce a gameplay screen that refuses it one navigation
+ * later, and that remains true if a chart file is ever removed.
  *
- * # The levels are §3.3's, and they are not the difficulty
+ * # The levels come from the chart header
  *
- * The medallion's number (`3 / 7 / 11 / 15`) is a *level*, from `handoff.ts#SONG_LEVELS`,
- * and it is deliberately separate from the tier name: `DIFFICULTY_IDS` is the tier, and a
- * chart's own header carries the real level once phase 4 authors it. The table is a
- * placeholder with a comment saying so, not a second source of truth.
+ * The medallion's number (`3 / 7 / 11 / 15`) is a *level*, and it is deliberately separate
+ * from the tier name: `DIFFICULTY_IDS` is the tier. The value shown is
+ * `formatLevel(chart.level, chart.levelSuffix)` for that pair's own chart, so a chart whose
+ * header says `13+` prints `13+`. `SONG_LEVELS` remains as the fallback for a pair with no
+ * chart — `docs/chart-format.md` names the table exactly that — and as the value
+ * `charts:check` validates every header against.
  *
  * # Why the jackets are `Image`s and the labels are text
  *
@@ -36,17 +39,17 @@ import { router } from 'expo-router';
 
 import { JACKETS, SONGS } from '@/assets/registry';
 import { DIFFICULTY_IDS, SONG_IDS, type DifficultyId, type SongId } from '@/assets/types';
-import { levelFor } from '@/game/handoff';
+import { SONG_LEVELS, formatLevel } from '@/game/handoff';
 import { chartFor } from '@/game/playable';
 import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
 import { colors, fonts, type as typography } from '@/ui/theme';
 
 /**
- * The pair this phase ships a chart for, restated here rather than imported from
- * `app/game.tsx` — a route importing another route would drag Skia and the audio clock
- * into this screen's bundle for one string. The **check** is still `chartFor`, so the two
- * files cannot disagree about what is playable; only the default selection agrees by
- * being the same pair that happens to exist.
+ * The default selection, restated here rather than imported from `app/game.tsx` — a route
+ * importing another route would drag Skia and the audio clock into this screen's bundle for
+ * one string. The **check** is still `chartFor`, so the two files cannot disagree about
+ * what is playable. Phase 6's carousel owns which pair is selected on arrival; until then
+ * the opening selection is Neon Skyline Expert, the reference chart.
  */
 const DEFAULT_SONG: SongId = 'neon-skyline';
 const DEFAULT_DIFFICULTY: DifficultyId = 'expert';
@@ -63,6 +66,20 @@ function SelectScreen({ metrics }: { metrics: StageMetrics }) {
   // card: `chartFor` is a record lookup, but the answer is what decides whether Begin
   // exists, and one call is easier to read than a callback per button.
   const available = useMemo(() => chartFor(songId, difficulty) !== undefined, [songId, difficulty]);
+
+  // The four medallions' text, from each tier's own chart header — one call site for the
+  // whole row, the same shape as `available` above. The `SONG_LEVELS` fallback is the
+  // documented behaviour for a pair with no chart, not an invention: it is what the screen
+  // did before the charts existed, and it keeps the row complete rather than blank.
+  const medallionLevels = useMemo(() => {
+    const levels = {} as Record<DifficultyId, string>;
+    for (const id of DIFFICULTY_IDS) {
+      const chart = chartFor(songId, id);
+      levels[id] =
+        chart === undefined ? SONG_LEVELS[songId][id] : formatLevel(chart.level, chart.levelSuffix);
+    }
+    return levels;
+  }, [songId]);
 
   const song = SONGS[songId];
 
@@ -89,7 +106,7 @@ function SelectScreen({ metrics }: { metrics: StageMetrics }) {
         </Pressable>
       </View>
 
-      {/* The four jackets. A wrapping row rather than a carousel: phase 5 owns the motion. */}
+      {/* The four jackets. A wrapping row rather than a carousel: phase 6 owns the motion. */}
       <View style={styles.songRow}>
         {SONG_IDS.map(id => (
           <Pressable
@@ -117,13 +134,13 @@ function SelectScreen({ metrics }: { metrics: StageMetrics }) {
         ))}
       </View>
 
-      {/* The four medallions, carrying §3.3's level numbers. */}
+      {/* The four medallions, carrying each chart's own level number. */}
       <View style={styles.tierRow}>
         {DIFFICULTY_IDS.map(id => (
           <Pressable
             key={id}
             accessibilityRole="button"
-            accessibilityLabel={`${id}, level ${levelFor(songId, id)}`}
+            accessibilityLabel={`${id}, level ${medallionLevels[id]}`}
             accessibilityState={{ selected: id === difficulty }}
             onPress={() => setDifficulty(id)}
             style={({ pressed }) => [
@@ -133,7 +150,7 @@ function SelectScreen({ metrics }: { metrics: StageMetrics }) {
             ]}
             testID={`difficulty-${id}`}>
             <Text style={[styles.medallionLevel, id === difficulty ? styles.medallionLevelOn : null]}>
-              {levelFor(songId, id)}
+              {medallionLevels[id]}
             </Text>
             <Text style={[styles.medallionTier, id === difficulty ? styles.medallionTierOn : null]}>
               {id}
@@ -156,20 +173,24 @@ function SelectScreen({ metrics }: { metrics: StageMetrics }) {
           /*
            * The refusal replaces Begin rather than sitting beside it: a disabled button
            * beside a message invites the press, and the message is the whole answer.
+           *
+           * Unreachable from the shipped build — all sixteen pairs have a chart — and kept
+           * because `chartFor` can still answer `undefined` if a chart file is ever removed,
+           * and a named refusal is a better state than a Begin that navigates into a crash.
            */
           <View style={styles.missing} testID="chart-missing">
-            <Text style={styles.missingTitle}>chart not in this phase yet</Text>
+            <Text style={styles.missingTitle}>chart not in this build</Text>
             <Text style={styles.missingNote}>
-              {song.meta.title} · {difficulty} has no chart in this build. Phase 3 ships one{' '}
-              placeholder (Neon Skyline / Expert); phase 4 authors the rest.
+              {song.meta.title} · {difficulty} has no chart in this build. Every song and tier
+              ships one, so this is a wiring fault rather than a pair still to be authored.
             </Text>
           </View>
         )}
       </View>
 
       <Text style={styles.footnote}>
-        phase 5 replaces this screen · the medallion numbers are §3.3’s levels, not the tier ·
-        stage {Math.round(metrics.stageWidth)} × {Math.round(metrics.stageHeight)}
+        phase 6 replaces this screen · the medallion numbers are the charts’ own levels, not the
+        tier · stage {Math.round(metrics.stageWidth)} × {Math.round(metrics.stageHeight)}
       </Text>
     </View>
   );

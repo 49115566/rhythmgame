@@ -61,8 +61,8 @@ function animationSpanMs(window: TimeWindow): number {
 }
 
 /**
- * How long one countdown step occupies, in ms, for a given window — `LEAD_IN_MS / 4` on the
- * placeholder, i.e. 375 ms, ending exactly on the window's `endMs` where play begins.
+ * How long one countdown step occupies, in ms, for a given window — `LEAD_IN_MS / 4` on a
+ * full-length pre-roll, i.e. 375 ms, ending exactly on the window's `endMs` where play begins.
  *
  * Derived from the span rather than hard-coded, which is what keeps a shorter lead-in readable:
  * a 1500 ms animation of four 1000 ms steps would show `3` and then `SONG` and skip two numerals.

@@ -1,9 +1,10 @@
 /**
  * The chart format and its load-time validator — phase 3, milestone 3.
  *
- * A chart is the authored record phase 4 writes 16 of and this phase plays one of.
- * `parseChart` is the only thing that turns an `unknown` (a committed JSON file, a
- * generator's output, a fixture) into a `Chart`, and it **throws** rather than
+ * A chart is the authored record phase 5 writes sixteen of; phase 3 played one generated stand-in
+ * while the engine was being built, and that stand-in is gone. `parseChart` is the only thing that
+ * turns an `unknown` (a committed JSON file, an expander's output, a fixture) into a `Chart`, and
+ * it **throws** rather than
  * returning a partial result.
  *
  * # Why this throws instead of drawing nothing
@@ -56,7 +57,7 @@
  * check the milestone names still happens; the module just does not reach for the
  * registry to get the numbers.
  *
- * That also gives phase 4's `charts:check` the validator it wants: in Node it can read
+ * That also gives `charts:check` the validator it wants: in Node it can read
  * the `meta.json` files directly and call this same function.
  *
  * # Note order is the contract
@@ -64,12 +65,12 @@
  * `parseChart` does **not** sort. Times must be strictly increasing in file order, and
  * a hand-authored chart with an out-of-order note is rejected rather than repaired.
  * Two reasons: a file whose order disagrees with its contents is a bug in whatever
- * wrote it, and the placeholder generator emits sorted output — so a silent sort here
- * would hide a non-deterministic generator instead of failing it.
+ * wrote it, and the expander emits sorted output — so a silent sort here would hide a
+ * non-deterministic expander instead of failing it.
  *
  * Strictly, not weakly: two notes at the same instant is unplayable, and decision 3 of
  * the phase plan is one judgement per note, which a shared timestamp makes ambiguous.
- * A chord in a phase-4 chart is therefore still one note per `timeMs`; if that turns
+ * A chord in an authored chart is therefore still one note per `timeMs`; if that turns
  * out to be wrong, the change belongs here with this comment rewritten.
  *
  * # The one documented wart: `lane` on a break note
@@ -77,7 +78,7 @@
  * `lane` is **required on every note, including `break`, and is ignored for `break`**
  * (a break is drawn at `PLAYFIELD_CENTRE` and never travels a lane). `SongMeta`'s
  * `breakSection` exists for this type; the field is still authored because a
- * rectangular record is what makes phase 4's validator table one row per field rather
+ * rectangular record is what makes the validator's table one row per field rather
  * than a per-type field matrix. The validator is told to **exempt `break` from
  * lane-validity checking** — it must still be present and an integer, but any integer
  * passes — instead of the format carrying an optional `lane` that every consumer would
@@ -88,7 +89,7 @@
  * A `break` note outside `meta.breakSection` is *permitted* (the milestone is explicit
  * that break is "permitted anywhere but intended inside `breakSection`"), so the
  * loader does not forbid it. `breakNotesOutsideSection` reports it instead, so the
- * generator can self-check and phase 4's validator can warn without the format
+ * expander can self-check and `charts:check` can warn without the format
  * pretending the two are the same severity.
  */
 
@@ -396,7 +397,7 @@ function parseNote(value: unknown, index: number, rows: readonly RowChange[]): C
   /*
    * `lane` is required on every note and *ignored* for `break` — see the header. It must still be
    * an integer, so a `"lane": "2"` is caught, but any integer is accepted for a break rather than a
-   * lane range: the field carries no meaning there and phase 4's validator is told to exempt break
+   * lane range: the field carries no meaning there and `charts:check` is told to exempt break
    * from lane validity rather than this format inventing a constraint.
    *
    * For every other type the range is **the row count at this note's own time** (schema v2), not

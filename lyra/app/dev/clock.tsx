@@ -82,7 +82,7 @@ import { UPDATE_INTERVAL_MS, useSongClock, type ClockIngestObservation } from '@
 /** Print resolution for the on-screen readouts. 4 Hz, per the header. */
 const SNAPSHOT_INTERVAL_MS = 250;
 
-/** The song played. The placeholder chart's own song (milestone 3) — a real 50 s track. */
+/** The song played. Neon Skyline (milestone 3) — a real 50 s track, the reference chart. */
 const SONG_ID = 'neon-skyline';
 
 /** Decision 2's retirement criterion, printed beside the measured numbers. */

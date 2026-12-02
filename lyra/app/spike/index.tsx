@@ -135,17 +135,17 @@ function Harness({ metrics }: { metrics: StageMetrics }) {
             hint="phase 3 · status-interval distributions"
           />
           {/*
-           * The way into the phase-3 loop from app start.
+           * The way into the gameplay loop from app start.
            *
            * The same argument `DevRouteRow` gives for `/dev/clock`, applied to milestone 7's
            * Song Select: without a row here, reaching a song means typing a URL — and Quit
-           * lands on `/select` but nothing starts there. Phase 5 replaces `/select` with the
+           * lands on `/select` but nothing starts there. Phase 6 replaces `/select` with the
            * real carousel, and this row keeps working because the route path does not change.
            */}
           <DevRouteRow
             route="/select"
             label="song select"
-            hint="phase 3 · four songs × four medallions, one chart"
+            hint="four songs × four medallions, level from the chart"
           />
         </ScrollView>
       </View>

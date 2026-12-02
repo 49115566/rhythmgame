@@ -59,12 +59,11 @@
  *
  * One line per chart in `chart-format.md` §4.7's shape, then an inventory and a per-tier summary.
  * It is **printed, never written**: the chart file is the record, and a second copy of these facts
- * in a file is a number that can drift — the reasoning `tools/charts/placeholder.mjs#report` gives.
- * Lines are byte-stable between runs (no `Map` iteration order leaks into the output) so two runs
- * can be compared with `diff`.
+ * in a file is a number that can drift. Lines are byte-stable between runs (no `Map` iteration
+ * order leaks into the output) so two runs can be compared with `diff`.
  *
- * `lyra/charts/placeholder/` is **skipped**, as its own README instructs: it is machine-generated
- * and would fail checks that assume a human authored the chart. Milestone 8 deletes it.
+ * Every directory under `lyra/charts/` is read. There is no skip list: phase 3's machine-generated
+ * `placeholder/` was the only entry one ever needed, and phase 5 milestone 8 deleted it.
  *
  * # Exit codes — the repository's idiom, not a new one
  *
@@ -146,9 +145,6 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LYRA_ROOT = path.resolve(HERE, '..');
 const SONGS_DIR = path.join(LYRA_ROOT, 'assets/audio/songs');
 const CHARTS_DIR = path.join(LYRA_ROOT, 'charts');
-
-/** The one directory `charts:check` skips, and why: see the header and its own README. */
-const SKIPPED_DIRECTORY = 'placeholder';
 
 /** Four songs × four tiers — the inventory `--partial` reports against. */
 const PAIR_COUNT = SONG_IDS.length * DIFFICULTY_IDS.length;
@@ -232,7 +228,8 @@ class CouldNotRead extends Error {
  *     measure; the caller substitutes the tier's floor, which such a chart cannot breach.
  *   * `maxConcurrent` is an edge sweep over `[timeMs, timeMs + durationMs]`, with ends processed
  *     before starts at one instant, so a tap at exactly the instant a hold ends is not counted as
- *     overlapping it. That is `tools/charts/placeholder.mjs#report`'s own sweep.
+ *     overlapping it. The tie-break is stated here because it is the one that decides whether a
+ *     tap landing on the instant a hold ends counts as a second concurrent note.
  *
  * `break` notes take part in the count, the span and the type shares, but not in the same-lane gap
  * or the sweep: a break is drawn at the playfield centre and occupies no lane (§2's wart).
@@ -274,7 +271,7 @@ export function summarise(notes: readonly ChartNote[]): ChartSummary {
   }
 
   // Edge sweep for simultaneity. Ends before starts at one instant, so touching intervals do not
-  // overlap — the same tie-break the placeholder's report uses.
+  // overlap — a tap landing exactly as a hold ends is not a second concurrent note.
   const edges: [number, number][] = [];
   for (const note of notes) {
     edges.push([note.timeMs, 1]);
@@ -656,7 +653,7 @@ function inventory(): Inventory {
   const found = new Set<string>();
 
   for (const entry of readdirSync(CHARTS_DIR, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name === SKIPPED_DIRECTORY) continue;
+    if (!entry.isDirectory()) continue;
     const directory = path.join(CHARTS_DIR, entry.name);
     for (const file of readdirSync(directory).sort()) {
       if (!file.endsWith('.json')) continue;

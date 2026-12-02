@@ -74,7 +74,7 @@ import { ONSET_ATTACK_VOICES, ONSET_STRONG_VOICES } from './budget.mjs';
 /**
  * Samples per millisecond at the pipeline's 44.1 kHz.
  *
- * Not `sampleRate / 1000` derived at run time: `chart.test.ts` and `placeholder.mjs` both spell
+ * Not `sampleRate / 1000` derived at run time: `chart.test.ts` spells
  * the conversion this way, `meta.json`'s own `alignment` note names it, and a chart's integer
  * `timeMs` has to mean one thing everywhere. `supply.mjs` carries the same constant for the same
  * reason.

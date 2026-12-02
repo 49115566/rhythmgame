@@ -69,7 +69,7 @@
 // (`tools/lib/offline.mjs`) walks every `.mjs` under `tools/` and permits exactly six builtins — `fs`,
 // `path`, `url`, `crypto`, `zlib`, `child_process` — so `node:test` is not importable from here. A
 // command that exits non-zero is this directory's form of a test, which is the same choice
-// `lyra/scripts/check-palette-sync.mjs` and `tools/charts/placeholder.mjs --check` make.
+// `lyra/scripts/check-palette-sync.mjs` makes.
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';

@@ -38,9 +38,11 @@ milestone 3) and the expander is a **formatter that decides nothing** — it res
 to the song's own event and serialises. Every choice about which beats carry notes, in which lane, as
 which type lives in the schedule, in a file a person can read in one sitting.
 
-One chart is a placeholder and is not part of the sixteen: `lyra/charts/placeholder/neon-skyline.expert.json`,
-phase 3's generated chart, written by `tools/charts/placeholder.mjs` and **excluded from
-`charts:check`**. It is the fold measurement's oracle (§5.3) and milestone 8 deletes it.
+All sixteen charts are hand-authored and all sixteen are validated: `charts:check` reads every
+directory under `lyra/charts/`, with no skip list. There used to be a seventeenth directory — phase 3's
+generated placeholder, excluded from the validator while it stood in as the fold measurement's oracle
+(§5.3) — and phase 5 milestone 8 deleted it along with the generator that wrote it. Every `charts:`
+script the build has now validates authored work.
 
 ---
 
@@ -111,8 +113,8 @@ two files disagree about.
 
 Every file is 2-space indented with a trailing newline, and `rows` sits before `notes`. The order is a
 property of the expander's serialiser, not of `JSON.stringify`'s insertion order, because
-`authoring.mjs --check` compares the committed file byte for byte with what it re-derives — the idiom
-`tools/charts/placeholder.mjs --check` established.
+`authoring.mjs --check` compares the committed file byte for byte with what it re-derives — the same
+byte-compare idiom `assets:check` applies to the committed art.
 
 ---
 
@@ -320,8 +322,8 @@ the machine-checkable half of "confirm the difficulty curve".
 
 Why each is the number it is:
 
-- **`notesPerSecond`.** Easy's 1.5–2.6 gives ≈ 65–112 notes on a 42.9 s chart; against the
-  placeholder's 116 notes at 3.25 n/s for a *level 15* chart, that is a visible, real drop.
+- **`notesPerSecond`.** Easy's 1.5–2.6 gives ≈ 65–112 notes on a 42.9 s chart; against Neon
+  Skyline Expert's 199 notes at 4.68 n/s for a *level 15* chart, that is a visible, real drop.
   `holdShareMax` is 0.25 at both hard and expert on purpose — it is a cap on how much of a chart can
   be sustain, not a difficulty lever above hard.
 - **`minSameLaneGapMs`.** Expert's 180 ms against a 160 ms Bad window means two same-lane notes can
@@ -366,7 +368,9 @@ A moving timeline obeys two rules, and the asymmetry between them is deliberate:
   one gesture's worth of warning for two swipes.
 - a **decrease** may be any size, at a section boundary. The design doc describes compression on a
   *missed up slide* and says nothing about a down one, so contracting in one step invents nothing.
-  That reading is `wireframe-mapping.md`'s open question and the placeholder's own behaviour.
+  That reading is `wireframe-mapping.md`'s open question and no shipped chart exercises it: the four
+  Hard charts step only upward (4 → 5 → 6), so a down change is allowed by the format and unmeasured
+  in the data.
 
 The validator **reports the fold cost** for every chart with a moving timeline (§5.3), so "what a
 missed change costs" is in the phase's evidence rather than discovered on the phone.
@@ -380,21 +384,36 @@ that lane — that lane has one target, so the note shares the holding finger's 
 *ambiguous* rather than unplayable (`holdPointers` keeps the holding finger out of the way and a
 second pointer can claim the incoming note), but it is a real cost.
 
-The measurement's oracle is the placeholder's own published table, which `fold.mjs --self-test`
-re-derives and requires to match exactly:
+The measurement's oracle is now **each shipped chart's own fold report**: `charts:check` prints the
+same five measurements for every chart whose timeline moves, so "what a missed change costs" is
+evidence about a chart the build actually ships rather than about a chart that was deleted. Exactly
+four charts move their timeline today — the four **Hard** charts, each stepping 4 → 5 → 6 rows — and
+this is their report, quoted from `npm run charts:check`:
 
-| count the player is stuck at | worst same-lane gap | notes landing inside a ringing hold |
+| chart | worst same-lane gap at 2 / 3 / 4 / 5 / 6 rows, ms | notes inside a ringing hold at 2 rows |
 |---|---|---|
-| 2 rows | −1053 ms | 8 |
-| 3 rows | −1053 ms | 4 |
-| 4 rows | −1053 ms | 4 |
-| 5 rows | −160 ms | 2 |
-| 6 rows (authored) | 357 ms | 0 |
+| Neon Skyline Hard | −179 / 89 / 178 / 267 / 267 | 4 |
+| Bloom Theory Hard | −200 / 100 / 200 / 300 / 300 | 4 |
+| Overclock Hard | −173 / 86 / 172 / 258 / 258 | 4 |
+| Pixel Heart Hard | −215 / 107 / 214 / 321 / 321 | 4 |
 
-That is the argument for §5.2's policy in one table: at two rows the compressed chart is not a sparse
-version of the authored one, it is a different and worse chart. Two independent implementations
-agreeing on five numbers is also the evidence that `fold.mjs`'s restatement of `compressLane` /
-`middleLaneOf` / `rowCountAt` is the game's own rule.
+That is the argument for §5.2's policy in one table: every one of these charts is clean at every
+count from three rows up, and negative at two — at two rows the compressed chart is not a sparse
+version of the authored one, it is a different and worse chart, which is why the policy forbids
+compression that far. The cost also falls monotonically as the player gives up fewer rows: each chart's
+authored six rows has the widest gap of any count it could be stuck at, tied only with the five rows it
+passes through on the way there. A player who misses an up slide is measurably worse off than one who
+does not.
+
+**The retired oracle.** Until milestone 8 this measurement had a second source: phase 3's generated
+chart published a fold table (`worst gap −1053 / −1053 / −1053 / −160 / 357 ms`, `8 / 4 /
+4 / 2 / 0` notes inside a ringing hold) and `fold.mjs --self-test` re-derived it and required an exact
+match. Two independent implementations agreeing on five numbers was the evidence that `fold.mjs`'s
+restatement of `compressLane` / `middleLaneOf` / `rowCountAt` was the game's own rule. Milestone 8
+deletes that chart, so the self-test now reports a named skip instead — it says the directory is gone
+and exits 0, rather than passing silently. The mirror's protection did not disappear with it: §9's two
+cross-checks run inside `charts:check --self-test`, and the report above is produced for sixteen
+charts, four of which exercise the fold.
 
 ---
 
@@ -503,9 +522,10 @@ Events per voice, from each `events.json`'s `countByVoice`:
 
 **Overclock has no `kick` at all.** A tap-on-kick shape — the most obvious Easy-note choice on the
 other three songs — is impossible to author there, and Overclock Easy has to be shaped from snare,
-hat and bass instead. Likewise Bloom Theory has no `lead`, so a slide built on a lead run (the
-placeholder's own rule) cannot exist there. This table is why an author should read §7 before writing
-a schedule: the note types are free, but the *shapes* are constrained by what the arrangement plays.
+hat and bass instead. Likewise Bloom Theory has no `lead`, so a slide built on a lead run — the
+natural shape, since a run is what a slide traces — cannot exist there. This table is why an author
+should read §7 before writing a schedule: the note types are free, but the *shapes* are constrained
+by what the arrangement plays.
 
 Two of the eight voices are not attacks: `fx` is excluded from every count in this document, and the
 seven attack voices are `budget.mjs#ONSET_ATTACK_VOICES`. `supply.mjs` asserts that every voice in
@@ -576,7 +596,7 @@ happens to be small on these four songs.
 | `charts:check` itself, with the six rules and its `--self-test` | 2 |
 | The schedule format and the expander (with the alias exclusion of §3) | 3 |
 | The sixteen charts | 3–7 |
-| The placeholder retired, and the placeholder-only rows of §5.3 with it | 8 |
+| The generated chart retired; §5.3's fold table replaced by the shipped charts' own report | 8 |
 | The report as run at phase close (+ `--audio`), and the play session | 9 |
 
 Two cross-checks belong to milestone 2 because they need `tsx` and this milestone's modules cannot
@@ -586,6 +606,10 @@ Naming them here stops them being forgotten:
 1. `ROW_CHANGE_MIN_SPACING_MS === rows.ts#ROW_SWIPE_WINDOW_MS` (700);
 2. `Object.keys(BUDGETS)` deep-equals `types.ts#DIFFICULTY_IDS`, in order.
 
-Until those exist, the mirrors in `budget.mjs` and `fold.mjs` are guarded by their header comments and
-by `fold.mjs --self-test`'s agreement with the placeholder's published fold table. That is the one
-thing no command in this milestone proves.
+Both now run as cases inside `charts:check --self-test` ("`ROW_CHANGE_MIN_SPACING_MS` is
+rows.ts#ROW_SWIPE_WINDOW_MS" and "`Object.keys(BUDGETS)` is DIFFICULTY_IDS, in order"), so the
+mirrors in `budget.mjs` are guarded by a command rather than by their header comments. What is *not*
+machine-proved is the fold mirror in `fold.mjs`: its oracle was the deleted chart's
+published table, and since milestone 8 its self-test reports a named skip (§5.3). Its protection is
+the report `charts:check` prints for the four charts that move their timeline — evidence about real
+charts, but no longer a second independent implementation required to agree.

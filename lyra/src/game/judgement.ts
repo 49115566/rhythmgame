@@ -25,8 +25,8 @@
  *
  * # Nearest-first, and one claim per note
  *
- * Two notes can be in radius at once — the placeholder's minimum gap between
- * consecutive notes is 178 ms against a ±160 ms Bad window, so their windows overlap —
+ * Two notes can be in radius at once — the charts this build ships get as close as
+ * 86 ms between consecutive note starts against a ±160 ms Bad window, so their windows overlap —
  * and a finger is a fat instrument at a 31 pt touch radius. So `claimNote` considers
  * every in-window candidate and takes the smallest `|Δ|`, which is the note the player
  * was aiming at rather than whichever happens to be first in the array. A note already
@@ -197,11 +197,11 @@ function acceptanceAxis(note: NoteInstance): Point {
   //   `−laneUnitOutward`. That is the gesture the blue note's arrow points at
   //   (`tools/artgen/atlas.mjs`, turned onto the lane by `render/layout.ts`), so the rule and
   //   the art say the same thing;
-  // - an **inward slide** is authored by the chart format (`slideDir: 'inward'`, never used by
-  //   the placeholder) and also runs against the lane's outward axis.
+  // - an **inward slide** is authored by the chart format (`slideDir: 'inward'`) and also runs
+  //   against the lane's outward axis. The shipped Neon Skyline Expert chart carries four, so
+  //   this branch is exercised by the flawed-run test in `session.test.ts`.
   //
-  // A `slideDir: 'outward'` slide — the default and the only kind the placeholder charts —
-  // keeps the lane's own outward direction.
+  // A `slideDir: 'outward'` slide — the default — keeps the lane's own outward direction.
   if (note.type === 'flick') return { x: -outward.x, y: -outward.y };
   if (note.type === 'slide' && note.slideDir === 'inward') {
     return { x: -outward.x, y: -outward.y };

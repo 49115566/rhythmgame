@@ -110,9 +110,10 @@ means, and only means:
 
 It proves nothing about the following, and a reader must not infer them:
 
-- **Not the chart.** The placeholder chart is generated from the synth's own event list, so every tap
-  sits on a real transient. Chart-authoring error is phase 4's, and a note that feels late here is the
-  clock or the tuning, not the chart.
+- **Not the chart.** Every chart is hand-authored from the song's own event list, so every note
+  sits on a real onset, but which onset carries a note and in which lane is an author's choice.
+  Chart-authoring quality is phase 5's subject, and a note that feels late here is the clock or the
+  tuning, not the chart.
 - **Not the judgement windows.** §8 records whether the clock is good enough for the windows; it does
   not decide what the windows should be. That is §7's tuning column and the values are still
   unchosen.
@@ -218,8 +219,8 @@ and a `not met` clock with no gameplay figures leaves §3.5, §4 and §5 empty f
 accepts either shape — figures, or a stated absence — so this is a choice about evidence, not a rule
 being bent.
 
-1. Open `/game` (optionally `/game?song=neon-skyline&difficulty=expert`, which is the only pair this
-   build ships a chart for; the default is that pair).
+1. Open `/game` (optionally `/game?song=neon-skyline&difficulty=expert`, which is the default pair;
+   all sixteen pairs ship a chart, and §4's note counts are that pair's).
 2. Tap **▶ start**. That tap is the gesture iOS requires before an audio session may begin.
 3. **Hold the pause button for about 0.6 s.** The diagnostics panel opens, and opening it **pauses the
    run and the audio** so you can read it. A short tap does nothing (the pause menu is milestone 7), so
@@ -552,16 +553,17 @@ this session neither confirms nor refutes open question 1. It is noted as unrefi
 One row per note type, as the report prints them. **Verdict** and **evidence** come from the report
 block verbatim; the evidence column is what makes the verdict checkable.
 
-Note counts are the placeholder chart's composition, so a `judged` far below them means notes were not
-reached (a failure, or a restart) rather than that the gesture was not exercised.
+Note counts are the default pair's composition — Neon Skyline Expert, `charts/neon-skyline/neon-skyline.expert.json`,
+199 notes — so a `judged` far below them means notes were not reached (a failure, or a restart) rather
+than that the gesture was not exercised. A run on another pair is read against that pair's own chart.
 
 | Gesture | Notes in chart | Verdict | Evidence from the report (judged · counts · mean Δ) | Note |
 |---|---|---|---|---|
-| `tap` | 50 | NOT-RUN | no gameplay block — Route B not run (§8) | attempt 1 stopped at Route A; no phase-4 session has run |
-| `hold` | 10 | NOT-RUN | no gameplay block — Route B not run (§8) | as above; not a pass |
+| `tap` | 164 | NOT-RUN | no gameplay block — Route B not run (§8) | attempt 1 stopped at Route A; no phase-4 session has run |
+| `hold` | 4 | NOT-RUN | no gameplay block — Route B not run (§8) | as above; not a pass |
 | `flick` | 20 | NOT-RUN | no gameplay block — Route B not run (§8) | as above; not a pass |
-| `slide` | 30 | NOT-RUN | no gameplay block — Route B not run (§8) | as above; not a pass |
-| `break` | 6 | NOT-RUN | no gameplay block — Route B not run (§8) | as above; not a pass |
+| `slide` | 8 | NOT-RUN | no gameplay block — Route B not run (§8) | as above; not a pass |
+| `break` | 3 | NOT-RUN | no gameplay block — Route B not run (§8) | as above; not a pass |
 | `rowswipe` | — | NOT-RUN | no gameplay block — Route B not run (§8) | the up/down slide: no claim on the row timeline was attempted, so its window and the compressed chart are unmeasured |
 
 **`rowswipe` is the sixth gesture and not a note type.** It is the up/down slide that changes how

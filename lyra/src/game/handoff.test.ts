@@ -1,10 +1,13 @@
 /**
- * The results card's view model and §3.3's level table — phase 3, milestone 7.
+ * The results card's view model and §3.3's level table — phase 3, milestone 7;
+ * `formatLevel` added in phase 5, milestone 8.
  *
  * `app/results.tsx` and `app/select.tsx` need a device to render, so everything they
  * *decide* lives in `handoff.ts` and is pinned here: the accuracy string's two decimals at
  * both edges, one stamp word per stamp, the five count rows in `JUDGEMENTS` order with
- * their zeroes, and a level for every one of the sixteen pairs.
+ * their zeroes, the medallion text for a chart header's level, and §3.3's table — which is
+ * now the value `charts:check` validates every chart header against rather than the text
+ * the screens print.
  */
 
 import assert from 'node:assert/strict';
@@ -15,9 +18,9 @@ import {
   SONG_LEVELS,
   STAMP_WORDS,
   formatAccuracy,
+  formatLevel,
   formatScore,
   judgementRows,
-  levelFor,
   resultCard,
   stampWordFor,
 } from '@/game/handoff';
@@ -104,27 +107,47 @@ describe('judgementRows', () => {
   });
 });
 
-describe('§3.3’s levels', () => {
-  test('every song × difficulty has a level, and the placeholder pair’s is 15', () => {
+describe('formatLevel', () => {
+  test('a level with no suffix is the bare number', () => {
+    assert.equal(formatLevel(15, undefined), '15');
+    assert.equal(formatLevel(15), '15', 'an absent suffix is the same as an omitted argument');
+  });
+
+  test('a suffix is appended with no separator', () => {
+    assert.equal(formatLevel(13, '+'), '13+');
+    assert.equal(formatLevel(12, '+'), '12+');
+  });
+
+  test('an unsuffixed tier next to a suffixed one keeps its own number', () => {
+    // The neighbour of a `+` tier is the case a shared suffix would break: Pixel Heart's
+    // Expert is 12+ while its Hard is 9, so the two medallions must not print alike.
+    assert.equal(formatLevel(9, undefined), '9');
+    assert.equal(formatLevel(12, '+'), '12+');
+    assert.notEqual(formatLevel(9, undefined), formatLevel(12, '+'));
+  });
+});
+
+describe('§3.3’s levels, which the chart headers are validated against', () => {
+  test('every song × difficulty has a level, and Neon Skyline Expert’s is 15', () => {
     for (const songId of SONG_IDS) {
       for (const difficulty of DIFFICULTY_IDS) {
-        const level = levelFor(songId, difficulty);
+        const level = SONG_LEVELS[songId][difficulty];
         assert.ok(level.length > 0, `${songId} / ${difficulty} has no level`);
         assert.match(level, /^\d+\+?$/, `${songId} / ${difficulty} is not a level number`);
       }
     }
 
-    assert.equal(levelFor('neon-skyline', 'expert'), '15', 'the pair this phase ships a chart for');
+    assert.equal(SONG_LEVELS['neon-skyline'].expert, '15');
   });
 
   test('the suffixed levels are the two §3.3 states', () => {
-    assert.equal(levelFor('bloom-theory', 'expert'), '13+');
-    assert.equal(levelFor('pixel-heart', 'expert'), '12+');
+    assert.equal(SONG_LEVELS['bloom-theory'].expert, '13+');
+    assert.equal(SONG_LEVELS['pixel-heart'].expert, '12+');
   });
 
   test('levels rise across the tiers for every song', () => {
     for (const songId of SONG_IDS) {
-      const numbers = DIFFICULTY_IDS.map(difficulty => Number.parseInt(levelFor(songId, difficulty), 10));
+      const numbers = DIFFICULTY_IDS.map(difficulty => Number.parseInt(SONG_LEVELS[songId][difficulty], 10));
       for (let index = 1; index < numbers.length; index += 1) {
         assert.ok(
           numbers[index] > numbers[index - 1],

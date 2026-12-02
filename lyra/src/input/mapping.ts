@@ -237,8 +237,8 @@ export function sampleFromTouch(
  * Every touch a responder event reports, converted — one sample each, in the order the
  * platform listed them.
  *
- * Order and identity are preserved rather than merged: a two-finger event on the
- * placeholder's corner targets is two independent gestures, and the reducer keys holds
+ * Order and identity are preserved rather than merged: a two-finger event on two different
+ * corner targets is two independent gestures, and the reducer keys holds
  * by `pointerId` precisely so the second finger cannot steal the first's note.
  */
 export function samplesFromTouchEvent(

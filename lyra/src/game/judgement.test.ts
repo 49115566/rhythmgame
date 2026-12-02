@@ -157,7 +157,7 @@ function approx(actual: number, expected: number, tolerance = 1e-9): void {
 }
 
 const NO_BREAK_SECTION: ClaimOptions = { windows: EXPERT, breakSection: null };
-const PLACEHOLDER_BREAK = { startMs: 37143, endMs: 45714 };
+const CHART_BREAK_SECTION = { startMs: 37143, endMs: 45714 };
 
 /** Claim, asserting one was made. Returns the claimed note. */
 function claimedNote(result: ClaimResult): NoteInstance {
@@ -735,7 +735,7 @@ describe('break notes are gated on the section and the centre', () => {
   test('a touch at the centre inside the section is accepted', () => {
     const result = claimNote([breakNote], sample(PLAYFIELD_CENTRE, 40000), undefined, {
       windows: EXPERT,
-      breakSection: PLACEHOLDER_BREAK,
+      breakSection: CHART_BREAK_SECTION,
     });
     assert.ok(result.claimed);
   });
@@ -766,7 +766,7 @@ describe('break notes are gated on the section and the centre', () => {
     const outside = { x: PLAYFIELD_CENTRE.x + BREAK_RADIUS_DESIGN_PX + 1, y: PLAYFIELD_CENTRE.y };
     const result = claimNote([breakNote], sample(outside, 40000), undefined, {
       windows: EXPERT,
-      breakSection: PLACEHOLDER_BREAK,
+      breakSection: CHART_BREAK_SECTION,
     });
     assert.equal(result.claimed, undefined);
     assert.equal(rejectionFor(result), 'out-of-radius');
@@ -775,7 +775,7 @@ describe('break notes are gated on the section and the centre', () => {
   test('a touch on a lane corner does not claim a break', () => {
     const result = claimNote([breakNote], sample(LANES[0].to, 40000), undefined, {
       windows: EXPERT,
-      breakSection: PLACEHOLDER_BREAK,
+      breakSection: CHART_BREAK_SECTION,
     });
     assert.equal(result.claimed, undefined);
   });
@@ -785,7 +785,7 @@ describe('break notes are gated on the section and the centre', () => {
     const laneNote = note({ type: 'tap', lane: 0, timeMs: 40000, index: 1 });
     const result = claimNote([breakNote, laneNote], sample(PLAYFIELD_CENTRE, 40000), undefined, {
       windows: EXPERT,
-      breakSection: PLACEHOLDER_BREAK,
+      breakSection: CHART_BREAK_SECTION,
     });
     assert.equal(claimedNote(result).index, breakNote.index);
     assert.equal(result.rejected[0][1], 'out-of-radius');

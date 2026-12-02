@@ -58,8 +58,8 @@ import type { Chart, DifficultyId, NoteInstance, SongId } from '@/game/types';
  *
  * The window is `[0, firstNoteMs − LEAD_IN_MS]`, i.e. it *ends* where the lead-in ends,
  * so the countdown animation occupies its tail and the remainder is the song's intro
- * playing under it. On the placeholder that is 8571 − 1500 = a 7071 ms window, which is
- * long because Neon Skyline's intro really is six bars. A chart whose first note comes
+ * playing under it. On Neon Skyline that is 8571 − 1500 = a 7071 ms window, which is
+ * long because the song's intro really is six bars. A chart whose first note comes
  * sooner simply has a shorter pre-roll; `endMs` is clamped at 0 so a very early first
  * note cannot produce a negative window.
  */

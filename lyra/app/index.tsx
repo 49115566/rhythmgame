@@ -13,9 +13,9 @@
  *
  * `wireframes/06_start_screen.json` draws a splash: a logo lockup, a "Tap to start" prompt, and
  * a settings affordance in the corner. This is that screen's *function* and not its art — a
- * title, one prominent way in, and a diagnostic strip — because **phase 5 replaces this file**
+ * title, one prominent way in, and a diagnostic strip — because **phase 6 replaces this file**
  * along with every other menu (the real start screen, the home menu, the carousel). The route
- * path is chosen now so phase 5 inherits it rather than inventing a second one, exactly the
+ * path is chosen now so phase 6 inherits it rather than inventing a second one, exactly the
  * bargain `app/select.tsx` describes for Song Select.
  *
  * # The diagnostic strip is not decoration
@@ -69,13 +69,13 @@ function StartScreen({ metrics }: { metrics: StageMetrics }) {
         </Pressable>
 
         {/*
-         * The one honest sentence about scope: this build ships a single chart, and saying so
-         * here means a person does not read Song Select's fifteen refusals as a bug. Phase 4
-         * authors the rest; phase 5 rewrites this line with the real start screen.
+         * The one honest sentence about scope. It used to say that a single chart was playable,
+         * with Song Select refusing the other fifteen; phase 5 authored all sixteen, so the line
+         * now states what is true and a person does not read a refusal card as the normal state.
          */}
         <Text style={styles.note}>
-          one chart is playable in this build — Neon Skyline / Expert. Song Select lists all
-          sixteen pairs and says which ones it cannot open yet.
+          all sixteen pairs are playable — four songs, four difficulties each. Song Select opens
+          any of them.
         </Text>
       </View>
 
@@ -91,7 +91,7 @@ function StartScreen({ metrics }: { metrics: StageMetrics }) {
       </View>
 
       <Text style={styles.footnote}>
-        phase 5 replaces this screen · stage {Math.round(metrics.stageWidth)} ×{' '}
+        phase 6 replaces this screen · stage {Math.round(metrics.stageWidth)} ×{' '}
         {Math.round(metrics.stageHeight)}
       </Text>
     </View>

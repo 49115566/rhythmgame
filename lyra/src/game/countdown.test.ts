@@ -9,10 +9,14 @@
  * - the SONG CLEAR card appears only for a `cleared` run and only past the last note's end;
  * - a stall fires on the **anchor's age**, not on song time.
  *
- * The windows below are the placeholder's real ones where that matters: Neon Skyline's first
- * note is at 8571 ms, so `countdownWindow` is `[0, 7071]` and the animation occupies its last
- * `LEAD_IN_MS` (1500 ms) — four 375 ms steps. That is the shape the app actually draws, and a
- * test against a round window of 1000 ms would not notice a mistake in the tail derivation.
+ * The countdown window below is Neon Skyline's real one: its first note is at 8571 ms, so
+ * `countdownWindow` is `[0, 7071]` and the animation occupies its last `LEAD_IN_MS` (1500 ms) —
+ * four 375 ms steps. That is the shape the app actually draws, and a test against a round window
+ * of 1000 ms would not notice a mistake in the tail derivation.
+ *
+ * The outro window is **synthetic**, and deliberately so: the real one is a property of whichever
+ * chart is loaded (Neon Skyline Expert's is `[51071, 51428.571]`), and these tests are about the
+ * rule that the card appears at `startMs` and stays past `endMs`, not about any one chart's tail.
  */
 
 import assert from 'node:assert/strict';
@@ -33,11 +37,11 @@ import { LEAD_IN_MS, type TimeWindow } from '@/game/song';
 /* Fixtures                                                                   */
 /* -------------------------------------------------------------------------- */
 
-/** The placeholder's own pre-roll: `[0, 8571 − 1500]`. */
-const PLACEHOLDER_COUNTDOWN: TimeWindow = { startMs: 0, endMs: 8571 - LEAD_IN_MS };
+/** Neon Skyline's own pre-roll: `[0, 8571 − 1500]`, the same for every tier on the song. */
+const NEON_SKYLINE_COUNTDOWN: TimeWindow = { startMs: 0, endMs: 8571 - LEAD_IN_MS };
 
-/** The placeholder's own tail: its last note's end (unknown here) to the song's length. */
-const PLACEHOLDER_OUTRO: TimeWindow = { startMs: 59_000, endMs: 62_000 };
+/** A synthetic tail, not any chart's: the rule under test is the boundary, not the numbers. */
+const SYNTHETIC_OUTRO: TimeWindow = { startMs: 59_000, endMs: 62_000 };
 
 /** Where the animation starts: the window's end minus four steps. */
 function animationStart(window: TimeWindow): number {
@@ -49,22 +53,22 @@ function animationStart(window: TimeWindow): number {
 /* -------------------------------------------------------------------------- */
 
 describe('the countdown reads 3 · 2 · 1 · SONG over the lead-in', () => {
-  test('the four steps are 375 ms each on the placeholder’s 1500 ms lead-in', () => {
+  test('the four steps are 375 ms each on Neon Skyline’s 1500 ms lead-in', () => {
     assert.equal(LEAD_IN_MS, 1500);
-    assert.equal(countdownStepMs(PLACEHOLDER_COUNTDOWN), 375);
+    assert.equal(countdownStepMs(NEON_SKYLINE_COUNTDOWN), 375);
     // The animation occupies exactly the lead-in: its start is `endMs − 1500`.
-    assert.equal(animationStart(PLACEHOLDER_COUNTDOWN), 8571 - 1500 - 1500);
+    assert.equal(animationStart(NEON_SKYLINE_COUNTDOWN), 8571 - 1500 - 1500);
   });
 
   test('nothing is drawn over the song’s intro, before the animation begins', () => {
-    const start = animationStart(PLACEHOLDER_COUNTDOWN);
-    assert.equal(countdownLabelFor(0, PLACEHOLDER_COUNTDOWN), null);
-    assert.equal(countdownLabelFor(start - 1, PLACEHOLDER_COUNTDOWN), null);
-    assert.equal(countdownLabelFor(start, PLACEHOLDER_COUNTDOWN), '3', 'the first step starts at start');
+    const start = animationStart(NEON_SKYLINE_COUNTDOWN);
+    assert.equal(countdownLabelFor(0, NEON_SKYLINE_COUNTDOWN), null);
+    assert.equal(countdownLabelFor(start - 1, NEON_SKYLINE_COUNTDOWN), null);
+    assert.equal(countdownLabelFor(start, NEON_SKYLINE_COUNTDOWN), '3', 'the first step starts at start');
   });
 
   test('each step is 3, 2, 1, SONG in order, and changes exactly at its boundary', () => {
-    const window = PLACEHOLDER_COUNTDOWN;
+    const window = NEON_SKYLINE_COUNTDOWN;
     const start = animationStart(window);
     const step = countdownStepMs(window);
 
@@ -79,7 +83,7 @@ describe('the countdown reads 3 · 2 · 1 · SONG over the lead-in', () => {
   });
 
   test('SONG is held to `endMs` and past it, so the word is never cut off', () => {
-    const window = PLACEHOLDER_COUNTDOWN;
+    const window = NEON_SKYLINE_COUNTDOWN;
     assert.equal(countdownLabelFor(window.endMs, window), 'SONG');
     assert.equal(countdownLabelFor(window.endMs + 500, window), 'SONG');
   });
@@ -103,11 +107,11 @@ describe('the countdown reads 3 · 2 · 1 · SONG over the lead-in', () => {
   });
 
   test('a non-finite song time has no label', () => {
-    assert.equal(countdownLabelFor(Number.NaN, PLACEHOLDER_COUNTDOWN), null);
+    assert.equal(countdownLabelFor(Number.NaN, NEON_SKYLINE_COUNTDOWN), null);
   });
 
   test('progress is 0 before the animation, 1 at the window’s end, and clamped', () => {
-    const window = PLACEHOLDER_COUNTDOWN;
+    const window = NEON_SKYLINE_COUNTDOWN;
     assert.equal(countdownProgress(0, window), 0);
     assert.equal(countdownProgress(animationStart(window) - 1, window), 0);
     assert.equal(countdownProgress(animationStart(window), window), 0);
@@ -123,18 +127,18 @@ describe('the countdown reads 3 · 2 · 1 · SONG over the lead-in', () => {
 
 describe('the SONG CLEAR card appears over the outro, only for a cleared run', () => {
   test('a cleared run shows it from the last note’s end', () => {
-    assert.equal(showOutroCard('cleared', PLACEHOLDER_OUTRO.startMs, PLACEHOLDER_OUTRO), true);
-    assert.equal(showOutroCard('cleared', PLACEHOLDER_OUTRO.startMs + 1, PLACEHOLDER_OUTRO), true);
+    assert.equal(showOutroCard('cleared', SYNTHETIC_OUTRO.startMs, SYNTHETIC_OUTRO), true);
+    assert.equal(showOutroCard('cleared', SYNTHETIC_OUTRO.startMs + 1, SYNTHETIC_OUTRO), true);
   });
 
   test('it is not shown before the last note has ended', () => {
-    assert.equal(showOutroCard('cleared', PLACEHOLDER_OUTRO.startMs - 1, PLACEHOLDER_OUTRO), false);
+    assert.equal(showOutroCard('cleared', SYNTHETIC_OUTRO.startMs - 1, SYNTHETIC_OUTRO), false);
   });
 
   test('any other status never shows it', () => {
     for (const status of ['countdown', 'playing', 'paused', 'failed'] as const) {
       assert.equal(
-        showOutroCard(status, PLACEHOLDER_OUTRO.startMs + 100, PLACEHOLDER_OUTRO),
+        showOutroCard(status, SYNTHETIC_OUTRO.startMs + 100, SYNTHETIC_OUTRO),
         false,
         `${status} must not show SONG CLEAR`,
       );
@@ -144,11 +148,11 @@ describe('the SONG CLEAR card appears over the outro, only for a cleared run', (
   test('it is held past the song’s end rather than vanishing', () => {
     // The route has not navigated yet (milestone 7 owns `/results`), so a bare playfield with
     // no card would be a worse state than the card staying up.
-    assert.equal(showOutroCard('cleared', PLACEHOLDER_OUTRO.endMs + 5000, PLACEHOLDER_OUTRO), true);
+    assert.equal(showOutroCard('cleared', SYNTHETIC_OUTRO.endMs + 5000, SYNTHETIC_OUTRO), true);
   });
 
   test('a non-finite song time does not show it', () => {
-    assert.equal(showOutroCard('cleared', Number.NaN, PLACEHOLDER_OUTRO), false);
+    assert.equal(showOutroCard('cleared', Number.NaN, SYNTHETIC_OUTRO), false);
   });
 });
 

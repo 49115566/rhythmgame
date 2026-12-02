@@ -831,7 +831,7 @@ describe('the counting invariants hold for every sequence', () => {
     assert.equal(state.counts.miss, FOUR_TAPS.length);
   });
 
-  test('a flawless run through mapping.ts samples clears the real placeholder chart', () => {
+  test('a flawless run through mapping.ts samples clears the authored Expert chart', () => {
     /*
      * The milestone's playable-loop test, end to end and pure: the committed chart, resolved
      * the way the app resolves it, played by samples manufactured by the *input layer's own
@@ -843,18 +843,25 @@ describe('the counting invariants hold for every sequence', () => {
      * radius and the window judgement uses. A broken `scale` direction, or a timestamp
      * conversion that never fires, breaks this test and no other.
      *
-     * Every note is played, with the gesture its own type needs, because the chart is 116 notes
+     * Every note is played, with the gesture its own type needs, because the chart is 199 notes
      * and the health bar only survives ~13 misses: a run that only hit the taps would fail on
      * health and would be testing the failure path instead of the playable one. Each gesture is
      * the *minimum* one `judgement.ts` accepts, built from the note's own lane axis — 120 design
      * px over 120 ms is 1000 px/s, which clears the flick's 900 and the slide's 250 plus its
      * 60 ms sustain.
+     *
+     * **The slide's direction is the subtle one.** `judgement.ts` negates the acceptance axis
+     * for `slideDir: 'inward'` exactly as it does for every flick, and this chart carries four
+     * of each direction (outward at 13214 / 18929 / 24643 / 30357 ms, inward at 15357 / 21071 /
+     * 26786 / 32500 ms). A slide swept the wrong way is not *failed* — it expires as a `miss`,
+     * and the assertion that catches it is a health or count assertion many notes later. So the
+     * branch below is stated explicitly rather than left to "a slide arrives from the spawn box".
      */
     const meta = JSON.parse(
       readFileSync(new URL('../../assets/audio/songs/neon-skyline.meta.json', import.meta.url), 'utf8'),
     ) as SongMeta;
     const chart = parseChart(
-      JSON.parse(readFileSync(new URL('../../charts/placeholder/neon-skyline.expert.json', import.meta.url), 'utf8')),
+      JSON.parse(readFileSync(new URL('../../charts/neon-skyline/neon-skyline.expert.json', import.meta.url), 'utf8')),
       chartTimingOf(meta),
     );
     const song = resolveSong({ meta, chart, travelMs: travelMsFor(11) });
@@ -863,6 +870,14 @@ describe('the counting invariants hold for every sequence', () => {
       notes: song.notes,
       breakSection: meta.breakSection === null ? null : { startMs: meta.breakSection.startMs, endMs: meta.breakSection.endMs },
       countdownEndMs: song.countdownWindow.endMs,
+      // The chart's own row timeline, shifted by its offset exactly as `game.tsx` passes it. This
+      // chart's timeline is one change at count 6, so the fold is the identity and this changes
+      // nothing today — which is the point of passing it: the test then does not depend on that
+      // fact, and a later timeline edit cannot silently invalidate the run's lane assumptions.
+      rowTimeline: song.chart.rows.map(change => ({
+        timeMs: change.timeMs + song.chart.offsetMs,
+        count: change.count,
+      })),
     });
 
     // A real stage: an iPhone 13 in landscape, through the app's own measurement function.
@@ -916,11 +931,19 @@ describe('the counting invariants hold for every sequence', () => {
                 sampleAt(pointerId, note.target, note.timeMs, 'move'),
               ]
             : note.type === 'slide'
-              ? // A slide runs along the lane's own direction, so it starts short and arrives.
-                [
-                  sampleAt(pointerId, towardSpawn(120), note.timeMs - 120, 'down'),
-                  sampleAt(pointerId, note.target, note.timeMs, 'move'),
-                ]
+              ? // A slide runs along its *accepted* axis. `judgement.ts` negates the axis for
+                // `slideDir: 'inward'`, so an inward slide is swept from past the target back
+                // to it — exactly the flick's shape — while an outward slide starts short and
+                // arrives. Getting this backwards leaves the note to expire as a miss.
+                note.slideDir === 'inward'
+                ? [
+                    sampleAt(pointerId, awayFromCentre(120), note.timeMs - 120, 'down'),
+                    sampleAt(pointerId, note.target, note.timeMs, 'move'),
+                  ]
+                : [
+                    sampleAt(pointerId, towardSpawn(120), note.timeMs - 120, 'down'),
+                    sampleAt(pointerId, note.target, note.timeMs, 'move'),
+                  ]
               : // tap and break: a press on the target (the playfield centre, for a break).
                 [sampleAt(pointerId, note.target, note.timeMs, 'down')];
 
@@ -949,7 +972,7 @@ describe('the counting invariants hold for every sequence', () => {
     );
   });
 
-  test('the real placeholder chart: the card adds up', () => {
+  test('the real Expert chart: the card adds up', () => {
     // The committed chart, resolved the way the app resolves it. `playable.ts` cannot be
     // imported here (the registry `require`s an `.m4a`), so the two files it binds are
     // read directly — the same approach `chart.test.ts` uses and documents.
@@ -957,12 +980,12 @@ describe('the counting invariants hold for every sequence', () => {
       readFileSync(new URL('../../assets/audio/songs/neon-skyline.meta.json', import.meta.url), 'utf8'),
     ) as SongMeta;
     const chart = parseChart(
-      JSON.parse(readFileSync(new URL('../../charts/placeholder/neon-skyline.expert.json', import.meta.url), 'utf8')),
+      JSON.parse(readFileSync(new URL('../../charts/neon-skyline/neon-skyline.expert.json', import.meta.url), 'utf8')),
       chartTimingOf(meta),
     );
     const song = resolveSong({ meta, chart, travelMs: travelMsFor(11) });
     const noteCount = song.notes.length;
-    assert.equal(noteCount, 116, 'the placeholder is 116 notes');
+    assert.equal(noteCount, 199, 'the authored Expert chart is 199 notes');
 
     let state = session({
       notes: song.notes,
@@ -970,7 +993,7 @@ describe('the counting invariants hold for every sequence', () => {
     });
 
     // Played with no input at all: everything auto-misses, the bar empties and the run
-    // fails — the failure path must still account for all 116 notes, including the ones
+    // fails — the failure path must still account for all 199 notes, including the ones
     // after the failure point.
     state = playTo(state, 0);
     state = playTo(state, meta.schema.lengthMs + 1000);

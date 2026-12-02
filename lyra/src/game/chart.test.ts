@@ -1,12 +1,13 @@
 /**
- * The chart format, the committed placeholder, and the resolver — phase 3, milestone 3.
+ * The chart format, the committed Neon Skyline Expert chart, and the resolver
+ * — phase 3, milestone 3; repointed at the hand-authored chart in phase 5, milestone 8.
  *
  * Three suites, deliberately independent:
  *
  * 1. **The validator, on hand-built fixtures.** No file is read, so these assertions are
- *    about `parseChart` alone and stay true whatever the generator does.
- * 2. **The committed placeholder, read from disk.** Exactly the file phase 3 plays, and
- *    the properties the milestone names for it.
+ *    about `parseChart` alone and stay true whatever the committed chart contains.
+ * 2. **The committed chart, read from disk.** Exactly the file the app plays, and the
+ *    properties the format promises for it.
  * 3. **The resolver.** `song.ts` against the real chart and a small fixture.
  *
  * # Why `readFileSync` and not a JSON `import`
@@ -20,6 +21,19 @@
  * The same reason shapes the imports below: **nothing here imports `@/assets/registry`**,
  * because its `require()` of an `.m4a` throws in Node. `chart.ts` and `song.ts` take the
  * song's timing as an argument precisely so this file can exist.
+ *
+ * # What this file stopped asserting, and why
+ *
+ * Until phase 5 milestone 8 the chart read here was phase 3's *generated* placeholder, and
+ * five tests in section 2 re-derived the generator's own rules from `events.json`: every
+ * tap on a kick or snare, the tap set as the exact downbeat/backbeat transient list, every
+ * slide starting a three-eighth lead run, every flick the offbeat hat, every hold bass on
+ * an even bar lasting 1231 ms. Those were statements about **the generator's mapping**, not
+ * about the chart format, and a hand-authored chart is free to place a note on any of its
+ * song's events. They were retired with the generator. What stays is every *format* claim:
+ * monotonicity, integer times, type coverage, break-section membership, no same-lane
+ * overlap, and that each note time is some event's `round(sample / 44.1)` — which is
+ * §6.5's rule for any chart, hand-authored or not.
  */
 
 import assert from 'node:assert/strict';
@@ -52,10 +66,10 @@ function readJson(relativePath: string): unknown {
  *
  * `SONGS` cannot be imported here (see the header), so the meta the chart is checked
  * against is the committed `meta.json` parsed as `SongMeta`. The cast is the one place
- * this file asserts rather than proves: `SongMeta`'s shape is milestone 1's type for the
- * generator's output, and the fields read below (`schema.lengthMs`, `breakSection`,
- * `bpm`) are the ones `asset-pipeline.md` §8 documents. A wrong shape fails the first
- * assertion that touches it.
+ * this file asserts rather than proves: `SongMeta`'s shape is `tools/`' type for the
+ * synth's output, and the fields read below (`schema.lengthMs`, `breakSection`, `bpm`)
+ * are the ones `asset-pipeline.md` §8 documents. A wrong shape fails the first assertion
+ * that touches it.
  */
 const meta = readJson('../../assets/audio/songs/neon-skyline.meta.json') as SongMeta;
 const events = readJson('../../assets/audio/songs/neon-skyline.events.json') as {
@@ -71,7 +85,7 @@ const events = readJson('../../assets/audio/songs/neon-skyline.events.json') as 
 };
 
 const timing: ChartTiming = chartTimingOf(meta);
-const committedChartValue = readJson('../../charts/placeholder/neon-skyline.expert.json');
+const committedChartValue = readJson('../../charts/neon-skyline/neon-skyline.expert.json');
 
 /** `asset-pipeline.md` §6.5 — the only conversion from a sample index to a chart time. */
 function timeMsOfSample(sample: number): number {
@@ -376,10 +390,10 @@ describe('break notes outside the break section are permitted but reported', () 
 });
 
 /* -------------------------------------------------------------------------- */
-/* 2. The committed placeholder                                               */
+/* 2. The committed chart                                                     */
 /* -------------------------------------------------------------------------- */
 
-describe('the committed placeholder chart', () => {
+describe('the committed Neon Skyline Expert chart', () => {
   const chart: Chart = parseChart(committedChartValue, timing);
 
   test('parses against its own song’s timing', () => {
@@ -415,23 +429,23 @@ describe('the committed placeholder chart', () => {
     for (const type of NOTE_TYPES) {
       assert.ok(types.has(type), `the chart has no ${type} note`);
     }
-    // The measured distribution, so a mapping change that silently dropped a whole rule
+    // The authored distribution, so an authoring change that silently dropped a whole rule
     // fails here rather than passing on "all five types are present somehow".
     const counts = new Map<string, number>();
     for (const note of chart.notes) counts.set(note.type, (counts.get(note.type) ?? 0) + 1);
-    assert.equal(counts.get('tap'), 50);
-    assert.equal(counts.get('hold'), 10);
-    assert.equal(counts.get('slide'), 30);
+    assert.equal(counts.get('tap'), 164);
+    assert.equal(counts.get('hold'), 4);
+    assert.equal(counts.get('slide'), 8);
     assert.equal(counts.get('flick'), 20);
-    assert.equal(counts.get('break'), 6);
-    assert.equal(chart.notes.length, 116);
+    assert.equal(counts.get('break'), 3);
+    assert.equal(chart.notes.length, 199);
   });
 
-  test('puts every break inside the song’s break section, one per bar', () => {
+  test('puts every break inside the song’s break section', () => {
     assert.notEqual(timing.breakSection, null);
     const section = timing.breakSection as { startMs: number; endMs: number };
     const breaks = chart.notes.filter(note => note.type === 'break');
-    assert.equal(breaks.length, 6);
+    assert.equal(breaks.length, 3);
     for (const note of breaks) {
       assert.ok(
         note.timeMs >= section.startMs && note.timeMs <= section.endMs,
@@ -441,10 +455,23 @@ describe('the committed placeholder chart', () => {
     // And the reporting helper agrees with the assertion above.
     assert.deepEqual(breakNotesOutsideSection(chart, timing), []);
     // The documented tight margin: bar 26's first event rounds *up* to 37143 ms against a
-    // section start of 37142.857 ms. It passes by 0.14 ms, which is why the generator
-    // asserts it too — a change from `round` to `floor` would break it silently otherwise.
+    // section start of 37142.857 ms. It passes by 0.14 ms, which is why this assertion stays
+    // with the authored chart too — a change from `round` to `floor` anywhere in the authoring
+    // chain would break it silently otherwise.
     assert.equal(breaks[0].timeMs, 37143);
     assert.ok(section.startMs <= breaks[0].timeMs);
+  });
+
+  test('carries both slide directions — this is the chart that exercises `inward`', () => {
+    // The format offers two directions and phase 3's generated chart only ever used `outward`, so
+    // `judgement.ts`'s inward branch and the input layer's negated axis went unexercised
+    // against a shipped chart. The authored Expert chart is the first one to use both.
+    const slides = chart.notes.filter(note => note.type === 'slide');
+    const inward = slides.filter(note => note.slideDir === 'inward').map(note => note.timeMs);
+    const outward = slides.filter(note => note.slideDir === 'outward').map(note => note.timeMs);
+    assert.deepEqual(inward, [15357, 21071, 26786, 32500]);
+    assert.deepEqual(outward, [13214, 18929, 24643, 30357]);
+    assert.equal(inward.length + outward.length, slides.length);
   });
 
   test('has no same-lane overlap, counting a hold’s end as occupancy', () => {
@@ -458,17 +485,22 @@ describe('the committed placeholder chart', () => {
       byLane.set(note.lane, inLane);
     });
 
-    assert.equal(byLane.size, 6, 'the placeholder should use all six lanes');
+    assert.equal(byLane.size, 6, 'the chart should use all six lanes');
     // And every lane carries notes, which is the stronger claim: a chart that touched six lanes
     // once would satisfy `size === 6` while still being a four-lane chart in practice. The
-    // generator's "smallest free time, then lowest index" walk spreads across all six, so the
-    // minimum is what proves lanes 4 and 5 are ordinary lanes rather than overflow.
+    // authored counts are close — 29 / 36 / 30 / 37 / 29 / 35 — which is the signature of a
+    // chart written to spread over every lane rather than to overflow into the edges.
     const perLaneCounts = [...byLane.values()].map(inLane => inLane.length);
     assert.equal(perLaneCounts.length, 6);
     assert.ok(
       Math.min(...perLaneCounts) > 0,
       `a lane has no notes: ${perLaneCounts.join(', ')}`,
     );
+    // The tightest start-to-previous-end gap on any lane. 267 ms is the authored chart's own
+    // number; an edit that slid a note earlier shows up here as a non-positive value naming the
+    // lane and the note index, and a change that merely tightened the spread shows up as a
+    // smaller positive one.
+    let minimumGapMs = Number.POSITIVE_INFINITY;
     for (const [lane, inLane] of byLane) {
       for (let k = 1; k < inLane.length; k += 1) {
         const previous = inLane[k - 1].note;
@@ -477,128 +509,28 @@ describe('the committed placeholder chart', () => {
           inLane[k].note.timeMs >= previousEnd,
           `lane ${lane}: note ${inLane[k].index} at ${inLane[k].note.timeMs} ms starts before note ${inLane[k - 1].index} ends at ${previousEnd} ms`,
         );
+        minimumGapMs = Math.min(minimumGapMs, inLane[k].note.timeMs - previousEnd);
       }
     }
+    assert.equal(minimumGapMs, 267, 'the authored chart’s tightest same-lane gap');
   });
 });
 
-describe('the placeholder is aligned to the song’s own events', () => {
+describe('the committed chart is aligned to the song’s own events', () => {
   const chart: Chart = parseChart(committedChartValue, timing);
   const eventTimes = new Set(events.events.map(event => timeMsOfSample(event.sample)));
 
   test('every note time is some event’s round(sample / 44.1)', () => {
+    // The one mapping rule that is a *format* rule rather than a generator rule: §6.5's
+    // conversion is how any chart — hand-authored or generated — places a note on a transient.
+    // The authored chart satisfies it with no misses. The tests that pinned *which voice* each
+    // type sits on were the generator's rules and are retired with it (see the header).
     chart.notes.forEach((note, index) => {
       assert.ok(
         eventTimes.has(note.timeMs),
         `note ${index} at ${note.timeMs} ms is not any event's round(sample / 44.1)`,
       );
     });
-  });
-
-  test('every tap sits on a kick or snare transient in A or B', () => {
-    const transientTimes = new Set(
-      events.events
-        .filter(event => isInAB(event) && (event.voice === 'kick' || event.voice === 'snare'))
-        .map(event => timeMsOfSample(event.sample)),
-    );
-    const taps = chart.notes.filter(note => note.type === 'tap');
-    assert.ok(taps.length > 0);
-    for (const tap of taps) {
-      assert.ok(transientTimes.has(tap.timeMs), `tap at ${tap.timeMs} ms is not on a kick or snare`);
-    }
-  });
-
-  test('the tap set is exactly the downbeat and backbeat transients no slide claims', () => {
-    // The bounded converse of the test above: a chart that mapped every tap to one event
-    // would pass "each tap is on a transient" but fail this. The rule — one tap per beat,
-    // skipped where a slide starts — is re-derived here from `events.json` alone.
-    const slideTimes = new Set(chart.notes.filter(note => note.type === 'slide').map(note => note.timeMs));
-    const expected = events.events
-      .filter(event => isInAB(event))
-      .filter(event => event.voice === 'kick' && (event.beatInBar === 0 || event.beatInBar === 2))
-      .concat(
-        events.events.filter(
-          event => isInAB(event) && event.voice === 'snare' && (event.beatInBar === 1 || event.beatInBar === 3),
-        ),
-      )
-      .map(event => timeMsOfSample(event.sample))
-      .filter(timeMs => !slideTimes.has(timeMs))
-      .sort((a, b) => a - b);
-
-    const actual = chart.notes.filter(note => note.type === 'tap').map(note => note.timeMs);
-    assert.deepEqual(actual, expected);
-    // And no two taps share a time, so no tap is a duplicate of another.
-    assert.equal(new Set(actual).size, actual.length);
-  });
-
-  test('every slide starts a run of at least three consecutive lead eighths', () => {
-    const samplesPerEighth = meta.schema.samplesPerBeat / 2;
-    const lead = events.events
-      .filter(event => event.voice === 'lead')
-      .slice()
-      .sort((a, b) => a.sample - b.sample);
-
-    // A run start, re-derived: a lead event in A or B whose next two siblings are one
-    // eighth apart each. That is exactly "a run of at least three consecutive lead eighths",
-    // measured from `events.json` rather than from the generator's own rule.
-    const longRunStarts = new Set(
-      lead
-        .filter((start, position) => {
-          if (!isInAB(start)) return false;
-          const next = lead[position + 1];
-          const after = lead[position + 2];
-          return (
-            next !== undefined &&
-            after !== undefined &&
-            next.sample - start.sample === samplesPerEighth &&
-            after.sample - next.sample === samplesPerEighth
-          );
-        })
-        .map(start => timeMsOfSample(start.sample)),
-    );
-    assert.ok(longRunStarts.size > 0);
-
-    const slides = chart.notes.filter(note => note.type === 'slide');
-    assert.ok(slides.length > 0);
-    for (const slide of slides) {
-      assert.ok(longRunStarts.has(slide.timeMs), `slide at ${slide.timeMs} ms does not start a lead run`);
-      // The chain runs outward along its lane; inward exists in the format and is unused here.
-      assert.equal(slide.slideDir, 'outward');
-    }
-    assert.equal(new Set(slides.map(slide => slide.timeMs)).size, slides.length);
-  });
-
-  test('every flick is the offbeat hat at a bar’s end in A or B', () => {
-    const expected = events.events
-      .filter(event => event.voice === 'hat' && isInAB(event) && event.beatInBar === 3.5)
-      .map(event => timeMsOfSample(event.sample))
-      .sort((a, b) => a - b);
-    const actual = chart.notes.filter(note => note.type === 'flick').map(note => note.timeMs);
-    assert.deepEqual(actual, expected);
-  });
-
-  test('every hold is bass on an even bar of A or B, lasting six eighths plus the last ring', () => {
-    const bass = events.events.filter(event => event.voice === 'bass');
-    const holds = chart.notes.filter(note => note.type === 'hold');
-    assert.equal(holds.length, 10);
-
-    for (const hold of holds) {
-      // The hold's source is the bass event at its own time.
-      const start = bass.find(event => timeMsOfSample(event.sample) === hold.timeMs);
-      assert.ok(start !== undefined, `hold at ${hold.timeMs} ms has no bass event`);
-      assert.ok(isInAB(start), `hold at ${hold.timeMs} ms is outside A and B`);
-      assert.equal(start.beatInBar, 0.5);
-      assert.equal(start.bar % 2, 0);
-
-      // Its length is the bar's bass at 3.5 plus that event's own ring — every number
-      // derived from `durationSamples`, which is the milestone's constraint.
-      const last = bass.find(event => event.bar === start.bar && event.beatInBar === 3.5);
-      assert.ok(last !== undefined, `bar ${start.bar} has no bass at 3.5`);
-      const expectedDurationMs = Math.round((last.sample + last.durationSamples - start.sample) / 44.1);
-      assert.equal(hold.durationMs, expectedDurationMs);
-      // 1231 ms: six eighths (1071 ms) plus the last note's 160 ms ring.
-      assert.equal(hold.durationMs, 1231);
-    }
   });
 
   test('the song ids and difficulty ids the chart claims are the closed asset ids', () => {
@@ -647,7 +579,7 @@ describe('resolveSong', () => {
     const chart = parseChart(committedChartValue, timing);
     const song = resolveSong({ meta, chart, travelMs });
     const breaks = song.notes.filter(note => note.type === 'break');
-    assert.equal(breaks.length, 6);
+    assert.equal(breaks.length, 3);
     for (const note of breaks) {
       // The wart one layer up: the authored lane is kept, and the target ignores it.
       assert.equal(note.lane, 0);
@@ -674,9 +606,20 @@ describe('resolveSong', () => {
   test('keeps a slide’s direction and drops it from every other type', () => {
     const chart = parseChart(committedChartValue, timing);
     const song = resolveSong({ meta, chart, travelMs });
+    // Both directions survive resolution: the authored chart carries four of each, so a
+    // resolver that defaulted every slide to `outward` would fail here rather than pass on
+    // "some direction is set".
+    const resolved = new Map(song.notes.filter(note => note.type === 'slide').map(note => [note.timeMs, note.slideDir]));
+    for (const authored of chart.notes) {
+      if (authored.type === 'slide') assert.equal(resolved.get(authored.timeMs), authored.slideDir);
+    }
+    assert.deepEqual(
+      [...resolved.values()].filter(direction => direction === 'inward').length,
+      4,
+      'the four inward slides must reach the judge as inward',
+    );
     for (const note of song.notes) {
-      if (note.type === 'slide') assert.equal(note.slideDir, 'outward');
-      else assert.equal(note.slideDir, undefined);
+      if (note.type !== 'slide') assert.equal(note.slideDir, undefined);
     }
   });
 
@@ -742,7 +685,7 @@ describe('resolveSong', () => {
     const lastEndMs = Math.max(...chart.notes.map(note => note.timeMs + (note.durationMs ?? 0)));
     assert.equal(song.outroWindow.startMs, lastEndMs);
     assert.equal(song.outroWindow.endMs, meta.schema.lengthMs);
-    assert.equal(song.outroWindow.startMs, 44286);
+    assert.equal(song.outroWindow.startMs, 51071);
     assert.ok(song.outroWindow.endMs > song.outroWindow.startMs);
   });
 
