@@ -24,13 +24,25 @@
  * milestone that draws the rows reads `MISSIONS_CHECKED_AT_FIRST_LAUNCH` (below) rather than a
  * literal index, so moving it is one number.
  *
- * # No `(2/4)` — the wireframe does not draw one
+ * # The wireframe *does* draw a `(2/4)` — on the third row
  *
- * The planning turn for this milestone read a `(2/4)` progress caption into the rewards wireframe.
- * It is not there: `mission_rows` is `{"type": "checklist"}` with no `rows[]` and no items, so the
- * only source for both the texts and the targets is §3.5, and 2 / 1,000 / 500 are its numbers.
- * The `advanceFrom` seam therefore reports progress as a count against those targets, and a
- * caption like `(2/4)` is a screen's formatting decision over `progress`/`target`.
+ * This header previously recorded the opposite reading, and it was wrong: `03_rewards_screen.json`'s
+ * `mission_rows.rows[2].text` is `"~~~ (mission placeholder)  (2/4)"`. So phase 7's Rewards screen
+ * draws a `(progress/target)` caption on incomplete rows, from `MissionState`'s two numbers rather
+ * than from the literal `2/4` — the wireframe's targets are squiggles and §3.5's are 2 / 1,000 /
+ * 500 — and that is recorded as a deviation rather than left as a caption nothing explains.
+ *
+ * `advanceFrom` itself is unaffected: it reports progress as a count against those targets, and the
+ * caption is the screen's formatting of it.
+ *
+ * # The day, and why the key is local rather than UTC
+ *
+ * §3.5 calls these "daily" missions, so phase 7's decision 8 resets the set when the calendar day
+ * changes: `dayKeyOf` builds the key from the device's **local** date and `rollOverMissions`
+ * compares two of them. `toISOString().slice(0, 10)` would be the one-line version and it is wrong —
+ * it is UTC, so a tester in the Americas would watch their missions reset mid-evening and a tester
+ * in Asia would see two days' play land on one key. `getFullYear`/`getMonth`/`getDate` are the
+ * local getters, zero-padded so the string sorts and compares as a date.
  */
 
 /* -------------------------------------------------------------------------- */
@@ -195,3 +207,68 @@ function wholeCount(value: number): number {
 export function completedCount(missions: readonly MissionState[]): number {
   return missions.filter(mission => mission.complete).length;
 }
+
+/* -------------------------------------------------------------------------- */
+/* The daily rollover (phase 7, milestone 6 — decision 8)                     */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * A calendar day as a sortable, comparable key: local `YYYY-MM-DD`.
+ *
+ * Local getters, **not** `toISOString().slice(0, 10)`. That one-liner typechecks, reads correctly
+ * in a UTC-configured test and is wrong on a phone: ISO-8601's date is cut at UTC midnight, so a
+ * player in Los Angeles would have the daily set reset at 17:00 and a player in Tokyo would see one
+ * evening's play counted against two days. `missions.test.ts` pins a 23:30 / next-day 00:30 pair for
+ * exactly this.
+ *
+ * Zero-padding is what makes a string comparison of two keys equal a date comparison: without it
+ * `2026-9-9` sorts after `2026-10-01`.
+ */
+export function dayKeyOf(date: Date): string {
+  const year = date.getFullYear();
+  // `getMonth` is 0-based and is the only one of the three that needs the +1.
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * The mission set for a new day, given the stored set and the day it was stored on.
+ *
+ * Two outcomes, and the identity in the first is load-bearing rather than tidy:
+ *
+ * - **same key** → the same array, by identity. `store.ts` builds a snapshot only when an identity
+ *   moved, so an app that is used all day must not replace `missions` on every run — a new array of
+ *   equal values would re-render every screen that reads them, 60 times a song.
+ * - **different key** → a fresh set with all three incomplete and progress `0`. That is §3.5's
+ *   zero-progress set, and the daily word means exactly this.
+ *
+ * **The rollover deliberately does not call `initialMissions()`.** That function ticks
+ * `hit-notes`, because "one mission checked" is the *first-launch* state the sketch draws — and a
+ * rollover that reused it would hand the player a pre-paid "Hit 1,000 notes" every midnight, which
+ * is phase 7's risk 3 arriving once a day. The ticked mission comes back only on a genuine first
+ * launch.
+ *
+ * A future or unrecognised `previousDay` rolls over for the same reason a past one does: the only
+ * thing this function knows is that the keys differ, and carrying yesterday's (or a corrupt save's)
+ * progress under a new key would be worse than a reset.
+ */
+export function rollOverMissions(
+  missions: readonly MissionState[],
+  previousDay: string,
+  today: string,
+): readonly MissionState[] {
+  if (previousDay === today) return missions;
+  return MISSION_IDS.map(id => {
+    const mission = MISSION_CATALOGUE[id];
+    return {
+      id,
+      label: mission.label,
+      target: mission.target,
+      progress: 0,
+      complete: false,
+      rewardCoins: mission.rewardCoins,
+    };
+  });
+}
+

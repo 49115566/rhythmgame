@@ -8,10 +8,17 @@
  * drivable from Node (`store.test.ts`) while seven screens share one answer to "how many coins do
  * I have".
  *
- * No React, no React Native, no `require()`, no `AsyncStorage`: **persistence is phase 7's** (the
- * description's own phase 7: "persistence of profile, coins, purchases and equipped cosmetics
- * across restarts"). This store is memory-only and `resetToFirstLaunch()` is the single call the
- * delete-account chain makes and the single seam phase 7 extends to also clear storage.
+ * No React, no React Native, no `require()`, and **no storage API**: `store.test.ts` scans this
+ * directory for both an import of a storage module and a call to one, and that scan is unchanged
+ * by phase 7. Persistence landed in `src/persistence/` instead — `storage.ts` (the
+ * `KeyValueStore` seam), `save.ts` (the format, the migration and the write policy),
+ * `AsyncStorageAdapter.ts` (the single import of the native module) and `SaveHost.tsx` (the single
+ * component) — for the reason the `src/audio/` split exists: the policy is Node-testable and the
+ * device is one file. What this module gained for phase 7 is `hydrateFrom(save)`, the one way a
+ * persisted state becomes the live one, and `snapshot().missionsDay`, the day the missions were
+ * stored on. `resetToFirstLaunch()` is still the single call the delete-account chain makes; what
+ * is left for phase 7's last milestone is storage *clearing* on that chain, which belongs to the
+ * adapter rather than here.
  *
  * # The name collision with `sessionStore`, which a route will hit
  *
@@ -58,7 +65,7 @@ import { SONG_IDS } from '@/assets/types';
 import type { GameplayResult } from '@/game/types';
 
 import { equip, equipMessage, purchase, type EquipResult, type PurchaseOutcome } from './economy';
-import { advanceFrom, initialMissions, type MissionProgressEvent, type MissionState } from './missions';
+import { advanceFrom, dayKeyOf, initialMissions, rollOverMissions, type MissionProgressEvent, type MissionState } from './missions';
 import { initialProfile, withBest, type ProfileState } from './profile';
 import { missionEventFor, runRewardFor, type RunReward } from './reward';
 import {
@@ -77,15 +84,22 @@ import type { CosmeticKind } from './cosmetics';
 /* -------------------------------------------------------------------------- */
 
 /**
- * What a screen sees. One object, three slices, each replaced independently.
+ * What a screen sees. One object, four keys, each replaced independently.
  *
  * `readonly` throughout and frozen at runtime: `useSyncExternalStore` compares the snapshot by
  * identity, so a mutable snapshot would let a screen's memo miss a change.
+ *
+ * `missionsDay` is the **stored** day key the three missions belong to (phase 7's decision 8) — the
+ * local `YYYY-MM-DD` of the last day the set was rolled or hydrated. It is in the snapshot rather
+ * than beside it because `hydrateFrom` has to compare it against today and `saveData()` has to
+ * publish it, and one source of truth makes the hydrate round trip a deep-equal. It is a fourth
+ * public key on an object seven screens read, which is the cost; no screen draws it.
  */
 export type AppSnapshot = {
   readonly profile: ProfileState;
   readonly settings: Settings;
   readonly missions: readonly MissionState[];
+  readonly missionsDay: string;
 };
 
 /* -------------------------------------------------------------------------- */
@@ -122,17 +136,25 @@ function buildSnapshot(
   profile: ProfileState,
   settings: Settings,
   missions: readonly MissionState[],
+  missionsDay: string,
 ): AppSnapshot {
   return Object.freeze({
     profile: freezeProfile(profile),
     settings: freezeSettings(settings),
     missions: freezeMissions(missions),
+    missionsDay,
   });
 }
 
-/** The first-launch snapshot — the sketch's values, built fresh so nothing is shared with a reset. */
-function firstLaunchSnapshot(): AppSnapshot {
-  return buildSnapshot(initialProfile(SONG_IDS), initialSettings(), initialMissions());
+/**
+ * The first-launch snapshot — the sketch's values, built fresh so nothing is shared with a reset.
+ *
+ * `missionsDay` is `dayKeyOf(new Date(nowMs))`: the ticked `hit-notes` mission belongs to the day
+ * the player first launched. `saveData()` must therefore publish a valid day key even before the
+ * first rollover, or the very first save a build writes would be one `parseSave` refuses.
+ */
+function firstLaunchSnapshot(nowMs: number = Date.now()): AppSnapshot {
+  return buildSnapshot(initialProfile(SONG_IDS), initialSettings(), initialMissions(), dayKeyOf(new Date(nowMs)));
 }
 
 let current: AppSnapshot = firstLaunchSnapshot();
@@ -183,7 +205,7 @@ export function purchaseItem(itemId: string): PurchaseOutcome {
   const result = purchase(current.profile, itemId);
   if (result.profile === current.profile) return result.outcome;
 
-  current = buildSnapshot(result.profile, current.settings, current.missions);
+  current = buildSnapshot(result.profile, current.settings, current.missions, current.missionsDay);
 
   if (result.outcome.kind === 'purchased' && current.profile.coins !== result.outcome.coinsAfter) {
     throw new Error(
@@ -204,7 +226,7 @@ export function purchaseItem(itemId: string): PurchaseOutcome {
 export function equipItem(kind: CosmeticKind, id: string): EquipResult {
   const result = equip(current.profile, kind, id);
   if (result.ok && result.profile !== current.profile) {
-    current = buildSnapshot(result.profile, current.settings, current.missions);
+    current = buildSnapshot(result.profile, current.settings, current.missions, current.missionsDay);
     notify();
   }
   return result;
@@ -229,7 +251,7 @@ export function setSetting<K extends SettingKey>(key: K, value: Settings[K]): vo
   const next = nextSettingValue(key, value, previous);
   if (next === previous) return;
 
-  current = buildSnapshot(current.profile, { ...current.settings, [key]: next }, current.missions);
+  current = buildSnapshot(current.profile, { ...current.settings, [key]: next }, current.missions, current.missionsDay);
   notify();
 }
 
@@ -298,7 +320,7 @@ export function recordMissionProgress(event: MissionProgressEvent): void {
   // moves nothing notifies nothing.
   if (next.every((mission, index) => mission === current.missions[index])) return;
 
-  current = buildSnapshot(current.profile, current.settings, next);
+  current = buildSnapshot(current.profile, current.settings, next, current.missionsDay);
   notify();
 }
 
@@ -349,15 +371,26 @@ let lastCompleted: { readonly finishedAtMs: number; readonly reward: RunReward }
  * `0` (`session.result()` writes `finishedAtMs ?? 0`), so two such cards would collide — the route
  * always injects `Date.now()`, and `store.test.ts` uses distinct non-zero stamps.
  *
- * The rollover of the daily mission set is **not** here: that is phase 7's milestone 6, and it
- * slots in at the top of this function, over `current.missions`, before the advance below.
+ * The rollover of the daily mission set happens at the **top**, after the idempotence check and
+ * before the advance: an app left open across midnight must not credit last night's progress to
+ * today's set. It rolls over `current.missions` through `missions.ts#rollOverMissions` against
+ * `current.missionsDay`, and only when the set actually changed is the day key moved — the
+ * identity-preserving rule the rest of this function follows.
+ *
+ * `nowMs` is injected for the reason `session.ts` injects `wallClockMs`: a real `new Date()` here
+ * would make this function impure and its tests unrepeatable. The route passes nothing and gets
+ * `Date.now()`.
  */
-export function completeRun(card: GameplayResult): RunReward {
+export function completeRun(card: GameplayResult, nowMs: number = Date.now()): RunReward {
   if (lastCompleted !== null && lastCompleted.finishedAtMs === card.finishedAtMs) {
     return lastCompleted.reward;
   }
 
-  const before = current.missions;
+  const today = dayKeyOf(new Date(nowMs));
+  const rolled = rollOverMissions(current.missions, current.missionsDay, today);
+  // `rollOverMissions` returns the stored array by identity when the day has not changed, so this
+  // is also the only place `missionsDay` is rewritten — and a run on the same day leaves it alone.
+  const before = rolled;
   const missions = advanceFrom(before, missionEventFor(card));
   const completed = missions.filter((mission, index) => mission.complete && !before[index].complete);
   const coinsFromMissions = completed.reduce((sum, mission) => sum + mission.rewardCoins, 0);
@@ -386,8 +419,10 @@ export function completeRun(card: GameplayResult): RunReward {
   // `advanceFrom` builds a new array but reuses the objects it did not move, so this is the same
   // identity test `recordMissionProgress` makes.
   const missionsMoved = missions.some((mission, index) => mission !== before[index]);
-  const changed = profile !== current.profile || missionsMoved;
-  if (changed) current = buildSnapshot(profile, current.settings, missions);
+  // The rollover moved the set even when this run's event moved nothing on the fresh counters.
+  const dayMoved = before !== current.missions;
+  const changed = profile !== current.profile || missionsMoved || dayMoved;
+  if (changed) current = buildSnapshot(profile, current.settings, missions, today);
 
   // The store asserts its own arithmetic, as `purchaseItem` does and **before** any subscriber
   // sees it: the two halves of a payout and the balance a screen draws are the one place a
@@ -412,17 +447,24 @@ export function completeRun(card: GameplayResult): RunReward {
  * Back to first launch: 10,123 coins, LV 21, Default equipped, **one mission checked**, the eight
  * settings defaults.
  *
- * The single call the three-step delete confirmation makes at its end (milestone 11) and the single
- * call phase 7 extends to also clear `AsyncStorage`. It notifies **once**, whatever was changed
- * before it, because a screen does not care how many things the reset undid.
+ * The single call the three-step delete confirmation makes at its end (milestone 11). It notifies
+ * **once**, whatever was changed before it, because a screen does not care how many things the
+ * reset undid.
+ *
+ * It resets the mission day to **today**, which is not cosmetic: `saveData()` publishes
+ * `missionsDay`, and a reset that left the old key behind would write a save whose missions belong
+ * to a day that is not the date it was written — and on a first launch whose `hit-notes` tick
+ * belongs to no day at all, `parseSave` would refuse it as a bad shape. Clearing storage on the
+ * delete chain is `src/persistence/`'s job and lands in phase 7's last milestone, where the file
+ * exists to clear.
  *
  * It always replaces the snapshot, even when the store is already at first launch: the caller is
  * "wipe my data", and a reset that quietly did nothing because the values matched would leave the
  * delete chain's final screen unable to say it happened. (A comparison is not cheap here either —
  * `bests` is sixteen `null`s deep.)
  */
-export function resetToFirstLaunch(): void {
-  current = firstLaunchSnapshot();
+export function resetToFirstLaunch(nowMs: number = Date.now()): void {
+  current = firstLaunchSnapshot(nowMs);
   // The remembered payout belongs to the session being wiped, not to the fresh profile: a reset
   // that kept it would make the next run with the same stamp pay nothing. (The stamps differ in
   // practice; `store.test.ts` is what relies on this.)
@@ -430,22 +472,74 @@ export function resetToFirstLaunch(): void {
   notify();
 }
 
+/* -------------------------------------------------------------------------- */
+/* Hydration (phase 7, milestone 6)                                           */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Adopt a persisted save as the live state: the one way a restart becomes a profile.
+ *
+ * Called by `createSaveSession`'s `load()` and by nothing else — `src/persistence/save.ts` owns the
+ * read, the parse and the refusal handling, so this function is the state half of hydration only
+ * and stays Node-loadable (the property every test in this directory rests on).
+ *
+ * Three things, in this order:
+ *
+ * 1. **The rollover**, through the same `missions.ts#rollOverMissions` `completeRun` uses: a save
+ *    written yesterday launches with a fresh, zero-progress set, and a save written today launches
+ *    with the set it had. `nowMs` is injected for `completeRun`'s reason.
+ * 2. **The rebuild**, through `buildSnapshot`, so the hydrated state is deep-frozen and
+ *    indistinguishable from a set of live edits. A save is JSON, so every array and object in it is
+ *    mutable and shared with whatever parsed it; adopting it directly would hand a screen a profile
+ *    it could mutate and a snapshot `useSyncExternalStore` could not trust.
+ * 3. **One notification, always** — on `resetToFirstLaunch`'s reasoning, and for one more: a
+ *    subscriber installed before hydration has already read first-launch values, so a hydrate that
+ *    compared and stayed quiet would leave the screens showing the sketch.
+ *
+ * `lastCompleted` is nulled for the reason the reset nulls it: a remembered payout belongs to the
+ * session it was paid in, and a relaunch — or a delete — must not resurrect one. (Milestone 3's
+ * idempotence rule keys on `finishedAtMs`, which a relaunch cannot reproduce, so this is belt and
+ * braces rather than the only guard.)
+ */
+export function hydrateFrom(save: SaveData, nowMs: number = Date.now()): void {
+  const today = dayKeyOf(new Date(nowMs));
+  const missions = rollOverMissions(save.missions, save.missionsDay, today);
+
+  current = buildSnapshot(save.profile, save.settings, missions, today);
+  lastCompleted = null;
+  notify();
+}
+
 /**
  * The exportable save: what "Export save data" copies to the clipboard (milestone 11).
  *
- * JSON-round-trippable by construction — three plain objects and no functions — and versioned, so
- * phase 7's migration has one answer to "what did an older build write?". `saveSchemaVersion` is not
- * the atlas's `schemaVersion`; they version different documents.
+ * JSON-round-trippable by construction — three plain objects and a string, no functions — and
+ * versioned, so phase 7's migration has one answer to "what did an older build write?".
+ * `saveSchemaVersion` is not the atlas's `schemaVersion`; they version different documents.
+ *
+ * `missionsDay` is the day key the three missions belong to (decision 8), which is what makes the
+ * rollover possible on the next launch. It is a top-level field rather than a property of each
+ * mission because one day covers the set: three copies could disagree, and a set half-rolled is a
+ * state no screen could draw honestly.
  */
 export type SaveData = {
   readonly saveSchemaVersion: number;
   readonly profile: ProfileState;
   readonly settings: Settings;
   readonly missions: readonly MissionState[];
+  /** Local `YYYY-MM-DD` — `missions.ts#dayKeyOf`'s key for the day these missions belong to. */
+  readonly missionsDay: string;
 };
 
-/** The save format's version. Bumped only when a migration becomes necessary (phase 7). */
-export const SAVE_SCHEMA_VERSION = 1;
+/**
+ * The save format's version: **2** since phase 7's milestone 6, because `SaveData` gained
+ * `missionsDay`.
+ *
+ * A bump is only safe because the migration is written beside it: `src/persistence/save.ts#migrate`
+ * reads a version-1 payload (three unchanged shapes, no day key), fills today's key in, and hands
+ * the result on. A version this build does not know is refused rather than guessed at.
+ */
+export const SAVE_SCHEMA_VERSION = 2;
 
 /** The current state as save data. Pure — it does not touch the store. */
 export function saveData(): SaveData {
@@ -454,6 +548,7 @@ export function saveData(): SaveData {
     profile: current.profile,
     settings: current.settings,
     missions: current.missions,
+    missionsDay: current.missionsDay,
   });
 }
 

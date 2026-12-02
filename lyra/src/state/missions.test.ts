@@ -20,7 +20,9 @@ import {
   MISSION_IDS,
   advanceFrom,
   completedCount,
+  dayKeyOf,
   initialMissions,
+  rollOverMissions,
   type MissionProgressEvent,
   type MissionState,
 } from '@/state/missions';
@@ -177,6 +179,100 @@ describe('advanceFrom', () => {
     const after = advanceFrom(before, NOTHING);
     assert.equal(after.length, before.length);
     after.forEach((m, index) => assert.equal(m, before[index], `${m.id} was rebuilt for no reason`));
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* The daily rollover (phase 7, milestone 6)                                  */
+/* -------------------------------------------------------------------------- */
+
+describe('dayKeyOf', () => {
+  test('is local YYYY-MM-DD, zero-padded', () => {
+    // Local getters, pinned from fixed local `Date`s: a UTC-based key would fail the pair below.
+    assert.equal(dayKeyOf(new Date(2026, 2, 14, 10, 0, 0)), '2026-03-14');
+    assert.equal(dayKeyOf(new Date(2026, 0, 5, 0, 0, 0)), '2026-01-05');
+    assert.equal(dayKeyOf(new Date(2026, 11, 31, 23, 59, 59)), '2026-12-31');
+  });
+
+  test('23:30 and the next day’s 00:30 are different keys — and stay so in any timezone', () => {
+    // The bug this function exists to avoid: `toISOString().slice(0, 10)` cuts the day at UTC
+    // midnight, so an evening in the Americas rolls over mid-play and an Asian morning lands on
+    // yesterday's key. These are local `Date`s thirty minutes apart across local midnight.
+    const lateEvening = new Date(2026, 2, 14, 23, 30, 0);
+    const justAfterMidnight = new Date(2026, 2, 15, 0, 30, 0);
+
+    assert.equal(dayKeyOf(lateEvening), '2026-03-14');
+    assert.equal(dayKeyOf(justAfterMidnight), '2026-03-15');
+    assert.notEqual(dayKeyOf(lateEvening), dayKeyOf(justAfterMidnight));
+  });
+
+  test('the key sorts as the date does, which is what zero-padding buys', () => {
+    const keys = [
+      dayKeyOf(new Date(2026, 9, 1)),
+      dayKeyOf(new Date(2026, 8, 30)),
+      dayKeyOf(new Date(2026, 0, 1)),
+    ];
+    assert.deepEqual([...keys].sort(), ['2026-01-01', '2026-09-30', '2026-10-01']);
+  });
+});
+
+describe('rollOverMissions', () => {
+  /** A set with real progress on two counters, to make a rollover visible. */
+  function progressed(): readonly MissionState[] {
+    return advanceFrom(initialMissions(), { cleared: true, notesHit: 40, coinsEarned: 250 });
+  }
+
+  test('the same day returns the same array by identity', () => {
+    // Load-bearing rather than tidy: `store.ts` builds a snapshot only when an identity moved, so
+    // a same-day run must not replace `missions` and re-render every screen that reads them.
+    const missions = progressed();
+    assert.equal(rollOverMissions(missions, '2026-03-14', '2026-03-14'), missions);
+  });
+
+  test('a different day is three incomplete, zero-progress missions', () => {
+    const before = progressed();
+    const after = rollOverMissions(before, '2026-03-13', '2026-03-14');
+
+    assert.notEqual(after, before);
+    assert.equal(after.length, 3);
+    assert.deepEqual(
+      after.map(m => m.id),
+      [...MISSION_IDS],
+    );
+    assert.equal(completedCount(after), 0);
+    for (const mission of after) {
+      assert.equal(mission.progress, 0, `${mission.id} carried progress into a new day`);
+      assert.equal(mission.complete, false, `${mission.id} came back complete`);
+      assert.equal(mission.target, MISSION_CATALOGUE[mission.id].target);
+      assert.equal(mission.label, MISSION_CATALOGUE[mission.id].label);
+      assert.equal(mission.rewardCoins, MISSION_CATALOGUE[mission.id].rewardCoins);
+    }
+  });
+
+  test('it does not restore the first-launch tick', () => {
+    // The asymmetry that matters: `initialMissions()` ticks `hit-notes` for the sketch's "one
+    // mission checked". A rollover that reused it would hand out a pre-paid completion every
+    // midnight — phase 7's risk 3 arriving once a day.
+    const after = rollOverMissions(initialMissions(), '2026-03-13', '2026-03-14');
+
+    assert.equal(mission(after, MISSION_CHECKED_AT_FIRST_LAUNCH).complete, false);
+    assert.equal(mission(after, MISSION_CHECKED_AT_FIRST_LAUNCH).progress, 0);
+    assert.notDeepEqual(after, initialMissions());
+  });
+
+  test('the rolled set is freshly allocated, so nothing is shared with the old one', () => {
+    const before = progressed();
+    const after = rollOverMissions(before, '2026-03-13', '2026-03-14');
+    after.forEach((mission, index) => assert.notEqual(mission, before[index], `${mission.id} is shared`));
+
+    // And it is a working set: the reducer advances it from zero.
+    const advanced = advanceFrom(after, { cleared: true, notesHit: 0, coinsEarned: 0 });
+    assert.equal(mission(advanced, 'clear-songs').progress, 1);
+  });
+
+  test('a future or corrupt day key rolls over too — the keys merely differ', () => {
+    const after = rollOverMissions(progressed(), '2099-01-01', '2026-03-14');
+    assert.equal(completedCount(after), 0);
   });
 });
 

@@ -5,6 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import * as ScreenOrientation from 'expo-screen-orientation';
 
 import { MenuBgmHost } from '@/audio/MenuBgmHost';
+import { SaveHost } from '@/persistence/SaveHost';
 
 export default function RootLayout() {
   // `app.json`'s `orientation: "landscape"` is build-time config for a native
@@ -41,6 +42,22 @@ export default function RootLayout() {
        * when the player is back in a menu.
        */}
       <MenuBgmHost />
+      {/*
+       * The save owner — phase 7, milestone 6.
+       *
+       * Mounted **outside** the `Stack`, for the same reason as the audio host above and one of its
+       * own: this component must outlive every route, because it owns the store subscription that
+       * turns a tap into a write. A host inside a route would mount and unmount with navigation,
+       * and the ordering guarantee `save.ts` states — read first, subscribe after — would restart
+       * on every screen change.
+       *
+       * It renders `null` and no screen reads it. The policy is `src/persistence/save.ts`'s (the
+       * key, the version-2 format, the migration, the 400 ms coalescing window and the
+       * no-write-before-load rule); this host only mounts it and stops it. It must sit **after**
+       * `MenuBgmHost` and **before** `<Stack>`: `menuScreens.test.ts` asserts the audio host
+       * precedes the stack, and the save host must not disturb that assertion.
+       */}
+      <SaveHost />
       {/*
        * `gestureEnabled: false` on `/game` only, for one concrete reason: iOS's
        * interactive back-swipe starts at the screen edge, and three of the four hit

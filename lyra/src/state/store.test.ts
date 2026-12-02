@@ -27,12 +27,13 @@ import { INITIAL_OWNED_PARTNERS, INITIAL_OWNED_SKINS } from '@/state/cosmetics';
 import { LEVEL_XP_SPAN } from '@/state/profile';
 import { coinsFor, xpFor } from '@/state/reward';
 import { BGM_VOLUME_DEFAULT, NOTE_SPEED_MAX, initialSettings } from '@/state/settings';
-import { completedCount } from '@/state/missions';
+import { completedCount, dayKeyOf } from '@/state/missions';
 import {
   SAVE_SCHEMA_VERSION,
   bumpSettingValue,
   completeRun,
   equipItem,
+  hydrateFrom,
   purchaseItem,
   recordMissionProgress,
   resetToFirstLaunch,
@@ -380,12 +381,16 @@ describe('the phase-7 seams', () => {
 
     const save = saveData();
     assert.equal(save.saveSchemaVersion, SAVE_SCHEMA_VERSION);
-    assert.equal(save.saveSchemaVersion, 1);
+    // **2** since phase 7's milestone 6, because `SaveData` gained `missionsDay` (decision 8). The
+    // bump is deliberate, not a regression: `src/persistence/save.ts#migrate` reads a version-1
+    // payload and fills today's key in, and `save.test.ts` drives that path.
+    assert.equal(save.saveSchemaVersion, 2);
 
     const roundTripped = JSON.parse(JSON.stringify(save)) as typeof save;
     assert.deepEqual(roundTripped.profile.coins, 5123);
     assert.deepEqual(roundTripped.settings.offsetMs, -12.4);
     assert.deepEqual(roundTripped.missions, JSON.parse(JSON.stringify(save.missions)));
+    assert.equal(roundTripped.missionsDay, save.missionsDay);
     assert.ok(Object.isFrozen(save));
   });
 });
@@ -426,6 +431,12 @@ describe('src/state stays importable by node --test', () => {
   test('nothing in src/state persists anything — no AsyncStorage, no storage at all', () => {
     // Persistence is phase 7's, and a store that started writing would land it without the
     // migration question. `resetToFirstLaunch()` is the seam; this is what keeps it the only one.
+    //
+    // **This claim survived phase 7's milestone 6 unchanged, and that is the point.** Persistence
+    // landed in `src/persistence/` — the adapter imports the native module there, and the policy
+    // (`save.ts`) calls `hydrateFrom` rather than the other way round. So this scan needs no
+    // exception for the milestone that added persistence, which is the strongest form the claim
+    // could take.
     //
     // The scan looks for *imports* of a storage module and for a storage *call*, not for the word:
     // `store.ts`'s header names `AsyncStorage` precisely to say it is not used, and a test that
@@ -691,5 +702,188 @@ describe('completeRun and the bests', () => {
     assert.throws(() => {
       (best as { score: number }).score = 0;
     }, TypeError);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Hydration (phase 7, milestone 6)                                           */
+/* -------------------------------------------------------------------------- */
+
+/** A fixed wall clock: 2026-03-14, 10:00 local. The day key is derived from it, never typed. */
+const NOW_MS = new Date(2026, 2, 14, 10, 0, 0).getTime();
+const TODAY = dayKeyOf(new Date(NOW_MS));
+/** The day before, so a rollover differs from today by exactly one local day. */
+const YESTERDAY = dayKeyOf(new Date(2026, 2, 13, 23, 30, 0));
+
+/** The save this test file hydrates: a profile moved off its defaults, on a given day. */
+function aSave(missionsDay: string) {
+  purchaseItem('pastel');
+  equipItem('skin', 'pastel');
+  setSetting('noteSpeed', 12);
+  setSetting('bgmVolume', 30);
+  return { ...saveData(), missionsDay };
+}
+
+describe('hydrateFrom', () => {
+  test('replaces everything, and notifies exactly once', () => {
+    resetToFirstLaunch(NOW_MS);
+    const save = aSave(TODAY);
+    // Move the live store somewhere else entirely, so every field is a visible replacement.
+    resetToFirstLaunch(NOW_MS);
+
+    const counter = counted();
+    hydrateFrom(save, NOW_MS);
+
+    const state = snapshot();
+    assert.equal(state.profile.coins, save.profile.coins);
+    assert.equal(state.profile.equipped.skin, 'pastel');
+    assert.equal(state.settings.noteSpeed, 12);
+    assert.equal(state.settings.bgmVolume, 30);
+    assert.equal(state.missionsDay, TODAY);
+    assert.equal(counter.get(), 1, 'a hydrate is one notification, whatever it replaced');
+    counter.stop();
+  });
+
+  test('notifies once even when every value already matches', () => {
+    // `resetToFirstLaunch`'s reasoning, and one more: a subscriber installed before hydration has
+    // already read first-launch values, so a quiet hydrate would leave the screens showing them.
+    resetToFirstLaunch(NOW_MS);
+    const save = { ...saveData(), missionsDay: TODAY };
+    const counter = counted();
+
+    hydrateFrom(save, NOW_MS);
+    assert.equal(counter.get(), 1);
+    counter.stop();
+  });
+
+  test('the hydrated snapshot is frozen all the way down, like any other', () => {
+    resetToFirstLaunch(NOW_MS);
+    hydrateFrom(aSave(TODAY), NOW_MS);
+
+    const state = snapshot();
+    assert.ok(Object.isFrozen(state));
+    assert.ok(Object.isFrozen(state.profile));
+    assert.ok(Object.isFrozen(state.profile.ownedSkins));
+    assert.ok(Object.isFrozen(state.profile.equipped));
+    assert.ok(Object.isFrozen(state.profile.bests));
+    assert.ok(Object.isFrozen(state.settings));
+    assert.ok(Object.isFrozen(state.missions));
+    assert.ok(Object.isFrozen(state.missions[0]));
+
+    // And the mutators still work on it, so a hydrated state is not a special case a screen can
+    // tell apart from live edits.
+    setSetting('brightness', 60);
+    assert.equal(snapshot().settings.brightness, 60);
+    assert.throws(() => {
+      (snapshot().profile.ownedSkins as string[]).push('tropical');
+    }, TypeError);
+  });
+
+  test('a save from yesterday rolls the missions over and keeps everything else', () => {
+    resetToFirstLaunch(NOW_MS);
+    // Progress on today's set, saved, then the clock crosses midnight and the app relaunches.
+    recordMissionProgress({ cleared: true, notesHit: 0, coinsEarned: 250 });
+    assert.equal(snapshot().missions.find(m => m.id === 'earn-coins')?.progress, 250);
+    const save = { ...saveData(), missionsDay: YESTERDAY };
+    const coins = save.profile.coins;
+
+    hydrateFrom(save, NOW_MS);
+
+    const missions = snapshot().missions;
+    assert.equal(completedCount(missions), 0, 'a new day starts with nothing ticked');
+    for (const mission of missions) assert.equal(mission.progress, 0, `${mission.id} carried progress`);
+    assert.equal(snapshot().missionsDay, TODAY);
+    assert.equal(snapshot().profile.coins, coins, 'a rollover is not a reason to lose coins');
+
+    // And the first-launch tick does not come back: `hit-notes` is not pre-paid every midnight.
+    assert.equal(missions.find(m => m.id === 'hit-notes')?.complete, false);
+  });
+
+  test('a save from today keeps its missions and its day', () => {
+    resetToFirstLaunch(NOW_MS);
+    recordMissionProgress({ cleared: true, notesHit: 0, coinsEarned: 0 });
+    const save = { ...saveData(), missionsDay: TODAY };
+
+    hydrateFrom(save, NOW_MS);
+
+    assert.equal(snapshot().missions.find(m => m.id === 'clear-songs')?.progress, 1);
+    assert.equal(snapshot().missionsDay, TODAY);
+  });
+
+  test('a remembered payout does not survive a relaunch', () => {
+    // `lastCompleted` belongs to the session it was paid in. A hydrate must null it, or the next
+    // run presented with the same stamp would pay nothing.
+    const card = runCard({ finishedAtMs: 1_700_000_000_777 });
+    completeRun(card);
+    assert.ok(snapshot().profile.coins > 10123);
+
+    resetToFirstLaunch(NOW_MS);
+    hydrateFrom({ ...saveData(), missionsDay: TODAY }, NOW_MS);
+    assert.equal(snapshot().profile.coins, 10123);
+
+    const reward = completeRun(card, NOW_MS);
+    assert.ok(reward.coinsFromRun > 0, 'the same stamp paid nothing after a hydrate');
+    assert.equal(snapshot().profile.coins, 10123 + reward.coinsFromRun + reward.coinsFromMissions);
+  });
+});
+
+describe('missionsDay', () => {
+  test('is today after a first launch', () => {
+    resetToFirstLaunch(NOW_MS);
+    assert.equal(snapshot().missionsDay, TODAY);
+    assert.equal(saveData().missionsDay, TODAY);
+  });
+
+  test('is today after a reset, so the save the wipe writes is one parseSave accepts', () => {
+    recordMissionProgress({ cleared: true, notesHit: 0, coinsEarned: 500 });
+    resetToFirstLaunch(NOW_MS);
+
+    assert.equal(snapshot().missionsDay, TODAY);
+    assert.match(saveData().missionsDay, /^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  test('moves on a run that crosses midnight, and the set rolls with it', () => {
+    resetToFirstLaunch(NOW_MS);
+    recordMissionProgress({ cleared: true, notesHit: 0, coinsEarned: 0 });
+    assert.equal(snapshot().missions.find(m => m.id === 'clear-songs')?.progress, 1);
+
+    // The same app, still open, now on the next day: the run rolls the set before it advances.
+    const tomorrow = new Date(2026, 2, 15, 0, 30, 0).getTime();
+    const counter = counted();
+    const card = runCard();
+    const reward = completeRun(card, tomorrow);
+
+    assert.equal(snapshot().missionsDay, dayKeyOf(new Date(tomorrow)));
+    assert.notEqual(snapshot().missionsDay, TODAY);
+    assert.equal(
+      snapshot().missions.find(m => m.id === 'clear-songs')?.progress,
+      1,
+      'the rollover started at zero, so this run’s clear is 1 — not 2',
+    );
+    // The new day's `earn-coins` counter saw *this* run's coins and nothing from yesterday's 500:
+    // the set was rebuilt, so the only progress on it is what this run contributed.
+    assert.equal(
+      snapshot().missions.find(m => m.id === 'earn-coins')?.progress,
+      reward.coinsFromRun,
+      'the fresh set carried yesterday’s coins',
+    );
+    assert.equal(
+      snapshot().missions.find(m => m.id === 'hit-notes')?.progress,
+      495,
+      'the fresh set counted this run’s 495 notes hit, and no carry of yesterday’s',
+    );
+    assert.equal(completedCount(snapshot().missions), 0, 'and no new day starts with a tick');
+    assert.equal(counter.get(), 1, 'the rollover and the payout arrive in one notification');
+    counter.stop();
+  });
+
+  test('a run on the same day does not touch the day or replace the missions', () => {
+    resetToFirstLaunch(NOW_MS);
+    const missions = snapshot().missions;
+
+    completeRun(runCard({ outcome: 'failed', grade: 'F', stamp: 'failed' }), NOW_MS);
+
+    assert.equal(snapshot().missionsDay, TODAY);
+    assert.equal(snapshot().missions, missions, 'a same-day run replaced a set it did not move');
   });
 });
