@@ -47,11 +47,14 @@ import {
   type TelemetryRecord,
 } from './record';
 import { LOG_KEY } from './logSession';
-import { KIT_CONTROLS, KIT_PROFILE_SHEET_LABEL } from './testKit';
+import { KIT_CONTROLS, KIT_NOTE_SPEED_TARGET, KIT_PROFILE_SHEET_LABEL } from './testKit';
 import {
   TAP_CONTROLS,
+  answerSeq,
   append,
+  cancelKitTask,
   currentScreen,
+  kitSnapshot,
   noteControl,
   recordRun,
   recordScreenView,
@@ -59,6 +62,7 @@ import {
   reset,
   snapshot,
   stamp,
+  startKitTask,
   startRecording,
   subscribe,
   type StartRecordingOptions,
@@ -738,6 +742,290 @@ describe('noteControl is fire-and-forget', () => {
     assert.equal(TAP_CONTROLS.profileSheet, KIT_CONTROLS.profileSheet);
     assert.equal(TAP_CONTROLS.purchase, KIT_CONTROLS.purchase);
     assert.equal(TAP_CONTROLS.equip, KIT_CONTROLS.equip);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* The Test Kit — milestone 5's dispatch, start, cancel and answer            */
+/* -------------------------------------------------------------------------- */
+
+describe('the kit dispatch is per append, and inert until a task is started', () => {
+  test('with no run, an append dispatches nothing and still notifies exactly once', async () => {
+    // The rule that keeps milestone 2's counts true: three of the four tasks complete on events that
+    // do not change the route, so the dispatch sits on the write path — and it must cost nothing at
+    // all when no task is running, which is every append in every other test in this file.
+    const handle = record(createMemoryStore());
+    await handle.load();
+    assert.deepEqual(kitSnapshot(), { run: null, seqRequested: null }, 'a run exists before one was started');
+
+    const counter = counted();
+    assert.equal(append(aTap(0)), true);
+    assert.equal(counter.get(), 1, `an append with no run notified ${counter.get()} times; it must be once`);
+    assert.deepEqual(snapshot()?.tasks, [], 'a dispatch with no run wrote a task');
+    handle.stop();
+  });
+
+  test('kitSnapshot is frozen and stable by identity until the kit moves', async () => {
+    const handle = record(createMemoryStore());
+    await handle.load();
+
+    const first = kitSnapshot();
+    assert.equal(kitSnapshot(), first, 'kitSnapshot() returned a new object with nothing changed');
+    assert.ok(Object.isFrozen(first), 'the kit snapshot is not frozen');
+
+    startKitTask('note-speed');
+    assert.notEqual(kitSnapshot(), first, 'the kit snapshot did not move after a start');
+    handle.stop();
+  });
+
+  test('a start is refused while a task runs, and the refusal appends nothing', async () => {
+    const handle = record(createMemoryStore());
+    await handle.load();
+
+    assert.deepEqual(startKitTask('note-speed'), { started: true });
+    const eventsAfterStart = snapshot()?.events.length ?? -1;
+    assert.equal(eventsAfterStart, 1, 'the start event was not appended');
+
+    assert.deepEqual(
+      startKitTask('find-last-score'),
+      { started: false, reason: 'already-running' },
+      'a second start was accepted',
+    );
+    assert.equal(snapshot()?.events.length, eventsAfterStart, 'the refused start appended something');
+    handle.stop();
+  });
+
+  test('an unknown task id is a named refusal rather than a crash', async () => {
+    const handle = record(createMemoryStore());
+    await handle.load();
+    assert.deepEqual(startKitTask('banana'), { started: false, reason: 'unknown-task' });
+    assert.deepEqual(kitSnapshot(), { run: null, seqRequested: null });
+    handle.stop();
+  });
+});
+
+describe('a completing event finishes the task, writes its timing, and owes one SEQ', () => {
+  test('one tap yields one taskDone event, one task entry and one SEQ request', async () => {
+    const handle = record(createMemoryStore());
+    await handle.load();
+
+    // Task 4's evidence: a profile-sheet tap with a run in the record. The run is recorded *before*
+    // the task starts, so it cannot itself complete task 1.
+    recordRun(aRunEntry());
+    assert.deepEqual(startKitTask('find-last-score'), { started: true });
+
+    const counter = counted();
+    // `noteControl`, not `append`: this is the real seam a `PillButton` uses.
+    noteControl(TAP_CONTROLS.profileSheet, KIT_PROFILE_SHEET_LABEL);
+
+    const published = snapshot();
+    assert.ok(published !== null);
+
+    const done = published.events.filter(event => event.kind === 'taskDone');
+    assert.equal(done.length, 1, `${done.length} taskDone events; a completion must write exactly one`);
+    assert.ok(done[0].kind === 'taskDone');
+    assert.equal(done[0].taskId, 'find-last-score');
+
+    const tasks = published.tasks.filter(task => task.taskId === 'find-last-score');
+    assert.equal(tasks.length, 1, 'the task was upserted more than once');
+    assert.equal(tasks[0].outcome, 'awaiting-seq', 'the timing was written as answered before the SEQ was asked');
+    assert.equal(tasks[0].elapsedMs, 0, 'the elapsed time is not the difference of the two stamps');
+
+    assert.deepEqual(kitSnapshot(), { run: null, seqRequested: 'find-last-score' });
+    // One notification for the event, the timing and the kit's change — not three.
+    assert.equal(counter.get(), 1, `a completing tap notified ${counter.get()} times; it must be once`);
+    handle.stop();
+  });
+
+  test('the same completing event delivered twice finishes the task exactly once', async () => {
+    const handle = record(createMemoryStore());
+    await handle.load();
+    recordRun(aRunEntry());
+    startKitTask('find-last-score');
+
+    const event: TelemetryEvent = {
+      ...stamp(),
+      kind: 'tap',
+      control: KIT_CONTROLS.profileSheet,
+      label: KIT_PROFILE_SHEET_LABEL,
+    };
+    assert.equal(append(event), true);
+    append(event);
+
+    const published = snapshot();
+    assert.ok(published !== null);
+    // The claim is about the *task*, not about the log's line count: `appendEvent`'s identity rule
+    // only suppresses a re-delivery while the event is still the newest one, and the completion's
+    // own `taskDone` has landed after it — so a literal second delivery does add a second `tap`.
+    // What must not happen twice is the completion: one `taskDone`, one timing, one SEQ request.
+    assert.equal(published.events.filter(entry => entry.kind === 'taskDone').length, 1);
+    assert.equal(
+      published.tasks.filter(task => task.taskId === 'find-last-score').length,
+      1,
+      'the twice-delivered event wrote a second timing',
+    );
+    assert.deepEqual(kitSnapshot(), { run: null, seqRequested: 'find-last-score' });
+    handle.stop();
+  });
+
+  test('a finished task frees the slot, so the next task can be started', async () => {
+    // Without this the panel would be dead after one task: `startTask` refuses `'already-running'`
+    // while a run is held, so a completed run left in the slot could not be replaced.
+    const handle = record(createMemoryStore());
+    await handle.load();
+    recordRun(aRunEntry());
+    startKitTask('find-last-score');
+    noteControl(TAP_CONTROLS.profileSheet, KIT_PROFILE_SHEET_LABEL);
+
+    assert.deepEqual(startKitTask('note-speed'), { started: true }, 'a slot was left occupied by a finished task');
+    handle.stop();
+  });
+
+  test('an event that does not complete the task writes no timing', async () => {
+    const handle = record(createMemoryStore());
+    await handle.load();
+    startKitTask('note-speed');
+    noteControl(TAP_CONTROLS.pill, 'Something else');
+    assert.deepEqual(snapshot()?.tasks, [], 'an irrelevant event completed the task');
+    assert.equal(kitSnapshot().seqRequested, null);
+    handle.stop();
+  });
+});
+
+describe('answerSeq closes the request without a second entry', () => {
+  /** Drive a task to `awaiting-seq` and return the handle. */
+  async function awaiting(): Promise<ReturnType<typeof startRecording>> {
+    const handle = record(createMemoryStore());
+    await handle.load();
+    recordRun(aRunEntry());
+    startKitTask('find-last-score');
+    noteControl(TAP_CONTROLS.profileSheet, KIT_PROFILE_SHEET_LABEL);
+    return handle;
+  }
+
+  test('the entry flips to answered, one survey lands, and the request clears', async () => {
+    const handle = await awaiting();
+    const before = snapshot()?.tasks.length ?? -1;
+
+    assert.equal(answerSeq('find-last-score', 6), true, 'a live answer changed nothing');
+
+    const published = snapshot();
+    assert.ok(published !== null);
+    assert.equal(published.tasks.length, before, 'the answer appended a second task entry');
+
+    const entry = published.tasks.find(task => task.taskId === 'find-last-score');
+    assert.ok(entry !== undefined);
+    assert.equal(entry.outcome, 'answered', 'the timing was not updated to answered');
+
+    const surveys = published.surveys.filter(survey => survey.surveyKind === 'seq');
+    assert.equal(surveys.length, 1, `${surveys.length} SEQ responses; the answer must write exactly one`);
+    const response = surveys[0];
+    assert.ok(response.surveyKind === 'seq');
+    assert.equal(response.taskId, 'find-last-score');
+    assert.equal(response.answer, 6);
+    // Wall-clock ms from the store's one clock seam, never a second `Date.now()`.
+    assert.equal(response.answeredAtMs, WALL_MS, 'answeredAtMs did not come from the injected wall clock');
+
+    // The survey event and the array entry are the same value, which is what one update buys.
+    const event = published.events.at(-1);
+    assert.ok(event !== undefined && event.kind === 'survey');
+    assert.deepEqual(event.survey, response);
+
+    assert.deepEqual(kitSnapshot(), { run: null, seqRequested: null }, 'the request was not cleared');
+    handle.stop();
+  });
+
+  test('a second answer for the same task is refused and writes nothing', async () => {
+    const handle = await awaiting();
+    assert.equal(answerSeq('find-last-score', 6), true);
+
+    const surveysAfterFirst = snapshot()?.surveys.length ?? -1;
+    assert.equal(answerSeq('find-last-score', 2), false, 'an answered task accepted a second response');
+    assert.equal(snapshot()?.surveys.length, surveysAfterFirst, 'the refused answer wrote a survey');
+    handle.stop();
+  });
+
+  test('an answer with no pending SEQ is refused, and so is an out-of-range point', async () => {
+    const handle = record(createMemoryStore());
+    await handle.load();
+
+    assert.equal(answerSeq('find-last-score', 4), false, 'an answer with no awaiting task was accepted');
+    assert.deepEqual(snapshot()?.surveys, [], 'a refused answer wrote a survey');
+    assert.deepEqual(snapshot()?.tasks, []);
+
+    // A deep link, or a mistyped call: the range is `seq.ts`'s and the store asks it rather than
+    // trusting its caller, because a 0 would be a response the export cannot score.
+    recordRun(aRunEntry());
+    startKitTask('find-last-score');
+    noteControl(TAP_CONTROLS.profileSheet, KIT_PROFILE_SHEET_LABEL);
+    assert.equal(answerSeq('find-last-score', 0), false, 'an out-of-range answer was accepted');
+    assert.equal(answerSeq('find-last-score', 8), false, 'an out-of-range answer was accepted');
+    assert.deepEqual(snapshot()?.surveys, [], 'a refused answer wrote a survey');
+    assert.equal(kitSnapshot().seqRequested, 'find-last-score', 'a refused answer cleared the request');
+    handle.stop();
+  });
+});
+
+describe('cancelKitTask is the UI-error signal, and the only producer of cancelled', () => {
+  test('it writes an abandoned timing and clears the run', async () => {
+    const handle = record(createMemoryStore());
+    await handle.load();
+    startKitTask('note-speed');
+
+    const counter = counted();
+    assert.equal(cancelKitTask(), true, 'a cancel with a run changed nothing');
+
+    const published = snapshot();
+    assert.ok(published !== null);
+    const entry = published.tasks.find(task => task.taskId === 'note-speed');
+    assert.ok(entry !== undefined);
+    assert.equal(entry.outcome, 'abandoned');
+    assert.equal(entry.reason, 'cancelled', 'the abandon reason is not the reserved refusal');
+
+    const event = published.events.find(candidate => candidate.kind === 'taskAbandoned');
+    assert.ok(event !== undefined && event.kind === 'taskAbandoned');
+    assert.equal(event.taskId, 'note-speed');
+
+    assert.deepEqual(kitSnapshot(), { run: null, seqRequested: null });
+    assert.equal(counter.get(), 1, `a cancel notified ${counter.get()} times; it must be once`);
+    handle.stop();
+  });
+
+  test('a cancel with no run is refused, and writes nothing', async () => {
+    const handle = record(createMemoryStore());
+    await handle.load();
+    assert.equal(cancelKitTask(), false);
+    assert.deepEqual(snapshot()?.tasks, []);
+    assert.deepEqual(snapshot()?.events, []);
+    handle.stop();
+  });
+});
+
+describe('a session boundary clears the kit', () => {
+  test('reset() ends the run, so the next append dispatches nothing', async () => {
+    // The load-bearing half of "milestone 2's counts survive": a run left behind by `reset` would
+    // make the next `beforeEach`'s every append dispatch into it.
+    const handle = record(createMemoryStore());
+    await handle.load();
+    startKitTask('note-speed');
+    reset();
+    assert.deepEqual(kitSnapshot(), { run: null, seqRequested: null }, 'reset left a run behind');
+
+    const next = record(createMemoryStore());
+    await next.load();
+    const counter = counted();
+    assert.equal(append(aTap(0)), true);
+    assert.equal(counter.get(), 1, 'an append after a boundary notified more than once');
+    next.stop();
+    handle.stop();
+  });
+
+  test('stop() clears the run too', async () => {
+    const handle = record(createMemoryStore());
+    await handle.load();
+    startKitTask('note-speed');
+    handle.stop();
+    assert.deepEqual(kitSnapshot(), { run: null, seqRequested: null }, 'stop() left a run behind');
   });
 });
 

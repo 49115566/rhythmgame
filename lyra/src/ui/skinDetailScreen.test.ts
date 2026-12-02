@@ -389,8 +389,21 @@ describe('the pop-up is registered as a transparent modal', () => {
     assert.ok(/gestureEnabled: false/.test(options), 'a swipe could dismiss a pop-up whose only drawn exit is X');
   });
 
-  test('both modals are registered, and neither is a plain push target', () => {
+  test('every modal is registered, and none is a plain push target', () => {
+    // Phase 6 registered `/pause` and `/shop-item`; phase 8's milestone 5 added `/seq`, which is the
+    // third and is decision 7's. The count is therefore three — this assertion is milestone 9's and
+    // **phase 8 milestone 5 changes it**, deliberately and not as a tidy-up. It is asserted as a
+    // count of the *presentation option* rather than a list of names, because that is the claim this
+    // file is making: a modal is a transparent one. `/seq`'s own registration — its fade, its
+    // disabled gesture — is `seqScreen.test.ts`'s, one file over.
     const modals = LAYOUT.match(/presentation: 'transparentModal'/g) ?? [];
-    assert.equal(modals.length, 2, `${modals.length} transparent modal(s) registered; /pause and /shop-item are the two`);
+    assert.equal(
+      modals.length,
+      3,
+      `${modals.length} transparent modal(s) registered; /pause, /shop-item and /seq are the three`,
+    );
+    for (const name of ['pause', 'shop-item', 'seq']) {
+      assert.ok(new RegExp(`name="${name}"`).test(LAYOUT), `the ${name} route is not registered`);
+    }
   });
 });

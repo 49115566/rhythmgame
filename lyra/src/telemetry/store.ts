@@ -82,9 +82,10 @@
  *
  * `recordSurvey`/`recordRun` write `withSurvey`/`withRun` **and** the matching event in a single
  * `update`, so there is one notification, one write, and the export's arrays cannot disagree with
- * the event log about a response that happened. `withTask` is exported by `record.ts` and
- * deliberately not wrapped here: producing a `TaskEntry` is milestone 4's vocabulary (a `KIT_TASKS`
- * id, an `awaiting-seq` outcome), and a `recordTask` invented now would be a second spelling of it.
+ * the event log about a response that happened. That paragraph used to end by declining to wrap
+ * `withTask` at all — "a `recordTask` invented now would be a second spelling of it" — and
+ * milestone 5 is where the first spelling was owed: `startKitTask`, `cancelKitTask` and `answerSeq`
+ * below are its three producers, and none of them is a generic `recordTask`.
  *
  * # `noteControl` is the one call every control makes
  *
@@ -107,7 +108,10 @@
  *
  * # What this file does not do
  *
- * - **No task upsert, no SEQ presenter** — milestones 4 and 5.
+ * - **No SEQ presenter of the *screen*.** This file holds the *request* and the answer
+ *   (`answerSeq`); the modal that asks the question is `app/seq.tsx` and the push is
+ *   `TelemetryHost.tsx`'s. Those two are device files no test can load, so everything they could
+ *   get wrong that is a rule lives here instead.
  * - **No export, no sharing** — milestone 7; this module never serialises beyond what
  *   `logSession.ts` already writes.
  * - **No storage clearing.** `reset()` forgets the *live* session, not the researcher's bytes; the
@@ -121,6 +125,7 @@ import {
   screenOf,
   withRun,
   withSurvey,
+  withTask,
   type RefusalKind,
   type RunEntry,
   type RunEvent,
@@ -131,7 +136,17 @@ import {
   type TelemetryEvent,
   type TelemetryRecord,
 } from './record';
-import { KIT_CONTROLS } from './testKit';
+import { isSeqPoint, type SeqPoint } from './seq';
+import {
+  KIT_ABANDON_REASON,
+  KIT_CONTROLS,
+  abandonRun,
+  completeRun,
+  observe,
+  startTask,
+  type KitRun,
+  type KitStartRefusal,
+} from './testKit';
 import { createLogSession, type LogOutcome, type LogSession } from './logSession';
 
 /* -------------------------------------------------------------------------- */
@@ -162,6 +177,26 @@ export type TelemetryStamp = {
   /** The normalised route key — `screenOf(pathname)`. */
   readonly screen: string;
 };
+
+/**
+ * The Test Kit's live state, as a screen sees it: one running task and one owed SEQ.
+ *
+ * A **second** snapshot rather than two more fields on `TelemetrySnapshot`, because the two have
+ * different lifetimes: a record survives the app being stopped and started, and a run deliberately
+ * does not. Frozen and stable by identity on `snapshot()`'s contract, so the panel's
+ * `useSyncExternalStore` read is cheap when only the record moved.
+ */
+export type KitSnapshot = {
+  /** The task in progress, or `null` when the tester is between tasks. */
+  readonly run: KitRun | null;
+  /** The `taskId` whose SEQ the modal still owes an answer for, or `null`. */
+  readonly seqRequested: string | null;
+};
+
+/** What *Start task* answers: started, or why not. Both are answers rather than throws. */
+export type KitStartResult =
+  | { readonly started: true }
+  | { readonly started: false; readonly reason: KitStartRefusal };
 
 /* -------------------------------------------------------------------------- */
 /* The controls                                                               */
@@ -266,23 +301,100 @@ let pendingScreenView: ScreenViewEvent | null = null;
  */
 let currentScreenKey = '/';
 
+/**
+ * The kit's running task, or `null`.
+ *
+ * Module state rather than component state, and milestone 2's header reserved the place: the store
+ * is the app's one recorder, and a run held by the panel would be a run **the dispatch could not
+ * see**, because the panel and the host are different components. Deliberately **not persisted** —
+ * phase risk 12 keeps a half-finished task out of the save, so a relaunch mid-task forgets the run
+ * and keeps whatever the record already says about it.
+ */
+let activeRun: KitRun | null = null;
+
+/**
+ * The task whose SEQ is still owed an answer, or `null`.
+ *
+ * Cleared only by `answerSeq` (or a session boundary), **never by the host's push**, and that is
+ * the mitigation for the one race this milestone has: `app/game.tsx` appends a run and then calls
+ * `router.replace('/results')` in the same effect body, so a `/seq` pushed from the dispatch would
+ * be *replaced* a frame later and the question would vanish with an `awaiting-seq` entry behind it.
+ * Leaving the request pending lets the host push again on the next pathname change.
+ */
+let seqRequested: string | null = null;
+
+/**
+ * A counter bumped by every kit-state change — identity discipline without a cache to go stale.
+ *
+ * `published` is compared by record identity. Kit state is two fields holding a `KitRun` that
+ * `observe` rebuilds on every completion, so a revision counter is the cheaper half of the same
+ * idea: `refresh` publishes iff the record identity or the revision moved, and `kitSnapshot`
+ * rebuilds iff the revision did.
+ */
+let kitRevision = 0;
+let publishedKitRevision = 0;
+
+/** The last `kitSnapshot()` build, and the revision it was built at. */
+let kitCache: KitSnapshot | null = null;
+let kitCacheRevision = -1;
+
 /** Notify every subscriber. Called only when something a subscriber can see changed. */
 function notify(): void {
   for (const listener of listeners) listener();
 }
 
 /**
- * Publish the session's record, if it is not the one already published.
+ * The kit's state, frozen and stable by identity until something moves.
  *
- * The one place `published` changes, so the freeze and the notification cannot diverge: a caller
- * mutates through `logSession` and then calls this, and the identity check is what makes "one
- * `append` that changed nothing notifies nothing" true rather than hoped for.
+ * Rebuilt only when `kitRevision` moved, so a screen may call it on every render and a
+ * `useSyncExternalStore` read returns the same object until the kit actually changes — `snapshot()`'s
+ * contract for the other half of this store. Frozen for `snapshot()`'s reason: a screen cannot start
+ * a task by writing to what it read.
+ */
+export function kitSnapshot(): KitSnapshot {
+  if (kitCache !== null && kitCacheRevision === kitRevision) return kitCache;
+  kitCache = Object.freeze({ run: activeRun, seqRequested });
+  kitCacheRevision = kitRevision;
+  return kitCache;
+}
+
+/**
+ * Forget the kit's live state, at a session boundary.
+ *
+ * **Load-bearing rather than tidy:** `startRecording`, `reset` and the recording handle's `stop` all
+ * end a recording, and a run left behind would make the next session's very first append dispatch
+ * into it — the one way this milestone could break milestone 2's "one changed append is one
+ * notification" count, whose tests start no task at all.
+ */
+function forgetKit(): void {
+  if (activeRun === null && seqRequested === null) return;
+  activeRun = null;
+  seqRequested = null;
+  kitRevision += 1;
+}
+
+/**
+ * Publish the session's record **and** the kit's state, notifying once if either moved.
+ *
+ * The one place `published` changes, so the freeze, the kit snapshot and the notification cannot
+ * diverge: a caller mutates and then calls this, and the identity checks are what make "one `append`
+ * that changed nothing notifies nothing" true rather than hoped for.
+ *
+ * **One notification for two changes** is load-bearing rather than tidy: a completing tap moves the
+ * record (the event and the task's timing) *and* the kit (the run ends, the SEQ is owed), and a
+ * screen that reads both should repaint once rather than twice.
  */
 function refresh(): void {
   const record = session?.record() ?? null;
-  if (record === publishedFrom) return;
-  publishedFrom = record;
-  published = record === null ? null : freezeRecord(record);
+  const recordMoved = record !== publishedFrom;
+  if (recordMoved) {
+    publishedFrom = record;
+    published = record === null ? null : freezeRecord(record);
+  }
+
+  const kitMoved = kitRevision !== publishedKitRevision;
+  if (!recordMoved && !kitMoved) return;
+  publishedKitRevision = kitRevision;
   notify();
 }
 
@@ -339,9 +451,13 @@ export function stamp(screen: string = currentScreen()): TelemetryStamp {
  * not resolved, which is `logSession.update`'s rule carried one level up so a caller has one boolean
  * to branch on instead of two states to check.
  *
+ * **It does not notify.** `refresh()` belongs to the caller, and that is what makes one public
+ * action one notification even when it moves two things: a completing tap writes the event, the
+ * task's timing *and* the kit's state, and `commit` below refreshes once at the end of all three.
+ *
  * The identity comparison is the whole story: `appendEvent` returns its input by identity for a
- * re-delivered event, `withSurvey`/`withRun` always build a new record, and `logSession.update`
- * returns the unchanged record when nothing is pending.
+ * re-delivered event, `withSurvey`/`withRun`/`withTask` always build a new record, and
+ * `logSession.update` returns the unchanged record when nothing is pending.
  */
 function mutate(change: (record: TelemetryRecord) => TelemetryRecord): boolean {
   const live = session;
@@ -354,13 +470,35 @@ function mutate(change: (record: TelemetryRecord) => TelemetryRecord): boolean {
   if (before === null) return false;
 
   const after = live.update(change);
-  refresh();
   return after !== null && after !== before;
+}
+
+/**
+ * Write one event, hand it to the running task, and notify once.
+ *
+ * **The one write path for every emitter**, and it is one function rather than three lines at each
+ * site because the order is the contract: `before` is the record **as it was before the append**,
+ * which is what `testKit.ts#observe` requires (a predicate must never have to exclude itself by
+ * identity), and the dispatch runs *after* the write, so a completion is recorded against a record
+ * that already holds the completing event.
+ *
+ * `dispatchKit` itself writes with `mutate`, not with this function — which is what makes the
+ * dispatch unable to re-enter itself. Sequential, not nested.
+ */
+function commit(
+  event: TelemetryEvent,
+  change: (record: TelemetryRecord) => TelemetryRecord,
+): boolean {
+  const before = session?.record() ?? null;
+  const moved = mutate(change);
+  dispatchKit(event, before);
+  refresh();
+  return moved;
 }
 
 /** Append one event. `false` when nothing was recording, or when the event changed nothing. */
 function appendNow(event: TelemetryEvent): boolean {
-  return mutate(record => appendEvent(record, event));
+  return commit(event, record => appendEvent(record, event));
 }
 
 /** Append one already-built event, live. The public `append` for every emitter in later milestones. */
@@ -442,7 +580,7 @@ export function recordScreenView(pathname: string): boolean {
  */
 export function recordSurvey(entry: SurveyEntry): boolean {
   const event: SurveyEvent = { ...stamp(), kind: 'survey', survey: entry };
-  return mutate(record => appendEvent(withSurvey(record, entry), event));
+  return commit(event, record => appendEvent(withSurvey(record, entry), event));
 }
 
 /**
@@ -454,7 +592,152 @@ export function recordSurvey(entry: SurveyEntry): boolean {
  */
 export function recordRun(entry: RunEntry): boolean {
   const event: RunEvent = { ...stamp(), ...entry, kind: 'run' };
-  return mutate(record => appendEvent(withRun(record, entry), event));
+  return commit(event, record => appendEvent(withRun(record, entry), event));
+}
+
+/* -------------------------------------------------------------------------- */
+/* The Test Kit                                                               */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Hand one event to the running task, and finish it if this event completes it.
+ *
+ * **Called once per append, from `commit`, and never from a pathname effect.** Three of the four
+ * tasks complete on events that do not change the route — task 2 on a `settingChange` while the
+ * tester stands on `/settings`, task 3 on an equip tap on `/customization`, task 4 on a sheet tap on
+ * `/home` — so a dispatch keyed on navigation would complete only task 1. The plan's decision 4 says
+ * "on each pathname change"; this is the correction, and the reason is in `testKit.ts#observe`: it
+ * takes the *event*.
+ *
+ * Inert when no run is active, which is the whole of how milestone 2's notification counts survive
+ * this milestone: those tests start no task, so this function returns on its first line.
+ *
+ * On a completion it writes, in **one** update, the task's timing (`awaiting-seq` — the SEQ has not
+ * been asked yet) and the `taskDone` event, then publishes the request the host pushes. `observe`'s
+ * returned run is stored **before** the request is published, which is the one-shot discipline that
+ * makes React 19's development double-invoke cost nothing.
+ *
+ * `before` is the record as it stood before the append that produced `event`. It may be `null`
+ * (nothing recording, or the read in flight), in which case there is nothing to dispatch into.
+ */
+function dispatchKit(event: TelemetryEvent, before: TelemetryRecord | null): void {
+  const run = activeRun;
+  if (run === null || before === null) return;
+
+  const observed = observe(event, run, before);
+  if (!observed.completed) return;
+
+  const timing = completeRun(observed.run);
+  if (timing === null) return;
+
+  // The task is over, so the run ends here and the *owed question* is what carries its id onward.
+  // Clearing `activeRun` is not tidiness: `startTask` refuses `'already-running'` while a run is
+  // held, so a finished task left in this slot would make every later *Start task* dead until the
+  // app was relaunched. `observe`'s `presented` mark is kept for the same claim one level down — a
+  // caller that holds the returned run is told `completed: false` on every later delivery.
+  activeRun = null;
+  seqRequested = timing.entry.taskId;
+  kitRevision += 1;
+
+  // The timing and its event in one update, so the document's `tasks` array and the log cannot
+  // disagree, and one notification covers the event, the timing and the kit's change together.
+  mutate(record => appendEvent(withTask(record, timing.entry), timing.event));
+}
+
+/**
+ * Start one task — the panel's *Start task*.
+ *
+ * A refusal is an answer, not a throw: `'already-running'` when a task is in progress and
+ * `'unknown-task'` when the id is not in `KIT_TASKS`. Both come from the pure `startTask`, so the
+ * rule is `testKit.test.ts`'s rather than a screen's.
+ *
+ * The run is installed **before** the `taskStart` event is appended, so a start that happens to
+ * complete on its own start event (none do today, but the ordering is the contract) would find the
+ * run in place. A start with nothing recording still installs the run: the timer is the panel's, and
+ * refusing to start because the log is not ready would make *Start task* dead for the first
+ * milliseconds after a cold launch. The event is dropped in that window, which is `logSession`'s
+ * documented cost rather than a second one.
+ */
+export function startKitTask(id: string): KitStartResult {
+  const outcome = startTask(id, stamp(), activeRun);
+  if (!outcome.ok) return { started: false, reason: outcome.reason };
+
+  activeRun = outcome.run;
+  kitRevision += 1;
+  appendNow(outcome.event);
+  return { started: true };
+}
+
+/**
+ * Abandon the running task — the UI-error signal, and the only producer of `'cancelled'`.
+ *
+ * `abandonRun`'s `null` is the guard the milestone-4 module built for exactly this call: a run that
+ * already completed must not be replaced by an abandoned timing, because `withTask` upserts by
+ * `taskId` and would silently delete a delivered SEQ response. A run with no `completedAt` cannot
+ * hit that branch, and the `null` handling below is still written out rather than assumed.
+ *
+ * Returns whether anything was abandoned — `false` when no task was running, and when the timing was
+ * refused.
+ */
+export function cancelKitTask(reason: string = KIT_ABANDON_REASON): boolean {
+  const run = activeRun;
+  if (run === null) return false;
+
+  const timing = abandonRun(run, stamp(), reason);
+  if (timing === null) return false;
+
+  const moved = mutate(record => appendEvent(withTask(record, timing.entry), timing.event));
+  activeRun = null;
+  // The request goes with the run: a cancelled task owes no SEQ, and a pending request after a
+  // cancel would raise a modal for a task the tester just gave up on.
+  if (seqRequested === run.taskId) seqRequested = null;
+  kitRevision += 1;
+  refresh();
+  return moved;
+}
+
+/**
+ * Answer the SEQ — the one write the modal makes.
+ *
+ * Three things in **one** update: the entry moves from `awaiting-seq` to `answered`, the response is
+ * added to `surveys`, and the `survey` event is appended. One update is the point, for
+ * `recordSurvey`'s reason: two would be two notifications and two writes for one answer, and could
+ * let the array and the log disagree.
+ *
+ * `answeredAtMs` is `stamp().wallMs` — **never a second `Date.now()`**. This file has one clock seam
+ * and `telemetryScreens.test.ts` counts the two clock references in it, so a third read would be
+ * both a test failure and a second place the clocks could disagree.
+ *
+ * A refusal is `false` and **writes nothing**: no task is awaiting a SEQ for that id (already
+ * answered, cancelled, or never started). That is the branch `app/seq.tsx`'s refusal card exists for
+ * — a deep link to `/seq`, or a double tap on a pill.
+ */
+export function answerSeq(taskId: string, answer: number): boolean {
+  if (!isSeqPoint(answer)) return false;
+
+  const record = session?.record() ?? null;
+  if (record === null) return false;
+
+  const pending = record.tasks.find(task => task.taskId === taskId && task.outcome === 'awaiting-seq');
+  if (pending === undefined) return false;
+
+  const at = stamp();
+  const entry: SurveyEntry = {
+    surveyKind: 'seq',
+    taskId,
+    answer: answer satisfies SeqPoint,
+    answeredAtMs: at.wallMs,
+  };
+  const event: SurveyEvent = { ...at, kind: 'survey', survey: entry };
+
+  const moved = mutate(live =>
+    appendEvent(withSurvey(withTask(live, { ...pending, outcome: 'answered' }), entry), event),
+  );
+
+  seqRequested = null;
+  kitRevision += 1;
+  refresh();
+  return moved;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -512,13 +795,17 @@ export function startRecording(options: StartRecordingOptions): RecordingHandle 
   const previous = session;
   session = null;
   previous?.stop();
+  lastRequestedPath = null;
+  pendingScreenView = null;
+  // A session boundary ends any task in progress: a run is this recording's, and a run left behind
+  // would make the next session's first append dispatch into it. Done **before** the single
+  // `refresh` below, so a boundary is one notification rather than two.
+  forgetKit();
   // The old session's published record is no longer live. `refresh` notifies only if there was one.
   refresh();
 
   readWallClock = options.now ?? Date.now;
   readMonotonicClock = options.monotonicNow ?? (() => performance.now());
-  lastRequestedPath = null;
-  pendingScreenView = null;
 
   const created = createLogSession({
     storage: options.storage,
@@ -563,6 +850,9 @@ export function startRecording(options: StartRecordingOptions): RecordingHandle 
       created.stop();
       if (session === created) {
         session = null;
+        // The recording is over, so the kit's run is too — see `forgetKit`'s note on why this is
+        // load-bearing rather than tidy.
+        forgetKit();
         refresh();
       }
     },
@@ -585,6 +875,7 @@ export function reset(): void {
   session = null;
   lastRequestedPath = null;
   pendingScreenView = null;
+  forgetKit();
   live?.stop();
   refresh();
 }

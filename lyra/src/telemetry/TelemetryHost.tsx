@@ -40,10 +40,16 @@
  *
  * # What this file does not do
  *
- * No tap instrumentation (milestone 3), no task or SEQ presentation (milestones 4–5), no export
- * (milestone 7), and no `AppState` *policy* — it supplies the subscription and `logSession.ts`
- * decides which states count as leaving (`FLUSH_APP_STATES`, imported from `save.ts` so the two
- * writers cannot disagree about it).
+ * No tap instrumentation (milestone 3), no export (milestone 7), and no `AppState` *policy* — it
+ * supplies the subscription and `logSession.ts` decides which states count as leaving
+ * (`FLUSH_APP_STATES`, imported from `save.ts` so the two writers cannot disagree about it).
+ *
+ * It also does not **decide** anything about the Test Kit. Milestone 5 gave it one more job and kept
+ * that job deliberately thin: when `store.ts#kitSnapshot()` says a SEQ is owed, this host pushes
+ * `/seq`; which event completes which task, when the timing is written and what the answer does are
+ * all `testKit.ts`'s and `store.ts`'s — the halves `testKit.test.ts` and `store.test.ts` prove in
+ * Node. The host owns exactly the two things a Node test cannot: the `usePathname()` read and
+ * `router.push`.
  *
  * The `subscribeAppState` adapter below is `SaveHost.tsx`'s, duplicated rather than imported from it:
  * exporting it from the persistence directory would make `src/persistence/` the owner of telemetry's
@@ -53,10 +59,19 @@
 
 import { useEffect, useRef } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
-import { usePathname } from 'expo-router';
+import { router, usePathname } from 'expo-router';
 
 import { asyncStorageStore } from '@/persistence/AsyncStorageAdapter';
-import { recordScreenView, startRecording, type RecordingHandle } from '@/telemetry/store';
+import {
+  kitSnapshot,
+  recordScreenView,
+  startRecording,
+  subscribe,
+  type RecordingHandle,
+} from '@/telemetry/store';
+
+/** The route the SEQ is presented on. Named once, so the two guards below cannot drift apart. */
+const SEQ_PATH = '/seq';
 
 /**
  * `AppState`'s change event, in the shape `logSession.ts` asks for: a listener taking a plain string
@@ -84,6 +99,40 @@ export function TelemetryHost() {
   const recording = useRef<RecordingHandle | null>(null);
   const pathname = usePathname();
 
+  /**
+   * Whether a `/seq` push is already in flight — the guard against raising two modals.
+   *
+   * `observe`'s `presented` mark stops a second *completion*; this stops a second *push*. They guard
+   * different things and neither may be simplified away: a completion can arrive twice (a
+   * re-delivered event, a development double-invoke) and the retry on the pathname change can run
+   * while the first push is still settling.
+   */
+  const pushingRef = useRef(false);
+
+  /**
+   * The current pathname, for the subscription's listener.
+   *
+   * The subscription is mounted **once**, so a listener closing over `pathname` would guard against
+   * the pathname the app was on when the host mounted, forever.
+   */
+  const pathnameRef = useRef(pathname);
+
+  /**
+   * Present the SEQ if one is owed and this screen is not already it.
+   *
+   * Called from two places, both needed: the store's notification (a completion happened just now)
+   * and the pathname effect (a completion's push was replaced by a navigation in the same frame —
+   * task 1's race, documented at that call site).
+   */
+  function pushSeq(here: string) {
+    if (pushingRef.current) return;
+    if (here === SEQ_PATH) return;
+    if (kitSnapshot().seqRequested === null) return;
+
+    pushingRef.current = true;
+    router.push(SEQ_PATH);
+  }
+
   useEffect(() => {
     const created = startRecording({
       storage: asyncStorageStore,
@@ -107,7 +156,32 @@ export function TelemetryHost() {
     // One call: the store suppresses a consecutive duplicate and replays a view that arrives before
     // the read resolves. Both are its rules, and both are tested there.
     recordScreenView(pathname);
+    pathnameRef.current = pathname;
+
+    /*
+     * The push is re-tried here, and the retry is the mitigation for this milestone's one race.
+     *
+     * Task 1 completes inside `app/game.tsx`'s handoff, and the very next statement in that effect
+     * body is `router.replace('/results')`. A `/seq` pushed from the store's notification sits **on
+     * top** of the stack, so that `replace` replaces it — the question would vanish a frame after it
+     * appeared, leaving an `awaiting-seq` entry and no response. So the store leaves the request
+     * pending rather than consuming it, the ref clears with the navigation, and this effect — which
+     * runs once per pathname change, i.e. on `/results` one frame later — raises it again.
+     */
+    pushingRef.current = false;
+    pushSeq(pathname);
   }, [pathname]);
+
+  /*
+   * The subscription: the store tells this host when a task completes, because `router.push` is the
+   * one thing `store.ts` cannot do. The listener reads the kit's snapshot and nothing else — it
+   * builds no event, writes nothing, and decides nothing about which event completed which task.
+   */
+  useEffect(() => {
+    return subscribe(() => {
+      pushSeq(pathnameRef.current);
+    });
+  }, []);
 
   return null;
 }
