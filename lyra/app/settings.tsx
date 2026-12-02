@@ -81,12 +81,15 @@
  * the plan's prose says "bytes", and for a JSON string of ASCII keys and numbers the two agree but
  * only one of them is true of the value being printed.
  *
- * **Clear local cache** has no cache to clear, and this file says so rather than pretending. The
- * store is memory-only and `AsyncStorage` is phase 7's (there is no persistence at all yet), so the
- * honest reading of "derived runtime data" is `@/game/sessionStore`'s `clear()` — the stale run
- * snapshot, the unconsumed pause command and the recorded result card, all of which are genuinely
- * derived and all of which a `resetToFirstLaunch()` deliberately leaves alone. The toast names
- * exactly that, so the button does what it says and no more.
+ * **Clear local cache** clears derived run data, and this file says so rather than pretending. The
+ * profile *is* persisted since phase 7 — `src/persistence/SaveHost.tsx` writes it through
+ * `src/persistence/save.ts` on every store notification — but this button deliberately clears only
+ * `@/game/sessionStore`'s `clear()`: the stale run snapshot, the unconsumed pause command and the
+ * recorded result card, all of which are genuinely derived and all of which a `resetToFirstLaunch()`
+ * deliberately leaves alone. It never touches `SAVE_KEY`, and that is a rule rather than an
+ * oversight: wiring the two together would delete a tester's purchases from a button labelled
+ * "cache". The toast names exactly what it clears, so the button does what it says and no more, and
+ * `save.test.ts` pins both the session-level and screen-level halves of that promise.
  *
  * # The three-step delete chain, as in-screen overlays
  *
@@ -127,8 +130,10 @@
  * No transitions, press depth or light sweep (milestone 12). No haptics of its own — the rows
  * *gate* haptics another screen fires, and firing one from a settings toggle would be a second
  * owner. No audio: `src/audio/menuBgm.ts` already allowlists `/settings`, so the loop plays here
- * from `MenuBgmHost` and a player in this file would fight it. No `AsyncStorage`: persistence is
- * phase 7's, and `resetToFirstLaunch()` is the seam it extends.
+ * from `MenuBgmHost` and a player in this file would fight it. No `AsyncStorage` **import** and no
+ * storage call: persistence is `src/persistence/`'s, and a screen that named `SAVE_KEY` would be a
+ * second place that could delete a save. `resetToFirstLaunch()` is how the wipe below reaches the
+ * disk — one notification, and the writer's own subscription turns it into a write.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -437,10 +442,12 @@ function SettingsScreen({ metrics }: { metrics: StageMetrics }) {
   /**
    * Drop the run-time data this app actually holds.
    *
-   * There is no persisted cache in phase 6 — the store is memory-only and `AsyncStorage` is phase
-   * 7's — so "clear local cache" is `sessionStore.clear()`: the stale run snapshot, the unconsumed
-   * pause command and the recorded result card. The profile and the settings are **not** touched;
-   * that is what Delete account is for, and the toast names the difference.
+   * The profile is persisted (since phase 7, by `src/persistence/SaveHost.tsx`), but that is not
+   * this button: "clear local cache" is `sessionStore.clear()` — the stale run snapshot, the
+   * unconsumed pause command and the recorded result card. The profile, the settings and the save
+   * file are **not** touched; that is what Delete account is for, and the toast names the
+   * difference. Nothing here reaches `SAVE_KEY` or a storage API, deliberately: a "cache" button
+   * that deleted a tester's purchases would be the worst bug in this screen.
    */
   const clearCache = useCallback(() => {
     clearSessionStore();
@@ -461,10 +468,18 @@ function SettingsScreen({ metrics }: { metrics: StageMetrics }) {
   /**
    * Complete the chain: wipe to first launch, say so, and leave for the Start screen.
    *
-   * `resetToFirstLaunch()` is the store's single "wipe my data" call — the same one phase 7 will
-   * extend to clear storage — and it notifies once. The route is *replaced* rather than pushed, so
-   * Back cannot return to a Settings screen that was just deleted, and the delay is what lets the
-   * toast be read.
+   * `resetToFirstLaunch()` is the store's single "wipe my data" call, and it notifies once. Since
+   * phase 7 that notification is also what makes the wipe **persist**: the save writer subscribes
+   * to the store, so the first-launch state is written to `SAVE_KEY` and the next launch reads it
+   * back. No screen and no `removeItem` is involved — the file is replaced, not deleted, which is
+   * why a relaunch shows first launch rather than a missing save.
+   *
+   * The route is *replaced* rather than pushed, so Back cannot return to a Settings screen that was
+   * just deleted, and the delay is what lets the toast be read. `DELETE_EXIT_MS` (900 ms) is also
+   * comfortably longer than `SAVE_DEBOUNCE_MS` (400 ms), so the ordinary path's write has landed
+   * before navigation; a hard kill inside that 400 ms window is the one case that is lost, and it is
+   * documented rather than fixed (a flush seam here would need a session singleton this screen
+   * should not know about).
    */
   const completeDelete = useCallback(() => {
     if (deleting) return;

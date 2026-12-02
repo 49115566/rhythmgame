@@ -27,8 +27,24 @@
  * 2. `schedule` is a no-op until `load()` has resolved, so even a caller that reaches it early
  *    (a host that mounted a frame before the read came back) writes nothing.
  *
- * The session owns the store subscription rather than `SaveHost`, because the claim has to be an
+ * The session owns both subscriptions rather than `SaveHost`, because the claim has to be an
  * assertion in Node, and a component that imports `react-native` cannot be imported by a test.
+ *
+ * # The lifecycle flush, and the one line that must not change
+ *
+ * A force-quit inside the 400 ms window is the one write the debounce loses, so the session takes a
+ * `subscribeAppState` hook (milestone 7) and, on `FLUSH_APP_STATES`, calls **`flush()`**.
+ *
+ * `flush()` and not `schedule(store.saveData())`: `schedule` is guarded by `loaded`, and handing it
+ * a freshly-taken `saveData()` would let an *early* event write first-launch state over a real save
+ * — the ordering bug above, through a second door. `flush()` writes only what `schedule` already
+ * queued, so an early, duplicated or post-`stop` event is inert **by construction** rather than by
+ * a guard someone has to remember. That is the single most important line in this file.
+ *
+ * What it does not prove, stated because the over-claim is the easy one: `flush()` *starts* the
+ * write immediately; `setItem` finishes later. A kill inside the write's own latency still loses
+ * it, and no Node assertion can say otherwise. `save.test.ts` proves "immediate, not deferred to
+ * the window"; only the documented restart on the phone speaks to durability.
  *
  * # Why the writes are a throttle with a trailing write
  *
@@ -38,8 +54,8 @@
  * writes the **latest** once. So a drag is one write per 400 ms, and it always ends with the value
  * the player left the slider on rather than the value it passed through.
  *
- * `flush()` writes immediately — the AppState and unmount points are phase 7's last milestone, and
- * this is the call they will make.
+ * `flush()` writes immediately, and it is the call both lifecycle points make: the `AppState`
+ * listener (see above) and `stop()` on unmount.
  *
  * # Nothing here throws
  *
@@ -79,6 +95,21 @@ export const SAVE_KEY = 'lyra.save';
  * the window, which is exactly what milestone 7's `AppState` flush is for.
  */
 export const SAVE_DEBOUNCE_MS = 400;
+
+/**
+ * The app states that mean "the player is leaving", so the pending write must not wait.
+ *
+ * `'background'` is the one that matters: iOS gives an app a short window there and then may kill
+ * it. `'inactive'` is included because iOS fires it *first* — the app switcher, an incoming call,
+ * the notification shade — and it is therefore one earlier safety point for free: the second event
+ * finds `pending === null`, which is the already-tested "a flush with nothing pending writes
+ * nothing" path rather than a second write.
+ *
+ * A constant rather than a literal inside the listener, because "which transitions count as
+ * leaving" is a policy decision a test asserts as a set (`save.test.ts`) rather than a string
+ * buried in a callback. `save.ts` stays device-free: the state arrives as a plain `string`.
+ */
+export const FLUSH_APP_STATES = ['background', 'inactive'] as const;
 
 /* -------------------------------------------------------------------------- */
 /* Parsing                                                                    */
@@ -299,6 +330,15 @@ export type SaveSessionOptions = {
   readonly now?: () => number;
   /** The coalescing window. `SAVE_DEBOUNCE_MS` unless a test wants a shorter one. */
   readonly delayMs?: number;
+  /**
+   * A lifecycle-event source, injected for the same reason the clock is: so the flush policy is a
+   * Node assertion rather than a phrase in a comment.
+   *
+   * `SaveHost.tsx` passes `AppState.addEventListener('change', …)` here; the state arrives as a
+   * plain `string`, so `save.ts` imports nothing from a device. Optional, so every session without
+   * one behaves exactly as it did before milestone 7 and a test can leave it out.
+   */
+  readonly subscribeAppState?: (listener: (state: string) => void) => () => void;
 };
 
 /** The whole persistence policy: read once, subscribe after, coalesce writes, flush on demand. */
@@ -309,7 +349,10 @@ export type SaveSession = {
   schedule(save: SaveData): void;
   /** Write the pending payload now. Resolves when it has landed (or failed and been warned). */
   flush(): Promise<void>;
-  /** Stop coalescing and unsubscribe. Call `flush()` first; a pending write is also flushed here. */
+  /**
+   * Stop coalescing, unsubscribe from the store **and** from app-state events, and flush. Call
+   * `flush()` first if the write must be awaited; a pending write is also flushed here.
+   */
   stop(): void;
 };
 
@@ -325,18 +368,25 @@ export type SaveSession = {
  *
  * `flush()`: cancel the timer and write now.
  *
- * `stop()`: unsubscribe, cancel the timer, and flush anything still pending (fire and forget) — so
- * an unmount cannot silently drop the last 400 ms of play.
+ * `stop()`: unsubscribe, remove the lifecycle listener, cancel the timer, and flush anything still
+ * pending (fire and forget) — so an unmount cannot silently drop the last 400 ms of play.
+ *
+ * The `AppState` listener is installed in the **same** conditional block as the store
+ * subscription, which is not tidiness: both are writers, so both must sit behind the one `loaded`
+ * guard that stops a write before the read resolves. Its body calls `flush()` and never
+ * `schedule()`, for the reason the header states at length.
  */
 export function createSaveSession({
   storage,
   store,
   now = Date.now,
   delayMs = SAVE_DEBOUNCE_MS,
+  subscribeAppState,
 }: SaveSessionOptions): SaveSession {
   let loaded = false;
   let stopped = false;
   let unsubscribe: (() => void) | null = null;
+  let unsubscribeAppState: (() => void) | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let pending: SaveData | null = null;
   /** Writes are chained so `flush()` can wait for one already on its way. */
@@ -419,6 +469,16 @@ export function createSaveSession({
       unsubscribe = store.subscribe(() => {
         schedule(store.saveData());
       });
+
+      // The lifecycle listener is a *second* writer, so it sits behind the same guard and for the
+      // same reason. Its body calls `flush()`, never `schedule(store.saveData())`: a payload taken
+      // here would bypass `loaded` and could write first-launch state over a real save. With no
+      // pending payload `flush()` is the tested no-op, so an early or duplicated event is inert.
+      unsubscribeAppState?.();
+      unsubscribeAppState =
+        subscribeAppState?.(state => {
+          if ((FLUSH_APP_STATES as readonly string[]).includes(state)) void flush();
+        }) ?? null;
     }
 
     return outcome;
@@ -434,6 +494,11 @@ export function createSaveSession({
     clearTimer();
     unsubscribe?.();
     unsubscribe = null;
+    // The lifecycle listener goes with the store subscription: a double-invoked effect in React 19
+    // development creates a session, stops it and creates another, and a listener left behind would
+    // be a second `flush()` on a session that no longer exists — a write nobody asked for.
+    unsubscribeAppState?.();
+    unsubscribeAppState = null;
     // A pending write is still a change the player made. `flush()` is the documented call, and this
     // makes calling it in the other order harmless rather than lossy.
     void writePending();
