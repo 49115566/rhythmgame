@@ -7,6 +7,20 @@
  * is the translation of those numbers into Skia nodes and is the one place a rendering
  * bug can hide.
  *
+ * # The skin is a prop, and the run owns it
+ *
+ * Phase 3 shipped `export const NOTE_SKIN_ID: SkinId = 'default'` in this file, with a comment
+ * saying the constant would become a setting. Phase 6's milestone 10 is that milestone: the
+ * constant is gone and `skin` is a required prop, threaded from `app/game.tsx`'s run — the skin
+ * the profile has equipped, frozen once per run.
+ *
+ * A **prop rather than a store read**, and that is the load-bearing choice. `frame` feeds
+ * `holdBodyFor`, the 9-slice insets and the clip rects, so it is a per-mount constant: a
+ * `useSyncExternalStore` read in this file would let a sprite re-lay out mid-song, and the four
+ * skins' holds are genuinely different geometry (`pastel`'s is 184×132, `tropical`'s 200×188).
+ * Read once per run, `MemoNoteSprite`'s memo and the sprite tree's mount-once premise both hold,
+ * and "equip a skin, start a run, every note changes" is exactly one remount away.
+ *
  * # Drawing one cell out of a twenty-cell sheet
  *
  * The installed `@shopify/react-native-skia@2.14.0` exposes **no crop or subset on the
@@ -67,16 +81,6 @@ import {
   type HoldPiece as HoldPieceShape,
 } from './layout';
 
-/**
- * The skin gameplay draws with.
- *
- * `SKIN_IDS` has four entries and `note-skins.json` marks only `default` `"unlocked": true`, so
- * `default` is the only skin a player has at first launch. Buying Pastel or Tropical and
- * equipping either is phase 6's milestone 10, which replaces this constant with a setting read
- * from the profile; until then it stays here as that seam.
- */
-export const NOTE_SKIN_ID: SkinId = 'default';
-
 /** Design px per source px at the hit target, for one atlas cell. */
 export const NOTE_SOURCE_SCALE = NOTE_CELL_DESIGN_PX / ATLAS_MAP.cellSize;
 
@@ -103,23 +107,30 @@ export type NoteSpriteProps = {
   songTime: SharedValue<number>;
   /** How long a note is on screen before its hit time — the note-speed setting. */
   travelMs: number;
+  /**
+   * The atlas row to draw with — the equipped cosmetic skin, from the run.
+   *
+   * Read **once per run** and passed down, not read from the store here: see the header. It is a
+   * per-mount constant, so `frame` below is too, which is what `MemoNoteSprite`'s memo needs.
+   */
+  skin: SkinId;
 };
 
-export function NoteSprite({ note, image, songTime, travelMs }: NoteSpriteProps) {
+export function NoteSprite({ note, image, songTime, travelMs, skin }: NoteSpriteProps) {
   /*
    * A break is drawn at the playfield's centre, not on its lane. `song.ts` hoists
    * `target: layout.centre` for exactly this reason and leaves `geometry` as lane 0's —
    * a placeholder that must never be drawn, or a break would fly down the upper-left lane.
    *
    * `note.target` rather than a layout prop: it *is* the centre for a break, hoisted at
-   * resolve time, so taking it here keeps the prop surface at four stable primitives and
+   * resolve time, so taking it here keeps the prop surface to stable primitives and
    * cannot disagree with the layout the song was resolved against.
    */
   const isBreak = note.type === 'break';
   const from = isBreak ? note.target : note.geometry.from;
   const to = isBreak ? note.target : note.geometry.to;
 
-  const frame = frameFor(NOTE_SKIN_ID, note.type);
+  const frame = frameFor(skin, note.type);
 
   /*
    * Fixed for the note's life, so computed once on the JS thread: the rotation, from the
