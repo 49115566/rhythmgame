@@ -94,8 +94,20 @@ import {
   type BreakStarFrameInput,
 } from './breakStar';
 
-/** A slot's burst, or `undefined` when the table has not reached it. */
+/**
+ * A slot's burst, or `undefined` when the table has not reached it.
+ *
+ * **`'worklet'` is load-bearing, not decoration.** Both `useDerivedValue`s below call this on the
+ * UI runtime, and the Babel worklets plugin captures it into each worklet's `__closure` by
+ * reference — a plain function is not callable there, so its absence is a red box the moment the
+ * layer mounts. It is the exact failure `bursts.ts`'s and `breakStar.ts`'s headers describe for
+ * `hitRadiusPxFor` and `BURST_PEAK_RADIUS_PX`, applied to the one function written in this file:
+ * the ones those headers warn about live behind a directive in their own module, while this one
+ * was never given one. Nothing in Node can see the difference — the directive is a bare string
+ * expression `tsx` strips — so `workletCalls.test.ts` scans for it instead.
+ */
 function burstAt(slots: readonly Burst[], slot: number): Burst | undefined {
+  'worklet';
   return slots[slot];
 }
 
