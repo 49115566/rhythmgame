@@ -539,12 +539,11 @@ function triangleOpacity(t: number, edge: number): number {
  * screen that draws it. The numbers below are a drawing choice, and they are owed to
  * `wireframe-mapping.md` as a deviation when milestone 12 does the layout record.
  *
- * # Every best is `—` for the whole phase
+ * # The rows show a finished run's best
  *
- * Nothing writes `profile.bests` in phase 6: Results is phase 7's, and a best is written by a
- * finished run. So every row reads `—` until then. That is honest — "no record" is a state the
- * sheet has to render anyway — and it means the sheet's only verifiable content this milestone
- * is the level and the coins. `profile.ts`'s header predicted exactly this.
+ * The score and grade in each row come from `profile.bests`, which `store.ts#completeRun` writes
+ * from a finished run's card. A song the player has not yet cleared still reads `—`: "no record"
+ * is a state the sheet has to render anyway, and it is the only honest one for a first launch.
  */
 function ProfileSheet({
   profile,
@@ -639,15 +638,6 @@ function ProfileSheet({
               </View>
             );
           })}
-
-          {/*
-           * The sheet's own honesty about scope. A reader who sees four dashes should be able to
-           * find out why without reading this file.
-           */}
-          <Text style={[styles.sheetNote, { fontSize: Math.max(8, 12 * scale) }]}>
-            best scores are recorded by a finished run — Results lands in phase 7, so every row
-            reads — until then.
-          </Text>
         </View>
       </MenuCard>
     </View>
@@ -801,10 +791,5 @@ const styles = StyleSheet.create({
   sheetEmpty: {
     color: colors.textSecondary,
     fontFamily: fonts.mono,
-  },
-  sheetNote: {
-    color: colors.textSecondary,
-    marginTop: 6,
-    lineHeight: 15,
   },
 });

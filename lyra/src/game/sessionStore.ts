@@ -34,18 +34,29 @@
  * way out would blank the screen it just navigated to. `clear()` — the whole thing — is
  * for a fresh app session and for tests.
  *
- * # Exactly one card, exactly one command
+ * # Exactly one card, exactly one reward, exactly one command
+ *
+ * A run records its card **and** the reward it was paid, once each, at the one handoff:
+ * `recordResult` takes the card, then `recordReward` takes the `RunReward` the profile
+ * store computed (`store.ts#completeRun`). `/results` and `/rewards` both read slots
+ * rather than doing arithmetic, which is what makes re-entering `/rewards` pay nothing.
  *
  * `recordResult` keeps the **first** card and ignores later ones. That is the "routes to
  * Results exactly once" guarantee: the gameplay route can reach its handoff effect more
  * than once (a re-render between the result and the navigation), and the second attempt
  * must not overwrite a card the player is looking at, nor count as a second handoff.
+ * `clearResult` is the other half of that rule and it is scoped to a **run**, not a
+ * handoff: `/game` calls it on mount so a second song in one app session starts with an
+ * empty slot, which is what makes the route's `if (!recordResult(...)) return;` mean
+ * "this run has already handed over" rather than "some previous run has".
  *
  * `take()` **consumes** the command, so a command cannot be executed twice: the route
  * reads it on the render after the pause menu issues it, and the slot is empty on the
  * next one. `issue` overwrites an unconsumed command rather than queueing — a player who
  * taps Restart twice means restart, not two restarts.
  */
+
+import type { RunReward } from '@/state/reward';
 
 import type { DifficultyId, GameplayResult, SongId } from './types';
 import type { GameplayState, GameplayStatus } from './session';
@@ -74,6 +85,7 @@ export const SESSION_COMMANDS: readonly SessionCommand[] = ['resume', 'restart',
 
 let snapshotValue: SessionSnapshot | null = null;
 let resultValue: GameplayResult | null = null;
+let rewardValue: RunReward | null = null;
 let commandValue: SessionCommand | null = null;
 
 const listeners = new Set<() => void>();
@@ -141,6 +153,41 @@ export function recordResult(card: GameplayResult): boolean {
   return true;
 }
 
+/**
+ * Forget the card and the reward, for the start of a **run**.
+ *
+ * `/game` calls this on mount, which is what keeps "exactly one card" a rule about one run rather
+ * than about one app session: a second song would otherwise find the first song's card still in
+ * place, refuse it, and leave the player on a finished playfield. Silent when the slot is empty and
+ * — unlike `recordResult` — never refusing; it is the seam that makes the next `recordResult` true.
+ *
+ * The reward goes with the card: they are one run's two facts, and a `/results` reached after a quit
+ * must not draw the previous run's payout beside a refusal.
+ */
+export function clearResult(): void {
+  if (resultValue === null && rewardValue === null) return;
+  resultValue = null;
+  rewardValue = null;
+  notify();
+}
+
+/** The reward the last finished run was paid, or `null` when no run has been paid in this session. */
+export function reward(): RunReward | null {
+  return rewardValue;
+}
+
+/**
+ * Publish the `RunReward` `store.ts#completeRun` returned, beside the card.
+ *
+ * Called once per run, from the same handoff that records the card, **before** `/results` draws —
+ * so `/rewards` reads a slot rather than doing arithmetic and a second visit pays nothing. Recorded
+ * rather than computed here: the coins are already in the profile by the time this runs.
+ */
+export function recordReward(paid: RunReward): void {
+  rewardValue = paid;
+  notify();
+}
+
 /** Put a command in the one-shot slot, replacing any unconsumed one. */
 export function issue(command: SessionCommand): void {
   commandValue = command;
@@ -167,11 +214,16 @@ export function clearRun(): void {
   notify();
 }
 
-/** Forget everything, the card included. A fresh app session, or a test's `beforeEach`. */
+/** Forget everything, the card and the reward included. A fresh app session, or a test's `beforeEach`. */
 export function clear(): void {
-  const had = snapshotValue !== null || resultValue !== null || commandValue !== null;
+  const had =
+    snapshotValue !== null ||
+    resultValue !== null ||
+    rewardValue !== null ||
+    commandValue !== null;
   snapshotValue = null;
   resultValue = null;
+  rewardValue = null;
   commandValue = null;
   if (had) notify();
 }

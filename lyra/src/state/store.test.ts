@@ -24,11 +24,14 @@ import { beforeEach, describe, test } from 'node:test';
 
 import { SONG_IDS } from '@/assets/types';
 import { INITIAL_OWNED_PARTNERS, INITIAL_OWNED_SKINS } from '@/state/cosmetics';
+import { LEVEL_XP_SPAN } from '@/state/profile';
+import { coinsFor, xpFor } from '@/state/reward';
 import { BGM_VOLUME_DEFAULT, NOTE_SPEED_MAX, initialSettings } from '@/state/settings';
 import { completedCount } from '@/state/missions';
 import {
   SAVE_SCHEMA_VERSION,
   bumpSettingValue,
+  completeRun,
   equipItem,
   purchaseItem,
   recordMissionProgress,
@@ -39,6 +42,7 @@ import {
   snapshot,
   subscribe,
 } from '@/state/store';
+import type { GameplayResult } from '@/game/types';
 
 beforeEach(() => resetToFirstLaunch());
 
@@ -452,5 +456,240 @@ describe('src/state stays importable by node --test', () => {
       assert.deepEqual(Object.keys(bests[song]).sort(), ['easy', 'expert', 'hard', 'normal']);
       for (const best of Object.values(bests[song])) assert.equal(best, null);
     }
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* A finished run's payout (phase 7, milestone 3)                             */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * A finished run's card, in the shape `session.result()` produces.
+ *
+ * `noteCount` is derived from the judgement counts unless a test gives it, so every fixture here
+ * satisfies the invariant `types.ts#GameplayResult` states (the five counts sum to `noteCount`) and
+ * no test can fail for a reason it was not written about. `finishedAtMs` is a parameter because the
+ * store's idempotence rule keys on it: two cards that differ only in their stamp are two runs.
+ */
+function runCard(overrides: Partial<GameplayResult> = {}): GameplayResult {
+  const judgementCounts = overrides.judgementCounts ?? {
+    perfect: 400,
+    great: 50,
+    good: 30,
+    bad: 15,
+    miss: 5,
+  };
+  return {
+    songId: 'neon-skyline',
+    difficulty: 'expert',
+    score: 912340,
+    accuracy: 0.942,
+    grade: 'A',
+    stamp: 'clear',
+    maxCombo: 210,
+    outcome: 'cleared',
+    finishedAtMs: 1_700_000_000_000,
+    ...overrides,
+    judgementCounts,
+    noteCount:
+      overrides.noteCount ??
+      Object.values(judgementCounts).reduce((sum, count) => sum + count, 0),
+  };
+}
+
+/** The `clear-songs` counter, which is the mission a single run can move but not complete. */
+function clearSongs() {
+  return snapshot().missions.find(mission => mission.id === 'clear-songs');
+}
+
+/** The `earn-coins` counter. */
+function earnCoins() {
+  return snapshot().missions.find(mission => mission.id === 'earn-coins');
+}
+
+describe("completeRun pays a finished run", () => {
+  test('pays the run’s coins and XP, and says what it paid', () => {
+    const before = snapshot().profile;
+    const reward = completeRun(runCard());
+
+    assert.equal(reward.coinsFromRun, coinsFor(runCard()));
+    assert.equal(reward.xpGained, xpFor(runCard()));
+    assert.equal(reward.coinsFromMissions, 0, 'nothing was within one run of its target');
+    assert.deepEqual([...reward.missionsCompleted], []);
+    assert.equal(reward.levelBefore, before.level);
+    assert.equal(reward.xpBefore, before.xp);
+
+    const after = snapshot().profile;
+    assert.equal(after.coins, before.coins + reward.coinsFromRun + reward.coinsFromMissions);
+    assert.equal(after.level, reward.levelAfter);
+    assert.equal(after.xp, reward.xpAfter);
+    // The bar animates from the reward, so the reward must land where the profile did.
+    assert.equal(after.level + after.xp / LEVEL_XP_SPAN, reward.levelAfter + reward.xpAfter / LEVEL_XP_SPAN);
+  });
+
+  test('pays once for one card, however many times it is presented', () => {
+    const card = runCard();
+    const first = completeRun(card);
+    const coins = snapshot().profile.coins;
+
+    const counter = counted();
+    const again = completeRun(card);
+    assert.equal(again, first, 'a repeat returns the remembered reward, not a new one');
+    assert.equal(snapshot().profile.coins, coins, 'a repeat pays nothing');
+    assert.equal(counter.get(), 0, 'and notifies nothing');
+    counter.stop();
+  });
+
+  test('a second, distinct run pays again', () => {
+    completeRun(runCard({ finishedAtMs: 1_700_000_000_001 }));
+    const afterFirst = snapshot().profile.coins;
+
+    const second = completeRun(runCard({ finishedAtMs: 1_700_000_000_002 }));
+    // The second clear also completes `clear-songs`, so both halves are part of what it pays —
+    // the point here is that a new stamp pays at all, which a remembered-reward bug would fail.
+    assert.equal(second.coinsFromMissions, 100);
+    assert.equal(
+      snapshot().profile.coins,
+      afterFirst + second.coinsFromRun + second.coinsFromMissions,
+    );
+  });
+
+  test('notifies exactly once per run', () => {
+    const counter = counted();
+    completeRun(runCard());
+    assert.equal(counter.get(), 1);
+    counter.stop();
+  });
+
+  test('leaves the settings alone, by identity', () => {
+    const settings = snapshot().settings;
+    completeRun(runCard());
+    assert.equal(snapshot().settings, settings);
+  });
+});
+
+describe('completeRun and the missions', () => {
+  test('the mission a run starts does not pay until it completes', () => {
+    const reward = completeRun(runCard());
+    assert.equal(clearSongs()?.progress, 1, 'one clear of two');
+    assert.equal(clearSongs()?.complete, false);
+    assert.equal(reward.coinsFromMissions, 0);
+  });
+
+  test('a mission that flips pays exactly its rewardCoins and is named in the reward', () => {
+    completeRun(runCard({ finishedAtMs: 1_700_000_000_001 }));
+    assert.equal(clearSongs()?.progress, 1);
+
+    const counter = counted();
+    const reward = completeRun(runCard({ finishedAtMs: 1_700_000_000_002 }));
+
+    assert.equal(clearSongs()?.complete, true, 'the second clear completes it');
+    assert.deepEqual([...reward.missionsCompleted], ['clear-songs']);
+    assert.equal(reward.coinsFromMissions, 100);
+    assert.equal(counter.get(), 1, 'the counters and the payout arrive in one notification');
+    counter.stop();
+  });
+
+  test('the pre-ticked mission never pays, however many notes are hit', () => {
+    // `hit-notes` starts complete — "one mission checked" is §3.5's first-launch state — and a
+    // completion that has already been drawn must not be paid for by the first run that plays.
+    const reward = completeRun(
+      runCard({
+        judgementCounts: { perfect: 1200, great: 0, good: 0, bad: 0, miss: 0 },
+        noteCount: 1200,
+      }),
+    );
+
+    assert.deepEqual([...reward.missionsCompleted], [], 'a pre-ticked mission is not a completion');
+    assert.equal(reward.coinsFromMissions, 0);
+    assert.equal(
+      snapshot().missions.find(mission => mission.id === 'hit-notes')?.progress,
+      1000,
+      'and its counter stays at the target rather than running past it',
+    );
+  });
+
+  test('a mission’s own payout is never fed back into the earn-coins counter', () => {
+    // The tail-chasing bug decision 4 names: 100-coin payouts counted toward a 500-coin target.
+    // The setup makes the two answers differ — correct is 300 + 40 = 340, a feedback bug would
+    // read 300 + 40 + 100 = 440 — so this is not a test that passes either way.
+    recordMissionProgress({ cleared: true, notesHit: 0, coinsEarned: 0 });
+    recordMissionProgress({ cleared: false, notesHit: 0, coinsEarned: 300 });
+    assert.equal(clearSongs()?.progress, 1);
+    assert.equal(earnCoins()?.progress, 300);
+
+    const reward = completeRun(runCard({ finishedAtMs: 1_700_000_000_003 }));
+
+    assert.equal(reward.coinsFromRun, 40);
+    assert.equal(reward.coinsFromMissions, 100, 'clear-songs completed on this run');
+    assert.equal(earnCoins()?.progress, 340, 'the counter saw the run’s 40 coins, not the payout');
+  });
+
+  test('a run that completes nothing adds no mission coins', () => {
+    const reward = completeRun(runCard());
+    assert.equal(reward.coinsFromMissions, 0);
+    assert.deepEqual([...reward.missionsCompleted], []);
+  });
+});
+
+describe('completeRun and the bests', () => {
+  test('a cleared run writes a best, and playCount counts it', () => {
+    completeRun(runCard({ score: 900000, grade: 'A' }));
+    const best = snapshot().profile.bests['neon-skyline'].expert;
+
+    assert.deepEqual(
+      { score: best?.score, grade: best?.grade, accuracy: best?.accuracy, playCount: best?.playCount },
+      { score: 900000, grade: 'A', accuracy: 0.942, playCount: 1 },
+    );
+  });
+
+  test('a lower-scoring later clear does not overwrite the best, but does count', () => {
+    completeRun(runCard({ score: 900000, finishedAtMs: 1_700_000_000_001 }));
+    completeRun(runCard({ score: 100, grade: 'D', finishedAtMs: 1_700_000_000_002 }));
+
+    const best = snapshot().profile.bests['neon-skyline'].expert;
+    assert.equal(best?.score, 900000);
+    assert.equal(best?.grade, 'A', 'the grade travels with the score it belongs to');
+    assert.equal(best?.accuracy, 0.942);
+    assert.equal(best?.playCount, 2, 'a run that was not a best is still a play');
+  });
+
+  test('a failed run on a tier with no record writes nothing and moves nothing', () => {
+    const before = snapshot().profile;
+    const counter = counted();
+
+    const reward = completeRun(runCard({ outcome: 'failed', grade: 'F', stamp: 'failed' }));
+
+    assert.equal(reward.coinsFromRun, 0);
+    assert.equal(reward.xpGained, 0);
+    assert.equal(snapshot().profile.bests['neon-skyline'].expert, null, 'nothing to record');
+    assert.equal(snapshot().profile.coins, before.coins);
+    assert.equal(snapshot().profile.level, before.level);
+    assert.equal(snapshot().profile.xp, before.xp);
+    assert.equal(snapshot().profile, before, 'and the profile is the same object, so a failed first run is not an edit');
+    assert.equal(counter.get(), 0, 'so it notifies nothing either');
+    counter.stop();
+  });
+
+  test('a failed run on a tier with a record counts the play and keeps the best', () => {
+    completeRun(runCard({ score: 900000 }));
+    const reward = completeRun(
+      runCard({ outcome: 'failed', grade: 'F', stamp: 'failed', finishedAtMs: 1_700_000_000_004 }),
+    );
+
+    assert.equal(reward.coinsFromRun, 0);
+    const best = snapshot().profile.bests['neon-skyline'].expert;
+    assert.equal(best?.score, 900000);
+    assert.equal(best?.playCount, 2);
+  });
+
+  test('the new best is frozen, like every other leaf of the snapshot', () => {
+    completeRun(runCard());
+    const best = snapshot().profile.bests['neon-skyline'].expert;
+    assert.ok(best !== null);
+    assert.ok(Object.isFrozen(best));
+    assert.throws(() => {
+      (best as { score: number }).score = 0;
+    }, TypeError);
   });
 });
