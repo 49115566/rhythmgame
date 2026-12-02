@@ -163,7 +163,8 @@ import type { Judgement, NoteInstance } from '@/game/types';
 import { useSongClock, type ClockIngestObservation } from '@/game/useSongClock';
 import { GameSurface } from '@/input/GameSurface';
 import { DevOverlay } from '@/render/DevOverlay';
-import { EffectsLayer, useBursts } from '@/render/effects/EffectsLayer';
+import { EffectsLayer, useBreakStar, useBursts } from '@/render/effects/EffectsLayer';
+import { breakNoteTimesMs, breakStarAnchor } from '@/render/effects/breakStar';
 import { burstFor } from '@/render/effects/bursts';
 import { Hud, type HudState } from '@/render/Hud';
 import { NoteSprite, useNoteSkinImage } from '@/render/NoteSprite';
@@ -566,6 +567,38 @@ function GameSession({
   const { bursts, spawn } = useBursts();
 
   /*
+   * The break supernova's latch — phase 9, milestone 3.
+   *
+   * One shared value holding the **song time a break was last judged at** (`NaN` for "none yet"),
+   * and the one write. Beside `useBursts` because it is the same shape of thing: a piece of the
+   * effects layer's state whose type belongs next to its only reader, written once per judgement
+   * from the effect below rather than per frame.
+   *
+   * A restart remounts `GameSession` (keyed on the song pair and the generation), so the latch
+   * clears with the run — a second run cannot expand on the first run's hit.
+   */
+  const { breakJudgeMs, judgeBreak } = useBreakStar();
+
+  /*
+   * The breaks this run can charge the star for, computed once.
+   *
+   * `runSong` is `useRef(song).current` — frozen at mount — so this is three numbers for every
+   * shipped chart, memoised only to give the layer a stable array identity: `EffectsLayer` is
+   * `memo`-wrapped and a fresh array per render would defeat it on a route that re-renders every
+   * frame.
+   *
+   * `runSong.notes` is the *resolved* list, with the chart and player offsets already applied, so
+   * these are the same instants the sprites are drawn from and the judge tests against. Building it
+   * from `song.chart.notes` instead would be the phase-6 offset trap again, one layer down.
+   *
+   * The anchor is the first break note's hoisted `target`, which `rows.ts` aims at `layout.centre`
+   * for the run's own device width — the point `Playfield.tsx` draws the rim at, so the star and its
+   * rim agree by construction rather than by two files agreeing on a number.
+   */
+  const breakTimesMs = useMemo(() => breakNoteTimesMs(runSong.notes), [runSong]);
+  const breakAnchor = useMemo(() => breakStarAnchor(runSong.notes), [runSong]);
+
+  /*
    * The run. Built once per mount from the resolved chart.
    *
    * `countdownEndMs` is the *derived* pre-roll's end (`song.ts`'s `countdownWindow`), so the
@@ -705,8 +738,33 @@ function GameSession({
     if (judgedNote !== undefined) {
       const burst = burstFor(judgedNote, lastJudgement, judged.songTimeMs);
       if (burst !== null) spawn(burst);
+
+      /*
+       * The break supernova's trigger — phase 9, milestone 3, in this effect for the burst's
+       * reasons, and one line longer than it because there is one more refusal.
+       *
+       * Three guards, and each is a different fact:
+       *
+       * - **`judgedNote.type === 'break'`.** Only a break charges the star; every other note is
+       *   `bursts.ts`'s business.
+       * - **`lastJudgement !== 'miss'`.** A missed break must charge and withdraw — which is what
+       *   the star does with no latch at all — and must never expand. Writing the instant on a
+       *   miss would make `breakStarFrame` play the supernova for a break the player did not hit,
+       *   which is feedback for something that did not happen.
+       * - **`judged.songTimeMs` is finite.** A judgement cannot actually land at `NaN` (the reducer
+       *   only finalises against a clock that has an anchor), but `judgeBreak` refuses it too, and
+       *   the two refusals agreeing is what keeps a stalled clock from latching an instant no window
+       *   can ever contain.
+       *
+       * The instant is `state.songTimeMs`, **song time and not wall clock**, for `burstFor`'s
+       * reason: a pause freezes the expansion mid-flight, and an effect cannot outlive the run that
+       * caused it. `latestStateRef` supplies it because this effect's key is the note identity.
+       */
+      if (judgedNote.type === 'break' && lastJudgement !== 'miss') {
+        judgeBreak(judged.songTimeMs);
+      }
     }
-  }, [lastJudgedIndex, lastJudgement, lastJudgedTiming, state.config.songId, state.config.difficulty, spawn]);
+  }, [lastJudgedIndex, lastJudgement, lastJudgedTiming, state.config.songId, state.config.difficulty, spawn, judgeBreak]);
 
   /*
    * The tap SFX — three players, one per variation, created once per run.
@@ -1384,7 +1442,13 @@ function GameSession({
                * forbids a clock read inside the static art. `scale` is not passed: the layer is
                * inside this `transform` group, so it already works in design px.
                */}
-              <EffectsLayer songTime={clock.songTime} bursts={bursts} />
+              <EffectsLayer
+                songTime={clock.songTime}
+                bursts={bursts}
+                breakJudgeMs={breakJudgeMs}
+                breakTimesMs={breakTimesMs}
+                breakAnchor={breakAnchor}
+              />
             </>
           )}
         </Group>
