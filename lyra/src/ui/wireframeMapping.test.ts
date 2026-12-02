@@ -32,6 +32,18 @@
  * the prose above with it: a test whose sentences say nine while asserting ten is the same class of
  * lie the test exists to catch.
  *
+ * **The row count stays at ten and the note count moves 8 → 9.** Phase 8, milestone 8 adds a
+ * cross-cutting note — the survey screens exist with no wireframe, Settings gained a Test Kit panel
+ * and a SUS entry the sketch does not draw, and the panel extends the scroll content past the
+ * wireframe's — and adds **no row**: neither survey screen is a wireframed screen, so a row for one
+ * would make the table's own claim false. The needle for the new note is "no wireframe of their
+ * own", chosen because it is distinctive: `SUS` and `survey` already appear in the document for other
+ * reasons, and a needle that a deletion could not remove is not a check.
+ *
+ * The note's own sentences are the class of claim this file cannot touch. The needle proves a
+ * paragraph is present; whether it is *true* is the review question the top of this header already
+ * concedes.
+ *
  * The file is read through `import.meta.url`, not the process cwd — `menuLayout.test.ts` reads the
  * wireframe JSON the same way, and the npm script's cwd is not a contract.
  */
@@ -170,11 +182,12 @@ describe('the ten new sections each carry the four prescribed parts', () => {
 /* -------------------------------------------------------------------------- */
 
 describe('the cross-cutting notes the milestone names are present', () => {
-  test('the eight notes exist as their own subsections', () => {
+  test('the nine notes exist as their own subsections', () => {
     // Not a row, per the milestone: these are decisions about the phase rather than about one
-    // screen's geometry, and the section is what keeps them findable. Four are phase 6's, and
-    // phase 7's milestone 5 added the four after them — the silence on both post-song screens,
-    // the five judgement rows, the missions' caption, and the reward slot's session scope.
+    // screen's geometry, and the section is what keeps them findable. Four are phase 6's; phase 7's
+    // milestone 5 added the four after them — the silence on both post-song screens, the five
+    // judgement rows, the missions' caption, and the reward slot's session scope; and phase 8's
+    // milestone 8 added the ninth, the survey screens' absence from the sketches.
     const notes = DOC.slice(DOC.indexOf('## Cross-cutting notes'));
     assert.ok(notes.length > 0, 'the cross-cutting notes section is missing');
     for (const needle of [
@@ -186,6 +199,7 @@ describe('the cross-cutting notes the milestone names are present', () => {
       'The judgement rows are five',
       'progress caption is the build',
       'session-scoped',
+      'no wireframe of their own',
     ]) {
       assert.ok(notes.includes(needle), `the cross-cutting notes do not mention "${needle}"`);
     }

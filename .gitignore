@@ -1,0 +1,9 @@
+# One tester's exported telemetry session.
+#
+# `docs/device-testing.md` §11 has a tester export a session file to a Mac and read it against
+# `lyra/docs/telemetry-schema.md`. The figures that matter are transcribed into §11.9; the file
+# itself is one person's session and does not belong in the repository. It is named
+# `lyra-<sessionId>-<YYYYMMDD-HHmmss>.json` (`shareExport.ts#exportFileName`), so the prefix is
+# enough to catch it wherever a copy is dropped — including the worktree root, where a file
+# AirDropped to a Mac and then moved in lands.
+lyra-*.json
