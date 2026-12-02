@@ -392,7 +392,7 @@ diagnostics overlay, not in any result), so no stored data is affected.
 
 ### Start — `/` → `wireframes/06_start_screen.json`
 
-**What moved.** Three things, and only the first is visible at a glance:
+**What moved.** Four things, and only the first is visible at a glance:
 
 1. **`logo_cloud` draws the wordmark, not `[LOGO]`.** The spec writes `[LOGO]` inside a
    cloud-shaped blob. The build draws a Skia path for the blob and the product's name — `lyra` —
@@ -403,6 +403,10 @@ diagnostics overlay, not in any result), so no stored data is affected.
    Home menu"; the build also calls `startMenuBgm()` on the same press.
 3. **The diagnostics strip moved to Home.** `/` carried an instrument tray of dev links; it is now
    on `/home` (see the Home section).
+4. **The stage is the safe area, not 16:10.** The screen passes `aspect={deviceAspect(...)}` to
+   `DesignStage`, exactly as `/game` does, so the splash fills the phone instead of letterboxing
+   into the middle of it. Every rect is still its wireframe percentage — of a canvas that is now
+   the device's shape rather than the reference 16:10.
 
 **Why.**
 
@@ -416,6 +420,11 @@ diagnostics overlay, not in any result), so no stored data is affected.
   job, so a fast double tap cannot push `/home` twice or create a second native player.
 - The strip is an instrument tray, and it belongs on the hub a player sits on rather than on a
   splash they tap through. The move is the plan's (§ "Milestones", milestone 6).
+- The 16:10 stage is the *wireframe's* canvas, and on a ~19.5:9 phone it costs real size: the
+  letterbox leaves the card at 58 % × 62 % of a stage that is already only the middle band of the
+  screen. Phase 4 made the same trade for gameplay (decision 1: "the canvas is a device fact"), and
+  the splash is the screen where a zoomed-out card is most obviously wrong. The bug-fix pass took
+  it here for that reason.
 
 **What is preserved.**
 
@@ -427,6 +436,13 @@ diagnostics overlay, not in any result), so no stored data is affected.
   spec's; only what is *written inside* it changed.
 - **The hamburger's destination.** The spec draws a corner control; the build's opens
   `/settings`, which is milestone 11's route.
+
+**Recorded consequence — a rect's proportion relative to the 16:10 canvas changes.** Because
+`menuRect` converts against the canvas the stage reports, a value like `logo_cloud`'s `38 %` is 38 %
+of the *phone's* width rather than 38 % of 1600 design px. Positions stay percentages of the canvas
+the spec describes, but a reader comparing two screenshots on different phones will find the card
+wider in proportion on a wider phone. That is the trade the paragraph above accepts, and the
+alternative — keeping the letterbox — is what the report asked to have removed.
 
 **Recorded consequence — the splash is a one-way entrance.** Because `tap_to_start` pushes
 `/home` and Home's return-to-start *replaces* back to `/`, nothing in the app pushes to `/`. That

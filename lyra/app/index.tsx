@@ -26,6 +26,24 @@
  * guard is checked and set **synchronously** before either job, so no second press can get
  * between them; `startMenuBgm` is idempotent as well, which is the second line of defence.
  *
+ * # The stage fills the phone, and that is a bug fix with a recorded deviation
+ *
+ * This screen used to take `DesignStage`'s default 16:10 aspect. On a ~19.5:9 phone in landscape
+ * that letterboxes a 16:10 stage into the middle of the screen, and then the splash card covers
+ * only 58 % × 62 % of *that* — so the title, the prompt and the cloud all landed at roughly half
+ * the size the phone could draw them. The report was "the startup page is way zoomed out", and it
+ * was accurate.
+ *
+ * It now passes `aspect={deviceAspect(...)}`, exactly as `/game` does, so the stage **is** the safe
+ * area. `menuRect` converts each percentage against the canvas the stage reports, so every rect is
+ * still "58 % of the canvas wide" — the canvas is just the phone's own shape now. The cost is that
+ * a rect's proportion *relative to the 16:10 design canvas* changes on a wider phone, which is
+ * recorded in `docs/wireframe-mapping.md` rather than left for someone to find.
+ *
+ * Measuring the window here and letting `DesignStage` measure it again is deliberate, and is
+ * `app/game.tsx`'s precedent: the alternative is a second copy of the inset subtraction, which is
+ * the drift `stageMetrics.ts` exists to prevent.
+ *
  * # The logo is a cloud, and the word is text
  *
  * The wireframe's `logo_cloud` is "a large cloud-shaped blob drawn with a bumpy outline" with
@@ -35,6 +53,13 @@
  * Native `Text` over it, because the app ships no font file and `Hud.tsx` set the precedent that
  * text stays in RN views rather than becoming a Skia paragraph.
  *
+ * **The word is laid out inside the blob that is actually drawn**, which it was not: the path is
+ * authored in a 608 × 270 box but its coordinates only reach 328 × 178 of that box, and the word
+ * used to be centred on the box. `@/ui/startLayout` derives the drawn extents from the path itself
+ * and returns both the text column and its font size, so the letters and the tagline cannot hang
+ * off the cloud's right and bottom edges — the reported breach — without that arithmetic failing
+ * first in `startLayout.test.ts`.
+ *
  * # What this file does not do
  *
  * No transition animation (milestone 12), no settings sheet (the hamburger navigates to
@@ -43,15 +68,24 @@
  */
 
 import { useRef } from 'react';
-import { Image, StyleSheet, Text, View } from 'react-native';
+import { Image, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { router } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Canvas, Group, Path } from '@shopify/react-native-skia';
 
 import { WASHES } from '@/assets/registry';
 import { startMenuBgm } from '@/audio/MenuBgmHost';
 import { IconButton, MenuCard, PillButton } from '@/ui/components';
 import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
-import { START_LAYOUT, menuRect } from '@/ui/menuLayout';
+import { START_LAYOUT, menuRect, type StageBox } from '@/ui/menuLayout';
+import {
+  LOGO_CLOUD_PATH,
+  LOGO_CLOUD_STROKE_PX,
+  lockupTextHeight,
+  logoLockup,
+  type LogoLockupLayout,
+} from '@/ui/startLayout';
+import { deviceAspect } from '@/ui/stageMetrics';
 import { colors, fonts, neon, radii } from '@/ui/theme';
 
 /**
@@ -64,12 +98,25 @@ import { colors, fonts, neon, radii } from '@/ui/theme';
  */
 export const LYRA_TITLE = 'lyra';
 
+/** The word under the title. `06_start_screen.json` draws only the `[LOGO]` placeholder. */
+const TAGLINE = 'rhythm game';
+
 /* -------------------------------------------------------------------------- */
 /* The route                                                                  */
 /* -------------------------------------------------------------------------- */
 
 export default function StartRoute() {
-  return <DesignStage>{metrics => <StartScreen metrics={metrics} />}</DesignStage>;
+  const window = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+
+  // The stage **is** the safe area, so the splash fills the phone instead of letterboxing into
+  // 16:10 — see the header. `deviceAspect` is the same helper `/game` uses, so the two screens
+  // cannot disagree about how much screen there is.
+  return (
+    <DesignStage aspect={deviceAspect(window, insets)}>
+      {metrics => <StartScreen metrics={metrics} />}
+    </DesignStage>
+  );
 }
 
 /* -------------------------------------------------------------------------- */
@@ -126,8 +173,8 @@ function StartScreen({ metrics }: { metrics: StageMetrics }) {
         testID="start-card"
       />
 
-      {/* The logo lockup: the cloud blob, and the word over it. */}
-      <LogoLockup box={logoCloud} scale={scale} />
+      {/* The logo lockup: the cloud blob, and the word inside the blob that is drawn. */}
+      <LogoLockup box={logoCloud} />
 
       {/*
        * The hamburger. `06_start_screen.json`'s `A_SETTINGS` annotates it "Settings menu; should
@@ -164,26 +211,6 @@ function StartScreen({ metrics }: { metrics: StageMetrics }) {
 /* -------------------------------------------------------------------------- */
 
 /**
- * The cloud blob, authored in a 608 × 270 design-px box — `logoCloud`'s own size at the
- * reference canvas (`{27, 32, 38, 27}` pct of 1600 × 1000).
- *
- * One closed path with six lobes, drawn **once** in that box and scaled uniformly to whatever
- * the stage allocates. It is filled with the dim neon glow and stroked with the lit edge, so the
- * cloud reads as a lit sign rather than as a pencil outline — the neon reading of the sketch's
- * "cloud/blob outline".
- */
-const LOGO_CLOUD_PATH =
-  'M 150 196 ' +
-  'C 96 196 62 166 62 128 C 62 96 84 74 112 70 ' +
-  'C 118 40 148 18 182 18 C 212 18 236 34 248 58 ' +
-  'C 262 44 284 40 302 48 C 326 58 338 82 334 106 ' +
-  'C 366 112 390 138 390 168 C 390 184 384 196 372 196 ' +
-  'Z';
-
-/** The blob's authored box, in design px — `logoCloud`'s size at the reference canvas. */
-const LOGO_CLOUD_BOX = { width: 608, height: 270 } as const;
-
-/**
  * The cloud and the word.
  *
  * The word is RN `Text` **over** a Skia canvas rather than Skia text inside it: the app ships no
@@ -191,52 +218,80 @@ const LOGO_CLOUD_BOX = { width: 608, height: 270 } as const;
  * a font manager for a difference nobody would see. `Hud.tsx` set that precedent and it holds
  * here.
  *
- * The cloud's own canvas is the logo's box exactly, so the blob's scale is one ratio and the
- * word is centred on the box with ordinary flexbox — two layout systems, one box, no arithmetic
- * that has to agree between them.
+ * The geometry is `@/ui/startLayout#logoLockup`'s, and the reason it is a separate module is that
+ * this component cannot be loaded by `tsx --test`. The invariant it hands back is the one the bug
+ * report asked for: the blob rect is the path's **drawn** extents, the word column is that rect
+ * inset by half the stroke, and the font size is capped so the word cannot leave it.
+ *
+ * Two layout systems share those numbers, and that is deliberate rather than sloppy: Skia draws the
+ * cloud from `translate`/`blobScale`, and RN's flexbox centres the text column inside `blob`. The
+ * column is given the blob's box explicitly, so "centred by flexbox" and "centred by arithmetic"
+ * are the same centre — the pre-fix version centred on the *authored* box while the blob sat in its
+ * upper-left, which is exactly how a title ends up outside its cloud.
  */
-function LogoLockup({ box, scale }: { box: { left: number; top: number; width: number; height: number }; scale: number }) {
-  const blobScale = Math.min(box.width / LOGO_CLOUD_BOX.width, box.height / LOGO_CLOUD_BOX.height);
+function LogoLockup({ box }: { box: StageBox }) {
+  const layout: LogoLockupLayout = logoLockup(box);
+  const textHeight = lockupTextHeight(layout);
 
   return (
     <View
       pointerEvents="none"
-      style={{ position: 'absolute', left: box.left, top: box.top, width: box.width, height: box.height }}>
+      style={{ position: 'absolute', left: box.left, top: box.top, width: box.width, height: box.height }}
+      testID="start-logo">
       <Canvas style={StyleSheet.absoluteFill}>
-        {/* Centred in the box: the fit is uniform, so a box of another shape gets margins. */}
-        <Group
-          transform={[
-            { translateX: (box.width - LOGO_CLOUD_BOX.width * blobScale) / 2 },
-            { translateY: (box.height - LOGO_CLOUD_BOX.height * blobScale) / 2 },
-            { scale: blobScale },
-          ]}>
+        <Group transform={[{ translateX: layout.translate.x }, { translateY: layout.translate.y }, { scale: layout.blobScale }]}>
+          {/* The blob is filled with the dim glow and stroked with the lit edge, so the cloud
+              reads as a lit sign rather than as a pencil outline — the neon reading of the
+              sketch's "cloud/blob outline". */}
           <Path path={LOGO_CLOUD_PATH} color={neon.glow} />
-          <Path path={LOGO_CLOUD_PATH} style="stroke" strokeWidth={4} strokeJoin="round" color={neon.edge} />
+          <Path
+            path={LOGO_CLOUD_PATH}
+            style="stroke"
+            strokeWidth={LOGO_CLOUD_STROKE_PX}
+            strokeJoin="round"
+            color={neon.edge}
+          />
         </Group>
       </Canvas>
 
       {/*
-       * The wordmark. Sized from the box's height rather than from the spec's `font_size_px: 54`,
-       * for the reason `PillButton` sizes its label from its rect: 54 design px is right on the
-       * 1600-px reference canvas and wrong on a phone, and `* scale` is the one conversion that
-       * keeps it proportional on both.
+       * The wordmark column, on the drawn blob's own box. `justifyContent: 'center'` centres the
+       * pair on the cloud's centre line; `textHeight` is exported from the layout module so this
+       * component and `startLayout.test.ts` measure the same column.
        */}
-      <View style={styles.wordmarkLayer} pointerEvents="none">
-        <Text
-          accessibilityRole="header"
-          accessibilityLabel={LYRA_TITLE}
-          style={[
-            styles.wordmark,
-            {
-              fontSize: Math.max(18, 118 * scale),
-              letterSpacing: Math.max(2, 10 * scale),
-            },
-          ]}>
-          {LYRA_TITLE}
-        </Text>
-        <Text style={[styles.wordmarkTagline, { fontSize: Math.max(7, 15 * scale), letterSpacing: Math.max(1, 5 * scale) }]}>
-          rhythm game
-        </Text>
+      <View
+        style={[
+          styles.wordmarkLayer,
+          { left: layout.blob.left - box.left, top: layout.blob.top - box.top, width: layout.blob.width, height: layout.blob.height },
+        ]}
+        pointerEvents="none">
+        <View style={{ height: textHeight, justifyContent: 'center' }}>
+          <Text
+            accessibilityRole="header"
+            accessibilityLabel={LYRA_TITLE}
+            style={[
+              styles.wordmark,
+              {
+                fontSize: layout.wordFontSize,
+                letterSpacing: layout.wordTracking,
+                lineHeight: layout.wordFontSize * 1.25,
+              },
+            ]}>
+            {LYRA_TITLE}
+          </Text>
+          <Text
+            style={[
+              styles.wordmarkTagline,
+              {
+                fontSize: layout.taglineFontSize,
+                letterSpacing: layout.taglineFontSize * 0.3,
+                marginTop: layout.taglineGap,
+                lineHeight: layout.taglineFontSize * 1.25,
+              },
+            ]}>
+            {TAGLINE}
+          </Text>
+        </View>
       </View>
     </View>
   );
@@ -255,7 +310,7 @@ const styles = StyleSheet.create({
     opacity: 0.4,
   },
   wordmarkLayer: {
-    ...StyleSheet.absoluteFill,
+    position: 'absolute',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -263,6 +318,7 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
     textTransform: 'lowercase',
     includeFontPadding: false,
+    textAlign: 'center',
     // A soft neon bloom under the word, which is the only shadow in the app — Start is the one
     // screen whose whole job is the title, and a flat word over a lit cloud reads as pasted on.
     textShadowColor: neon.edge,
@@ -272,7 +328,8 @@ const styles = StyleSheet.create({
     color: neon.edge,
     fontFamily: fonts.mono,
     textTransform: 'uppercase',
-    marginTop: 2,
+    textAlign: 'center',
+    includeFontPadding: false,
     opacity: 0.8,
   },
 });
