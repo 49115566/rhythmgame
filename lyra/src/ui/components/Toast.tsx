@@ -27,12 +27,28 @@ import { colors, neon } from '@/ui/theme';
  *
  * # Accessibility, honestly
  *
- * `accessibilityRole="alert"` plus `accessibilityLiveRegion="assertive"`. The live region is
+ * `accessibilityRole="alert"` plus `accessibilityLiveRegion="polite"`. The live region is
  * **Android-only** in React Native — on iOS it is a no-op — so this component does *not* claim an
  * iOS announcement. Making one audible there needs an explicit
  * `AccessibilityInfo.announceForAccessibility` call, which would be a second announcement on
  * Android; that is a decision for the milestone that can hear it, and the plan records it as such
  * rather than adding a call nobody can hear this milestone.
+ *
+ * # `polite`, not `assertive` — settled by phase 9, milestone 8
+ *
+ * This shipped as `assertive` with the argument that an error strip's whole job is to interrupt.
+ * The phase-9 plan asks for `polite`, and this milestone takes the plan's value, for a reason worth
+ * writing down rather than just recording the change: `assertive` on Android **interrupts the
+ * announcement in progress**, and the toast fires at the end of a purchase, which is exactly when
+ * the player is reading the price or the owned-stamp that VoiceOver is already saying. Cutting a
+ * reader off mid-sentence to say "Not enough coins." leaves them with neither sentence. `polite`
+ * queues behind what is being read; the message still arrives inside this toast's 2600 ms life,
+ * and the player loses nothing but the interruption.
+ *
+ * The two are behaviourally identical on iOS, which is the only platform this phase's device pass
+ * covers — so the phone cannot adjudicate this, and `src/ui/accessibilityAudit.test.ts` pins the
+ * value instead. A later build that wants `assertive` back has to change the decision here and
+ * that test, which is the point of pinning it.
  */
 
 export type ToastProps = {
@@ -83,7 +99,7 @@ export function Toast({
       <Pressable
         accessibilityRole="alert"
         // Android-only, and harmless where it is: see the header on why iOS gets no claim.
-        accessibilityLiveRegion="assertive"
+        accessibilityLiveRegion="polite"
         accessibilityLabel={message}
         onPress={onDismiss}
         testID={testID}

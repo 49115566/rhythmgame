@@ -194,7 +194,7 @@ import { clearRun, clearResult, pending, publish, recordResult, recordReward, su
 import { NOTE_SPEED_DEFAULT, judgementWindowsFor, travelMsFor } from '@/game/tuning';
 import type { Judgement, NoteInstance } from '@/game/types';
 import { useSongClock, type ClockIngestObservation } from '@/game/useSongClock';
-import { GameSurface } from '@/input/GameSurface';
+import { GameSurface, PLAYFIELD_HINT } from '@/input/GameSurface';
 import { DevOverlay } from '@/render/DevOverlay';
 import { EffectsLayer, useBreakStar, useBursts } from '@/render/effects/EffectsLayer';
 import { activeBreakWindow, breakNoteTimesMs, breakStarAnchor } from '@/render/effects/breakStar';
@@ -2055,6 +2055,17 @@ function Priming({ song, metrics, onPrime }: { song: LoadedSong; metrics: StageM
         style={({ pressed }) => [styles.button, pressed && styles.buttonPressed]}>
         <Text style={styles.buttonLabel}>▶ start</Text>
       </Pressable>
+
+      {/*
+       * The playfield, described before the first note — phase 9, milestone 8.
+       *
+       * The same string the touch surface speaks as its `accessibilityHint`, imported rather than
+       * retyped. A hint reaches a screen-reader user when `GameSurface` takes focus, which is after
+       * the first touch; a sighted first-timer has no equivalent moment, so the sentence also sits
+       * here, on the card with the start button. Two hand-written copies would be two things that
+       * can disagree about what four corner rings are.
+       */}
+      <Text style={styles.note}>{PLAYFIELD_HINT}</Text>
 
       <Text style={styles.note}>
         One tap: iOS will not start an audio session before a gesture, and the clock has no anchor until it

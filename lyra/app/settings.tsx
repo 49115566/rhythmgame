@@ -1240,11 +1240,19 @@ function DeleteDialog({
 
   return (
     <View style={StyleSheet.absoluteFill} testID="settings-deleteDialog">
-      {/* The scrim. A press cancels, so the dialog can never become a dead end. */}
+      {/*
+       * The scrim. A press cancels, so the dialog can never become a dead end.
+       *
+       * `accessibilityState` was the one genuine state gap of phase 9's milestone 8: the scrim is
+       * `disabled` while the wipe is in flight, and without the state a screen reader would offer a
+       * cancel that cannot cancel. The audit in `src/ui/accessibilityAudit.test.ts` is what now
+       * keeps a `disabled` control from losing its state again.
+       */}
       <Pressable
         style={[StyleSheet.absoluteFill, { backgroundColor: neon.scrim }]}
         accessibilityRole="button"
         accessibilityLabel="Cancel deleting the account"
+        accessibilityState={{ disabled: busy }}
         disabled={busy}
         onPress={onCancel}
         testID="settings-delete-scrim"
@@ -1274,6 +1282,9 @@ function DeleteDialog({
               autoFocus
               editable={!busy}
               returnKeyType="done"
+              // `editable` is the field's `disabled`: while the wipe is in flight the field will
+              // not take a keystroke, and a reader that offered one would be lying.
+              accessibilityState={{ disabled: busy }}
               placeholder={DELETE_WORD}
               placeholderTextColor={colors.textSecondary}
               accessibilityLabel="Type DELETE to confirm"

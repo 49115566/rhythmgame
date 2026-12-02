@@ -213,6 +213,8 @@ export function AudioProbe({ metrics }: AudioProbeProps) {
         <View style={styles.buttonRow}>
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel="Start the tone and play it"
+            accessibilityState={{ disabled: busy || player !== null }}
             disabled={busy || player !== null}
             onPress={start}
             style={({ pressed }) => [
@@ -226,6 +228,7 @@ export function AudioProbe({ metrics }: AudioProbeProps) {
           {player !== null ? (
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel="Play the tone again"
               onPress={replay}
               style={({ pressed }) => [styles.button, styles.buttonSecondary, pressed && styles.buttonPressed]}>
               <Text style={styles.buttonLabel}>Play again</Text>

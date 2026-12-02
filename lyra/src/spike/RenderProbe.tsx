@@ -192,6 +192,7 @@ function BackendToggle({
           <Pressable
             key={candidate}
             accessibilityRole="button"
+            accessibilityLabel={`Use the ${candidate} backend`}
             accessibilityState={{ selected, disabled }}
             disabled={disabled}
             onPress={() => onSelect(candidate)}
