@@ -181,8 +181,10 @@ export const neon = {
  * `style.corner_radius_px`, with the source named, because that is the one radius claim the
  * wireframes actually make. They are transcribed by hand rather than audited by
  * `menuLayout.test.ts`: `theme.ts` imports `react-native` (for `Platform`), so a Node test
- * cannot load it, and the audit is about rects. Thirteen occurrences of the field exist across
- * the nine specs, and they resolve to five distinct numbers.
+ * cannot load it, and the audit is about rects. Fourteen occurrences of the field exist across
+ * the ten specs and resolve to six distinct numbers; the five this table carries are 14, 16, 22,
+ * 24 and 26. The sixth, 12, is `01_gameplay_screen.json#playfield`'s, and it is deliberately not
+ * here: gameplay's geometry is `gameplayLayout.ts`'s, not a menu card's.
  */
 export const radii = {
   /** `06_start_screen.json#screen_card` — `corner_radius_px: 26`. */
