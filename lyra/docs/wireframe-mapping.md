@@ -38,6 +38,13 @@ they are what make the rows below readable:
 | Screen | Route | Spec file | Deviations |
 |---|---|---|---|
 | Gameplay | `/game` | `wireframes/01_gameplay_screen.json` | Five: the playfield's horizontal extent, **six lanes instead of four**, **a row count that moves**, the production art beyond the pencil, and **the flick note's direction, inward instead of outward**. See below. |
+| Start | `/` | `wireframes/06_start_screen.json` | Three: `[LOGO]` drawn as the wordmark, `tap_to_start` doing two jobs, and the diagnostics strip moved to Home. See below. |
+| Home | `/home` | `wireframes/05_home_menu.json` | Four: an invented Profile sheet, the mascot gate read as "off means the right half is bare", the bolt as a drawn path with its own animated highlight, and the diagnostics strip's arrival. See below. |
+| Song Select | `/select` | `wireframes/04_song_select.json` | Nine: the six real chart levels, arrival on row 0, the derived divider, invented chevron and medallion sizes, a wrapping chevron, `WASHES.cards`, the derived clip box, the refusal card, and text swapping on settle. See below. |
+| Shop | `/shop` | `wireframes/07_shop.json` | Five: the borrowed grid gap and derived card rects, SOLD drawn and inert, content taller than one canvas, the shared price label, and the absent SFX shop. See below. |
+| Skin Detail pop-up | `/shop-item` | `wireframes/08_skin_detail_popup.json` | Three: the flavour box's height, the deep-link `SOLD`, and the pop-up's share of the three-modals-two-mechanisms split. See below. |
+| Customization | `/customization` | `wireframes/10_customization_menu.json` | Five: the third partner card, the added back affordance, locked rect names not trusted for live state, taller scroll content, and no coin pill. See below. |
+| Settings | `/settings` | `wireframes/09_settings.json` | Five invented rects — export save, clear cache, the haptics row and its value box, the delete dialog — and the coordinate-space consequence they force. See below. |
 
 ### Gameplay — `/game` → `wireframes/01_gameplay_screen.json`
 
@@ -380,6 +387,380 @@ against the real geometry rather than a literal, so the pair cannot drift.
 `'needs-sustained-motion'`: it still means "the gesture's direction or speed was wrong", but the old name
 named the direction the rule no longer wants. Nothing persisted it (it is a per-input count in the
 diagnostics overlay, not in any result), so no stored data is affected.
+
+### Start — `/` → `wireframes/06_start_screen.json`
+
+**What moved.** Three things, and only the first is visible at a glance:
+
+1. **`logo_cloud` draws the wordmark, not `[LOGO]`.** The spec writes `[LOGO]` inside a
+   cloud-shaped blob. The build draws a Skia path for the blob and the product's name — `lyra` —
+   as React Native text over it, from **one** exported constant (`LYRA_TITLE` in `app/index.tsx`).
+   The word is rendered exactly twice, both inside the lockup: the accessible label and the
+   visible word, so a third spelling of the name cannot appear on the screen.
+2. **`tap_to_start` does two jobs.** The spec's interaction is "Leave splash screen and enter the
+   Home menu"; the build also calls `startMenuBgm()` on the same press.
+3. **The diagnostics strip moved to Home.** `/` carried an instrument tray of dev links; it is now
+   on `/home` (see the Home section).
+
+**Why.**
+
+- `[LOGO]` is a placeholder, and `project-description.md` §3.1 bans shipping one. The name is
+  `project-description.md` §2's, and the wireframe's own wordmark slot is where the sketch puts
+  it, so drawing the real name there is the *only* reading that is not a placeholder.
+- The second job is **decision 8** of the phase-6 plan. iOS will not start an audio session
+  before a gesture (`src/spike/AudioProbe.tsx` is the probe that proved it), and this press is
+  the app's front door — so one gesture starts the loop *and* navigates, rather than asking for a
+  second privilege tap. The press is guarded by a ref checked and set synchronously before either
+  job, so a fast double tap cannot push `/home` twice or create a second native player.
+- The strip is an instrument tray, and it belongs on the hub a player sits on rather than on a
+  splash they tap through. The move is the plan's (§ "Milestones", milestone 6).
+
+**What is preserved.**
+
+- **Every `bounds_pct` on the screen** is transcribed into `START_LAYOUT` and converted through
+  `menuRect` — the card, the logo blob, the prompt and the hamburger. `menuLayout.test.ts` audits
+  the table against the spec file, and `menuScreens.test.ts` asserts no screen re-states a
+  percentage and no screen hard-codes the `1600` canvas.
+- **The logo's shape and position.** The cloud outline, its bumpy edge and its rect are the
+  spec's; only what is *written inside* it changed.
+- **The hamburger's destination.** The spec draws a corner control; the build's opens
+  `/settings`, which is milestone 11's route.
+
+**Recorded consequence — the splash is a one-way entrance.** Because `tap_to_start` pushes
+`/home` and Home's return-to-start *replaces* back to `/`, nothing in the app pushes to `/`. That
+is what lets milestone 12 give `/` a `fade_from_bottom` of its own while every other menu move
+slides: there is no "back into the splash" transition to design.
+
+### Home — `/home` → `wireframes/05_home_menu.json`
+
+**What moved.** Four things:
+
+1. **The Profile button opens an in-screen sheet, not a route.** There is no Profile screen in
+   the ten spec files; `profile_button`'s interaction says only "Open Profile".
+2. **The mascot gate means "off leaves the right half bare".** `settings.mascot` off draws
+   neither the character nor the pet.
+3. **The divider's bolt is a drawn Skia path with its own animated highlight.** The spec draws a
+   jagged divider and `A_DIVIDER` says the divider is animated; it gives no path and no motion.
+4. **The diagnostics strip arrives from `/`** (see the Start section above).
+
+**Why.**
+
+- **The sheet** is the smallest honest reading of "Open Profile" when no spec draws a Profile
+  screen. **Decision 1** of the plan is that `menuLayout.ts` holds wireframe-derived rects only,
+  so an invented panel lives with the screen that draws it, not in the table.
+- **The mascot gate** is milestone 11's own gate wording, "mascot → Home is bare": hiding the
+  mascot but leaving the pet standing on an empty patch of card reads as a bug rather than as a
+  setting. So "off" hides both, and the right half is the divider and nothing else.
+- **The bolt** is a drawing choice: the spec's `render_style` is a pencil sketch and this is a
+  neon game (§3.6). Its path is authored once in the divider's 160 × 640 design-px box and scaled
+  uniformly, so the bolt's angles are the sketch's angles at any stage size.
+- **The animated highlight** is §3.6's "the neon lightning-bolt divider on Home is animated". The
+  band travels along the bolt's upper segment, fading in and out, and the bolt's glow breathes
+  under it — both on Reanimated rather than on the screen's Skia clock, so the one-clock,
+  one-canvas composition milestone 4 chose is untouched.
+
+**What is preserved.**
+
+- **Every `bounds_pct`** is in `HOME_LAYOUT` and converted through `menuRect`, audited by
+  `menuLayout.test.ts`. The divider is exactly at `{37, 18, 10, 64}`, which milestone 6's own
+  gate names.
+- **The divider's own two hues.** The highlight texture is generated in `#9dff3d` over a bolt
+  stroked in `#5EE0C0`; milestone 12's neon pass did not change either, it **named** them
+  (`neon.bolt`, `neon.sweep` in `theme.ts`) so the pair is a decision in one place rather than an
+  accident of two `tools/artgen/palettes.mjs` entries.
+- **The five destinations and their routes.** All five are wired to their real paths; four are
+  routed, Profile is the sheet.
+
+**Recorded consequence — the sheet's best scores all read `—` for the whole phase.** Nothing
+writes `profile.bests` until Results lands (phase 7), so every row prints the no-record state.
+That is honest — the sheet has to render "no record" anyway — and it means the sheet's verifiable
+content this phase is the level and the coins.
+
+### Song Select — `/select` → `wireframes/04_song_select.json`
+
+**What moved.** Nine, transcribed from the list the screen itself carries in its header:
+
+1. **The row levels are the real chart levels.** The sketch's four rows carry invented numbers
+   (`1/5/8/10+` and three more sets); the build prints each song's four real `§3.3` levels, so
+   every row differs from the sketch.
+2. **Arrival is row 0**, not the sketch's lit third row.
+3. **The vertical divider is derived**, not a typed percentage — the midpoint between the two
+   group rects in the table.
+4. **The selector's chevron and medallion sizes are invented.** The spec draws a bare `<` with no
+   rect and gives the medallions no diameter.
+5. **The chevron wraps** from `expert` back to `easy`.
+6. **The wash is `WASHES.cards`**, the menu family Home already draws; the screen has no wash of
+   its own.
+7. **The list's clip box is derived** — from the disk's left edge to the list's right edge.
+8. **The refusal card** replaces Begin when a pair has no chart.
+9. **The preview's text swaps on settle while its jacket cross-fades continuously.**
+
+**Why.**
+
+- The real levels are `A_DIFFICULTY`'s own reading: the annotation says the scale runs 1→16+ and
+  the drawn numbers are illustrative, so the chart's header is the authority. Printing the
+  sketch's numbers would make the medallion and the song disagree.
+- Row 0 is what makes a clamped, non-looping carousel read correctly at **both** ends; opening on
+  the sketch's middle row would put the first pair a swipe from a wall.
+- The divider, the chevron's box, the medallions' diameter and the clip box are all cases where
+  a rect is described but no element carries one — so they are **derived from the table's own
+  rects** rather than typed as new percentages, which is **decision 1**'s rule.
+- The wrapping chevron: a single affordance that is inert at one end is the dead button §3.1
+  forbids, and the medallions remain the direct path to any tier.
+- `WASHES.cards` rather than a fourth wash: a new wash is phase-2/3 art work, not this phase's.
+- The refusal and the text-swap split are both "what a player can actually see": Begin cannot
+  navigate into a missing chart, and a two-string swap at a half-row boundary would be a React
+  render mid-drag for no visible gain, where the jacket's four stacked images (weights summing to
+  1, `carousel.ts#jacketOpacity`) fade in a worklet.
+
+**What is preserved.**
+
+- **Every `bounds_pct`** is `SELECT_LAYOUT`'s and converted through `menuRect`; `menuLayout.test.ts`
+  audits the table. The screen adds no rect to it.
+- **The carousel's feel**: the fan, the snap from any offset, the velocity bias and both clamps
+  are `carousel.test.ts`'s, against the real table.
+- **`SONG_LEVELS`' role.** It survives as the documented fallback for a pair with no chart and as
+  the validator's oracle; the number a player sees comes from the chart header.
+
+**Recorded consequence — every row is a different number from the sketch, and that is the
+point.** A reader comparing the screen to `04_song_select.json` will find no row that matches its
+drawn numbers. That is the deviation stated once, here, rather than four times as "wrong level on
+row 2".
+
+### Shop — `/shop` → `wireframes/07_shop.json`
+
+**What moved.** Five:
+
+1. **The item cards are derived** from their grid box and the catalogue's shelf order, on a gap
+   **borrowed** from `10_customization_menu.json#skins_grid` (cards 9.5 % wide on a 2.5 % pitch).
+2. **SOLD items are drawn and inert** — hatched and slashed, a plain `View` with no press handler.
+3. **The content is taller than one canvas**, so the two tab jumps and the two scroll glyphs do
+   something visible.
+4. **The price line is `purchaseActionLabel`**, the same function the pop-up's button calls.
+5. **There is no SFX shop.**
+
+**Why.**
+
+- `07_shop.json`'s `items[]` carry a name, a price and a state but **no `bounds_pct`**, and
+  `item_style` gives only appearance and two font sizes. So each card's box is arithmetic on its
+  own grid box, and the 2.5 % gap is borrowed from the one spec that *does* state a grid pitch.
+  This is why the derivation lives in `app/shop.tsx` and not in `menuLayout.ts`: **decision 1**
+  keeps the table wireframe-derived, so an invented rect family belongs with the screen.
+- SOLD drawn-and-inert is `07_shop.json`'s own `render_style` plus §3.5's "sold-out items are
+  non-interactive and still visible". The card is a plain `View`, not a disabled `Pressable`, so
+  there is no handler for a later edit to re-enable — `PillButton`'s absent-not-greyed doctrine
+  applied to a card.
+- The taller content: with content exactly one canvas tall, both cards already fit (`y: 10…50`
+  and `52…92`), so the `scroll_down_hint` arrow and the two tabs would point at a gesture that
+  moves nothing. The content is the wireframe's composition plus exactly the Partner card's top
+  edge, so the maximum scroll puts that card at the viewport's top.
+- The shared label: two functions for one price would be two places for `5000`, `SOLD` or
+  `Equip` to be worded differently.
+
+**What is preserved.**
+
+- **Every one of the spec's ten rects** is `SHOP_LAYOUT`'s, placed through `menuRect`,
+  re-origined into its card by `local()` where it is a child, and audited by
+  `menuLayout.test.ts`. **Ten keys, ten references** — `shopScreen.test.ts` asserts the count so a
+  lost tab or pill cannot make the check pass by iterating fewer.
+- **Both coin pills draw one balance**, from one store read, because the wireframe draws the same
+  `10,123` in both sections.
+- **The shelf order** comes from `SHOP_SKIN_ORDER` / `SHOP_PARTNER_ORDER`, so a grid cannot
+  disagree with the catalogue.
+
+**Recorded consequence — the missing SFX shop is a recorded non-decision.** `A_SFX` ("can also
+buy special SFX for rhythm gameplay") is a bracketed annotation with **no element and no rect**,
+and this phase's description does not name SFX sales. So it is recorded, not invented — phase-6
+plan **open question 7**. `A_SHOP_LABEL` is the same kind of annotation.
+
+**Recorded consequence — the hero hand-off depends on a scroll offset.** Milestone 12 makes a
+pressed card pass its preview's on-screen rect so the pop-up can grow the preview out of it. That
+rect is only right when the live `contentOffset.y` is subtracted, so `handleScroll` writes the
+offset to a **ref** rather than to state: a state write per frame would re-render both cards and
+every preview at 60 Hz while a thumb is down.
+
+### Skin Detail pop-up — `/shop-item` → `wireframes/08_skin_detail_popup.json`
+
+**What moved.** Three:
+
+1. **The flavour box grows from 3 % to 5 % tall** (`y: 36 → 41`), keeping the spec's top and
+   width exactly.
+2. **A deep link to a sold-out item renders `SOLD`**, and pressing it answers with the
+   `sold-out` toast rather than being inert.
+3. **This pop-up is one of three modals built with two different mechanisms** — see below.
+
+**Why.**
+
+- `flavor_text`'s rect is 14 % × 3 % = **224 × 30 design px**, and the spec asks for 18 px type
+  inside it: one line of roughly 24 characters, against catalogue lines of 55–65. Shrinking the
+  font to fit would be the silent resize **decision 1** forbids, so the box keeps the spec's top
+  and width and grows its height down to `price_button`'s own top edge — modal space the spec
+  draws nothing in.
+- The `SOLD` deep link is `economy.ts#purchaseActionLabel` testing `price === null` before
+  ownership; that is milestone 2's decision about an item with no shelf entry, not this screen's
+  to change. Pressing answers with the `sold-out` toast, which is true — the alternative, a button
+  that reads `SOLD` and cannot be pressed, is a dead control on a screen the player can reach.
+- The modal split is **phase-6 plan risk 11**: `/pause` and `/shop-item` are `transparentModal`
+  routes, while Settings' three-step delete chain is an in-screen overlay. Both are deliberate.
+  The pop-up is a route because the Shop must stay **mounted** under it (plan **decision 4**), so
+  a purchase notifies the store and both of the Shop's coin pills re-render with the scroll
+  position untouched. The delete chain is an overlay because no route should have to carry a step
+  number, and a swipe-dismissed route would break "cancel changes nothing".
+
+**What is preserved.**
+
+- **Every one of the seven rects** but `flavor_text`'s height is the spec's own, in
+  `SKIN_DETAIL_LAYOUT`, converted through `menuRect` and re-origined into the card.
+  `skinDetailScreen.test.ts` asserts all seven keys are placed.
+- **The transparentModal registration**: `presentation`, `animation: 'fade'`, hidden header and
+  `gestureEnabled: false` are pinned inside 400 characters of `name="shop-item"`, and the file
+  holds exactly **two** `transparentModal`s — the pop-up and `/pause`.
+- **The name and flavour** are catalogue data and the price line is the shared economy function,
+  so the card and the pop-up cannot word a price two ways.
+
+**Recorded consequence — the hero starts from a rect only the Shop can measure.** Milestone 12's
+hand-off passes the pressed card's preview rect as `fromX`/`fromY`/`fromW`/`fromH`. A deep link has
+none of them, and a malformed one parses to `NaN`; either way `parseHeroRect` returns `null` and
+the pop-up simply renders, with no flight. The alternative — animating from a garbage rect —
+would send the preview to an undefined place, which looks like a crash rather than a transition.
+
+### Customization — `/customization` → `wireframes/10_customization_menu.json`
+
+**What moved.** Five:
+
+1. **A third partner card.** The catalogue has three partners, not two.
+2. **An added house-shaped back affordance**, bottom-left inside the card.
+3. **The locked rect names are not trusted for live state.**
+4. **The scroll content is taller than one canvas.**
+5. **There is no coin pill and no price.**
+
+**Why.**
+
+- `partner_grid` is 25 % wide holding two 10.5 % cards, but the catalogue has a mascot and two
+  partners, and the equipped default (the mascot) must be re-selectable — otherwise buying a
+  partner and equipping it makes the mascot unreachable from the only screen that equips. So the
+  row carries all three at the spec's own card size and 12.5 % pitch. Reordering the catalogue to
+  put Vesper second would edit `state/cosmetics.ts` and its test for a drawing choice.
+- The back affordance is the `flows` list's own requirement (`customization_menu → home_menu` on
+  "back/close") with **no drawn control**. The card's top-left is already the `skins_tab`, so the
+  house glyph goes bottom-left, mirroring Home's `return_to_start`.
+- The locked names: `skinPastelLocked` / `skinTropicalLocked` / `partnerTwoLocked` are the table's
+  names for the wireframe's *first-launch* picture. Whether a card is hatched is decided from the
+  live profile at render time, so buying Pastel and returning draws it owned and pressable **on
+  the rect the spec calls locked**. The rect is a position; ownership is a fact about the store.
+- The taller content is the Shop's documented compromise: both sections fit one canvas, so the
+  scroll hint and the two tabs would otherwise point at a gesture that moves nothing. The spec's
+  own `A_SIMILAR` ("looks very similar to Shop screen") is the reason to follow `shop.tsx`'s
+  shape rather than invent one.
+- No coin pill: `10_customization_menu.json` draws no balance and no price — this is the equip
+  screen, and the Shop is where prices live. The `to Shop` button is the route to a price.
+
+**What is preserved.**
+
+- **The table's thirteen rects** — the card, both tabs, `to_shop_button`, both grids, the four
+  skin cards, the scroll hint and the two named partner cards — are `CUSTOMIZATION_LAYOUT`'s,
+  converted through `menuRect`, and this screen adds **no rect** to the table.
+- **`(Not Owned)` is still the drawn default** for a fresh profile: the hatch and cross are drawn
+  from live ownership, and a first launch owns neither Pastel nor Tropical, so the picture a new
+  player sees is the sketch's.
+- **Every press goes through `equipItem`**, the store's one write path, and every refusal is
+  `equipMessage`'s own words, so the "to Shop" nudge is not a second sentence written here.
+
+**Recorded consequence — the hatch-and-slash drawing exists in three files.** `shop.tsx`,
+`shop-item.tsx` and this screen each have a local copy of the same Skia overlay. Unifying them
+means editing two screens this milestone does not own, so the duplication is recorded rather than
+taken.
+
+### Settings — `/settings` → `wireframes/09_settings.json`
+
+**What moved.** Five rects the sketch does not draw, plus one layout consequence:
+
+1. **Export save data** and **2. Clear local cache** — two `ghost` pill entries in the card's
+   lower right.
+3. **The Haptics row** and its value box — a band just below the App card.
+4. **The three-step delete dialog**, drawn in stage fractions.
+5. **The coordinate-space consequence**: labels and controls live in *different* places in the
+   view tree.
+
+**Why.**
+
+- §3.5's annotation says "transfer account + clear cache" and asks for them "implemented honestly
+  as *export save data* / *clear local cache*". The plan's prose places them "under
+  `profile_settings_label`, above Delete account" — but **the spec's own rects do not allow it**:
+  the sliders end at 78, `profile_settings_label` occupies 79.5–83.5 and `delete_account_button`
+  84–89. What *is* empty is the card's lower right, `x: 52…76`, so the two entries go there as a
+  2 × 2 block with the label and Delete account.
+- The Haptics row exists because §3.6 adds a master haptics toggle "not in the sketch, but a
+  tester will want it", and §3.5 repeats it. The App card runs to `y: 90` and is full, so the row
+  is a band just below it — inside the stage, reachable at zero scroll, and itself the thing that
+  gives the scroll hint and the tab jump somewhere to travel.
+- The delete dialog is drawn in fractions of the stage because it is a modal the sketch only
+  *annotates* ("prompt MULTIPLE TIMES to make sure") and never draws. It sits in the **upper**
+  half because in landscape Expo Go's keyboard covers roughly the lower half of the stage, and
+  this chain's third step is the phase's only typed confirmation.
+- The coordinate space: `MenuCard` is `position: 'absolute'`, and a stage `left`/`top` inside it
+  lands double-offset (`shop.tsx#local` records the trap). So the cards draw their own children
+  re-origined through `local()`, while **every label and every interactive control** is drawn in
+  stage space over the cards — which is why a row's label is not nested inside the row's control.
+  That is a layout consequence, not a style.
+
+**What is preserved.**
+
+- **Every one of the spec's rects** — the two cards, the tabs, all eight setting rows and their
+  value boxes and steppers, the profile label and Delete account — is `SETTINGS_LAYOUT`'s,
+  converted through `menuRect`, and audited by `menuLayout.test.ts`.
+- **A setting row is still a group of boxes, not a row with insets.** Each element's own
+  `bounds_pct` is authoritative, including the two stepper boxes that overlap and overhang their
+  row's rect.
+- **Every default equals `09_settings.json`'s value**, pinned by `settings.test.ts`, and every
+  write goes through `state/settings.ts` — this screen decides no range, step, clamp or display
+  string.
+- **The kit, not a reimplementation**: `settingsScreen.test.ts` asserts the components come from
+  `@/ui/components`.
+
+**Recorded consequence — Android's hardware back leaves the screen rather than cancelling a
+step.** The delete chain's three overlays are not routes, so a back press exits `/settings`
+mid-dialog. This phase's target is iPhone in Expo Go, and the limitation is recorded rather than
+half-fixed with a `BackHandler` nothing else in the app owns.
+
+---
+
+## Cross-cutting notes
+
+Four things this phase decided that are not screen-specific and do not belong in a row.
+
+### The settings read happens once per run (decision 6)
+
+Settings take effect **at the point of use**, read once per run, not through a subscription that
+re-renders gameplay mid-song. Note Speed, Offset, Background Brightness, Tap Sounds and SFX Volume
+are all resolved at run mount in `app/game.tsx`; BGM Volume is the one that is live, because the
+menu loop is a menu concern and dragging the slider there should be audible. That split is
+decision 6, and it is why a mid-song settings change cannot make a run behave differently from the
+run before it.
+
+### Tap-sound latency is deferred to phase 9 (risk 4)
+
+The three `TAP_VARIATIONS` players are created once at run start and released with the run's other
+teardown, and a claimed note plays one gated by `tapSounds` and scaled by `sfxVolume` — so the
+*function* is real. What is **not** built is latency compensation and any per-lane pan policy. A
+player-initiated player still carries iOS's start-up latency, and phase 6 has no device measurement
+that would justify a tuned offset. The deferral is recorded here rather than half-built, because a
+guessed compensation delay is worse than none: it would be a number that looks authoritative and
+cannot be checked by anything in this repository.
+
+### The Results screen has no thumbs-up pose (phase 7)
+
+`02_results_screen.json` draws a character pose on the Results screen. No such pose exists in
+`src/render/characters/`, because only the four menu characters were built. The pose is phase 7's
+with the rest of Results and Rewards, and `app/results.tsx` is still the phase-3 stand-in.
+
+### The HUD composition is named, not taken
+
+This file's Gameplay row records that "Phase 6 (menus and their layout pass) owns that
+composition". Phase 6 read that as **naming** the issue, not as assigning the fix: phase 9's
+description owns "polish", and the HUD is not a menu. So no HUD box moved in this phase, the
+Gameplay row above is unchanged, and the composition remains a known open state rather than a
+silent one.
 
 ---
 

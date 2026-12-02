@@ -17,8 +17,19 @@ import { Platform } from 'react-native';
  * addition is **purely additive on purpose**: fourteen files import this module
  * (`Hud.tsx`, `DevOverlay.tsx`, four spike probes and seven routes), so moving a value in
  * `colors` would be a gameplay change wearing a menus commit. Nothing above or below moved;
- * `colors.background`, `colors.surface` and `colors.accent` are untouched, and the neon pass
- * that re-tunes them is milestone 12's.
+ * `colors.background`, `colors.surface` and `colors.accent` are untouched.
+ *
+ * # The neon pass was made at milestone 12, and it too left `colors` alone
+ *
+ * Milestone 1 wrote that "the neon pass that re-tunes them is milestone 12's", and milestone 12
+ * deliberately did **not** re-tune them. The pass is additive: `neon.bolt` and `neon.sweep`
+ * name the two hues the menu kit already drew from artgen sources, and `motion` names the
+ * durations and depths its three animations use. A bump to `colors.accent` would move the
+ * gameplay HUD's and the diagnostics overlay's colour (`Hud.tsx`, `DevOverlay.tsx`,
+ * `app/game.tsx`, `app/select.tsx` read it), and a bump to `surface`/`background` would move
+ * `/pause` and every spike screen — all of them visible *during a run*, which makes that a
+ * gameplay-visual decision and not a menus one. The menus' neon lift is carried by `neon`, by
+ * the committed textures and by `motion`; `colors` stays the phase-1 gameplay palette.
  *
  * Each new family is here because a component in `@/ui/components` consumes it this
  * milestone. A token with no caller is how a design system starts to rot, so the `space`
@@ -81,6 +92,16 @@ export const fonts = {
  * hue. These are *surfaces and glows*, not a second palette — `colors` still owns the
  * background, text and the gameplay accent, and nothing here restates one of those values.
  *
+ * # `bolt` and `sweep` are the file's one exception to "every token has a caller"
+ *
+ * Their consumer is not a component: it is the two committed rasters `TEXTURES.divider` and
+ * `TEXTURES.streak`, which `tools/artgen/icons.mjs` generates in these exact colours. No code
+ * reads the values because a `tintColor` on either `Image` would flatten the texture's own
+ * gradient to one hue, and that is a visual change only a phone can judge (phase-6 plan risk 11).
+ * They exist so the hue the builds *do* draw is named in the app rather than only in `tools/`,
+ * and so the gap `palette:check` leaves — it checks each song's `glow`/`wash` and not
+ * `ICONS.ui` — is written down beside the values it does not cover.
+ *
  * # `difficulty` is a mirror, and the mirror's risk is named
  *
  * The four accents are copied **verbatim** from `tools/artgen/palettes.mjs#DIFFICULTY`
@@ -113,6 +134,32 @@ export const neon = {
   scrim: 'rgba(11, 11, 18, 0.72)',
   /** A raised track's unlit portion (a slider's remainder, a stepper's backing). */
   track: 'rgba(242, 242, 247, 0.16)',
+  /**
+   * The Home divider's bolt highlight — milestone 12.
+   *
+   * Copied from `tools/artgen/palettes.mjs#ICONS.ui.divider` (`#9dff3d`, lowercase as that file
+   * writes it), which is the hue `TEXTURES.divider` is actually generated in. It is *not* a
+   * second opinion: the committed PNG carries this colour, and before this token existed nothing
+   * in the app named it — the divider read as "lime over a teal bolt" as an accident of two
+   * artgen entries. Naming it is the neon pass's whole job on Home.
+   *
+   * The risk `difficulty`'s note gives applies here too: `npm run palette:check` checks each
+   * song's `glow`/`wash` and **not** `ICONS.ui`, so a drift in this value would be silent. The
+   * `Image` that draws the texture is left untinted on purpose — a `tintColor` flattens the
+   * streak's own gradient to one hue, which is a visual change only a phone can judge — so this
+   * token is the *reported* hue of the asset rather than a filter over it.
+   */
+  bolt: '#9dff3d',
+  /**
+   * The press light-sweep's hue, from `tools/artgen/palettes.mjs#ICONS.ui.streak` (`#35e0d0`).
+   *
+   * The same mirroring rule as `bolt`: the committed `TEXTURES.streak` is generated in this
+   * colour and nothing in the app named it before this milestone. The sweep does **not** tint
+   * the streak, for `bolt`'s reason; the token exists so the value has one place to be read
+   * from when a screen wants the colour as a *drawing* value (a border, a glow) rather than as
+   * a texture.
+   */
+  sweep: '#35e0d0',
   /**
    * The four difficulty accents, mirroring `tools/artgen/palettes.mjs#DIFFICULTY[*].accent`.
    * Keyed by `DifficultyId`, so a fifth difficulty tier is a `typecheck` failure rather than a
@@ -182,4 +229,47 @@ export const space = {
   md: 18,
   /** A card's inset from its own edge to its content. */
   lg: 24,
+} as const;
+
+/* -------------------------------------------------------------------------- */
+/* Motion — phase 6, milestone 12                                             */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The three animations milestone 12 builds, and nothing else.
+ *
+ * Every value here has a caller, on `space`'s rule ("a token with no caller is how a design
+ * system starts to rot"): `pressSink`/`pressScale`/`sweepMs` are `PillButton`'s, and
+ * `dividerSweepMs` is `HomeArtwork`'s in `app/home.tsx`. Route transitions are **not** here:
+ * a stack's animation is a named option (`'slide_from_right'`, `'fade_from_bottom'`) that
+ * `app/_layout.tsx` declares, and `animationDuration` is not honoured by iOS's native stack, so
+ * a duration token for it would name a promise the platform does not keep.
+ *
+ * `pressSink` and `pressScale` are in **dp**, not design px, because they are applied by
+ * Reanimated to a view whose box is already scaled by `StageMetrics.scale` — a 2 dp sink is a
+ * thumb-sized movement on any stage, where a design-px one would vanish on a small phone. They
+ * are small on purpose: this is the "raised" half of a press, not a travel animation.
+ */
+export const motion = {
+  /** How far the pill's drawing sinks on press-in, in dp. The pressable itself does not move. */
+  pressSink: 2,
+  /** The pill's drawing scale at the deepest point of a press. */
+  pressScale: 0.97,
+  /** A press-in/press-out's duration, in ms — short enough to read as weight, not as a lag. */
+  pressMs: 90,
+  /** One light sweep across a pill, in ms. Long enough to cross a wide button. */
+  sweepMs: 420,
+  /** One pass of the Home divider's highlight along the bolt, in ms. */
+  dividerSweepMs: 2600,
+  /** The divider bolt's own opacity breath, in ms — half a sweep, so the two are not in lockstep. */
+  dividerBreathMs: 1300,
+  /**
+   * The Shop card's preview growing into the pop-up's `preview_image`, in ms.
+   *
+   * The caller is `app/shop-item.tsx`'s hero layer, and this length is chosen against the native
+   * modal's own fade rather than in isolation: a hero much shorter than the fade would finish
+   * before the card it belongs to appeared, and much longer would still be growing after the
+   * screen has settled.
+   */
+  heroMs: 320,
 } as const;

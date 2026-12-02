@@ -63,16 +63,38 @@ export default function RootLayout() {
        * reason: a swipe-dismissed pop-up would be a modal that vanished without the player
        * pressing X, and the wireframe's only drawn way out is `close_button`
        * (`08_skin_detail_popup.json`'s `flows`: `skin_detail_popup → shop, trigger: X /
-       * close`). The X in the pop-up and the hardware back both leave it; a fade out is the
-       * whole transition until milestone 12 owns motion.
+       * close`). The X in the pop-up and the hardware back both leave it, and a fade is the
+       * whole transition — milestone 12 gave every *push* a slide and deliberately left both
+       * modals on the fade; see the `screenOptions` note below.
        *
        * The menu loop needs no work for either: `MenuBgmHost` is outside the `Stack`, and
        * `menuBgm.ts#MENU_BGM_ROUTES` already allowlists `/shop-item`, so the music simply
        * continues under the pop-up without restarting.
        *
-       * `/select` and `/results` need no options: they are ordinary push/replace targets.
+       * `/select` and `/results` need no options of their own: they are ordinary push/replace
+       * targets and take the stack default below.
        */}
-      <Stack screenOptions={{ headerShown: false }}>
+      {/*
+       * Every push/replace between menus slides in horizontally — phase 6, milestone 12, §3.6.
+       *
+       * `animation` sits in `screenOptions` because the menu routes are ordinary stack targets
+       * with no options of their own (`/select`, `/shop`, `/customization`, `/settings` and both
+       * returns), and seven copies of one literal would be seven places for it to drift. It is
+       * **not** the whole story: both `transparentModal`s set `animation: 'fade'` on their own
+       * screens, which is what keeps a slide from dragging a modal whose entire point is that the
+       * screen underneath stays put.
+       *
+       * `/` overrides it the other way. Start→Home is a `fade_from_bottom` so the splash dissolves
+       * *up into* the menu rather than sliding in like a sibling — the plan's own wording ("the
+       * Start→Home move as a `fade` upward"), and the one route that is a one-way entrance:
+       * nothing pushes to `/`, and Home's return-to-start replaces.
+       *
+       * `animationDuration` is deliberately absent: iOS's native stack does not honour it, so a
+       * tuned number would be a promise the platform does not keep. The durations this milestone
+       * *can* control are `motion`'s in `src/ui/theme.ts`, and each names its caller there.
+       */}
+      <Stack screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
+        <Stack.Screen name="index" options={{ animation: 'fade_from_bottom' }} />
         <Stack.Screen name="game" options={{ gestureEnabled: false }} />
         <Stack.Screen
           name="pause"

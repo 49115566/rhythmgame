@@ -137,8 +137,12 @@
  * # What this file does not do
  *
  * No equip and no write to `profile.equipped` (milestone 10). No `NoteSprite` prop and no
- * `skinSkin` helper (milestone 10). No transition, press-depth or sweep animation (milestone 12) —
- * the emphasis on the preview swap is the one motion the plan asks for here. No persistence
+ * `skinSkin` helper (milestone 10). No press-depth or sweep animation of its own — those live in
+ * `PillButton` and `IconButton` now (milestone 12), so every button here inherits them without a
+ * line in this file. The one motion this file owns beyond the preview-swap emphasis is the **hero
+ * hand-off**: when the Shop's card passed its preview rect, a copy of the preview flies from that
+ * rect to this pop-up's `preview_image` and hands off; a deep link has no rect and gets no flight,
+ * which is the `parseHeroRect` fallback. No persistence
  * (phase 7). The hatch-and-slash treatment is a **third** local copy of a drawing `shop.tsx` and
  * Customization also need; moving it into `src/ui/components` is milestone 10's call, and
  * duplicating it was the smaller cost than editing a shared component for a modal.
@@ -150,6 +154,8 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Canvas, Group, Image as SkiaImage, Path, useClock } from '@shopify/react-native-skia';
 import Animated, {
+  Easing,
+  runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withSequence,
@@ -170,7 +176,7 @@ import { purchaseItem, snapshot, subscribe } from '@/state/store';
 import { IconButton, MenuCard, PillButton, Toast } from '@/ui/components';
 import { SKIN_DETAIL_LAYOUT, menuRect, type StageBox } from '@/ui/menuLayout';
 import { computeStageRect } from '@/ui/stageMetrics';
-import { colors, fonts, neon, radii } from '@/ui/theme';
+import { colors, fonts, motion, neon, radii } from '@/ui/theme';
 
 /* -------------------------------------------------------------------------- */
 /* The spec's typography, and the one touch target it does not give           */
@@ -213,7 +219,7 @@ export default function ShopItemRoute() {
    * store and the catalogue; a param would be a snapshot frozen at navigation time, and the button
    * has to change state *after* a purchase without a second navigation.
    */
-  const params = useLocalSearchParams<{ item?: string }>();
+  const params = useLocalSearchParams<{ item?: string; fromX?: string; fromY?: string; fromW?: string; fromH?: string }>();
   const itemId = typeof params.item === 'string' ? params.item : '';
 
   /*
@@ -258,6 +264,101 @@ export default function ShopItemRoute() {
       previewButton: local(menuRect(SKIN_DETAIL_LAYOUT.previewButton, canvas, scale), card),
     } as const;
   }, [canvas, scale]);
+
+  /* ------------------------------------------------------------------------ */
+  /* The hero: the Shop's card preview growing into this pop-up's              */
+  /* ------------------------------------------------------------------------ */
+
+  /*
+   * The card's preview rect, in **stage** coordinates. It is `card + preview`, because the preview
+   * is placed card-local (`local` above) and the hero layer draws at stage coordinates, like the
+   * card itself. The Shop sent the *screen* rect, which is the same space, so the two are directly
+   * comparable.
+   */
+  const heroTarget = useMemo(
+    () => ({
+      left: boxes.card.left + boxes.preview.left,
+      top: boxes.card.top + boxes.preview.top,
+      width: boxes.preview.width,
+      height: boxes.preview.height,
+    }),
+    [boxes],
+  );
+
+  /*
+   * The start rect, or `null` for "no hero". The params are strings at this boundary, so each is
+   * parsed and all four must be finite: a deep link (`/shop-item?item=…`, which `economy.ts`
+   * explicitly allows) has none of them, and a malformed one must fall back to no hero rather than
+   * animate from `NaN`. `useMemo` keyed on the strings keeps the identity stable across re-renders,
+   * so the effect below starts exactly one flight and a store notification cannot restart it.
+   */
+  const heroSource = useMemo(
+    () => parseHeroRect(params.fromX, params.fromY, params.fromW, params.fromH),
+    [params.fromX, params.fromY, params.fromW, params.fromH],
+  );
+
+  /** `0` at the card's rect, `1` at this pop-up's preview. Starts at 1 when there is no hero. */
+  const hero = useSharedValue(heroSource === null ? 1 : 0);
+  /** Whether the hero has landed, and the real preview should stand alone. */
+  const [heroLanded, setHeroLanded] = useState(heroSource === null);
+
+  const landHero = useCallback(() => setHeroLanded(true), []);
+
+  useEffect(() => {
+    if (heroSource === null) {
+      setHeroLanded(true);
+      return;
+    }
+    // A degenerate target would make the ratio below a division by zero. It cannot happen from a
+    // real card, but a zero-width preview from a malformed param should degrade to "no flight"
+    // rather than to an infinite scale.
+    if (heroTarget.width <= 0 || heroTarget.height <= 0) {
+      setHeroLanded(true);
+      return;
+    }
+
+    hero.value = 0;
+    hero.value = withTiming(
+      1,
+      { duration: motion.heroMs, easing: Easing.out(Easing.cubic) },
+      finished => {
+        // Only a completed flight hides the hero; an interrupted one leaves it covering the
+        // preview, which is the harmless failure — a frozen frame rather than a flash of empty.
+        if (finished) runOnJS(landHero)();
+      },
+    );
+  }, [heroSource, hero, heroTarget, landHero]);
+
+  /*
+   * The flight, as a transform only — no per-frame `left`/`top`/`width`/`height`, so the Skia
+   * canvas inside the hero is laid out once at the destination size and never resizes while it
+   * travels. Both ends are centre-anchored: RN scales about a view's centre, so scaling to
+   * `source / target` and translating by the two centres' difference maps the view onto the card's
+   * rect at `hero = 0` exactly. `translate` is listed before `scale` so it is applied in stage px
+   * after the scale, which is what makes the centre arithmetic hold.
+   */
+  const heroStyle = useAnimatedStyle(() => {
+    const t = hero.value;
+    const sx = heroSource === null ? 1 : heroSource.width / heroTarget.width;
+    const sy = heroSource === null ? 1 : heroSource.height / heroTarget.height;
+    const dx =
+      heroSource === null
+        ? 0
+        : heroSource.left + heroSource.width / 2 - (heroTarget.left + heroTarget.width / 2);
+    const dy =
+      heroSource === null
+        ? 0
+        : heroSource.top + heroSource.height / 2 - (heroTarget.top + heroTarget.height / 2);
+
+    return {
+      transform: [
+        { translateX: (1 - t) * dx },
+        { translateY: (1 - t) * dy },
+        { scaleX: 1 + (1 - t) * (sx - 1) },
+        { scaleY: 1 + (1 - t) * (sy - 1) },
+      ],
+    };
+  });
 
   /* ------------------------------------------------------------------------ */
   /* The purchase chime                                                        */
@@ -378,20 +479,49 @@ export default function ShopItemRoute() {
             onClose={close}
           />
         ) : (
-          <SkinDetailCard
-            item={item}
-            profile={app.profile}
-            boxes={boxes}
-            scale={scale}
-            image={atlasImage}
-            clock={clock}
-            stillClock={stillClock}
-            emphasis={emphasis}
-            showingInPlay={showingInPlay}
-            onClose={close}
-            onBuy={buy}
-            onTogglePreview={togglePreview}
-          />
+          <>
+            <SkinDetailCard
+              item={item}
+              profile={app.profile}
+              boxes={boxes}
+              scale={scale}
+              image={atlasImage}
+              clock={clock}
+              stillClock={stillClock}
+              emphasis={emphasis}
+              showingInPlay={showingInPlay}
+              heroLanded={heroLanded}
+              onClose={close}
+              onBuy={buy}
+              onTogglePreview={togglePreview}
+            />
+
+            {/*
+             * The hero layer: the same preview, drawn again at the pop-up's own preview rect while
+             * the flight runs. It is mounted *after* the card so it paints above the card's own
+             * preview, which is what makes the hand-off invisible — the two are the same drawing at
+             * the same rect by the time its opacity reaches zero.
+             *
+             * It is a `View` over the stage with the preview's own size and position, scaled and
+             * translated by the worklet, and it clips its own contents so the art never spills
+             * outside the travelling rectangle.
+             */}
+            {heroLanded ? null : (
+              <Animated.View
+                pointerEvents="none"
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+                style={[styles.hero, heroTarget, heroStyle]}>
+                <HeroPreview
+                  item={item}
+                  image={atlasImage}
+                  clock={clock}
+                  stillClock={stillClock}
+                  box={{ left: 0, top: 0, width: heroTarget.width, height: heroTarget.height }}
+                />
+              </Animated.View>
+            )}
+          </>
         )}
 
         {/* Bottom-centre inside the stage, so it sits above the letterbox rather than over it. */}
@@ -433,6 +563,34 @@ type CardBoxes = {
   readonly previewButton: StageBox;
 };
 
+/**
+ * The Shop's preview rect, parsed off the route, or `null` for "no hero".
+ *
+ * Every param is a `string` at this boundary, so "present" is not "usable": `parseFloat('')` and
+ * `parseFloat('abc')` are both `NaN`, and a `NaN` in the transform would send the hero's layer to
+ * an undefined place rather than simply not animate. So all four must parse to finite numbers, and
+ * the two dimensions must be positive — a zero-width start would be a division by zero in the
+ * scale. Anything else is the deep-link case (`economy.ts` allows `/shop-item?item=…` with no
+ * rect), and the honest answer there is the plain pop-up with no hero, not an animation from
+ * nowhere.
+ */
+function parseHeroRect(
+  fromX: string | undefined,
+  fromY: string | undefined,
+  fromW: string | undefined,
+  fromH: string | undefined,
+): StageBox | null {
+  const values = [fromX, fromY, fromW, fromH].map(value =>
+    typeof value === 'string' ? Number.parseFloat(value) : Number.NaN,
+  );
+  if (!values.every(value => Number.isFinite(value))) return null;
+
+  const [left, top, width, height] = values;
+  if (width <= 0 || height <= 0) return null;
+
+  return { left, top, width, height };
+}
+
 /* -------------------------------------------------------------------------- */
 /* The card                                                                   */
 /* -------------------------------------------------------------------------- */
@@ -454,6 +612,7 @@ function SkinDetailCard({
   stillClock,
   emphasis,
   showingInPlay,
+  heroLanded,
   onClose,
   onBuy,
   onTogglePreview,
@@ -467,6 +626,8 @@ function SkinDetailCard({
   stillClock: SharedValue<number>;
   emphasis: SharedValue<number>;
   showingInPlay: boolean;
+  /** Whether the hero layer has landed. Before then the preview is hidden under it. */
+  heroLanded: boolean;
   onClose: () => void;
   onBuy: () => void;
   onTogglePreview: () => void;
@@ -506,7 +667,7 @@ function SkinDetailCard({
       {/* The preview                                                         */}
       {/* ------------------------------------------------------------------ */}
       <Animated.View
-        style={[styles.preview, boxes.preview, emphasisStyle]}
+        style={[styles.preview, boxes.preview, emphasisStyle, heroLanded ? null : styles.previewHidden]}
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
         testID="shop-item-preview">
@@ -759,6 +920,43 @@ function SoldOutOverlay({ box }: { box: StageBox }) {
   );
 }
 
+/**
+ * The hero layer's contents: the item's detail art, drawn at the flight's **destination** size.
+ *
+ * It reuses `PreviewArt` rather than re-deriving the drawing, so the layer that travels and the
+ * preview it lands on cannot disagree about what the item looks like. The box is origin-zero
+ * because the layer's own `View` is already positioned at the preview rect; `showingInPlay` is
+ * always `false` here, because a flight starts from the Shop's card, which draws the detail frame —
+ * a flight began on a toggle would have to remember that, and no route reaches here with one.
+ */
+function HeroPreview({
+  item,
+  image,
+  clock,
+  stillClock,
+  box,
+}: {
+  item: CosmeticItem;
+  image: ReturnType<typeof useNoteSkinImage>;
+  clock: SharedValue<number>;
+  stillClock: SharedValue<number>;
+  box: StageBox;
+}) {
+  return (
+    <Canvas style={StyleSheet.absoluteFill} pointerEvents="none">
+      <PreviewArt
+        item={item}
+        image={image}
+        box={box}
+        showingInPlay={false}
+        clock={clock}
+        stillClock={stillClock}
+      />
+      {item.soldOut ? <SoldOutOverlay box={box} /> : null}
+    </Canvas>
+  );
+}
+
 /* -------------------------------------------------------------------------- */
 /* Styles                                                                     */
 /* -------------------------------------------------------------------------- */
@@ -782,6 +980,26 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     overflow: 'hidden',
     backgroundColor: 'rgba(11, 11, 18, 0.55)',
+  },
+  /**
+   * The card's own preview while the hero is flying. Hidden rather than unmounted: the hero is the
+   * same drawing at the same rect, and dropping the real preview's `View` would re-lay-out the card
+   * at the exact moment the layer lands on it.
+   */
+  previewHidden: {
+    opacity: 0,
+  },
+  /**
+   * The travelling preview. `overflow: 'hidden'` so the art is clipped to the shrinking rectangle
+   * rather than spilling past it, and `borderRadius` matching the card's preview so the corners do
+   * not snap at the hand-off.
+   */
+  hero: {
+    position: 'absolute',
+    borderRadius: 4,
+    overflow: 'hidden',
+    backgroundColor: 'rgba(11, 11, 18, 0.55)',
+    zIndex: 10,
   },
   name: {
     position: 'absolute',
