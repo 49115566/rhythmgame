@@ -23,7 +23,8 @@
  *
  * `playCount` lives inside `SongBest` rather than as a parallel record: they are always written
  * together (one finished run updates one song's best *and* increments its count), and two records
- * would be two chances to update one of them.
+ * would be two chances to update one of them. `withBest` is that one writer, and it is phase 7's:
+ * a best is written by a finished run, so nothing in phase 6 wrote one and every row read `—`.
  *
  * # Ownership is not restated here
  *
@@ -40,6 +41,8 @@
  */
 
 import type { SongId } from '@/assets/types';
+import type { GameplayResult } from '@/game/types';
+
 import {
   INITIAL_EQUIPPED,
   INITIAL_OWNED_PARTNERS,
@@ -148,6 +151,94 @@ export function initialProfile(songIds: readonly SongId[]): ProfileState {
     equipped: { ...INITIAL_EQUIPPED },
     bests: emptyBests(songIds),
   };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Recording a finished run                                                   */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * One finished run folded into the profile's bests — **pure**, and identity-preserving.
+ *
+ * `store.ts#completeRun` is the one caller, at the moment a run pays out; nothing else writes a best,
+ * which is what keeps Home's rows and the coins the run earned from disagreeing about whether the run
+ * happened.
+ *
+ * The two outcomes are deliberately different:
+ *
+ * - a **cleared** run always counts (`playCount + 1`) and writes `{score, grade, accuracy}` only when
+ *   there is no record at that song/tier or its score is higher. A non-improving clear therefore
+ *   keeps the *older* run's score, grade and accuracy together — they are one run's three facts, and
+ *   splicing a new grade onto an old score would print a row no run ever produced;
+ * - a **failed** run increments `playCount` only, and only where a record already exists. A run that
+ *   recorded nothing has nothing to count against: creating a `0`/`F` record for a first failed
+ *   attempt would make the sheet say the player failed a song they have not yet cleared.
+ *
+ * `playCount` is written but **not read** by anything today — Home's sheet shows score and grade —
+ * and it is carried here because it is a §3.5 profile field and because the increment belongs beside
+ * the record it counts. `profile.ts`'s own header explains why it lives inside `SongBest`.
+ *
+ * Returns the **same** profile object when nothing changed. That is load-bearing rather than tidy:
+ * `store.ts` builds a snapshot only when an identity moved, so a failed run on a never-played tier
+ * must not look like a profile edit.
+ *
+ * A card's numbers are sanitised on the way in, following `reward.ts`'s rule that a card is where a
+ * number must not be able to become `NaN`: a non-finite score reads as 0 and accuracy is clamped into
+ * `0–1`. Nothing else about the card is trusted or reinterpreted — the tier comes from
+ * `card.difficulty`, whose union is `SongBestTier`'s.
+ */
+export function withBest(profile: ProfileState, card: GameplayResult): ProfileState {
+  const tiers = profile.bests[card.songId];
+  const previous = tiers[card.difficulty];
+
+  if (card.outcome !== 'cleared') {
+    // `quit` reaches here too — `session.endSession` produces no card for it, so the branch is a
+    // statement about outcomes rather than a case anything can hit (see `reward.ts`'s header).
+    if (previous === null) return profile;
+    return withTierBest(profile, card.songId, card.difficulty, {
+      ...previous,
+      playCount: previous.playCount + 1,
+    });
+  }
+
+  const score = Number.isFinite(card.score) ? card.score : 0;
+  const accuracy = Number.isFinite(card.accuracy) ? Math.min(1, Math.max(0, card.accuracy)) : 0;
+
+  if (previous !== null && score <= previous.score) {
+    // Not an improvement: the record keeps the run that owns the score, its grade and its accuracy,
+    // and only the count moves.
+    return withTierBest(profile, card.songId, card.difficulty, {
+      ...previous,
+      playCount: previous.playCount + 1,
+    });
+  }
+
+  return withTierBest(profile, card.songId, card.difficulty, {
+    score,
+    grade: card.grade,
+    accuracy,
+    playCount: (previous?.playCount ?? 0) + 1,
+  });
+}
+
+/**
+ * One profile with one song/tier slot replaced, rebuilding only that song's tier map and `bests`.
+ *
+ * The two casts are the price of a computed key over a union: `{ ...bests, [songId]: … }` is typed by
+ * TypeScript with a `string` index signature, which is not `SongBests`. `emptyBests` above asserts the
+ * same way and for the same reason — `SongBests` is total over `SONG_IDS`, and both keys here come
+ * from a card's own `SongId`/`DifficultyId` fields. The result is checked by `store.test.ts`, which
+ * reads a recorded best back out of the frozen snapshot.
+ */
+function withTierBest(
+  profile: ProfileState,
+  songId: SongId,
+  tier: SongBestTier,
+  best: SongBest,
+): ProfileState {
+  const song = { ...profile.bests[songId], [tier]: best } as SongBests[SongId];
+  const bests = { ...profile.bests, [songId]: song } as SongBests;
+  return { ...profile, bests };
 }
 
 /* -------------------------------------------------------------------------- */

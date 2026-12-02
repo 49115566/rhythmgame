@@ -157,7 +157,7 @@ import { gameplayLayout, type GameplayLayout } from '@/game/geometry';
 import { formatScore } from '@/game/handoff';
 import { loadPlayableSong, MissingChartError, type LoadedSong } from '@/game/playable';
 import { advanceTo, endSession, input, pause, resume, rowCount, start, type GameplayState } from '@/game/session';
-import { clearRun, pending, publish, recordResult, subscribe, take } from '@/game/sessionStore';
+import { clearRun, clearResult, pending, publish, recordResult, recordReward, subscribe, take } from '@/game/sessionStore';
 import { NOTE_SPEED_DEFAULT, judgementWindowsFor, travelMsFor } from '@/game/tuning';
 import type { Judgement, NoteInstance } from '@/game/types';
 import { useSongClock, type ClockIngestObservation } from '@/game/useSongClock';
@@ -168,6 +168,10 @@ import { NoteSprite, useNoteSkinImage } from '@/render/NoteSprite';
 import { Playfield } from '@/render/Playfield';
 import { SONG_PALETTE } from '@/render/songPalette';
 import { snapshot as profileSnapshot } from '@/state/store';
+// A second statement rather than one more name in the brace above, and deliberately: the profile
+// store's other export is asserted as that exact line by `noteSkin.test.ts`, a file this milestone
+// does not own. `completeRun` is the run's payout — see the handoff effect below.
+import { completeRun } from '@/state/store';
 import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
 import { deviceAspect } from '@/ui/stageMetrics';
 import { colors, fonts, type as typography } from '@/ui/theme';
@@ -730,8 +734,17 @@ function GameSession({
    * store stops advertising a run that no longer exists (so a later `/pause` shows its
    * refusal rather than a stale menu). The card is deliberately *not* cleared:
    * `clearRun` leaves it, because `/results` is about to read it.
+   *
+   * The card **is** cleared on the way in (`clearResult`), and that is the other half of one
+   * rule: "exactly one card" is a guarantee about a run, not about an app session. Without it
+   * a second song would find the first song's card — and its reward — still in the slot, the
+   * handoff below would decline to record, and the player would be left on a finished
+   * playfield. The unmount still leaves both alone, for the reason above.
    */
-  useEffect(() => clearRun, []);
+  useEffect(() => {
+    clearResult();
+    return clearRun;
+  }, []);
 
   /*
    * Play from the top, once, on mount.
@@ -1167,10 +1180,15 @@ function GameSession({
    * elapsed — `showOutroCard` is true from the last note to the end of the song, so the card is
    * on screen for the tail and the handoff happens at `outroWindow.endMs`.
    *
-   * Exactly once, and that has two guards on purpose. `recordResult` keeps the first card, so a
+   * Exactly once, and that has three guards on purpose. `recordResult` keeps the first card, so a
    * second handoff cannot overwrite what the player is reading; `handoffRef` stops this effect
-   * from navigating twice. The effect runs from the *state*, not from a timer, so a re-render
-   * cannot re-fire it once the ref is set.
+   * from navigating twice; and `completeRun`'s remembered `finishedAtMs` stops a second *award*
+   * if anything ever reaches it from elsewhere. The card slot is cleared at mount, so "already
+   * recorded" here can only mean this run.
+   *
+   * The award lands **before** the navigation, which is what makes the payout unlosable: closing
+   * Results, or force-quitting on Rewards, cannot discard coins that are already in the profile,
+   * and re-entering `/rewards` reads the recorded reward rather than paying again.
    */
   const handoffRef = useRef(false);
   const outroElapsed =
@@ -1184,8 +1202,9 @@ function GameSession({
     const ended = endSession(state, 'handoff', Date.now());
     if (ended.result === null) return;
 
+    if (!recordResult(ended.result)) return;
     handoffRef.current = true;
-    recordResult(ended.result);
+    recordReward(completeRun(ended.result));
     try {
       clock.player.pause();
     } catch {

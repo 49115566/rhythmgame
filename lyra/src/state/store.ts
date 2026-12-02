@@ -49,14 +49,18 @@
  * `snapshot()` is `{ profile, settings, missions }`, not the plan's literal `{ profile, settings }`:
  * `resetToFirstLaunch()` has to restore "one mission checked", and the Rewards screen (phase 7) needs
  * somewhere to publish progress. `profile.bests` exists for the same reason — milestone 6's profile
- * sheet reads per-song bests and its file list does not include `state/`.
+ * sheet reads per-song bests and its file list does not include `state/`. Both are now **written**
+ * too: `completeRun` is the one call that advances the missions and records a best, and it is the
+ * app's one payout site.
  */
 
 import { SONG_IDS } from '@/assets/types';
+import type { GameplayResult } from '@/game/types';
 
 import { equip, equipMessage, purchase, type EquipResult, type PurchaseOutcome } from './economy';
 import { advanceFrom, initialMissions, type MissionProgressEvent, type MissionState } from './missions';
-import { initialProfile, type ProfileState } from './profile';
+import { initialProfile, withBest, type ProfileState } from './profile';
+import { missionEventFor, runRewardFor, type RunReward } from './reward';
 import {
   bumpSetting,
   clampSetting,
@@ -283,7 +287,10 @@ export function settingText(key: SettingKey): string {
  * **deliberately not called by anything in phase 6** (see `missions.ts`'s header).
  *
  * Awards nothing: the coins a completion is worth are paid by the caller that also tells the
- * player, which is phase 7's Rewards flow.
+ * player, which is phase 7's Rewards flow. Since phase 7's milestone 3 the app calls
+ * `completeRun` instead, which advances the same counters *and* pays for them in one step — so the
+ * counters and the payout cannot disagree. This function stays as the raw seam `store.test.ts`
+ * drives the reducer through; a caller of it alone must not also pay.
  */
 export function recordMissionProgress(event: MissionProgressEvent): void {
   const next = advanceFrom(current.missions, event);
@@ -293,6 +300,108 @@ export function recordMissionProgress(event: MissionProgressEvent): void {
 
   current = buildSnapshot(current.profile, current.settings, next);
   notify();
+}
+
+/* -------------------------------------------------------------------------- */
+/* A finished run (phase 7's payout)                                          */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The last run this store paid, so a repeat of it pays nothing.
+ *
+ * The key is the card's own `finishedAtMs`, which `app/game.tsx` fills from `Date.now()` at
+ * `endSession` — so two plays of a song are two stamps, and one card re-presented to this store is
+ * one stamp. Holding the whole `RunReward` rather than just the stamp is what makes a repeat return
+ * **the same object**: `/rewards` can read it twice and cannot see two different answers.
+ */
+let lastCompleted: { readonly finishedAtMs: number; readonly reward: RunReward } | null = null;
+
+/**
+ * Record one finished run: its bests, its coins, its XP and its mission payouts — exactly once.
+ *
+ * This is the app's **one** payout call site. `app/game.tsx`'s handoff effect makes it immediately
+ * after `recordResult` accepts the card, before `/results` draws, so closing Results or
+ * force-quitting on Rewards cannot lose the coins and re-entering `/rewards` pays nothing (that
+ * screen reads the `RunReward` from `sessionStore` rather than doing arithmetic of its own).
+ *
+ * Five things happen, in this order, and each one is pinned by `store.test.ts`:
+ *
+ * 1. a card with the stamp already paid returns the remembered reward, unchanged and silently;
+ * 2. the run's own half is `reward.ts#runRewardFor` — coins, XP, and the normalised level/xp pair
+ *    the bar animates from — so no figure on a screen is computed here;
+ * 3. the three mission counters advance through `missions.ts#advanceFrom`, fed
+ *    `missionEventFor(card)`; the flags that flip false→true are the completions, and their
+ *    `rewardCoins` are the mission half. **`earn-coins` is fed the run's coins only**, never this
+ *    sum: a 100-coin payout counted toward a 500-coin target would chase its own tail;
+ * 4. one profile — coins plus both sums, `applyXp`'s level and xp, and `withBest` — and one
+ *    snapshot, so the state a subscriber sees is the same deep-frozen shape every other mutator
+ *    publishes;
+ * 5. remember the stamp, and return the `RunReward` the screens read.
+ *
+ * Notifies **once** when something moved, and not at all when a run genuinely paid and recorded
+ * nothing (a failed first attempt on a tier with no record, with no mission left to advance) — the
+ * identity-preserving rule `withBest` states. A card that *did* pay notifies once whatever else it
+ * touched, because a screen's coins and XP arrive together.
+ *
+ * `finishedAtMs` is a second guard on purpose, and it is a different guard from `recordResult`'s:
+ * that one stops a second **handoff**, this one stops a second **award** if any future caller
+ * reaches this function from somewhere else. A card produced without a wall clock carries stamp
+ * `0` (`session.result()` writes `finishedAtMs ?? 0`), so two such cards would collide — the route
+ * always injects `Date.now()`, and `store.test.ts` uses distinct non-zero stamps.
+ *
+ * The rollover of the daily mission set is **not** here: that is phase 7's milestone 6, and it
+ * slots in at the top of this function, over `current.missions`, before the advance below.
+ */
+export function completeRun(card: GameplayResult): RunReward {
+  if (lastCompleted !== null && lastCompleted.finishedAtMs === card.finishedAtMs) {
+    return lastCompleted.reward;
+  }
+
+  const before = current.missions;
+  const missions = advanceFrom(before, missionEventFor(card));
+  const completed = missions.filter((mission, index) => mission.complete && !before[index].complete);
+  const coinsFromMissions = completed.reduce((sum, mission) => sum + mission.rewardCoins, 0);
+
+  const run = runRewardFor(card, current.profile.level, current.profile.xp);
+  const reward: RunReward = {
+    ...run,
+    coinsFromMissions,
+    missionsCompleted: completed.map(mission => mission.id),
+  };
+
+  const coinsBefore = current.profile.coins;
+  const coins = coinsBefore + reward.coinsFromRun + coinsFromMissions;
+  const paid =
+    coins !== coinsBefore ||
+    run.levelAfter !== current.profile.level ||
+    run.xpAfter !== current.profile.xp;
+
+  // Only the moving fields are rebuilt, so a run that paid nothing leaves `profile` — and every
+  // array inside it — by identity, and `withBest` gets the same chance to say "nothing changed".
+  const base = paid
+    ? { ...current.profile, coins, level: run.levelAfter, xp: run.xpAfter }
+    : current.profile;
+  const profile = withBest(base, card);
+
+  // `advanceFrom` builds a new array but reuses the objects it did not move, so this is the same
+  // identity test `recordMissionProgress` makes.
+  const missionsMoved = missions.some((mission, index) => mission !== before[index]);
+  const changed = profile !== current.profile || missionsMoved;
+  if (changed) current = buildSnapshot(profile, current.settings, missions);
+
+  // The store asserts its own arithmetic, as `purchaseItem` does and **before** any subscriber
+  // sees it: the two halves of a payout and the balance a screen draws are the one place a
+  // disagreement would be displayed rather than reported, so it fails here instead.
+  if (current.profile.coins !== coinsBefore + reward.coinsFromRun + reward.coinsFromMissions) {
+    throw new Error(
+      `store: completed a run worth ${reward.coinsFromRun} + ${reward.coinsFromMissions} coins but the profile holds ${current.profile.coins}`,
+    );
+  }
+
+  if (changed) notify();
+
+  lastCompleted = { finishedAtMs: card.finishedAtMs, reward };
+  return reward;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -314,6 +423,10 @@ export function recordMissionProgress(event: MissionProgressEvent): void {
  */
 export function resetToFirstLaunch(): void {
   current = firstLaunchSnapshot();
+  // The remembered payout belongs to the session being wiped, not to the fresh profile: a reset
+  // that kept it would make the next run with the same stamp pay nothing. (The stamps differ in
+  // practice; `store.test.ts` is what relies on this.)
+  lastCompleted = null;
   notify();
 }
 

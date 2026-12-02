@@ -17,12 +17,15 @@ import { LANES, hitTargetCentre, type LaneIndex } from '@/game/geometry';
 import type { NoteInstance } from '@/game/types';
 import {
   clear,
+  clearResult,
   clearRun,
   issue,
   pending,
   publish,
   recordResult,
+  recordReward,
   result,
+  reward,
   snapshot,
   subscribe,
   take,
@@ -217,5 +220,98 @@ describe('a run that finishes', () => {
 
     publish(pause(playing));
     assert.equal(snapshot()?.status, 'paused');
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* The reward slot (phase 7, milestone 3)                                     */
+/* -------------------------------------------------------------------------- */
+
+/** A `RunReward` that is identifiable by its level pair, so "which one is stored" is answerable. */
+function paid(levelBefore: number) {
+  return {
+    coinsFromRun: 40,
+    coinsFromMissions: 0,
+    xpGained: 125,
+    levelBefore,
+    xpBefore: 450,
+    levelAfter: levelBefore,
+    xpAfter: 575,
+    missionsCompleted: [],
+  };
+}
+
+describe('the reward slot', () => {
+  test('records the reward the run was paid, beside the card', () => {
+    assert.equal(reward(), null, 'no run has been paid in a fresh session');
+
+    recordResult(card(100));
+    recordReward(paid(21));
+
+    assert.equal(reward()?.levelBefore, 21);
+    assert.equal(result()?.score, 100, 'the card is still there');
+  });
+
+  test('notifies once, so a screen showing coins wakes with the card', () => {
+    let notifications = 0;
+    subscribe(() => {
+      notifications += 1;
+    });
+    recordReward(paid(21));
+    assert.equal(notifications, 1);
+  });
+
+  test('a recorded reward survives clearing the run, so /rewards can draw it', () => {
+    publish(run());
+    recordResult(card(42));
+    recordReward(paid(21));
+
+    clearRun();
+    assert.equal(snapshot(), null, 'the run is gone');
+    assert.equal(reward()?.levelBefore, 21, 'the payout is not — Rewards is about to read it');
+  });
+
+  test('clear empties it with the card', () => {
+    recordReward(paid(21));
+    clear();
+    assert.equal(reward(), null);
+  });
+
+  test('clear is silent when only a reward was held', () => {
+    // `clear`'s `had` computation has to include the reward, or a test's `beforeEach` would leave
+    // a slot behind and an empty clear would notify a subscriber that nothing changed.
+    recordReward(paid(21));
+    clear();
+
+    let notifications = 0;
+    subscribe(() => {
+      notifications += 1;
+    });
+    clear();
+    assert.equal(notifications, 0);
+  });
+});
+
+describe('clearResult', () => {
+  test('drops the card and the reward, and the next handoff records again', () => {
+    recordResult(card(100));
+    recordReward(paid(21));
+
+    clearResult();
+    assert.equal(result(), null, 'a second run must not find the first run’s card');
+    assert.equal(reward(), null);
+
+    assert.equal(recordResult(card(200)), true, 'so the next run is the handoff again');
+    assert.equal(result()?.score, 200);
+  });
+
+  test('is silent when there is nothing to drop', () => {
+    let notifications = 0;
+    subscribe(() => {
+      notifications += 1;
+    });
+    clearResult();
+    clearResult();
+    assert.equal(notifications, 0);
   });
 });
