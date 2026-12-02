@@ -163,6 +163,8 @@ import type { Judgement, NoteInstance } from '@/game/types';
 import { useSongClock, type ClockIngestObservation } from '@/game/useSongClock';
 import { GameSurface } from '@/input/GameSurface';
 import { DevOverlay } from '@/render/DevOverlay';
+import { EffectsLayer, useBursts } from '@/render/effects/EffectsLayer';
+import { burstFor } from '@/render/effects/bursts';
 import { Hud, type HudState } from '@/render/Hud';
 import { NoteSprite, useNoteSkinImage } from '@/render/NoteSprite';
 import { Playfield } from '@/render/Playfield';
@@ -550,6 +552,20 @@ function GameSession({
   const [runTapSounds] = useState(() => profileSnapshot().settings.tapSounds);
 
   /*
+   * The hit-burst table — phase 9, milestone 2.
+   *
+   * One Reanimated shared value holding the run's live bursts, and one `spawn` to add to it. The
+   * table lives in `EffectsLayer.tsx` rather than here so its type and its ring-buffer policy are
+   * written once, beside the only thing that reads it; this route keeps one hook call and one
+   * `spawn`, both inside machinery it already has.
+   *
+   * It is **not** frozen at mount like the three values above: a burst table is written once per
+   * judged note, and a restart remounts `GameSession`, which recreates it — so the bursts clear
+   * with the run for free.
+   */
+  const { bursts, spawn } = useBursts();
+
+  /*
    * The run. Built once per mount from the resolved chart.
    *
    * `countdownEndMs` is the *derived* pre-roll's end (`song.ts`'s `countdownWindow`), so the
@@ -637,6 +653,21 @@ function GameSession({
    */
   const lastJudgedIndex = state.lastJudgedIndex;
   const lastJudgement = state.lastJudgement;
+
+  /*
+   * The newest state, for the judgement effect below.
+   *
+   * That effect must stay keyed on `lastJudgedIndex` — it fires once per judgement, which is what
+   * makes an auto-miss loggable — while a burst needs the *folded* note and the instant it was
+   * judged at. Reading those from the closure would mean depending on `state.notes` and
+   * `state.songTimeMs`, and `songTimeMs` changes every frame: the effect would then append a
+   * judgement event ~60 times a second instead of once per note. A ref keeps the effect's key the
+   * note identity and the values it reads current, which is the same trade `statusRef` and
+   * `clockStateRef` above make.
+   */
+  const latestStateRef = useRef(state);
+  latestStateRef.current = state;
+
   useEffect(() => {
     if (lastJudgedIndex === undefined || lastJudgement === undefined) return;
     telemetry.append({
@@ -648,7 +679,34 @@ function GameSession({
       judgement: lastJudgement,
       ...(lastJudgedTiming === undefined ? {} : { timingMs: lastJudgedTiming.deltaMs }),
     });
-  }, [lastJudgedIndex, lastJudgement, lastJudgedTiming, state.config.songId, state.config.difficulty]);
+
+    /*
+     * The hit burst — phase 9, milestone 2, in this effect rather than a third judgement effect.
+     *
+     * Both halves are load-bearing:
+     *
+     * - **`state.notes`, not `state.config.notes`.** `config.notes` is the *authored* list;
+     *   `state.notes` is the row-swipe-folded list the renderer draws and the judge tests against.
+     *   After a missed row change the two differ by lane, so a burst built from the config would
+     *   appear on a lane the note was never drawn on — the same silent mismatch `NoteLayer`'s
+     *   header warns about, and invisible in a typecheck because both lists hold `NoteInstance`.
+     * - **`state.songTimeMs`, not wall clock.** Burst lifetime is song time, so a pause freezes a
+     *   burst for free and an effect cannot outlive the run that caused it.
+     *
+     * `burstFor` refuses a `miss` (nothing was hit, so nothing sparks) and a non-finite instant.
+     * Two notes finalised in one frame spawn one burst, because this effect is keyed on the newest
+     * index — accepted, and written down rather than left to be discovered.
+     *
+     * Nothing here touches `onSample`, `input()` or a worklet: this is a JS-thread write on the
+     * effect that already fires once per judgement, and `useBursts`' `spawn` assigns a new array.
+     */
+    const judged = latestStateRef.current;
+    const judgedNote = judged.notes[lastJudgedIndex];
+    if (judgedNote !== undefined) {
+      const burst = burstFor(judgedNote, lastJudgement, judged.songTimeMs);
+      if (burst !== null) spawn(burst);
+    }
+  }, [lastJudgedIndex, lastJudgement, lastJudgedTiming, state.config.songId, state.config.difficulty, spawn]);
 
   /*
    * The tap SFX — three players, one per variation, created once per run.
@@ -1310,12 +1368,24 @@ function GameSession({
            * flying past unjudged would read as a missed note the player was never meant to hit.
            */}
           {calibrating ? null : (
-            <NoteLayer
-              song={runSong}
-              notes={state.notes}
-              songTime={clock.songTime}
-              skin={runSkin}
-            />
+            <>
+              <NoteLayer
+                song={runSong}
+                notes={state.notes}
+                songTime={clock.songTime}
+                skin={runSkin}
+              />
+              {/*
+               * The hit bursts — phase 9, milestone 2 — **after** the note layer, so a spark draws
+               * over the note that made it, and in this branch with the notes for their reason: a
+               * calibration pass has no chart, so there is nothing to hit and nothing to burst.
+               *
+               * A sibling rather than a prop into `Playfield` because that file's scope guard
+               * forbids a clock read inside the static art. `scale` is not passed: the layer is
+               * inside this `transform` group, so it already works in design px.
+               */}
+              <EffectsLayer songTime={clock.songTime} bursts={bursts} />
+            </>
           )}
         </Group>
       </Canvas>
