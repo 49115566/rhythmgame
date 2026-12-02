@@ -29,9 +29,9 @@
  * That is a layout consequence rather than a style, and it is why the JSX does not nest a row's
  * label inside the row's control: the two are in different coordinate spaces.
  *
- * # Five invented rects, and why they are not in `menuLayout.ts`
+ * # Six invented rects, and why they are not in `menuLayout.ts`
  *
- * Decision 1's rule is that the table holds wireframe-derived rects only, and six things this
+ * Decision 1's rule is that the table holds wireframe-derived rects only, and seven things this
  * milestone must draw have **no** rect in `09_settings.json`. All of them live here or in
  * `src/ui/TestKitPanel.tsx` as local constants, and all are owed to `docs/wireframe-mapping.md`,
  * which milestone 8 writes — **owed, not written**: that document is not this milestone's file:
@@ -59,6 +59,13 @@
  *    panel is a component with its own store read — `settingsScreen.test.ts`'s "exactly one store
  *    read" is a claim about *this* file. What stays here is the ScrollView's height, which is this
  *    file's: the band below Haptics is what the content grows by.
+ * 6. **Export session data** (`EXPORT_SESSION_ENTRY`) — phase 8, milestone 7. §3.7's deliverable is
+ *    "single-file JSON export through the iOS share sheet", and the sketch's own two entries are
+ *    phase 6's clipboard copies of *different* documents. The two must not merge: "Export save
+ *    data" copies the player's profile as text and "Export session data" writes the telemetry log as
+ *    a file, so one label over both would be a lie. Its band is `y 91.5–96`, whose right half is the
+ *    Haptics row; `x 5–27` is empty beside it, below both cards (which end at `y 90`), and inside
+ *    the stage — so it needs **no** change to `contentHeight`.
  *
  * # All eight rows are live, and each writes through the store
  *
@@ -87,6 +94,27 @@
  * success. The toast reports the payload's `length` in **characters**, which is what a `length` is;
  * the plan's prose says "bytes", and for a JSON string of ASCII keys and numbers the two agree but
  * only one of them is true of the value being printed.
+ *
+ * **Export session data** is the other document, and milestone 7's. It calls
+ * `@/telemetry/shareExport#shareSessionExport`, which writes the telemetry export as one JSON file and
+ * opens the iOS share sheet; this screen never imports `expo-file-system` or `expo-sharing` itself,
+ * because `telemetryScreens.test.ts` forbids `expo-file-system` in any top-level `app/` file and the
+ * whole point of the split is that the device import lives in exactly one module. The two exports stay
+ * two entries with two labels: this one copies the *player's profile* as text, that one writes the
+ * *researcher's session log* as a file, and merging them would make one label a lie.
+ *
+ * Two properties of that entry are load-bearing rather than incidental:
+ *
+ * - **It is a press.** iOS will not present a share sheet without a gesture, so this is a
+ *   `PillButton`'s `onPress` and never an effect — the same constraint `MenuBgmHost`'s header records
+ *   for audio, and the reason the export is a control rather than a mount behaviour.
+ * - **One stamp, two uses.** `telemetryStamp()` is read once and used both for the `export` event's
+ *   clocks and for the document's `exportedAtMs`, so the log and the file cannot disagree about when
+ *   the export happened. `Date.now()` stays in `store.ts#stamp`; nothing here reads a clock.
+ *
+ * Every failure is words on the toast, never a throw: `shareSessionExport` returns
+ * `'unavailable' | 'write-failed' | 'share-failed'` and this screen maps each to a sentence, because a
+ * refused share that said nothing would be indistinguishable from a button that does not work.
  *
  * **Clear local cache** clears derived run data, and this file says so rather than pretending. The
  * profile *is* persisted since phase 7 — `src/persistence/SaveHost.tsx` writes it through
@@ -181,11 +209,18 @@ import {
   snapshot,
   subscribe,
 } from '@/state/store';
-// Telemetry's two write functions, aliased: this screen already imports `snapshot`/`subscribe`
-// from the profile store, and `store.ts`'s header documents the collision as this shape. The
-// aliases are on the *writes* because this screen reads nothing from the recorder — it subscribes
-// to one store, not two.
-import { append as appendTelemetryEvent, stamp as telemetryStamp } from '@/telemetry/store';
+// Telemetry's writes, aliased: this screen already imports `snapshot`/`subscribe` from the profile
+// store, and `store.ts`'s header documents the collision as this shape. `snapshot` is aliased too, as
+// of milestone 7: the export needs the record *itself*, not just the two write calls, because the
+// document's four arrays are the ones the log holds.
+import {
+  append as appendTelemetryEvent,
+  snapshot as telemetrySnapshot,
+  stamp as telemetryStamp,
+} from '@/telemetry/store';
+// The export's device half. The two native modules it imports stay inside it — this file must not
+// reach `expo-file-system`, which `telemetryScreens.test.ts` forbids in every top-level `app/` file.
+import { shareSessionExport, type ShareExportFailure } from '@/telemetry/shareExport';
 import { IconButton, MenuCard, PillButton, SectionTab, Stepper, Toast, ToggleRow, VolumeSlider } from '@/ui/components';
 import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
 import { SETTINGS_LAYOUT, menuRect, type StageBox } from '@/ui/menuLayout';
@@ -227,16 +262,26 @@ const STEPPER_HIT_SLOP_DP = 1;
 const CLOSE_LABEL = 'Close settings';
 
 /**
- * The two account entries and the Haptics row — **invented**, in percent of the canvas.
+ * The two account entries, the Haptics row **and the session export** — invented, in percent of the
+ * canvas.
  *
  * See the header for why each exists and why none of them may be a key in `menuLayout.ts`. The two
  * entries share the App card's empty lower right with the profile label and Delete account, so the
- * section reads as a 2 × 2 block; the Haptics band sits just below the card, inside the stage.
+ * section reads as a 2 × 2 block; the Haptics band sits just below the card, inside the stage; and
+ * milestone 7's session export takes the empty half of that same band, to the left of Haptics.
  */
 const EXPORT_SAVE_ENTRY = { x: 52.5, y: 79.5, w: 23, h: 4 } as const;
 const CLEAR_CACHE_ENTRY = { x: 52.5, y: 84.5, w: 23, h: 4 } as const;
 const HAPTICS_ROW = { x: 28, y: 91.5, w: 43, h: 4.5 } as const;
 const HAPTICS_VALUE_BOX = { x: 48, y: 91.5, w: 10, h: 4.5 } as const;
+/**
+ * Phase 8's session export, in the band the Haptics row already invents.
+ *
+ * `y 91.5–96` is that band, and Haptics takes `x 28–71` of it; `x 5–27` is empty, below both cards
+ * (which end at `y 90`) and inside the stage, so this rect adds no scroll height — `contentHeight`
+ * below stays `stageHeight + appTop + TEST_KIT_PANEL.height`, which `testKitScreen.test.ts` pins.
+ */
+const EXPORT_SESSION_ENTRY = { x: 5, y: 91.5, w: 22, h: 4.5 } as const;
 
 /**
  * The delete dialog's panel, in fractions of the **stage** — invented; the sketch only annotates.
@@ -319,6 +364,39 @@ function bumpSettingValue(key: SettingKey, direction: 1 | -1): void {
 }
 
 /* -------------------------------------------------------------------------- */
+/* The export's refusals, as words                                            */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Why an export did not happen, in a sentence a tester standing at the phone can act on.
+ *
+ * A `switch` with no `default` and a `never` check at the foot, so a fourth reason added to
+ * `shareExport.ts` fails **`typecheck`** here rather than pushing `undefined` onto the toast. A
+ * module-level function rather than a `Record` inside the component: a fresh object per render would
+ * be a new dependency of the `useCallback` below on every frame, which is the mistake that makes a
+ * handler rebuild for no reason.
+ *
+ * Each sentence says what *did* happen, because the three states differ in what a retry can fix:
+ * `unavailable` is the platform's answer, a failed write left nothing behind, and a failed share left
+ * a file on the phone that a second press can hand off.
+ */
+function shareFailureText(reason: ShareExportFailure): string {
+  switch (reason) {
+    case 'unavailable':
+      return 'This device has no share sheet, so the session could not be shared.';
+    case 'write-failed':
+      return 'Export failed: the file could not be written.';
+    case 'share-failed':
+      return 'Export failed: the share sheet refused the file. The file is still on this phone.';
+    default: {
+      // Unreachable while the union is exhausted; `never` makes adding a reason a compile error.
+      const exhaustive: never = reason;
+      return `Export failed: ${String(exhaustive)}.`;
+    }
+  }
+}
+
+/* -------------------------------------------------------------------------- */
 /* The route                                                                  */
 /* -------------------------------------------------------------------------- */
 
@@ -350,6 +428,15 @@ function SettingsScreen({ metrics }: { metrics: StageMetrics }) {
   const [typed, setTyped] = useState('');
   /** Whether the wipe has run, so the dialog's controls cannot fire a second time. */
   const [deleting, setDeleting] = useState(false);
+  /**
+   * Whether an export is in flight.
+   *
+   * Two jobs, and both matter. It disables the pill, so a second press while the share sheet is up
+   * cannot raise a second sheet or overwrite the file the first one is handing off; and it is the
+   * early-return guard inside `shareSession`, because a press that lands between the `await` and the
+   * re-render would otherwise slip past `disabled`.
+   */
+  const [sharing, setSharing] = useState(false);
 
   /*
    * The scroll view's handle, for the tab's jump. The instance type is named rather than inferred
@@ -438,6 +525,8 @@ function SettingsScreen({ metrics }: { metrics: StageMetrics }) {
       /* --- the invented Haptics band, and the hint between the cards ------- */
       hapticsRow: menuRect(HAPTICS_ROW, canvas, scale),
       hapticsValue: menuRect(HAPTICS_VALUE_BOX, canvas, scale),
+      /* --- phase 8's session export, in the empty half of that same band --- */
+      exportSession: menuRect(EXPORT_SESSION_ENTRY, canvas, scale),
       scrollHint: menuRect(SETTINGS_LAYOUT.scrollHint, canvas, scale),
 
       /** The App card's stage top: the tab's jump target and the extra scroll travel. */
@@ -522,6 +611,61 @@ function SettingsScreen({ metrics }: { metrics: StageMetrics }) {
     clearSessionStore();
     setToast('Local cache cleared: the run snapshot, pending command and result card.');
   }, []);
+
+  /* ------------------------------------------------------------------------ */
+  /* Export session data — phase 8, milestone 7                                */
+  /* ------------------------------------------------------------------------ */
+
+  /**
+   * Write the telemetry log to one JSON file and open the share sheet for it.
+   *
+   * **This is a press, not an effect**, because iOS will not present a share sheet without a gesture —
+   * the constraint `MenuBgmHost`'s header records for audio, applied to a modal.
+   *
+   * The stamp is read **once** and used twice: the document's `exportedAtMs` and the `export` event's
+   * two clocks. Two reads would let the file and the log disagree about when the export happened by
+   * however long the write took, which is the sort of disagreement a researcher would have no way to
+   * see. `Date.now()` itself stays in `store.ts#stamp`; nothing here reads a clock.
+   *
+   * `telemetrySnapshot()` is `null` for the first few milliseconds of every cold launch — before the
+   * recorder's read resolves — and reachable by a tester who opens Settings and presses immediately.
+   * The early return is required rather than defensive: exporting `null` would be a document with no
+   * session, and silently doing nothing would look like a dead control.
+   *
+   * The `export` event is appended **after** the share succeeds: an event claiming an export that
+   * never happened would be a worse record than one with no event at all.
+   */
+  const shareSession = useCallback(async () => {
+    if (sharing) return;
+
+    const record = telemetrySnapshot();
+    if (record === null) {
+      setToast('The recording is still starting. Try again in a moment.');
+      return;
+    }
+
+    const at = telemetryStamp();
+    setSharing(true);
+    try {
+      const result = await shareSessionExport({ record, exportedAtMs: at.wallMs });
+      if (!result.ok) {
+        setToast(shareFailureText(result.reason));
+        return;
+      }
+      appendTelemetryEvent({
+        ...at,
+        kind: 'export',
+        fileName: result.fileName,
+        characters: result.characters,
+        itemCount: result.itemCount,
+      });
+      setToast(
+        `${result.fileName} — ${result.characters} chars, ${result.itemCount} events.`,
+      );
+    } finally {
+      setSharing(false);
+    }
+  }, [sharing]);
 
   /* ------------------------------------------------------------------------ */
   /* The delete chain                                                          */
@@ -813,6 +957,28 @@ function SettingsScreen({ metrics }: { metrics: StageMetrics }) {
             value={app.settings.haptics}
             onToggle={() => setSetting('haptics', !app.settings.haptics)}
             testID="settings-haptics"
+          />
+
+          {/*
+            * Phase 8's session export — §3.7's "single-file JSON export through the iOS share sheet",
+            * in the empty left half of the invented Haptics band. A **press**, not an effect: iOS
+            * refuses to present a share sheet without a gesture. `disabled` while one is in flight, so
+            * a double-tap cannot raise a second sheet or overwrite the file the first is handing off —
+            * the `deleteAccount` pill's `disabled` shape, for the same class of reason.
+            *
+            * The label distinguishes it from "Export save data" above: that one copies the player's
+            * profile as text, this one writes the researcher's session log as a file.
+            */}
+          <PillButton
+            label="Export session data"
+            variant="ghost"
+            rect={boxes.exportSession}
+            scale={scale}
+            disabled={sharing}
+            onPress={() => {
+              void shareSession();
+            }}
+            testID="settings-exportSession"
           />
 
           {/*
