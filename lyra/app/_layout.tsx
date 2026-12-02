@@ -6,6 +6,7 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 
 import { MenuBgmHost } from '@/audio/MenuBgmHost';
 import { SaveHost } from '@/persistence/SaveHost';
+import { TelemetryHost } from '@/telemetry/TelemetryHost';
 
 export default function RootLayout() {
   // `app.json`'s `orientation: "landscape"` is build-time config for a native
@@ -58,6 +59,23 @@ export default function RootLayout() {
        * precedes the stack, and the save host must not disturb that assertion.
        */}
       <SaveHost />
+      {/*
+       * The telemetry recorder — phase 8, milestone 2.
+       *
+       * Mounted **outside** the `Stack`, for the two reasons the hosts above give and one of its
+       * own: it must outlive every route, because it owns the session whose read-before-write
+       * ordering would otherwise restart on every screen change — and it is the only component that
+       * sees every route once, which is what makes a `screenView` loggable at all.
+       *
+       * It renders `null` and no screen reads it. The policy is `src/telemetry/store.ts`'s and
+       * `src/telemetry/logSession.ts`'s (the key, the ring buffer, the 400 ms window, the freeze and
+       * the no-write-before-load rule); this host only mounts it, stops it, and logs the pathname.
+       *
+       * It must sit **after** `SaveHost` and **before** `<Stack>`: `menuScreens.test.ts` asserts the
+       * audio host precedes the stack, `save.test.ts` asserts `audioAt < saveAt < stackAt`, and this
+       * host must not disturb either. `telemetryScreens.test.ts` pins the full four-way order.
+       */}
+      <TelemetryHost />
       {/*
        * `gestureEnabled: false` on `/game` only, for one concrete reason: iOS's
        * interactive back-swipe starts at the screen edge, and three of the four hit

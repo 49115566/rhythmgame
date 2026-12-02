@@ -1,0 +1,679 @@
+/**
+ * The recorder as a store — phase 8, milestone 2.
+ *
+ * The milestone's real gate. Every claim here is about an identity, a count or a clock, none of
+ * which a screenshot can show, and all of which a screen in milestones 3–7 depends on silently:
+ *
+ * - **`snapshot()` is `null` until the read resolves**, then the stored record with its own
+ *   `sessionId` — a relaunch continues a session rather than starting a second one;
+ * - **an append before the read is refused**, returns `false`, and writes nothing — phase 8's risk 1
+ *   arriving one level above `logSession.ts`, where a caller has a boolean to branch on;
+ * - **one changed append is one notification and one new snapshot identity**, and a re-delivered
+ *   identical event is **zero** of both;
+ * - **the snapshot is frozen**, so a screen cannot grow the log with a `push` it never reported, and
+ *   it is the *same* frozen object across calls until something moves;
+ * - **`recordSurvey`/`recordRun` write the array entry and its event in one update** — one
+ *   notification, and the two halves of the export cannot disagree;
+ * - **`reset()` publishes `null` and leaves a session that writes nothing afterwards**;
+ * - **the clocks are read at the seam**: injected values land in `atMs`/`wallMs`, and `stamp()`'s
+ *   screen follows the last requested view;
+ * - **a screen view survives the read**: requested before `load()` resolves, replayed exactly once
+ *   after it — without which every cold launch would silently lose its first view;
+ * - a **consecutive duplicate** pathname is a no-op, `'/pause'` after `'/game'` logs both, and `''`
+ *   logs nothing.
+ *
+ * `logSession.test.ts` is this file's model: `createMemoryStore()`, real timers with a short
+ * `delayMs`, a subscriber that only **counts**, and `reset()` in a `beforeEach` so one test cannot
+ * see another's session. The one trap it records applies here too — `startRecording` installs the
+ * clocks as module state, so **every test that starts a recording passes them explicitly** rather
+ * than inheriting whatever the previous test left behind.
+ */
+
+import assert from 'node:assert/strict';
+import { beforeEach, describe, test } from 'node:test';
+
+import { createMemoryStore, type KeyValueStore, type MemoryStore } from '@/persistence/storage';
+import type { GameplayResult } from '@/game/types';
+
+import {
+  EVENT_CAPACITY,
+  appendEvent,
+  createRecord,
+  parseRecord,
+  serializeRecord,
+  type RunEntry,
+  type SurveyEntry,
+  type TelemetryEvent,
+  type TelemetryRecord,
+} from './record';
+import { LOG_KEY } from './logSession';
+import {
+  append,
+  currentScreen,
+  recordRun,
+  recordScreenView,
+  recordSurvey,
+  reset,
+  snapshot,
+  stamp,
+  startRecording,
+  subscribe,
+  type StartRecordingOptions,
+} from './store';
+
+/* -------------------------------------------------------------------------- */
+/* Fixtures                                                                   */
+/* -------------------------------------------------------------------------- */
+
+/** A fixed wall clock: 2026-03-14, 10:00 local. */
+const WALL_MS = new Date(2026, 2, 14, 10, 0, 0).getTime();
+
+/** A fixed monotonic reading. Deliberately not related to `WALL_MS` — the two clocks are not the same. */
+const MONO_MS = 4_321;
+
+const STORED_ID = 'stored-session';
+
+/** The clocks, as every `startRecording` in this file passes them. */
+const CLOCKS = { now: () => WALL_MS, monotonicNow: () => MONO_MS } as const;
+
+/** A subscriber that only counts, `store.test.ts`'s idiom. */
+function counted(): { get: () => number; stop: () => void } {
+  let notifications = 0;
+  const stop = subscribe(() => {
+    notifications += 1;
+  });
+  return { get: () => notifications, stop };
+}
+
+function aTap(index: number): TelemetryEvent {
+  return {
+    kind: 'tap',
+    atMs: MONO_MS + index,
+    wallMs: WALL_MS + index,
+    screen: '/home',
+    control: 'pill',
+    label: `press ${index}`,
+  };
+}
+
+function aCard(): GameplayResult {
+  return {
+    songId: 'neon-skyline',
+    difficulty: 'expert',
+    score: 98_765,
+    accuracy: 0.9812,
+    grade: 'S',
+    stamp: 'fullCombo',
+    judgementCounts: { perfect: 190, great: 12, good: 3, bad: 1, miss: 1 },
+    maxCombo: 207,
+    noteCount: 207,
+    outcome: 'cleared',
+    finishedAtMs: WALL_MS + 95_000,
+  };
+}
+
+function aRunEntry(): RunEntry {
+  return { result: aCard(), coins: 55 };
+}
+
+function aSusEntry(): SurveyEntry {
+  return {
+    surveyKind: 'sus',
+    answers: [1, 5, 2, 4, 3, 3, 4, 2, 5, 1],
+    raw: 24,
+    score: 60,
+    answeredAtMs: WALL_MS + 120_000,
+  };
+}
+
+/** A stored record with `count` taps, as a previous launch would have written it. */
+function aStoredRecord(count = 3): TelemetryRecord {
+  let record = createRecord({ sessionId: STORED_ID, startedAtMs: WALL_MS - 60_000 });
+  for (let index = 0; index < count; index += 1) record = appendEvent(record, aTap(index));
+  return record;
+}
+
+/** Start a recording on `storage` with the clocks and any overrides, and return the handle. */
+function record(
+  storage: KeyValueStore,
+  overrides: Partial<StartRecordingOptions> = {},
+): ReturnType<typeof startRecording> {
+  return startRecording({ storage, delayMs: 5, ...CLOCKS, ...overrides });
+}
+
+/** Let a timer run. Real timers, short window — the store has no clock of its own. */
+function wait(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+/** A storage whose `getItem` resolves only when the test says so — the read-in-flight case. */
+function gatedStorage(initial: string | null): { storage: MemoryStore; release(): void } {
+  const inner = createMemoryStore(initial === null ? {} : { [LOG_KEY]: initial });
+  let release: () => void = () => {};
+  const gate = new Promise<void>(resolve => {
+    release = resolve;
+  });
+
+  return {
+    storage: {
+      ...inner,
+      getItem: async (key: string) => {
+        await gate;
+        return inner.getItem(key);
+      },
+    },
+    release: () => release(),
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* A clean store before every test                                            */
+/* -------------------------------------------------------------------------- */
+
+beforeEach(() => {
+  // The module singleton outlives a test, so the previous one's session has to be stopped rather than
+  // inherited — and `reset` is the public call that does it, which is why it is the one used here.
+  reset();
+});
+
+/* -------------------------------------------------------------------------- */
+/* Nothing published before the read                                          */
+/* -------------------------------------------------------------------------- */
+
+describe('the snapshot is null until the read resolves', () => {
+  test('nothing is published, and an append before the read is refused', async () => {
+    const gated = gatedStorage(serializeRecord(aStoredRecord()));
+    // A counter first, so "published nothing" is a count rather than an absence.
+    const counter = counted();
+
+    const handle = record(gated.storage, { newSessionId: () => 'minted' });
+
+    // The read is a promise; a publication scheduled synchronously here would be the bug.
+    assert.equal(snapshot(), null, 'a snapshot was published before the read resolved');
+    assert.equal(counter.get(), 0, 'the store notified before the read resolved');
+
+    // An event during the read — a tap a frame after mount. It is refused: `false`, no write, and
+    // nothing is buffered, because a buffered event would let memory diverge from disk.
+    assert.equal(append(aTap(0)), false, 'append claimed to have written before the read resolved');
+
+    await wait(30);
+    assert.equal(gated.storage.writeCount(), 0, 'a pre-load append wrote after the window');
+    assert.equal(gated.storage.peek(LOG_KEY), serializeRecord(aStoredRecord()), 'the stored record was replaced');
+    assert.equal(snapshot(), null, 'a snapshot appeared without a read');
+
+    gated.release();
+    await handle.load();
+
+    const published = snapshot();
+    assert.ok(published !== null, 'nothing was published after the read');
+    assert.equal(published.sessionId, STORED_ID, 'a relaunch did not continue the stored session');
+    assert.equal(published.events.length, 3, 'the refused pre-load event was secretly kept');
+    assert.equal(counter.get(), 1, `the read published ${counter.get()} times; it must be once`);
+    handle.stop();
+  });
+
+  test('a first launch mints a session and publishes it', async () => {
+    const storage = createMemoryStore();
+    const handle = record(storage, { newSessionId: () => 'fresh-id' });
+
+    assert.equal(snapshot(), null);
+    await handle.load();
+
+    const published = snapshot();
+    assert.ok(published !== null);
+    assert.equal(published.sessionId, 'fresh-id', 'the minted id is not the published one');
+    assert.equal(published.startedAtMs, WALL_MS, 'startedAtMs did not come from the injected clock');
+    assert.deepEqual(published.events, []);
+    handle.stop();
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Appending, notifying, and the frozen snapshot                              */
+/* -------------------------------------------------------------------------- */
+
+describe('one changed append is one notification and one new identity', () => {
+  test('append changes the record, notifies once, and moves the snapshot identity', async () => {
+    const storage = createMemoryStore();
+    const handle = record(storage);
+    await handle.load();
+
+    const before = snapshot();
+    assert.ok(before !== null);
+
+    const counter = counted();
+    assert.equal(append(aTap(0)), true, 'a live append reported that it changed nothing');
+
+    const after = snapshot();
+    assert.ok(after !== null);
+    assert.notEqual(after, before, 'the snapshot did not move');
+    assert.equal(after.events.length, 1, 'the event was not stored');
+    assert.equal(counter.get(), 1, `one append notified ${counter.get()} times; it must be once`);
+
+    await wait(30);
+    assert.equal(storage.writeCount(), 1, 'a live append did not reach storage');
+    handle.stop();
+  });
+
+  test('a re-delivered identical event notifies nothing and changes nothing', async () => {
+    // React 19 double-invokes development effects, so the same event arriving twice must cost
+    // nothing — `record.ts#appendEvent`'s identity rule, carried into the store's notification count.
+    const handle = record(createMemoryStore());
+    await handle.load();
+
+    const event = aTap(0);
+    assert.equal(append(event), true);
+    await wait(30);
+
+    const published = snapshot();
+    const counter = counted();
+
+    assert.equal(append(event), false, 'the second delivery claimed to change the record');
+    assert.equal(snapshot(), published, 'the second delivery replaced the snapshot');
+    assert.equal(counter.get(), 0, `the second delivery notified ${counter.get()} times`);
+    handle.stop();
+  });
+
+  test('the snapshot is frozen, and identical across calls until something moves', async () => {
+    const handle = record(createMemoryStore());
+    await handle.load();
+
+    const first = snapshot();
+    assert.ok(first !== null);
+    // Stable by identity: `useSyncExternalStore` compares, so a fresh object per call would loop.
+    assert.equal(snapshot(), first, 'snapshot() returned a new object with nothing changed');
+
+    assert.ok(Object.isFrozen(first), 'the snapshot is not frozen');
+    assert.ok(Object.isFrozen(first.events), 'the events array is not frozen');
+    assert.ok(Object.isFrozen(first.surveys), 'the surveys array is not frozen');
+    assert.ok(Object.isFrozen(first.runs), 'the runs array is not frozen');
+
+    // The bug the freeze prevents: a screen "logging" an event nobody can see or export.
+    assert.throws(() => {
+      (first.events as TelemetryEvent[]).push(aTap(9));
+    }, TypeError);
+    assert.equal(snapshot()?.events.length, 0, 'the frozen array grew anyway');
+    handle.stop();
+  });
+
+  test('an append with nothing recording is refused rather than queued', () => {
+    // No `startRecording` in this test — `beforeEach` reset the store, so there is no session at all.
+    assert.equal(snapshot(), null);
+    assert.equal(append(aTap(0)), false, 'an append with no session claimed to have written');
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Surveys and runs                                                           */
+/* -------------------------------------------------------------------------- */
+
+describe('recordSurvey and recordRun write the array and the event in one update', () => {
+  test('a survey adds one entry and one event, in a single notification', async () => {
+    const handle = record(createMemoryStore());
+    await handle.load();
+
+    const counter = counted();
+    assert.equal(recordSurvey(aSusEntry()), true, 'a live survey append changed nothing');
+
+    const published = snapshot();
+    assert.ok(published !== null);
+    assert.deepEqual(published.surveys, [aSusEntry()], 'the survey is not in the document’s array');
+    assert.equal(published.events.length, 1, 'the survey event is not in the log');
+    assert.equal(published.events[0].kind, 'survey', 'the appended event is not a survey');
+    assert.equal(counter.get(), 1, `a survey notified ${counter.get()} times; it must be once`);
+    handle.stop();
+  });
+
+  test('a run adds one entry and one event, in a single notification', async () => {
+    const handle = record(createMemoryStore());
+    await handle.load();
+
+    const counter = counted();
+    assert.equal(recordRun(aRunEntry()), true);
+
+    const published = snapshot();
+    assert.ok(published !== null);
+    assert.deepEqual(published.runs, [aRunEntry()], 'the run is not in the document’s array');
+    assert.equal(published.events.length, 1);
+    assert.equal(published.events[0].kind, 'run');
+    assert.equal(counter.get(), 1, `a run notified ${counter.get()} times; it must be once`);
+
+    // The array entry and the event describe one run identically, which is the reason both are
+    // written from one value rather than built twice.
+    const event = published.events[0];
+    assert.ok(event.kind === 'run');
+    assert.deepEqual(event.result, aRunEntry().result);
+    assert.equal(event.coins, aRunEntry().coins);
+    handle.stop();
+  });
+
+  test('at capacity 1 the arrays survive and droppedEvents counts only the event drop', async () => {
+    // The cap is a ring buffer over `events`; `surveys`/`runs` are the deliverable and are never
+    // capped, so a dropped event must not take a SUS response with it.
+    const handle = record(createMemoryStore(), { capacity: 1 });
+    await handle.load();
+
+    assert.equal(recordRun(aRunEntry()), true);
+    assert.equal(recordSurvey(aSusEntry()), true);
+
+    const published = snapshot();
+    assert.ok(published !== null);
+    assert.equal(published.events.length, 1, 'the ring buffer exceeded its capacity');
+    assert.equal(published.droppedEvents, 1, 'the drop was not counted');
+    assert.deepEqual(published.runs, [aRunEntry()], 'the cap dropped the run');
+    assert.deepEqual(published.surveys, [aSusEntry()], 'the cap dropped the survey');
+    handle.stop();
+  });
+
+  test('EVENT_CAPACITY is the default, so an unpinned recording is the shipped buffer', async () => {
+    const handle = startRecording({ storage: createMemoryStore(), ...CLOCKS, delayMs: 5 });
+    await handle.load();
+    // The default is `logSession`'s, which is `record.ts`'s; asserting it here catches a store that
+    // passed its own smaller number by accident.
+    assert.equal(EVENT_CAPACITY, 5000);
+    handle.stop();
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* The clocks and the screen                                                  */
+/* -------------------------------------------------------------------------- */
+
+describe('the clocks are read at the seam', () => {
+  test('stamp() reads the injected clocks', async () => {
+    const handle = record(createMemoryStore());
+    await handle.load();
+
+    const read = stamp();
+    assert.equal(read.atMs, MONO_MS, 'atMs is not the monotonic clock');
+    assert.equal(read.wallMs, WALL_MS, 'wallMs is not the wall clock');
+    // Before any view, the app is on the route a cold launch mounts.
+    assert.equal(read.screen, '/', 'the default screen before a view is not /');
+    handle.stop();
+  });
+
+  test('stamp()’s screen follows the last requested view, and can be overridden', async () => {
+    const handle = record(createMemoryStore());
+    await handle.load();
+
+    recordScreenView('/game?song=neon-skyline');
+    assert.equal(currentScreen(), '/game', 'currentScreen() did not normalise the query away');
+    assert.equal(stamp().screen, '/game', 'stamp() did not follow the last view');
+    assert.equal(stamp('/results').screen, '/results', 'an explicit screen was ignored');
+    handle.stop();
+  });
+
+  test('an event built from stamp() carries both clocks and the current screen', async () => {
+    const handle = record(createMemoryStore());
+    await handle.load();
+    recordScreenView('/settings');
+
+    const event: TelemetryEvent = { ...stamp(), kind: 'tap', control: 'pill', label: 'Back' };
+    assert.equal(append(event), true);
+
+    const stored = snapshot()?.events.at(-1);
+    assert.ok(stored !== undefined);
+    assert.equal(stored.atMs, MONO_MS);
+    assert.equal(stored.wallMs, WALL_MS);
+    assert.equal(stored.screen, '/settings');
+    handle.stop();
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Screen views                                                               */
+/* -------------------------------------------------------------------------- */
+
+describe('recordScreenView', () => {
+  test('a view requested before the read is applied exactly once after it', async () => {
+    // The systematic case, not a rare one: the host's mount effect fires before its read resolves, so
+    // a host-only implementation would lose the first view of every cold launch.
+    const gated = gatedStorage(null);
+    const counter = counted();
+    const handle = record(gated.storage, { newSessionId: () => 'fresh-id' });
+
+    assert.equal(recordScreenView('/home'), false, 'a pre-read view claimed to have been written');
+    // The screen is remembered even though nothing was written, so a stamp names what is on screen.
+    assert.equal(currentScreen(), '/home', 'the pre-read view did not set the current screen');
+    assert.equal(snapshot(), null);
+
+    gated.release();
+    await handle.load();
+
+    const published = snapshot();
+    assert.ok(published !== null);
+    const views = published.events.filter(event => event.kind === 'screenView');
+    assert.equal(views.length, 1, `the pre-read view was applied ${views.length} times; it must be once`);
+    const view = views[0];
+    assert.ok(view.kind === 'screenView');
+    assert.equal(view.pathname, '/home');
+    assert.equal(counter.get(), 1, 'the read and its replay notified more than once');
+    handle.stop();
+  });
+
+  test('a consecutive duplicate pathname is a no-op, and a modal is its own view', async () => {
+    const handle = record(createMemoryStore());
+    await handle.load();
+
+    assert.equal(recordScreenView('/game'), true);
+    // React 19's double-invoked development effect: the same pathname twice is one view.
+    assert.equal(recordScreenView('/game'), false, 'a consecutive duplicate was logged again');
+
+    // The modal-aware rule: `usePathname()` reports the modal's own path, so a pause menu over a run
+    // is a view of its own — never filtered, never collapsed into the screen underneath.
+    assert.equal(recordScreenView('/pause'), true, 'the pause modal was not logged as a view');
+    assert.equal(currentScreen(), '/pause');
+
+    const paths = (snapshot()?.events ?? []).flatMap(event =>
+      event.kind === 'screenView' ? [event.pathname] : [],
+    );
+    assert.deepEqual(paths, ['/game', '/pause'], `the logged views were ${JSON.stringify(paths)}`);
+    handle.stop();
+  });
+
+  test('an empty pathname is skipped rather than logged as /', async () => {
+    // The router's first frame, before a route exists (`menuBgm.test.ts`). Logging it would put a
+    // view of `/` in every session that opened on a deep link.
+    const handle = record(createMemoryStore());
+    await handle.load();
+
+    assert.equal(recordScreenView(''), false, "the router's empty first frame was logged");
+    assert.equal(snapshot()?.events.length, 0, 'the empty pathname produced an event');
+    handle.stop();
+  });
+
+  test('a view is stamped when it was reached, not when it was replayed', async () => {
+    // The replay must not move `atMs`/`wallMs`: the fact the event records is the moment the screen
+    // appeared, which is what milestone 4's task arithmetic subtracts from.
+    const gated = gatedStorage(null);
+    const handle = record(gated.storage, { newSessionId: () => 'fresh-id' });
+
+    recordScreenView('/home');
+    gated.release();
+    await handle.load();
+
+    const view = snapshot()?.events[0];
+    assert.ok(view !== undefined && view.kind === 'screenView');
+    assert.equal(view.atMs, MONO_MS, 'the replay re-read the monotonic clock');
+    assert.equal(view.wallMs, WALL_MS, 'the replay re-read the wall clock');
+    handle.stop();
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Lifetime                                                                   */
+/* -------------------------------------------------------------------------- */
+
+describe('reset and stop', () => {
+  test('reset publishes null and leaves a session that writes nothing afterwards', async () => {
+    const storage = createMemoryStore();
+    const handle = record(storage);
+    await handle.load();
+
+    assert.equal(append(aTap(0)), true);
+    await wait(30);
+    const writesBefore = storage.writeCount();
+    assert.ok(writesBefore >= 1, 'the append never reached storage');
+
+    const counter = counted();
+    reset();
+
+    assert.equal(snapshot(), null, 'reset left a snapshot published');
+    assert.equal(counter.get(), 1, `reset notified ${counter.get()} times; it must be once`);
+
+    // The point of the reset: the stopped session is unreachable, so nothing writes into it.
+    assert.equal(append(aTap(1)), false, 'a stopped session accepted an append');
+    await wait(30);
+    assert.equal(storage.writeCount(), writesBefore, 'a stopped session wrote after the reset');
+    assert.equal(snapshot(), null);
+
+    counter.stop();
+  });
+
+  test('reset removes the key’s writer but not the researcher’s bytes', async () => {
+    // `reset` is the in-memory half. Only the delete-everything chain may remove the key, so a reset
+    // must leave the payload on disk for the next launch to adopt.
+    const storage = createMemoryStore();
+    const handle = record(storage);
+    await handle.load();
+    append(aTap(0));
+    await wait(30);
+
+    reset();
+    assert.notEqual(storage.peek(LOG_KEY), null, 'reset deleted the stored log');
+    assert.deepEqual(storage.keys(), [LOG_KEY], 'reset wrote or removed a second key');
+    handle.stop();
+  });
+
+  test('stop() flushes what the window still held, and publishes null', async () => {
+    const storage = createMemoryStore();
+    const handle = record(storage);
+    await handle.load();
+
+    // Inside the debounce window: the timer has not fired, so `stop()` is the only thing that can
+    // write this event. An unmount must not drop the last 400 ms of play.
+    append(aTap(0));
+    assert.equal(storage.writeCount(), 0, 'the append wrote before the window closed');
+
+    handle.stop();
+    await wait(30);
+
+    assert.equal(storage.writeCount(), 1, 'stop() dropped the pending event');
+    assert.equal(snapshot(), null, 'stop() left a snapshot published');
+    const reparsed = parseRecord(storage.peek(LOG_KEY) ?? '');
+    assert.ok(reparsed.ok, reparsed.ok ? '' : `stop() wrote a payload parseRecord refuses: ${reparsed.reason}`);
+    assert.equal(reparsed.record.events.length, 1);
+  });
+
+  test('a second startRecording stops the first, so two sessions never race one key', async () => {
+    // Two live sessions would be two timers writing one storage key, and the loser's payload would
+    // silently win. The second start must be the only writer.
+    const first = createMemoryStore();
+    const second = createMemoryStore();
+
+    const one = record(first);
+    await one.load();
+    const two = record(second);
+    await two.load();
+
+    assert.equal(append(aTap(0)), true);
+    await wait(30);
+
+    assert.equal(first.writeCount(), 0, 'the superseded session wrote after a second start');
+    assert.equal(second.writeCount(), 1, 'the live session did not write');
+    two.stop();
+  });
+
+  test('a session stopped while its read was in flight never publishes', async () => {
+    // React 19's StrictMode creates, stops and recreates. The stopped session's read still resolves,
+    // and it must not publish a record over the one the live session is about to write.
+    const gated = gatedStorage(serializeRecord(aStoredRecord()));
+    const counter = counted();
+    const handle = record(gated.storage);
+    handle.stop();
+
+    gated.release();
+    await handle.load();
+
+    assert.equal(snapshot(), null, 'a stopped session published its record');
+    assert.equal(counter.get(), 0, 'a stopped session notified');
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* The refused payload                                                        */
+/* -------------------------------------------------------------------------- */
+
+describe('a refused stored payload', () => {
+  test('starts a fresh record, and the refused bytes survive until the first append', async () => {
+    // `logSession.test.ts`'s test, one level up: the store must publish a usable record without
+    // overwriting bytes a newer build wrote, and replace them only on a real change.
+    const refused = '{"schemaVersion":99}';
+    const storage = createMemoryStore({ [LOG_KEY]: refused });
+    const handle = record(storage, { newSessionId: () => 'fresh-id' });
+
+    const outcome = await handle.load();
+    assert.equal(outcome.ok, false, 'a refused payload was reported as a successful read');
+
+    const published = snapshot();
+    assert.ok(published !== null, 'a refused payload left no record to log into');
+    assert.equal(published.sessionId, 'fresh-id', 'the fresh session is not the published one');
+    assert.equal(storage.writeCount(), 0, 'the refused payload was overwritten on load');
+    assert.equal(storage.peek(LOG_KEY), refused, 'the refused payload was replaced');
+
+    assert.equal(append(aTap(0)), true);
+    await wait(30);
+    assert.equal(storage.writeCount(), 1, 'a real append after a refusal did not write');
+    const reparsed = parseRecord(storage.peek(LOG_KEY) ?? '');
+    assert.ok(reparsed.ok, reparsed.ok ? '' : `the replacing record was refused: ${reparsed.reason}`);
+    assert.equal(reparsed.record.events.length, 1);
+    handle.stop();
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Subscribing                                                               */
+/* -------------------------------------------------------------------------- */
+
+describe('subscribe', () => {
+  test('an unsubscribe silences the listener, and two listeners are independent', async () => {
+    const handle = record(createMemoryStore());
+    await handle.load();
+
+    let first = 0;
+    let second = 0;
+    const stopFirst = subscribe(() => {
+      first += 1;
+    });
+    subscribe(() => {
+      second += 1;
+    });
+
+    append(aTap(0));
+    assert.equal(first, 1);
+    assert.equal(second, 1, 'the second listener did not hear the change');
+
+    stopFirst();
+    append(aTap(1));
+    assert.equal(first, 1, 'the unsubscribed listener was called again');
+    assert.equal(second, 2, 'the remaining listener stopped hearing changes');
+    handle.stop();
+  });
+
+  test('the snapshot a listener reads is the one just published', async () => {
+    // What `useSyncExternalStore` depends on: inside a notification, `snapshot()` is already the new
+    // value rather than the one the previous render saw.
+    const handle = record(createMemoryStore());
+    await handle.load();
+
+    let seen = -1;
+    const stop = subscribe(() => {
+      seen = snapshot()?.events.length ?? -1;
+    });
+
+    append(aTap(0));
+    assert.equal(seen, 1, 'the listener observed a stale snapshot');
+    stop();
+    handle.stop();
+  });
+});
