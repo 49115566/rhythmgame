@@ -149,6 +149,7 @@ import { useNoteSkinImage } from '@/render/NoteSprite';
 import { CurrencyPill, IconButton, MenuCard, SectionTab } from '@/ui/components';
 import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
 import { SHOP_LAYOUT, menuRect, type StageBox } from '@/ui/menuLayout';
+import { SHELL_KEYS } from '@/ui/screenShell';
 import { colors, fonts, neon, radii } from '@/ui/theme';
 
 /* -------------------------------------------------------------------------- */
@@ -156,7 +157,11 @@ import { colors, fonts, neon, radii } from '@/ui/theme';
 /* -------------------------------------------------------------------------- */
 
 export default function ShopRoute() {
-  return <DesignStage>{metrics => <ShopScreen metrics={metrics} />}</DesignStage>;
+  return (
+    <DesignStage shell={{ layout: SHOP_LAYOUT, keys: SHELL_KEYS.shop }}>
+      {metrics => <ShopScreen metrics={metrics} />}
+    </DesignStage>
+  );
 }
 
 /** Which of the two stacked sections the screen is showing. Drives the two tabs' active state. */

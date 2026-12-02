@@ -224,6 +224,7 @@ import { shareSessionExport, type ShareExportFailure } from '@/telemetry/shareEx
 import { IconButton, MenuCard, PillButton, SectionTab, Stepper, Toast, ToggleRow, VolumeSlider } from '@/ui/components';
 import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
 import { SETTINGS_LAYOUT, menuRect, type StageBox } from '@/ui/menuLayout';
+import { SHELL_KEYS } from '@/ui/screenShell';
 import { TestKitPanel, TEST_KIT_PANEL } from '@/ui/TestKitPanel';
 import { colors, fonts, neon, radii } from '@/ui/theme';
 
@@ -401,7 +402,11 @@ function shareFailureText(reason: ShareExportFailure): string {
 /* -------------------------------------------------------------------------- */
 
 export default function SettingsRoute() {
-  return <DesignStage>{metrics => <SettingsScreen metrics={metrics} />}</DesignStage>;
+  return (
+    <DesignStage shell={{ layout: SETTINGS_LAYOUT, keys: SHELL_KEYS.settings }}>
+      {metrics => <SettingsScreen metrics={metrics} />}
+    </DesignStage>
+  );
 }
 
 /* -------------------------------------------------------------------------- */

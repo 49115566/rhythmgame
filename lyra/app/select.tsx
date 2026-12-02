@@ -127,6 +127,7 @@ import type { Pct } from '@/game/geometry';
 import { GlyphMark, IconButton, MenuCard, PillButton } from '@/ui/components';
 import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
 import { SELECT_LAYOUT, menuRect, type StageBox } from '@/ui/menuLayout';
+import { SHELL_KEYS } from '@/ui/screenShell';
 import {
   CAROUSEL_JACKET_PX,
   CAROUSEL_ROW_COUNT,
@@ -150,7 +151,11 @@ import { colors, fonts, neon, radii, space, type as typography } from '@/ui/them
 /* -------------------------------------------------------------------------- */
 
 export default function SelectRoute() {
-  return <DesignStage>{metrics => <SelectScreen metrics={metrics} />}</DesignStage>;
+  return (
+    <DesignStage shell={{ layout: SELECT_LAYOUT, keys: SHELL_KEYS.select }}>
+      {metrics => <SelectScreen metrics={metrics} />}
+    </DesignStage>
+  );
 }
 
 /* -------------------------------------------------------------------------- */

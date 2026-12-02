@@ -26,8 +26,11 @@ they are what make the rows below readable:
   pixels. Phase 4's milestone 2 fixed the HUD's conversion to take the canvas it is a percentage of
   (`Hud.tsx#stageStyle`), so every `bounds_pct` still lands where the spec put it, *relative to the
   canvas*.
-- The menus keep the wireframe's 16:10 stage (`DesignStage`'s default `aspect`), so their rows will
-  have little to record. Gameplay is the exception: phase 4 makes its canvas a device fact.
+- **Every** screen now fills the phone. `DesignStage`'s default `aspect` is the safe area's own shape
+  (it used to be a fixed 16:10, which letterboxed all seven menus into the middle of a ~19.5:9
+  screen), and each menu additionally maps its own card onto a near-full-bleed shell
+  (`src/ui/screenShell.ts`). The canvas a `bounds_pct` is measured against **stays 16:10** — see
+  "The page fills the phone" under the cross-cutting notes for why that distinction is load-bearing.
 - A "deviation" below is therefore about **the canvas and the geometry drawn on it**, not about the
   HUD's percentages — those are unchanged everywhere.
 
@@ -978,7 +981,7 @@ of a screen whose subject is one finished run.
 
 ## Cross-cutting notes
 
-Nine things this phase decided that are not screen-specific and do not belong in a row.
+Ten things this phase decided that are not screen-specific and do not belong in a row.
 
 ### The settings read happens once per run (decision 6)
 
@@ -1144,6 +1147,58 @@ Haptics row rather than in any rect the sketch draws:
 drawing, which means a reader comparing the two will find more on the phone than on the sketch. That
 is intended and this note is the reason — but it is a **prose** claim that a test can only check
 structurally (the needle below is present), not a sentence anything verifies is true.
+
+---
+
+### The page fills the phone, and the canvas stays 16:10
+
+The report was *"in all of the screens other than gameplay, the page contents are contained in a
+rounded green box, but the box does not take up the whole screen."* It had two causes, and both are
+fixed in `DesignStage` rather than in the nine screens.
+
+**Cause 1 — the stage letterboxed.** `DesignStage`'s default `aspect` was the wireframe's 16:10, so
+on a ~19.5:9 phone every menu drew into a 16:10 band with black bars above and below it. Gameplay and
+Start passed `aspect={deviceAspect(...)}` and filled the phone; the other seven passed nothing. The
+**default** is now the safe area's own shape, so every route fills the screen and an explicit `aspect`
+is the exception rather than the rule.
+
+**Cause 2 — the card covered only its wireframe fraction.** Filling the stage does not fill the card:
+a `pct` rect is still the same `pct` of whatever canvas it is measured on. Start's card is
+`58 % × 62 %`, so on a 19.5:9 phone it occupied about **36 %** of the screen's area *after* the
+letterbox was removed. So each menu now passes its **shell** — the screen's own table plus the keys
+that name its page — and `src/ui/screenShell.ts#fitFor` unions those rects and maps the whole drawing
+onto a near-full-bleed shell with one uniform scale and one translate. Measured on an 844 × 390 dp
+safe area, the page's share of the screen becomes: Start 36 % → 86 %, Home 41 % → 87 %, Select
+38 % → 77 %, Shop 39 % → 53 %, Settings 42 % → 60 %, Customization 43 % → 72 %, Results 37 % → 78 %,
+Rewards 53 % → 89 %.
+
+**What is preserved.** Every number in all nine `menuLayout` tables. `menuLayout.test.ts` audits them
+against the committed spec in four directions and still passes, because the enlargement is a
+derivation *on top of* the tables rather than an edit to them — `screenShell.test.ts` asserts the two
+cards a reader would be tempted to enlarge are still the wireframe's `{18,17,58,62}` and
+`{11,18,62,66}`.
+
+**Recorded consequence — the canvas a `bounds_pct` is measured against is still 16:10.** This is the
+one decision here worth arguing, because the obvious implementation is to give the pct grid the
+phone's own aspect as its canvas. That stretches every rect horizontally by the ratio of the two
+aspects: a card whose wireframe proportions are `2.01 : 1` becomes `2.71 : 1`, a 31 % stretch that
+turns round corners into ellipses and makes every text box wider than the type it holds. That variant
+was built, measured and rejected; the fit is uniform instead, which is why a fitted page fills the
+phone's **height** and most — not all — of its width. On a 16:10 stage the fit degenerates to the
+margin only, so the device shape this build's session used looks as it did.
+
+**Recorded consequence — a wireframe rect that hangs outside its card stays outside it.** Two do:
+Song Select's `difficulty_selector` (`x: 81`, past a card ending at `78`) and Customization's
+`scroll_hint` (`x: 74…82`, past a card ending at `72`). The first is not drawn at all — `select.tsx`
+derives its strip inside the card, its own deviation 4 — and the second **is** drawn but is clipped by
+its card's `overflow: 'hidden'`, so it is not visible in the build today and the fit neither hides nor
+reveals it. That is a pre-existing defect this pass found rather than caused; fixing it means moving
+the rect, which is a bigger deviation than this report asked for. `screenShell.test.ts` names both and
+asserts the handling, so a later change that starts drawing the hint inside the card fails there with
+the reason attached rather than silently.
+
+**Recorded consequence — the Skin Detail pop-up keeps its modal rect.** It is deliberately the one
+menu table with no shell: a modal that filled the screen would hide the screen it is a modal *of*.
 
 ---
 

@@ -153,6 +153,7 @@ import { useNoteSkinImage } from '@/render/NoteSprite';
 import { IconButton, MenuCard, SectionTab, Toast } from '@/ui/components';
 import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
 import { CUSTOMIZATION_LAYOUT, menuRect, type StageBox } from '@/ui/menuLayout';
+import { SHELL_KEYS } from '@/ui/screenShell';
 import { colors, fonts, neon, radii } from '@/ui/theme';
 
 /* -------------------------------------------------------------------------- */
@@ -199,7 +200,11 @@ type Section = 'skins' | 'partner';
 /* -------------------------------------------------------------------------- */
 
 export default function CustomizationRoute() {
-  return <DesignStage>{metrics => <CustomizationScreen metrics={metrics} />}</DesignStage>;
+  return (
+    <DesignStage shell={{ layout: CUSTOMIZATION_LAYOUT, keys: SHELL_KEYS.customization }}>
+      {metrics => <CustomizationScreen metrics={metrics} />}
+    </DesignStage>
+  );
 }
 
 /* -------------------------------------------------------------------------- */

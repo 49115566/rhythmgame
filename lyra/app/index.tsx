@@ -68,14 +68,14 @@
  */
 
 import { useRef } from 'react';
-import { Image, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Canvas, Group, Path } from '@shopify/react-native-skia';
 
 import { WASHES } from '@/assets/registry';
 import { startMenuBgm } from '@/audio/MenuBgmHost';
 import { IconButton, MenuCard, PillButton } from '@/ui/components';
+import { SHELL_KEYS } from '@/ui/screenShell';
 import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
 import { START_LAYOUT, menuRect, type StageBox } from '@/ui/menuLayout';
 import {
@@ -85,7 +85,6 @@ import {
   logoLockup,
   type LogoLockupLayout,
 } from '@/ui/startLayout';
-import { deviceAspect } from '@/ui/stageMetrics';
 import { colors, fonts, neon, radii } from '@/ui/theme';
 
 /**
@@ -106,14 +105,14 @@ const TAGLINE = 'rhythm game';
 /* -------------------------------------------------------------------------- */
 
 export default function StartRoute() {
-  const window = useWindowDimensions();
-  const insets = useSafeAreaInsets();
-
-  // The stage **is** the safe area, so the splash fills the phone instead of letterboxing into
-  // 16:10 — see the header. `deviceAspect` is the same helper `/game` uses, so the two screens
-  // cannot disagree about how much screen there is.
+  /*
+   * No `aspect` prop any more: `DesignStage` now *defaults* to the safe area's own shape, so the
+   * stage fills the phone without this screen asking. What Start passes instead is its **shell** —
+   * the splash card is the screen's page, and the fit is what takes it from 58 % × 62 % of the
+   * stage to the whole of it.
+   */
   return (
-    <DesignStage aspect={deviceAspect(window, insets)}>
+    <DesignStage shell={{ layout: START_LAYOUT, keys: SHELL_KEYS.start }}>
       {metrics => <StartScreen metrics={metrics} />}
     </DesignStage>
   );
