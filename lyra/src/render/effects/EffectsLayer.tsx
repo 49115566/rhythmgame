@@ -1,19 +1,26 @@
 /**
- * The hit-burst layer — phase 9, milestone 2.
+ * The effects layer — phase 9, milestones 2 and 3.
  *
- * `bursts.ts` decides; this file draws. A burst is a ring at the note's target plus
- * `BURST_SPARKS` sparks flying off it, and every number that changes per frame comes from that
- * pure module rather than from here — exactly the split `layout.ts`/`NoteSprite.tsx` already
- * makes, and for the same reason: a component that imports Skia cannot be loaded by
- * `node --test`, so the arithmetic has to live where a test can import it.
+ * `bursts.ts` and `breakStar.ts` decide; this file draws. A burst is a ring at the note's target
+ * plus `BURST_SPARKS` sparks flying off it; the break star is one five-point path at the playfield
+ * centre that charges before a break and expands to the rim when it is hit. Every number that
+ * changes per frame comes from one of those two pure modules rather than from here — exactly the
+ * split `layout.ts`/`NoteSprite.tsx` already makes, and for the same reason: a component that
+ * imports Skia cannot be loaded by `node --test`, so the arithmetic has to live where a test can
+ * import it.
  *
  * # It is a sibling of the playfield, never a prop through it
  *
  * `playfield.test.ts` fails if `Playfield.tsx` or `songPalette.ts` so much as mentions
  * `songTime`, `useDerivedValue` or `Judgement`, and that guard is the reason this layer is
  * mounted by `app/game.tsx` inside the same `<Group transform>` as `<NoteLayer>` — after it, so
- * a spark draws over the note that made it. It takes a clock and a table of bursts and nothing
- * else: no judgement, no session, no diagnostics, no assets.
+ * a spark draws over the note that made it. It takes a clock, a table of bursts, the run's break
+ * times and the instant a break was judged, and **decides nothing**: no palette, no session, no
+ * diagnostics, no assets, no judgement vocabulary.
+ *
+ * The judged break reaches this file as **one number** (`breakJudgeMs`, `NaN` for "none yet")
+ * rather than as a `Judgement`, which is the point: the layer does not need to know what a
+ * judgement is to draw a star, and `app/game.tsx` has already decided which notes get one.
  *
  * # One clock, read on the UI runtime
  *
@@ -21,7 +28,7 @@
  * 2: one anchor, two readers — the worklet-driven renderer and the JS-thread judge), and a
  * second per-frame worklet would be a second time source that could disagree with the notes.
  * Every derived value below reads the same `songTime` shared value `NoteSprite` reads, which is
- * also what makes a pause freeze the bursts for free: the run is frozen, so the effect freezes.
+ * also what makes a pause freeze the effects for free: the run is frozen, so the effect freezes.
  *
  * # Why the table is read *inside* the worklet
  *
@@ -29,26 +36,35 @@
  * React. So a slot's position, colour and seed cannot be props — a prop computed at render time
  * would be one burst stale for the frame it first appears. Everything positional is read from
  * `bursts.value[slot]` inside the derived value, and only the slot index (a constant) is a prop.
+ * The break star is the same shape: its judged instant is a shared value, read in the worklet.
  *
  * # Why the child count is a constant
  *
- * `BURST_SLOTS` children are mounted once and never added to or removed. A `bursts.map(…)` or a
- * `bursts.length && …` would make the number of hooks depend on data, which React forbids, and
- * the failure is a crash on the frame a burst arrives rather than anything a type can catch. The
- * cost is the honest one: `BURST_SLOTS × (1 ring + BURST_SPARKS sparks)` nodes always mounted,
- * drawing at radius 0 when their slot is empty. That number is where milestone 7's budget starts.
+ * `BURST_SLOTS` children are mounted once and never added to or removed, and the star is one more
+ * fixed node. A `bursts.map(…)` or a `bursts.length && …` would make the number of hooks depend on
+ * data, which React forbids, and the failure is a crash on the frame a burst arrives rather than
+ * anything a type can catch. The cost is the honest one: `BURST_SLOTS × (1 ring + BURST_SPARKS
+ * sparks) + 1` nodes always mounted, drawing at radius 0 when their slot is empty and when no
+ * break is charging. That number is where milestone 7's budget starts.
  *
- * # Plain `Circle` nodes, and no texture
+ * # Plain `Circle` nodes and one path, and no texture
  *
  * The plan allows `TEXTURES.streak` for the sparks; this draws circles instead. `useImage` starts
  * a decode per call, so a texture here would be a second PNG decoded beside the note atlas for a
  * mark six design px across, and the layer would then reach the asset registry — the one thing
- * this file is meant to stay out of.
+ * this file is meant to stay out of. The star is a `<Path>` from a string, for the same reason.
+ *
+ * # The star draws first, under the bursts
+ *
+ * `bursts.ts` caps a break's ring at `BURST_RING_FRACTION` of the rim *so that the star has the
+ * rim to itself*; the star is the reason that cap exists, so it is the thing underneath. A
+ * break's sparks then draw over the star rather than being hidden by it, which is what makes a
+ * hit read as an impact on the star rather than as two unrelated marks.
  */
 
 import { memo, useCallback } from 'react';
 import { useDerivedValue, useSharedValue, type SharedValue } from 'react-native-reanimated';
-import { Circle, Group, select } from '@shopify/react-native-skia';
+import { Circle, Group, Path, select } from '@shopify/react-native-skia';
 
 import {
   BURST_COLOUR,
@@ -63,6 +79,13 @@ import {
   spawnBurst,
   type Burst,
 } from './bursts';
+import {
+  BREAK_STAR_COLOUR,
+  BREAK_STAR_UNIT_PATH,
+  breakStarFrame,
+  breakStarStrokeUnit,
+  type BreakStarFrameInput,
+} from './breakStar';
 
 /** A slot's burst, or `undefined` when the table has not reached it. */
 function burstAt(slots: readonly Burst[], slot: number): Burst | undefined {
@@ -98,30 +121,161 @@ export function useBursts(): {
 }
 
 /**
+ * The run's judged break — which break has been hit, and when.
+ *
+ * One `SharedValue<number>` holding **song time** of the last judged break, or `NaN` for "no break
+ * judged yet". `NaN` rather than `undefined` because this repository uses it as the absent-instant
+ * idiom (`alphaAt`, `burstFor`) and because a shared value's writes are cheaper than an optional
+ * type's narrowing on the UI runtime.
+ *
+ * Lives here, beside its only reader, for `useBursts`' reason: the type is written once, and the
+ * route gains one hook call and one guarded write rather than a state machine. A restart remounts
+ * `GameSession`, so the latch clears with the run — a second run cannot expand on the first's hit.
+ *
+ * **Not the note's instant, the *judged* instant**, and they differ: the player may hit a break up
+ * to 215 ms early or late (Easy's `bad` window), and `breakStar.ts` draws the expansion from the
+ * moment the hit was registered. The star therefore starts moving when the player earned it, which
+ * is the whole distinction between feedback and scenery.
+ */
+export function useBreakStar(): {
+  breakJudgeMs: SharedValue<number>;
+  judgeBreak: (atMs: number) => void;
+} {
+  const breakJudgeMs = useSharedValue(Number.NaN);
+
+  const judgeBreak = useCallback(
+    (atMs: number) => {
+      if (!Number.isFinite(atMs)) return;
+      breakJudgeMs.value = atMs;
+    },
+    [breakJudgeMs],
+  );
+
+  return { breakJudgeMs, judgeBreak };
+}
+
+/**
  * The effects layer.
  *
  * `scale` is deliberately **not** a prop: this mounts inside `app/game.tsx`'s
  * `transform={[{ scale: metrics.scale }]}` group, like `NoteSprite`, so every number here is a
  * design-px number and a scale prop would be unused.
  *
- * `memo`-wrapped for `NoteLayer`'s reason: the route re-renders every frame, and `songTime` and
- * `bursts` are both a shared value's identity — so the layer mounts once per run and all of its
- * motion happens on the UI runtime.
+ * `memo`-wrapped for `NoteLayer`'s reason: the route re-renders every frame, and `songTime`,
+ * `bursts` and `breakJudgeMs` are all a shared value's identity — so the layer mounts once per
+ * run and all of its motion happens on the UI runtime. `breakTimesMs` is an array, so it has to be
+ * a stable identity from the route: `app/game.tsx` memoises it on `runSong`, which is frozen at
+ * mount, so it is three numbers computed once.
  */
 export const EffectsLayer = memo(function EffectsLayer({
   songTime,
   bursts,
+  breakJudgeMs,
+  breakTimesMs,
+  breakAnchor,
 }: {
   /** Song position in ms, written by the audio clock every frame. */
   songTime: SharedValue<number>;
   /** The run's burst table, from `useBursts`. Written once per judged note. */
   bursts: SharedValue<readonly Burst[]>;
+  /** Song time of the last judged break, from `useBreakStar`; `NaN` for "none yet". */
+  breakJudgeMs: SharedValue<number>;
+  /** Every break note's instant, from `breakNoteTimesMs`. Fixed for the run. */
+  breakTimesMs: readonly number[];
+  /**
+   * The point the rim is drawn at: the run's break note target, from `breakStarAnchor`.
+   *
+   * Two numbers rather than a prop of their own type, for `NoteSprite`'s reason — a worklet that
+   * closed over an object would deep-copy it to the UI runtime, while two numbers are free. This is
+   * the *device* layout's centre, which is why it cannot be a constant here: the test's guard that
+   * neither file types the rim out is the same reason the layer must not compute it.
+   */
+  breakAnchor: { x: number; y: number };
 }) {
   return (
     <Group>
+      {/*
+       * The star **first**, so the bursts draw over it: `bursts.ts` caps a break's ring at 0.9 of
+       * the rim explicitly so this star has the rim to itself, and a hit's sparks landing on top
+       * of it is what reads as an impact on the star rather than two unrelated marks.
+       */}
+      <BreakStar
+        songTime={songTime}
+        breakJudgeMs={breakJudgeMs}
+        breakTimesMs={breakTimesMs}
+        anchorX={breakAnchor.x}
+        anchorY={breakAnchor.y}
+      />
       {Array.from({ length: BURST_SLOTS }, (_, slot) => (
         <BurstSlot key={slot} slot={slot} songTime={songTime} bursts={bursts} />
       ))}
+    </Group>
+  );
+});
+
+/**
+ * The break supernova: one path at the playfield centre, charging before a break and expanding to
+ * the rim when it is hit.
+ *
+ * Every number comes from `breakStarFrame`, which owns the whole composition — the charge, the
+ * expansion, the precedence between them and the window that decides whether either is drawn. This
+ * component is deliberately thinner than a `BurstSlot`: there is one star, it does not move, and
+ * its only per-frame state is a radius and an opacity.
+ *
+ * **The unit path is scaled, not rebuilt.** `BREAK_STAR_UNIT_PATH` is a module-level constant, so
+ * the derived value returns a `transform` and Skia scales one immutable string sixty times a second
+ * rather than allocating a path. `breakStarStrokeUnit` divides the outline's width by that same
+ * scale, because Skia multiplies a stroked path's width by the group transform — without it a 3 px
+ * outline would be a hairline at the rim and invisible at the base radius.
+ *
+ * The anchor arrives as two numbers from the route's frozen `runSong`, which is where
+ * `breakStarAnchor` reads the break note's `target` — the same `layout.centre` `Playfield.tsx`
+ * draws the rim at. Keeping the anchor out of this file is what lets the layer go on deciding
+ * nothing about geometry.
+ */
+const BreakStar = memo(function BreakStar({
+  songTime,
+  breakJudgeMs,
+  breakTimesMs,
+  anchorX,
+  anchorY,
+}: {
+  songTime: SharedValue<number>;
+  breakJudgeMs: SharedValue<number>;
+  breakTimesMs: readonly number[];
+  anchorX: number;
+  anchorY: number;
+}) {
+  const star = useDerivedValue(() => {
+    /*
+     * The input is built here, not in a prop: `judgedAtMs` is a shared value's current value and
+     * `songTimeMs` changes every frame, so neither can be read at render time without a
+     * one-frame-stale star. `songTimeMs` is hoisted into a local so a frame landing between two
+     * reads cannot make the radius and the opacity disagree.
+     */
+    const input: BreakStarFrameInput = {
+      breakTimesMs,
+      judgedAtMs: breakJudgeMs.value,
+      songTimeMs: songTime.value,
+    };
+    const frame = breakStarFrame(input);
+
+    // Translate first, then scale: the unit path is centred on the origin, so this puts the star's
+    // centre on the anchor and its points at `radiusPx` design px from it.
+    return {
+      transform: [{ translateX: anchorX }, { translateY: anchorY }, { scale: frame.radiusPx }],
+      opacity: frame.opacity,
+      strokeWidth: breakStarStrokeUnit(frame.radiusPx),
+    };
+  }, [songTime, breakJudgeMs, breakTimesMs, anchorX, anchorY]);
+
+  return (
+    <Group
+      transform={select(star, 'transform')}
+      opacity={select(star, 'opacity')}
+      color={BREAK_STAR_COLOUR}
+    >
+      <Path path={BREAK_STAR_UNIT_PATH} style="stroke" strokeWidth={select(star, 'strokeWidth')} />
     </Group>
   );
 });
