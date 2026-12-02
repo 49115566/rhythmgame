@@ -1,0 +1,813 @@
+/**
+ * `/shop-item` — the Skin Detail pop-up. Phase 6, milestone 9:
+ * `wireframes/08_skin_detail_popup.json`.
+ *
+ * # What the wireframe draws, and what this file therefore draws
+ *
+ * A small modal card over the Shop — `modal_card` `{31, 17, 20, 40}`, `corner_radius_px: 16` —
+ * holding six things at their own rects: `close_button` `{48, 18, 2, 3}`, `preview_image`
+ * `{37, 20, 8, 11}`, `skin_name` `{34, 32, 14, 4}` (26 px), `flavor_text` `{34, 36, 14, 3}`
+ * (18 px), `price_button` `{37, 41, 8, 5}` and `preview_button` `{47, 43, 3, 4}`. Every rect is
+ * `SKIN_DETAIL_LAYOUT`'s, converted through `menuRect` — the one conversion `menuLayout.ts` owns —
+ * and **no number in this file re-states a wireframe percentage**. That table is milestone 1's and
+ * was already audited against the spec by `menuLayout.test.ts`, which is why this milestone adds no
+ * rect to it.
+ *
+ * # Why the root is not a `DesignStage`
+ *
+ * `DesignStage`'s root is an **opaque** `colors.letterbox` (`DesignStage.tsx:105`), so a
+ * stage-sized pop-up would hide the Shop the spec calls "dimmed/unchanged Shop screen behind a
+ * small centered modal" — the exact reason `app/pause.tsx` gives at its head. This route is a
+ * `transparentModal` (registered in `app/_layout.tsx`) and the Shop underneath stays **mounted**,
+ * which is the feature rather than a side effect: a purchase notifies the profile store and both
+ * of the Shop's coin pills re-render from their one read, with the scroll position untouched
+ * (phase-6 plan decision 4, risk 8).
+ *
+ * The pop-up still needs `canvas` and `scale` to call `menuRect`, so it computes its own metrics
+ * with `computeStageRect(useWindowDimensions(), useSafeAreaInsets())` — the pure function
+ * `DesignStage` itself calls (`@/ui/stageMetrics`, no React Native import) — and centres a
+ * **stage-sized** `View` inside a full-window scrim. The flexbox does the centring; a second copy
+ * of the letterbox offset arithmetic does not.
+ *
+ * # The one layout deviation, and it is recorded rather than silent
+ *
+ * `flavor_text`'s own rect is 14 % × 3 % = **224 × 30 design px**, and the spec asks for 18 px
+ * type inside it. At 18 px that is one line of roughly 24 characters against catalogue lines of
+ * 55–65 (`state/cosmetics.ts` writes them to fit *this* box — its header says so and is one
+ * milestone out of date on the point). So the flavour box keeps the wireframe's **top and width
+ * exactly** and grows its **height** down to `price_button`'s top edge (`y: 36 → 41`), which is
+ * modal space the spec draws nothing in. Every other rect stays exactly on its wireframe value.
+ * This is a deviation, not a transcription, and it is owed to `docs/wireframe-mapping.md` when
+ * milestone 12 writes the layout record; shrinking the font to fit would have been the silent
+ * resize decision 1 forbids.
+ *
+ * # Name and flavour come from the catalogue's live data, and the price never does
+ *
+ * The title is `titleFor(item.id)` and the flavour is the item's own `flavour` — two lines of
+ * catalogue, not of this file. The button's **label** is `purchaseActionLabel(profile, kind, id)`,
+ * the same function the Shop's cards use, so the card and the button cannot word `5000`, `SOLD`
+ * or `Equip` differently.
+ *
+ * # Data comes from the store, not from the params
+ *
+ * The parameter is only the id (`useLocalSearchParams`), and it is a `string` at that boundary.
+ * `cosmeticFor(id)` is the one lookup. `null` renders a **refusal card** — the same shape as
+ * `pause.tsx`'s `pause-refusal` — with the `unknown-item` line from `purchaseMessage` and a
+ * working close, rather than crashing or drawing an empty modal. `economy.ts`'s header
+ * contemplates `/shop-item?item=banana` for exactly this reason: it is a state a tester reaches by
+ * deep link, not a defensive branch.
+ *
+ * One pre-existing oddity is rendered **honestly rather than papered over**: a deep link to
+ * `/shop-item?item=default` (or `?item=mascot`) shows `SOLD`, because `economy.ts#purchaseActionLabel`
+ * tests `price === null` before ownership. That is milestone 2's decision about an item with no
+ * shelf entry, not this milestone's to change; pressing it answers with the `sold-out` toast, which
+ * is true. The alternative — a button that reads `SOLD` and cannot be pressed — would be a dead
+ * control on a screen the player can actually reach.
+ *
+ * # The preview draws the real art
+ *
+ * `preview_image` draws the item's committed art, and `preview_button` (`A_PREVIEW`: "Button shows
+ * a preview of the skin") toggles it to **the skin as it will look in play**: a five-note strip,
+ * one `frameFor(id, noteType)` per `NOTE_TYPES` entry, with one short Reanimated emphasis on the
+ * swap. A toggle rather than a one-shot, with the eye lit while the strip is showing, so the
+ * control is reversible and its state is visible.
+ *
+ * The frame is read **by the cosmetic id directly**, and deliberately **not** through
+ * `atlasSkinFor`: `state/cosmetics.ts#ATLAS_SKIN_BY_COSMETIC` still maps `pastel` and `tropical`
+ * to `null`, so reading through it would give two of the four skins no preview at all — a purchase
+ * with no payoff, which is the lie the phase plan's risk 1 forbids. `shop.tsx:65-76` set exactly
+ * this precedent on the Shop's cards, and the two id tuples are the same four ids today.
+ *
+ * The clip-plus-fill technique below is `NoteSprite.tsx`'s private `FrameImage` re-derived (the
+ * installed Skia has no crop on the drawing path), and it is the **third** local copy —
+ * `NoteSprite.FrameImage` and `shop.tsx#SkinPreview` are the other two. Unifying them means
+ * editing `NoteSprite.tsx`, which is milestone 10's file, so the duplication is recorded here
+ * rather than taken.
+ *
+ * For a **partner** the art is `CHARACTERS[id]` from `@/render/characters/registry` — total over
+ * the catalogue by construction. A partner has no "in play" frame to show, so its second state is
+ * its own idle motion: the still drawing runs on a frozen clock (`useSharedValue(0)`, the
+ * mechanism `Pet.tsx` documents) and the eye swaps it onto the screen's live `useClock()`. That is
+ * the honest reading of "shows a preview of the skin" for a creature, and it is the one place this
+ * screen departs from the plan's prose.
+ *
+ * `useNoteSkinImage()` returns `null` for the first frames after mount; the preview draws without
+ * art rather than throwing (`shop.tsx:499` is the precedent), because a throw here would take the
+ * whole modal down for a picture.
+ *
+ * # The purchase, and all five outcomes
+ *
+ * The price button always calls `store.purchaseItem(id)` — including on an item the profile
+ * already owns — and answers with `purchaseMessage(outcome)`. That is the only reading in which
+ * every one of `PURCHASE_OUTCOME_KINDS` stays reachable **from the screen**, which is this
+ * milestone's stated gate:
+ *
+ * - `purchased` → the chime plays, the toast confirms, and the button re-renders into its owned
+ *   state from the store notification (no second navigation).
+ * - `insufficient` → the toast names both numbers ("need 10,000 · you have 123"); nothing is
+ *   deducted and the button stays pressable.
+ * - `already-owned` → the toast says so; the label has read `Equip` since the purchase landed.
+ *   The button does **not** equip: equipping is milestone 10's screen, and writing
+ *   `profile.equipped` from the Shop's pop-up would pre-empt its seam.
+ * - `sold-out` → a toast. Unreachable from a card that does not open, reachable by deep link
+ *   (`primary`, `partner-two`), and answered rather than crashed.
+ * - `unknown-item` → the refusal card above; the toast is never reached.
+ *
+ * # The chime is the one audio thing here, and it owns as little as possible
+ *
+ * `SFX['purchase-chime']` exists and had no consumer before this screen. The player is created
+ * **once per mount** and `remove()`d on unmount, because `createAudioPlayer` never releases itself
+ * (`useSongClock.ts:62`). It is started with `seekTo(0)` inside the press, because iOS will not
+ * begin an audio session before a gesture, and its gain is `settings.sfxVolume / 100`. It
+ * deliberately does **not** call `setAudioModeAsync`: that is global and `MenuBgmHost`'s loop is
+ * playing on this route (`menuBgm.ts` allowlists `/shop-item`), so changing the session here would
+ * disturb the music rather than duck it. If a device pass finds the two competing, the fix is
+ * milestone 11's, where the SFX players get their one owner.
+ *
+ * # Close, and what does not dismiss
+ *
+ * `close_button` and the hardware back both leave the pop-up; the navigator pops a modal on the
+ * Android back button, so this file adds no `BackHandler`. The close press is
+ * `router.canGoBack() ? router.back() : router.replace('/shop')` — the plan's prose says
+ * `router.back()`, but `economy.ts` explicitly allows a deep link straight to `/shop-item?item=…`,
+ * where there is no history to pop and a bare `back()` would strand the player. The scrim does
+ * **not** dismiss: the wireframe's only flow out is "X / close" (`08_skin_detail_popup.json`'s
+ * `flows`), and a dimmed backdrop that eats a tap is what `/pause` does too.
+ *
+ * # What this file does not do
+ *
+ * No equip and no write to `profile.equipped` (milestone 10). No `NoteSprite` prop and no
+ * `skinSkin` helper (milestone 10). No transition, press-depth or sweep animation (milestone 12) —
+ * the emphasis on the preview swap is the one motion the plan asks for here. No persistence
+ * (phase 7). The hatch-and-slash treatment is a **third** local copy of a drawing `shop.tsx` and
+ * Customization also need; moving it into `src/ui/components` is milestone 10's call, and
+ * duplicating it was the smaller cost than editing a shared component for a modal.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Canvas, Group, Image as SkiaImage, Path, useClock } from '@shopify/react-native-skia';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withTiming,
+  type SharedValue,
+} from 'react-native-reanimated';
+import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
+
+import { ATLAS_MAP, frameFor } from '@/assets/atlas';
+import { SFX } from '@/assets/registry';
+import { NOTE_TYPES, type AtlasFrame } from '@/assets/types';
+import { CHARACTERS } from '@/render/characters/registry';
+import { useNoteSkinImage } from '@/render/NoteSprite';
+import { cosmeticFor, titleFor, type CosmeticItem } from '@/state/cosmetics';
+import { purchaseActionLabel, purchaseMessage } from '@/state/economy';
+import type { ProfileState } from '@/state/profile';
+import { purchaseItem, snapshot, subscribe } from '@/state/store';
+import { IconButton, MenuCard, PillButton, Toast } from '@/ui/components';
+import { SKIN_DETAIL_LAYOUT, menuRect, type StageBox } from '@/ui/menuLayout';
+import { computeStageRect } from '@/ui/stageMetrics';
+import { colors, fonts, neon, radii } from '@/ui/theme';
+
+/* -------------------------------------------------------------------------- */
+/* The spec's typography, and the one touch target it does not give           */
+/* -------------------------------------------------------------------------- */
+
+/** `skin_name.style.font_size_px` — the spec's title size, in design px. */
+const SKIN_NAME_FONT_PX = 26;
+
+/** `flavor_text.style.font_size_px`. */
+const FLAVOR_FONT_PX = 18;
+
+/**
+ * Extra touch area around the close and preview buttons, in dp on every side.
+ *
+ * `close_button` is 2 % × 3 % of the canvas — about 13 × 12 dp at `scale ≈ 0.39` (an iPhone 15
+ * landscape stage) — which is far under the 44 dp guideline, and a tester will feel it. The drawn
+ * circle stays exactly on the wireframe rect; only the pressable's hit area grows. `IconButton`
+ * takes this as an optional prop (purely additive to milestone 1's kit, 0 for every existing
+ * caller) for the same reason `PillButton` has `hitSlopVertical`.
+ */
+const ICON_HIT_SLOP_DP = 16;
+
+/* -------------------------------------------------------------------------- */
+/* The route                                                                  */
+/* -------------------------------------------------------------------------- */
+
+export default function ShopItemRoute() {
+  /*
+   * The stage metrics, computed the way `DesignStage` computes them but without its opaque root —
+   * see the header. `computeStageRect` is pure, so this is the same arithmetic, not a second
+   * opinion about it.
+   */
+  const window = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const metrics = computeStageRect(window, insets);
+  const { canvas, scale } = metrics;
+
+  /*
+   * The item id, and nothing else, from the route. Everything the screen draws comes from the
+   * store and the catalogue; a param would be a snapshot frozen at navigation time, and the button
+   * has to change state *after* a purchase without a second navigation.
+   */
+  const params = useLocalSearchParams<{ item?: string }>();
+  const itemId = typeof params.item === 'string' ? params.item : '';
+
+  /*
+   * One store read. `store.ts` documents the `snapshot` name collision with `sessionStore`; this
+   * route needs only the profile store, and this is the documented `(subscribe, snapshot, snapshot)`
+   * shape `shop.tsx` also uses.
+   */
+  const app = useSyncExternalStore(subscribe, snapshot, snapshot);
+
+  /** The toast's line, or `null` for no toast. `Toast` unmounts on `null`. */
+  const [toast, setToast] = useState<string | null>(null);
+  /** Whether the preview is showing the item in use rather than its detail art. */
+  const [showingInPlay, setShowingInPlay] = useState(false);
+
+  /** The atlas sheet, decoded once for the preview. `null` for the first frames. */
+  const atlasImage = useNoteSkinImage();
+  /** The screen's clock, for a partner's idle motion when the preview is toggled on. */
+  const clock = useClock();
+  /** A clock that never advances — the still drawing a partner gets by default. */
+  const stillClock = useSharedValue(0);
+  /** The preview swap's one emphasis: 0 at rest, 1 at the peak of the pulse. */
+  const emphasis = useSharedValue(0);
+
+  /** Every wireframe rect, converted once per stage size. Children of the card are re-origined. */
+  const boxes = useMemo(() => {
+    const card = menuRect(SKIN_DETAIL_LAYOUT.modalCard, canvas, scale);
+    const flavor = local(menuRect(SKIN_DETAIL_LAYOUT.flavorText, canvas, scale), card);
+    const price = local(menuRect(SKIN_DETAIL_LAYOUT.priceButton, canvas, scale), card);
+
+    return {
+      card,
+      close: local(menuRect(SKIN_DETAIL_LAYOUT.closeButton, canvas, scale), card),
+      preview: local(menuRect(SKIN_DETAIL_LAYOUT.previewImage, canvas, scale), card),
+      name: local(menuRect(SKIN_DETAIL_LAYOUT.skinName, canvas, scale), card),
+      /*
+       * The one departure — see the header. Top and width are the wireframe's; the height runs to
+       * `price_button`'s own top edge, which is 5 % of the canvas rather than 3 %, and is what lets
+       * the catalogue's real copy read at the spec's 18 px over two lines.
+       */
+      flavor: { left: flavor.left, top: flavor.top, width: flavor.width, height: price.top - flavor.top },
+      price,
+      previewButton: local(menuRect(SKIN_DETAIL_LAYOUT.previewButton, canvas, scale), card),
+    } as const;
+  }, [canvas, scale]);
+
+  /* ------------------------------------------------------------------------ */
+  /* The purchase chime                                                        */
+  /* ------------------------------------------------------------------------ */
+
+  const chime = useRef<AudioPlayer | null>(null);
+
+  /*
+   * `settings.sfxVolume` is 0–100 and `AudioPlayer.volume` is 0–1, so the map is one division. A
+   * non-finite value reads as silence rather than as a blast — `menuBgmGain`'s reasoning, applied
+   * to the other slider; the shared home for this one is milestone 11's SFX owner.
+   */
+  const sfxGain = Number.isFinite(app.settings.sfxVolume)
+    ? Math.min(1, Math.max(0, app.settings.sfxVolume / 100))
+    : 0;
+
+  /*
+   * One player per mount, released on unmount. `createAudioPlayer` never releases itself
+   * (`useSongClock.ts`), so the cleanup is the load-bearing half. Nothing is created before the
+   * gesture rule allows it to be heard: creating the player is silent, and `play()` happens inside
+   * the press.
+   */
+  useEffect(() => {
+    let created: AudioPlayer | null = null;
+    try {
+      created = createAudioPlayer(SFX['purchase-chime']);
+      chime.current = created;
+    } catch (error: unknown) {
+      // A missing audio session must not cost the player the press they just made.
+      console.warn('[lyra] purchase chime could not be created', error);
+    }
+
+    return () => {
+      chime.current = null;
+      if (created === null) return;
+      try {
+        created.remove();
+      } catch {
+        // Already released — a native media-services reset can have taken it.
+      }
+    };
+  }, []);
+
+  // The SFX Volume row (milestone 11) changes the chime's gain live, like the BGM host's loop.
+  useEffect(() => {
+    if (chime.current === null) return;
+    try {
+      chime.current.volume = sfxGain;
+    } catch (error: unknown) {
+      console.warn('[lyra] purchase chime volume could not be applied', error);
+    }
+  }, [sfxGain]);
+
+  const playChime = useCallback(async () => {
+    const player = chime.current;
+    if (player === null) return;
+    try {
+      // `seekTo(0)` first: iOS needs the gesture that is still in progress, and a second purchase
+      // must restart the sound rather than finding it already at its end.
+      await player.seekTo(0);
+      player.play();
+    } catch (error: unknown) {
+      console.warn('[lyra] purchase chime did not play', error);
+    }
+  }, []);
+
+  /* ------------------------------------------------------------------------ */
+  /* The controls                                                              */
+  /* ------------------------------------------------------------------------ */
+
+  /**
+   * Buy, and say what happened.
+   *
+   * The outcome is passed straight to `purchaseMessage`, which is total over the five kinds, so
+   * this screen cannot word an outcome differently from the economy. Only `purchased` needs a
+   * branch of its own, and it is for the sound rather than for the words.
+   */
+  const buy = useCallback(() => {
+    const outcome = purchaseItem(itemId);
+    setToast(purchaseMessage(outcome));
+    if (outcome.kind === 'purchased') void playChime();
+  }, [itemId, playChime]);
+
+  /** Toggle the preview and pulse it once. A toggle, not a one-way button: the state is visible. */
+  const togglePreview = useCallback(() => {
+    setShowingInPlay(previous => !previous);
+    emphasis.value = withSequence(withTiming(1, { duration: 130 }), withTiming(0, { duration: 260 }));
+  }, [emphasis]);
+
+  const dismissToast = useCallback(() => setToast(null), []);
+
+  /**
+   * Leave the pop-up.
+   *
+   * `back()` when there is history (the Shop is under this modal, still mounted and still
+   * scrolled), and `replace('/shop')` when there is none — a deep link straight to `/shop-item`
+   * has nothing to pop, and a bare `back()` there leaves the player on a dead screen.
+   */
+  const close = useCallback(() => {
+    if (router.canGoBack()) {
+      router.back();
+      return;
+    }
+    router.replace('/shop');
+  }, []);
+
+  const item = cosmeticFor(itemId);
+
+  return (
+    <View style={styles.scrim}>
+      {/* The stage-sized centring child: `menuRect`'s numbers are stage px, so this is their frame. */}
+      <View style={{ width: metrics.stageWidth, height: metrics.stageHeight }}>
+        {item === null ? (
+          <RefusalCard
+            message={purchaseMessage({ kind: 'unknown-item', itemId })}
+            boxes={boxes}
+            scale={scale}
+            onClose={close}
+          />
+        ) : (
+          <SkinDetailCard
+            item={item}
+            profile={app.profile}
+            boxes={boxes}
+            scale={scale}
+            image={atlasImage}
+            clock={clock}
+            stillClock={stillClock}
+            emphasis={emphasis}
+            showingInPlay={showingInPlay}
+            onClose={close}
+            onBuy={buy}
+            onTogglePreview={togglePreview}
+          />
+        )}
+
+        {/* Bottom-centre inside the stage, so it sits above the letterbox rather than over it. */}
+        <Toast message={toast} onDismiss={dismissToast} scale={scale} testID="shop-item-toast" />
+      </View>
+    </View>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* The placed rects                                                           */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * A stage rect expressed **inside** an absolutely-positioned parent.
+ *
+ * `MenuCard`, `IconButton` and `PillButton` are all `position: 'absolute'`, and React Native
+ * measures an absolute child from its parent's own box — so a child placed with its *stage*
+ * `left`/`top` inside the card lands double-offset (`IconButton.tsx` records the trap for its
+ * circle, `shop.tsx:372` for its tabs). The size is unchanged; only the origin moves.
+ */
+function local(box: StageBox, parent: StageBox): StageBox {
+  return {
+    left: box.left - parent.left,
+    top: box.top - parent.top,
+    width: box.width,
+    height: box.height,
+  };
+}
+
+/** The card-local rects the two cards below share. */
+type CardBoxes = {
+  readonly card: StageBox;
+  readonly close: StageBox;
+  readonly preview: StageBox;
+  readonly name: StageBox;
+  readonly flavor: StageBox;
+  readonly price: StageBox;
+  readonly previewButton: StageBox;
+};
+
+/* -------------------------------------------------------------------------- */
+/* The card                                                                   */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The pop-up for a real catalogue item: preview, name, flavour, price, and the two round buttons.
+ *
+ * It holds no state and reads no store — the route owns both — so this is a drawing plus three
+ * callbacks. The branch it does contain is the preview's kind: a skin is drawn out of the atlas,
+ * a partner out of the character registry.
+ */
+function SkinDetailCard({
+  item,
+  profile,
+  boxes,
+  scale,
+  image,
+  clock,
+  stillClock,
+  emphasis,
+  showingInPlay,
+  onClose,
+  onBuy,
+  onTogglePreview,
+}: {
+  item: CosmeticItem;
+  profile: ProfileState;
+  boxes: CardBoxes;
+  scale: number;
+  image: ReturnType<typeof useNoteSkinImage>;
+  clock: SharedValue<number>;
+  stillClock: SharedValue<number>;
+  emphasis: SharedValue<number>;
+  showingInPlay: boolean;
+  onClose: () => void;
+  onBuy: () => void;
+  onTogglePreview: () => void;
+}) {
+  const name = titleFor(item.id);
+  /*
+   * The **same** function the Shop's cards label their price line with, so `5000`, `SOLD` and
+   * `Equip` cannot be worded two ways in one app. The *variant* is chosen from the item's own shelf
+   * state rather than by comparing the label to a string: the wording stays entirely the economy's,
+   * and this screen only decides whether the button is the one lit action or a quiet, still
+   * pressable ghost that answers with a toast.
+   */
+  const label = purchaseActionLabel(profile, item.kind, item.id);
+  const forSale = !item.soldOut && item.price !== null;
+
+  /*
+   * The spec's two sizes are design px, so they scale with the stage — but a clamped minimum alone
+   * would overflow the box it was given on a small stage, which is the trap `PillButton` names.
+   * Each therefore also tracks its own rect, and the smaller of the two wins.
+   */
+  const nameFont = Math.max(9, Math.min(SKIN_NAME_FONT_PX * scale, boxes.name.height * 0.62));
+  const flavorFont = Math.max(7, Math.min(FLAVOR_FONT_PX * scale, boxes.flavor.height / 2.8));
+
+  /** The one short emphasis: the preview dims a touch and swells as the strip arrives. */
+  const emphasisStyle = useAnimatedStyle(() => ({
+    opacity: 1 - emphasis.value * 0.35,
+    transform: [{ scale: 1 + emphasis.value * 0.05 }],
+  }));
+
+  return (
+    <MenuCard
+      rect={boxes.card}
+      cornerRadius={radii.modal * scale}
+      texture="grain"
+      testID="shop-item-card">
+      {/* ------------------------------------------------------------------ */}
+      {/* The preview                                                         */}
+      {/* ------------------------------------------------------------------ */}
+      <Animated.View
+        style={[styles.preview, boxes.preview, emphasisStyle]}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        testID="shop-item-preview">
+        <Canvas style={StyleSheet.absoluteFill} pointerEvents="none">
+          <PreviewArt
+            item={item}
+            image={image}
+            box={{ left: 0, top: 0, width: boxes.preview.width, height: boxes.preview.height }}
+            showingInPlay={showingInPlay}
+            clock={clock}
+            stillClock={stillClock}
+          />
+          {/* A SOLD item is drawn crossed out here too — the Shop's card treatment, and the only
+              honest way to show a shelf state on a screen reached by deep link. */}
+          {item.soldOut ? (
+            <SoldOutOverlay
+              box={{ left: 0, top: 0, width: boxes.preview.width, height: boxes.preview.height }}
+            />
+          ) : null}
+        </Canvas>
+      </Animated.View>
+
+      <Text
+        numberOfLines={1}
+        style={[styles.name, boxes.name, { fontSize: nameFont }]}>
+        {name}
+      </Text>
+
+      <Text
+        numberOfLines={2}
+        ellipsizeMode="tail"
+        accessibilityLabel={item.flavour}
+        style={[styles.flavor, boxes.flavor, { fontSize: flavorFont, lineHeight: flavorFont * 1.25 }]}>
+        {item.flavour}
+      </Text>
+
+      <PillButton
+        label={label}
+        variant={forSale ? 'primary' : 'ghost'}
+        glyph="coin"
+        rect={boxes.price}
+        scale={scale}
+        hitSlopVertical={8}
+        onPress={onBuy}
+        testID="shop-item-price"
+      />
+
+      <IconButton
+        glyph="eye"
+        rect={boxes.previewButton}
+        hitSlop={ICON_HIT_SLOP_DP}
+        highlighted={showingInPlay}
+        onPress={onTogglePreview}
+        accessibilityLabel={showingInPlay ? 'Show the detail art' : 'Show how it looks in use'}
+        testID="shop-item-previewButton"
+      />
+
+      <IconButton
+        glyph="x"
+        rect={boxes.close}
+        hitSlop={ICON_HIT_SLOP_DP}
+        onPress={onClose}
+        accessibilityLabel="Close and return to the Shop"
+        testID="shop-item-close"
+      />
+    </MenuCard>
+  );
+}
+
+/**
+ * The refusal: an id that is not in the catalogue.
+ *
+ * The same card, the same close button and no price button at all — a screen that says what
+ * happened and lets the player leave. `purchaseMessage`'s `unknown-item` line is the copy, so the
+ * words come from the economy like every other outcome's.
+ */
+function RefusalCard({
+  message,
+  boxes,
+  scale,
+  onClose,
+}: {
+  message: string;
+  boxes: CardBoxes;
+  scale: number;
+  onClose: () => void;
+}) {
+  return (
+    <MenuCard
+      rect={boxes.card}
+      cornerRadius={radii.modal * scale}
+      texture="grain"
+      testID="shop-item-refusal">
+      <Text style={[styles.refusalTitle, boxes.name, { fontSize: Math.max(9, boxes.name.height * 0.42) }]}>
+        Not in the shop
+      </Text>
+      <Text style={[styles.refusalBody, boxes.flavor, { fontSize: Math.max(7, boxes.flavor.height / 6) }]}>
+        {message}
+      </Text>
+
+      <IconButton
+        glyph="x"
+        rect={boxes.close}
+        hitSlop={ICON_HIT_SLOP_DP}
+        onPress={onClose}
+        accessibilityLabel="Close and return to the Shop"
+        testID="shop-item-close"
+      />
+    </MenuCard>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* The preview's art                                                          */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The preview area's contents, in **preview-local** coordinates (a `<Canvas>` positioned over the
+ * preview box starts its own drawing at 0,0).
+ *
+ * A skin draws its `tap` frame, or — when the eye is lit — the five `NOTE_TYPES` frames as a strip,
+ * which is the "as it will look in play" the plan asks for and the one claim a screenshot can
+ * falsify. A partner draws the character registry's component, still by default and idling when
+ * toggled on. Both come from real art: nothing here paints a stand-in shape.
+ */
+function PreviewArt({
+  item,
+  image,
+  box,
+  showingInPlay,
+  clock,
+  stillClock,
+}: {
+  item: CosmeticItem;
+  image: ReturnType<typeof useNoteSkinImage>;
+  box: StageBox;
+  showingInPlay: boolean;
+  clock: SharedValue<number>;
+  stillClock: SharedValue<number>;
+}) {
+  if (item.kind === 'partner') {
+    const Character = CHARACTERS[item.id];
+    return (
+      <Group transform={[{ translateX: box.left }, { translateY: box.top }]}>
+        <Character width={box.width} height={box.height} clock={showingInPlay ? clock : stillClock} />
+      </Group>
+    );
+  }
+
+  // `frameFor` is total over (SkinId, NoteType) by construction (`atlas.ts` validated every pair),
+  // and the id is read directly rather than through `atlasSkinFor` — see the header.
+  const frames = showingInPlay
+    ? NOTE_TYPES.map(noteType => frameFor(item.id, noteType))
+    : [frameFor(item.id, 'tap')];
+  const slot = box.width / frames.length;
+
+  return (
+    <Group>
+      {frames.map((frame, index) => (
+        <FrameTile
+          key={`${frame.x}:${frame.y}`}
+          image={image}
+          frame={frame}
+          box={{
+            left: box.left + index * slot,
+            top: box.top,
+            width: slot,
+            height: box.height,
+          }}
+        />
+      ))}
+    </Group>
+  );
+}
+
+/**
+ * One frame out of the atlas sheet, scaled uniformly into `box` and centred.
+ *
+ * `NoteSprite.tsx`'s clip-plus-fill, re-derived in this screen's pixel space: the installed Skia
+ * has no crop on the drawing path, so the frame is drawn by clipping to its box and filling that
+ * box with the whole sheet offset so the frame's source offset lands on the clip. `FrameImage`
+ * there is private and belongs to milestone 10's file, which is why the arithmetic is repeated
+ * rather than borrowed (the third copy — see the header).
+ */
+function FrameTile({
+  image,
+  frame,
+  box,
+}: {
+  image: ReturnType<typeof useNoteSkinImage>;
+  frame: AtlasFrame;
+  box: StageBox;
+}) {
+  // The first frames after mount have no decoded sheet. Art-less is the honest state; a throw here
+  // would take the whole modal down for a picture.
+  if (image === null) return null;
+
+  const fit = Math.min(box.width / frame.w, box.height / frame.h);
+  const width = frame.w * fit;
+  const height = frame.h * fit;
+  const left = box.left + (box.width - width) / 2;
+  const top = box.top + (box.height - height) / 2;
+
+  return (
+    <Group clip={{ x: left, y: top, width, height }}>
+      <SkiaImage
+        image={image}
+        x={left - frame.x * fit}
+        y={top - frame.y * fit}
+        width={ATLAS_MAP.width * fit}
+        height={ATLAS_MAP.height * fit}
+        fit="fill"
+      />
+    </Group>
+  );
+}
+
+/**
+ * The sold-out treatment: a diagonal hatch and one slash across the preview.
+ *
+ * `07_shop.json`'s `render_style` and `10_customization_menu.json`'s `A_GREYED` both ask for
+ * "hatched/crossed out", and this screen reaches the same two items by deep link, so it draws the
+ * same picture. Nothing here needs a press: the price button still answers with a toast.
+ */
+function SoldOutOverlay({ box }: { box: StageBox }) {
+  const step = box.width / 5;
+  const hatch: string[] = [];
+
+  for (let offset = -box.height; offset < box.width; offset += step) {
+    hatch.push(
+      `M ${box.left + offset} ${box.top + box.height} L ${box.left + offset + box.height} ${box.top}`,
+    );
+  }
+
+  return (
+    <Group>
+      <Group clip={{ x: box.left, y: box.top, width: box.width, height: box.height }}>
+        {hatch.map(path => (
+          <Path key={path} path={path} style="stroke" strokeWidth={1.5} color={neon.edgeDim} />
+        ))}
+      </Group>
+      <Path
+        path={`M ${box.left} ${box.top} L ${box.left + box.width} ${box.top + box.height}`}
+        style="stroke"
+        strokeWidth={2.5}
+        strokeCap="round"
+        color={neon.edgeDim}
+      />
+    </Group>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Styles                                                                     */
+/* -------------------------------------------------------------------------- */
+
+const styles = StyleSheet.create({
+  /**
+   * The dimmed Shop behind the card, full-window rather than stage-sized: the letterbox margins
+   * must dim with the stage, or the modal reads as a bright rectangle inside a bright frame.
+   * `neon.scrim` is the token minted for `08_skin_detail_popup.json`'s "dimmed" background.
+   */
+  scrim: {
+    ...StyleSheet.absoluteFill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: neon.scrim,
+  },
+  preview: {
+    position: 'absolute',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: neon.edgeDim,
+    borderRadius: 4,
+    overflow: 'hidden',
+    backgroundColor: 'rgba(11, 11, 18, 0.55)',
+  },
+  name: {
+    position: 'absolute',
+    color: colors.textPrimary,
+    letterSpacing: 0.8,
+    textAlign: 'center',
+    includeFontPadding: false,
+  },
+  flavor: {
+    position: 'absolute',
+    color: colors.textSecondary,
+    textAlign: 'center',
+    includeFontPadding: false,
+  },
+  refusalTitle: {
+    position: 'absolute',
+    color: colors.textPrimary,
+    letterSpacing: 0.8,
+    textAlign: 'center',
+    includeFontPadding: false,
+  },
+  refusalBody: {
+    position: 'absolute',
+    color: colors.textSecondary,
+    textAlign: 'center',
+    includeFontPadding: false,
+    fontFamily: fonts.mono,
+  },
+});

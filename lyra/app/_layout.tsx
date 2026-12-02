@@ -49,11 +49,26 @@ export default function RootLayout() {
        * no system back gesture on `/game` — is paid by milestone 7's Quit in the pause
        * menu.
        *
-       * `/pause` is the phase's one `transparentModal` (§5.2's route list): the gameplay
+       * `/pause` is the phase's first `transparentModal` (§5.2's route list): the gameplay
        * screen stays mounted underneath, so the audio position and the clock's anchor
        * survive the menu. `gestureEnabled: false` there is not cosmetic — a
        * swipe-dismissed pause menu would leave a paused, visible game with no way back to
        * the menu, because `/game` has no back gesture either.
+       *
+       * `/shop-item` is the second, and it is the milestone-9 Skin Detail pop-up. The Shop
+       * staying **mounted** under it is the feature rather than a side effect (phase-6 plan
+       * decision 4, risk 8): a purchase notifies the profile store, both of the Shop's coin
+       * pills re-render from that one read, and the scroll position is never rebuilt because
+       * the screen was never unmounted. `gestureEnabled: false` is here for `/pause`'s
+       * reason: a swipe-dismissed pop-up would be a modal that vanished without the player
+       * pressing X, and the wireframe's only drawn way out is `close_button`
+       * (`08_skin_detail_popup.json`'s `flows`: `skin_detail_popup → shop, trigger: X /
+       * close`). The X in the pop-up and the hardware back both leave it; a fade out is the
+       * whole transition until milestone 12 owns motion.
+       *
+       * The menu loop needs no work for either: `MenuBgmHost` is outside the `Stack`, and
+       * `menuBgm.ts#MENU_BGM_ROUTES` already allowlists `/shop-item`, so the music simply
+       * continues under the pop-up without restarting.
        *
        * `/select` and `/results` need no options: they are ordinary push/replace targets.
        */}
@@ -61,6 +76,16 @@ export default function RootLayout() {
         <Stack.Screen name="game" options={{ gestureEnabled: false }} />
         <Stack.Screen
           name="pause"
+          options={{
+            presentation: 'transparentModal',
+            animation: 'fade',
+            headerShown: false,
+            gestureEnabled: false,
+          }}
+        />
+        {/* The Shop's Skin Detail pop-up — milestone 9. A second fade-over modal; see above. */}
+        <Stack.Screen
+          name="shop-item"
           options={{
             presentation: 'transparentModal',
             animation: 'fade',
