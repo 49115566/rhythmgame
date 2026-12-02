@@ -208,6 +208,12 @@ export type GameplayStamp = 'clear' | 'fullCombo' | 'allPerfect' | 'failed';
  * downgraded a tier if contact is dropped), and `wireframes/02_results_screen.json`
  * draws those counts, so a card that does not add up would be visible.
  *
+ * `noteCount` is **notes resolved**, not the chart's length. A cleared run resolves
+ * every note; a failed one stops at the note that emptied the health bar, and the
+ * notes that never flew by are not counted as misses (the bug-fix pass changed
+ * this — see `session.ts#fail`). So the card describes the portion of the chart the
+ * player actually reached, and its five rows always add up to `noteCount`.
+ *
  * `accuracy` is `0–1`, not a percentage; formatting is the screen's job. `grade`
  * and `stamp` are computed by `scoring.ts` (milestone 4), not by the screen.
  * `finishedAtMs` is epoch ms, for the card's date line — named `finishedAtMs`
@@ -223,7 +229,7 @@ export type GameplayResult = {
   stamp: GameplayStamp;
   judgementCounts: Record<Judgement, number>;
   maxCombo: number;
-  /** Total notes judged. `judgementCounts` must sum to this. */
+  /** Notes resolved. `judgementCounts` must sum to this. */
   noteCount: number;
   outcome: GameplayOutcome;
   /** When the run finished, epoch ms — the results card's date line. */

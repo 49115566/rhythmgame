@@ -21,9 +21,11 @@
  *
  * # Why `result()` is read unsubscribed, and why the profile is not
  *
- * `/(game)` records the card with `recordResult` immediately before it navigates here, and the store
- * keeps the **first** card — so the card cannot change under a mounted screen, and a subscription
- * would be a subscription to nothing. The profile and the settings *can* change while this screen is
+ * `/(game)` records the card with `recordResult` immediately before it navigates here, and the
+ * store keeps the **first card of the current run** — a token minted when that run began scopes the
+ * slot, so beginning the next run clears it and a stale handoff is refused. The card therefore
+ * cannot change under a mounted screen, and a subscription would be a subscription to nothing.
+ * The profile and the settings *can* change while this screen is
  * up (milestone 6's `SaveHost` hydrates, a coin moves, the mascot row is toggled), so those are read
  * through the one `useSyncExternalStore(subscribe, snapshot, snapshot)` triple, with
  * `import * as profileStore` as `store.ts`'s header prescribes for the `snapshot` name collision.

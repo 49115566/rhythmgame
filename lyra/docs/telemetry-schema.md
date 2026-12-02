@@ -476,7 +476,7 @@ this array entry and the `run` event — and they carry the same two values by c
 | `runs[].result.judgementCounts.bad`, `events[].result.judgementCounts.bad` | number | notes | `Bad`. |
 | `runs[].result.judgementCounts.miss`, `events[].result.judgementCounts.miss` | number | notes | `Miss`. |
 | `runs[].result.maxCombo`, `events[].result.maxCombo` | number | notes | The longest unbroken run of non-miss judgements. |
-| `runs[].result.noteCount`, `events[].result.noteCount` | number | notes | Total notes judged. `judgementCounts` must sum to this. |
+| `runs[].result.noteCount`, `events[].result.noteCount` | number | notes | Notes **resolved**. `judgementCounts` must sum to this. A cleared run resolves the whole chart; a failed run stops at the note that emptied the health bar, so this is smaller than the chart's length and the card describes the portion the player reached. |
 | `runs[].result.outcome`, `events[].result.outcome` | string | — | `cleared` (the song finished), `failed` (health reached zero), `quit` (left from the pause menu). |
 | `runs[].result.finishedAtMs`, `events[].result.finishedAtMs` | number | epoch ms | When the run finished, for the card's date line. Wall clock. |
 

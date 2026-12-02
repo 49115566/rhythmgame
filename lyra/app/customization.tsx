@@ -28,8 +28,8 @@
  *    otherwise buying Pip and equipping it makes the mascot unreachable from the only screen that
  *    equips. So the row carries mascot + Pip + Vesper at the spec's own card size and 12.5 %
  *    pitch, and the third card's box is derived in `partnerCards` below. The catalogue's order is
- *    `[mascot, partner-one, partner-two]`, so the third slot is Vesper — the SOLD creature — and
- *    that is stated rather than shuffled: reordering the catalogue to put it second would edit
+ *    `[mascot, partner-one, partner-two]`, so the third slot is Vesper — the bug-shaped partner —
+ *    and that is stated rather than shuffled: reordering the catalogue to put it second would edit
  *    `state/cosmetics.ts` and its test for a drawing choice.
  * 2. **The back affordance.** The `flows` list requires `customization_menu → home_menu` on
  *    "back/close" and the wireframe draws no such control, so one is added: a `house` glyph at
@@ -41,12 +41,16 @@
  * # `(Not Owned)` and the locked rect names
  *
  * `skinPastelLocked` / `skinTropicalLocked` / `partnerTwoLocked` are the table's names for the
- * wireframe's *first-launch* picture: the spec draws Pastel and Tropical hatched and captured
+ * wireframe's *first-launch* picture: the spec draws Pastel and Tropical hatched and captioned
  * "(Not Owned)", and Vesper "hatched, crossed out, and locked". **The screen does not trust those
  * names for the live state.** Whether a card is hatched is decided from `profile.ownedSkins` /
  * `profile.ownedPartners` at render time, so buying Pastel and returning here draws it owned,
  * pressable and selectable on the same rect the spec calls locked. The rect is a position; the
  * ownership is a fact about the store, and only one of the two may be baked in.
+ *
+ * That is also why Vesper reads **Not Owned** here rather than SOLD: it is a shelf item now
+ * (`state/cosmetics.ts` records the deviation), so the honest caption is the one every other
+ * unowned card uses, and pressing it points at the Shop.
  *
  * # One store read, one writer, and the words come from the economy
  *
@@ -441,19 +445,20 @@ function CustomizationScreen({ metrics }: { metrics: StageMetrics }) {
 
           {/*
             * The way back to Home, which the spec's `flows` require and its sketch does not draw.
-            * `canGoBack` first so a deep link straight to `/customization` does not strand the
-            * player on a screen with nothing to pop — `shop-item.tsx` records the same shape.
+            *
+            * The glyph is a **house**, and it now goes to the house: `replace('/home')`, always.
+            * It used to try `back()` first, which made the one control on the screen that draws a
+            * home symbol behave like a browser back button — from `/shop` it went to `/shop`, from
+            * a deep-linked `/customization` it went to Home only by fallback. The report was
+            * exactly that mismatch, and a house that means "wherever you came from" is a lie the
+            * icon cannot tell. `replace` rather than `push` for `app/select.tsx`'s recorded reason:
+            * Home is a destination, not a step, and pushing it would stack a second `/home` under
+            * a later back gesture.
             */}
           <IconButton
             glyph="house"
             rect={boxes.back}
-            onPress={() => {
-              if (router.canGoBack()) {
-                router.back();
-                return;
-              }
-              router.replace('/home');
-            }}
+            onPress={() => router.replace('/home')}
             accessibilityLabel="Back to the Home menu"
             testID="customization-back"
           />
@@ -710,18 +715,19 @@ function roundedRingPath(width: number, height: number, radius: number): string 
 /* -------------------------------------------------------------------------- */
 
 /**
- * One of the three partner cards: the creature, its name, and the `(Not Owned)` caption or the
- * SOLD treatment.
+ * One of the three partner cards: the creature, its name, and the `(Not Owned)` caption.
  *
  * The wireframe draws no partner labels (`label: null` twice, "No partner names are written in
  * this sketch"), but the catalogue has titles and a screen whose three cards are three wordless
  * creatures cannot say which is equipped. So the title is drawn from `titleFor(id)` — the
  * catalogue's own copy, not a literal here — and the deviation is recorded with the third card's.
  *
- * Vesper is drawn `muted` on a **frozen clock**, exactly as `shop.tsx` draws its SOLD card: a
+ * A **SOLD** card is drawn `muted` on a **frozen clock**, exactly as `shop.tsx` draws its own: a
  * hatched card that also breathes pulls the eye toward something that cannot be pressed.
- * `PartnerTwo.tsx` hands that choice to the screen. It is still pressable — `economy.ts` refuses it
- * — so the refusal reaches a player as words rather than as a dead card.
+ * `PartnerTwo.tsx` hands that choice to the screen. No partner is SOLD any more (Vesper is a shelf
+ * item — see `state/cosmetics.ts`), so every partner card currently idles in colour; the branch is
+ * kept because it is generic, and because it is the treatment the sketch draws. Every card stays
+ * pressable either way, so a refusal reaches a player as words rather than as a dead card.
  */
 function PartnerCard({
   box,

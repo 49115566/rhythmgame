@@ -45,6 +45,23 @@
  * in `SHOP_SKIN_ORDER` / `SHOP_PARTNER_ORDER`. A `price: null` item is not purchasable; a
  * `soldOut` item is drawn hatched and crossed out and is refused with a named outcome.
  *
+ * # Vesper is for sale, and this is a recorded departure from the sketch
+ *
+ * `07_shop.json` draws `partner_two` `SOLD` with a slash across the preview. Kept literally, that
+ * made the partner **unreachable from both directions at once**: the shop refused it as `sold-out`,
+ * and `INITIAL_OWNED_PARTNERS` did not contain it, so Customization could only ever answer
+ * "not owned". The screen showed a creature with no route to ever having it — a bug report, not a
+ * shop.
+ *
+ * So Vesper is a shelf item at **10,000 coins**, the price the sketch prints on the partner beside
+ * it and the price the phase-6 plan's economy table budgets for the second partner. `SHOP_PARTNER_
+ * ORDER` still holds both partners in the wireframe's order and the catalogue still freezes
+ * everything, so the only thing that changed is a state. `docs/wireframe-mapping.md` records the
+ * deviation, and `cosmetics.test.ts` no longer reads that one card's `SOLD` back off the spec.
+ *
+ * Primary stays SOLD, deliberately, because there the sketch and the build agree: it is owned at
+ * first launch, so its card is a tombstone for something the player already has.
+ *
  * # The orders are the wireframes', and one of them is a recorded deviation
  *
  * `SHOP_SKIN_ORDER` is `07_shop.json`'s three cards left to right (Pastel, Tropical, Primary);
@@ -195,8 +212,9 @@ export const CATALOGUE: Readonly<Record<ItemId, CosmeticItem>> = Object.freeze({
     id: 'partner-two',
     kind: 'partner',
     title: 'Vesper',
-    price: null,
-    soldOut: true,
+    // A shelf item, not a tombstone — see the header's "Vesper is for sale" section.
+    price: 10000,
+    soldOut: false,
     flavour: 'Wings too small, legs too many. Declines to be explained.',
   }),
 } satisfies Record<ItemId, CosmeticItem>);
@@ -212,7 +230,7 @@ export const SHOP_SKIN_ORDER: readonly CosmeticSkinId[] = Object.freeze([
   'primary',
 ]);
 
-/** `07_shop.json#partners_grid`: Partner One, then the SOLD Partner Two. */
+/** `07_shop.json#partners_grid`: Partner One, then Partner Two — both for sale. */
 export const SHOP_PARTNER_ORDER: readonly CosmeticPartnerId[] = Object.freeze([
   'partner-one',
   'partner-two',

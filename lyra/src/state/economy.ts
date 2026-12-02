@@ -251,6 +251,11 @@ export function purchaseMessage(outcome: PurchaseOutcome): string {
  * `null` rather than a "Equipped" message because a successful equip is visible on the screen that
  * did it (the card becomes selected, and Home's mascot changes) — a toast for it would be a second
  * confirmation of something already confirmed. A refusal is the invisible one and needs words.
+ *
+ * The Shop's pop-up is the one caller for which that reasoning does not hold: it has no ring to
+ * move and its label reads `Equip` either way, so a silent success there would look exactly like
+ * the button doing nothing. That screen uses {@link equipConfirmationMessage} instead, and this
+ * function stays the one place the refusals are worded.
  */
 export function equipMessage(result: EquipResult): string | null {
   if (result.ok) return null;
@@ -260,11 +265,40 @@ export function equipMessage(result: EquipResult): string | null {
 }
 
 /**
+ * The line for the Shop pop-up's `Equip` press: a confirmation on success, `equipMessage`'s line
+ * on a refusal.
+ *
+ * The pop-up has no selected-state ring and its button keeps its `Equip` label after the press, so
+ * the toast is the **only** evidence that anything happened — see {@link equipMessage}'s note on
+ * why a screen with a visible ring passes `null` instead. The refusal half is delegated rather
+ * than reworded, so the two screens cannot disagree about why an equip failed.
+ *
+ * `title` is the catalogue's own name for the item, so the confirmation cannot call it something
+ * the Shop does not.
+ */
+export function equipConfirmationMessage(result: EquipResult, title: string): string {
+  if (!result.ok) return equipMessage(result) ?? 'That item could not be equipped.';
+  return `${title} equipped.`;
+}
+
+/**
  * The confirm button's label for an item, given what the profile already owns.
  *
  * The pop-up's `price_button` reads `5000` for an unowned item (the wireframe's own text) and has
  * to say something else for an owned one, or the button offers to sell a second copy. One function
  * so the Shop's card and the pop-up's button cannot word it differently.
+ *
+ * # Ownership is checked before the shelf state, except for a SOLD card
+ *
+ * The order used to be "SOLD or no price → `SOLD`", which made **Default and Mascot** read `SOLD`
+ * on a deep link even though the player owns them and they are on no shelf at all — the same
+ * label-lies-about-the-action defect as the pop-up's `Equip` button, one row over. So:
+ *
+ * 1. a SOLD card says `SOLD` even when owned (`primary` is both — the shelf card is what that word
+ *    describes, and the card does not open);
+ * 2. an owned item says `Equip`, which is what the press now does for both pop-up and shelf;
+ * 3. an unowned, unpriced item says `SOLD` — nothing to buy, and no shelf entry to buy it from
+ *    (unreachable today: both such items are owned at first launch).
  */
 export function purchaseActionLabel(
   profile: ProfileState,
@@ -272,7 +306,8 @@ export function purchaseActionLabel(
   id: ItemId,
 ): string {
   const item = cosmeticFor(id);
-  if (item === null || item.soldOut || item.price === null) return 'SOLD';
+  if (item === null || item.soldOut) return 'SOLD';
   if (owns(profile, kind, id)) return 'Equip';
+  if (item.price === null) return 'SOLD';
   return formatScore(item.price);
 }

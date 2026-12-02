@@ -20,8 +20,8 @@
  * |---|---|---|
  * | pause | HUD button, or a stall | `pause(state)`, `player.pause()`, open `/pause` |
  * | resume | `/pause` → Resume | `resume(state)`, `player.play()`, wait for a fresh sample |
- * | restart | `/pause` → Restart | `endSession('restart')` → remount with a new player |
- * | quit | `/pause` → Quit | `endSession('quit')` → `/select` |
+ * | restart | `/pause` → Restart, or the in-song Restart | pause the player, `endSession('restart')` → remount with a new player |
+ * | quit | `/pause` → Quit, or the in-song Back | pause the player, `endSession('quit')` → `/select` |
  * | handoff | cleared + outro elapsed, or failed | `endSession('handoff')` → `/results` |
  *
  * Every one of them goes through `session.ts#endSession`, which is the milestone's "one
@@ -29,6 +29,12 @@
  * property of the code rather than a hope. The `remove()` itself is not here — it is
  * `useSongClock`'s unmount cleanup, and it runs exactly once because the route leaves the
  * screen (quit/handoff) or remounts it (restart) rather than calling anything itself.
+ *
+ * **Both audio-stopping exits pause before they navigate or remount.** The cleanup releases the
+ * player, but release is not the same instant as the navigation: the reported "the old song keeps
+ * playing" came from relying on that gap. The in-song Back used to only clear the priming flag —
+ * which re-drew the "tap to start" card over a still-running song — and now takes the quit path to
+ * Song Select like the pause menu's Quit.
  *
  * # Restart is a remount, and that is not laziness
  *
@@ -190,7 +196,7 @@ import { formatScore } from '@/game/handoff';
 import { appStateOf, interruptionFor, type InterruptionAppState, type PauseReason } from '@/game/interruptions';
 import { loadPlayableSong, MissingChartError, type LoadedSong } from '@/game/playable';
 import { advanceTo, endSession, input, pause, resume, rowCount, start, type GameplayState } from '@/game/session';
-import { clearRun, clearResult, pending, publish, recordResult, recordReward, subscribe, take } from '@/game/sessionStore';
+import { beginRun, clearRun, pending, publish, recordResult, recordReward, subscribe, take } from '@/game/sessionStore';
 import { NOTE_SPEED_DEFAULT, judgementWindowsFor, travelMsFor } from '@/game/tuning';
 import type { Judgement, NoteInstance } from '@/game/types';
 import { useSongClock, type ClockIngestObservation } from '@/game/useSongClock';
@@ -464,8 +470,6 @@ function Playable({
     setGeneration(previous => previous + 1);
   }, [diagnostics]);
 
-  const stop = useCallback(() => setArmed(false), []);
-
   if (!armed) {
     return <Priming song={song} metrics={metrics} onPrime={prime} />;
   }
@@ -478,7 +482,6 @@ function Playable({
       metrics={metrics}
       diagnostics={diagnostics}
       onRestart={restart}
-      onStop={stop}
     />
   );
 }
@@ -496,14 +499,12 @@ function GameSession({
   metrics,
   diagnostics,
   onRestart,
-  onStop,
 }: {
   song: LoadedSong;
   layout: GameplayLayout;
   metrics: StageMetrics;
   diagnostics: SessionDiagnostics;
   onRestart: () => void;
-  onStop: () => void;
 }) {
   /*
    * Keep the screen awake for the whole time this component is mounted.
@@ -758,12 +759,26 @@ function GameSession({
    *
    * `null` is accepted because `hapticCueForNote` returns it for a miss and a bad (a note that was
    * not hit has nothing to confirm), so a call site can pass the lookup's result straight in.
+   *
+   * # Instrumented, because "never felt in the app" cannot be answered from the code (bug-fix pass)
+   *
+   * The wiring here reads correct end to end, so the reported "haptics worked in the spike but never
+   * during the app" is a question for a device. Each cue therefore records which link it reached in
+   * the diagnostics accumulator — `gated` when the toggle refused it, `fired` when it reached the
+   * native call, `failed` when the call threw or rejected — and the long-press overlay prints the
+   * three counts. That is instrumentation rather than a change: no threshold, no audio-session
+   * edit, and no speculative "fix" for a cause nobody has measured. See
+   * `docs/device-testing.md` §13.7 for the walk that reads it.
    */
   const fireCue = useCallback((cue: HapticCue | null) => {
     if (cue === null) return;
-    if (!shouldFireHaptic(profileSnapshot().settings)) return;
-    fireHaptic(cue);
-  }, []);
+    if (!shouldFireHaptic(profileSnapshot().settings)) {
+      diagnostics.observeHaptic('gated');
+      return;
+    }
+    diagnostics.observeHaptic('fired');
+    fireHaptic(cue, () => diagnostics.observeHaptic('failed'));
+  }, [diagnostics]);
 
   useEffect(() => {
     if (lastJudgedIndex === undefined || lastJudgement === undefined) return;
@@ -1043,14 +1058,22 @@ function GameSession({
    * refusal rather than a stale menu). The card is deliberately *not* cleared:
    * `clearRun` leaves it, because `/results` is about to read it.
    *
-   * The card **is** cleared on the way in (`clearResult`), and that is the other half of one
-   * rule: "exactly one card" is a guarantee about a run, not about an app session. Without it
-   * a second song would find the first song's card — and its reward — still in the slot, the
-   * handoff below would decline to record, and the player would be left on a finished
-   * playfield. The unmount still leaves both alone, for the reason above.
+   * The card **is** cleared on the way in, and that is the other half of one rule: "exactly one
+   * card" is a guarantee about a run, not about an app session. Without it a second song would find
+   * the first song's card — and its reward — still in the slot, the handoff below would decline to
+   * record, and the player would be left on a finished playfield. The unmount still leaves both
+   * alone, for the reason above.
+   *
+   * `beginRun()` does the clearing and hands back **this run's token**. The token is what the
+   * handoff passes to `recordResult`, so the slot is scoped to this run rather than to "whatever
+   * arrived first" — the reported "the results screen only shows the first song's results" was a
+   * second run whose handoff found the first run's card still in place and was refused as a
+   * duplicate. With a token, a stale handoff is refused and this run's is always accepted, and the
+   * clearing travels with the minting instead of depending on this effect having run.
    */
+  const runTokenRef = useRef<number | null>(null);
   useEffect(() => {
-    clearResult();
+    runTokenRef.current = beginRun();
     return clearRun;
   }, []);
 
@@ -1535,6 +1558,28 @@ function GameSession({
   }, [stalled, openPauseMenu, overlayOpen, calibrating]);
 
   /**
+   * Leave for Song Select, stopping the audio first.
+   *
+   * The in-song **back** control and the playback-failure card both use this, and so does the
+   * pause menu's Quit (`quitRun` below). Before the bug-fix pass, back only cleared the priming
+   * flag — which re-drew the "tap to start" card and left the old audio running underneath it,
+   * the reported "the back button brings you to the screen where it waits for you to tap to
+   * start". Song Select is where the run came from and where a player who backs out wants to be.
+   *
+   * Pausing before the `replace` is the same ordering `quitRun` already uses, and for the same
+   * reason: the unmount releases the player, but release is not the same instant as the
+   * navigation, and a song still audible over the next screen is exactly the reported defect.
+   */
+  const leaveToSelect = useCallback(() => {
+    try {
+      clock.player.pause();
+    } catch {
+      // The unmount below is what releases the player; a failed pause changes nothing.
+    }
+    router.replace('/select');
+  }, [clock.player]);
+
+  /**
    * Leave the screen entirely — the Quit path.
    *
    * `endSession('quit')` produces no card by rule, so there is nothing to publish; all this
@@ -1555,14 +1600,9 @@ function GameSession({
   const quitRun = useCallback(
     (ended: ReturnType<typeof endSession>) => {
       if (ended.next !== 'select') return;
-      try {
-        clock.player.pause();
-      } catch {
-        // The unmount below is what releases the player; a failed pause changes nothing.
-      }
-      router.replace('/select');
+      leaveToSelect();
     },
-    [clock.player],
+    [leaveToSelect],
   );
 
   /**
@@ -1600,6 +1640,21 @@ function GameSession({
 
     if (command === 'restart') {
       const ended = endSession(state, 'restart');
+      /*
+       * Stop the old audio **before** the remount, rather than relying on the old mount's cleanup.
+       *
+       * This is the reported "restart does not stop the old song before starting it up from the
+       * beginning again". The remount does release the old player, but release is not the same
+       * instant as the new mount's `play()`: between the generation bump and the cleanup there is
+       * a window in which the old player is still running, and any interruption that delays the
+       * cleanup leaves two songs audible at once. Pausing here is idempotent and costs nothing
+       * when the cleanup was already going to run.
+       */
+      try {
+        clock.player.pause();
+      } catch {
+        // The remount's cleanup still releases it; a failed pause changes nothing.
+      }
       // The remount (not a seek) is the restart: a new player seeks to 0 in its start effect,
       // and the old one is released by the *old* mount's cleanup — which is the one
       // `player.remove()` this milestone is allowed. `ended.next` is what says the destination
@@ -1609,7 +1664,7 @@ function GameSession({
     }
 
     quitRun(endSession(state, 'quit'));
-  }, [isFocused, pendingCommand, state, resumeRun, onRestart, quitRun]);
+  }, [isFocused, pendingCommand, state, resumeRun, onRestart, quitRun, clock.player]);
 
   /*
    * The results handoff.
@@ -1641,7 +1696,7 @@ function GameSession({
     const ended = endSession(state, 'handoff', Date.now());
     if (ended.result === null) return;
 
-    if (!recordResult(ended.result)) return;
+    if (!recordResult(ended.result, runTokenRef.current ?? undefined)) return;
     handoffRef.current = true;
     // The reward is hoisted so the run's own income can be logged beside the award it was paid
     // from: `RunEntry.coins` is `RunReward.coinsFromRun` (the run's own income, not the mission
@@ -1899,23 +1954,29 @@ function GameSession({
               cannot advance without an audio position, so this is a refusal rather than a pause.
             </Text>
             <View style={styles.cardRow}>
-              <DebugButton label="back" onPress={onStop} />
+              <DebugButton label="back" onPress={leaveToSelect} />
             </View>
           </View>
         </View>
       ) : null}
 
       {/*
-       * A development affordance, not a game control, and after milestone 7 it is genuinely
-       * redundant — the pause menu's Restart and Quit are the game's own exits. It is kept
-       * because it is the only way out of a run whose *audio* never started (where `/pause`
-       * would open over nothing) and because phase 3's tuning session wants a one-tap restart
-       * without two menu presses. It sits bottom-left, outside the playfield and clear of every
+       * The in-song convenience controls, bottom-left, outside the playfield and clear of every
        * hit radius.
+       *
+       * **`back` leaves for Song Select**, which is where the run came from and where a player
+       * backing out of a song wants to be. It used to clear the priming flag, which re-drew the
+       * "tap to start" card over the still-running song — the reported "the back button brings you
+       * to the screen where it waits for you to tap to start", and half of "the old song keeps
+       * playing". It goes through the same `leaveToSelect` the pause menu's Quit uses, so the
+       * audio is stopped and exactly one navigation happens.
+       *
+       * **`restart`** is the pause menu's Restart without the two menu presses, and it goes
+       * through `onRestart` so the run is re-keyed and replayed from the top.
        */}
       <View style={styles.debugRow} pointerEvents="box-none">
         <DebugButton label="restart" onPress={onRestart} />
-        <DebugButton label="back" onPress={onStop} />
+        <DebugButton label="back" onPress={leaveToSelect} />
       </View>
     </View>
   );

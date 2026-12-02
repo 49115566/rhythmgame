@@ -108,15 +108,35 @@ describe('the catalogue', () => {
     });
   });
 
-  test('the partner shelf is 07_shop.json’s two cards, at its prices', () => {
+  test('the partner shelf is 07_shop.json’s two cards, with Vesper priced by the recorded deviation', () => {
+    /*
+     * The sketch draws `partner_two` SOLD, and this build sells it. That is the one shelf cell
+     * where the catalogue deliberately disagrees with the wireframe, and the reason is written in
+     * `cosmetics.ts`'s header: kept SOLD **and** unowned, the partner is unreachable from both the
+     * Shop and Customization, which is the reported defect. So the card's *order* is still the
+     * sketch's and its *price* is the sketch's own partner price — only its state is the build's.
+     *
+     * Written as an explicit exception rather than a skip: a second disagreement appearing here
+     * fails the loop, which is what keeps "one recorded deviation" a fact rather than a claim.
+     */
     const cards = grid('partners_grid');
     assert.equal(SHOP_PARTNER_ORDER.length, cards.length, 'the shop draws a different number of partners');
+
+    const DEVIATION = 'partner-two';
 
     SHOP_PARTNER_ORDER.forEach((id, index) => {
       const card = cards[index];
       assert.ok(card !== undefined, `the wireframe has no partner card at ${index}`);
       const item = CATALOGUE[id];
       const expected = priceOf(card);
+
+      if (id === DEVIATION) {
+        assert.equal(expected, 'SOLD', 'the wireframe no longer draws Vesper SOLD; this exception is stale');
+        assert.equal(item.soldOut, false, 'Vesper is SOLD again, so it is unreachable from both screens');
+        assert.equal(typeof item.price, 'number', 'Vesper has no price, so the shop cannot sell it');
+        return;
+      }
+
       assert.equal(
         expected === 'SOLD' ? 'SOLD' : item.price,
         expected,

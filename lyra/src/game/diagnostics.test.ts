@@ -502,6 +502,36 @@ describe('the frame rate', () => {
   });
 });
 
+describe('the haptics chain', () => {
+  test('the three links are counted independently, starting at zero', () => {
+    // "Haptics are never felt" can fail at three different places and the code cannot tell which,
+    // so the counters are separate rather than one "did it work" flag. No arithmetic combines them:
+    // none of them is a sensation.
+    const diagnostics = new SessionDiagnostics();
+    assert.deepEqual(diagnostics.snapshot().haptics, { fired: 0, gated: 0, failed: 0 });
+  });
+
+  test('each outcome increments only its own counter', () => {
+    const diagnostics = new SessionDiagnostics();
+    diagnostics.observeHaptic('fired');
+    diagnostics.observeHaptic('fired');
+    diagnostics.observeHaptic('gated');
+    diagnostics.observeHaptic('failed');
+
+    assert.deepEqual(diagnostics.snapshot().haptics, { fired: 2, gated: 1, failed: 1 });
+  });
+
+  test('the counts survive a restart, like the clock’s evidence', () => {
+    // A haptic that failed on run one and fired on run two is one diagnostic session's story; a
+    // restart that wiped it would hide the first run's failure from the walk that reads it.
+    const diagnostics = new SessionDiagnostics();
+    diagnostics.observeHaptic('failed');
+    diagnostics.beginRun();
+    diagnostics.observeHaptic('fired');
+    assert.deepEqual(diagnostics.snapshot().haptics, { fired: 1, gated: 0, failed: 1 });
+  });
+});
+
 describe('gesture verdicts', () => {
   test('every gesture starts NOT-RUN', () => {
     const snapshot = new SessionDiagnostics().snapshot();

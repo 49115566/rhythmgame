@@ -33,8 +33,9 @@
  *   `miss`, which is the plan's "dropped entirely".
  *
  * The consequence for the Results card is the reason the rule matters: `judgementCounts`
- * sums to `noteCount` exactly, and `result()` throws rather than returning a card that
- * does not add up.
+ * sums to the number of notes carrying a judgement, and `result()` throws rather than
+ * returning a card that does not add up. A failed run resolves fewer notes than the chart
+ * holds, and that is the honest card — see `fail()` below.
  *
  * # The clock is injected, including the wall clock
  *
@@ -582,29 +583,25 @@ function resolveNote(
 /**
  * End the run as failed.
  *
- * Every note not yet judged becomes a `miss`, which is the honest card: the player
- * never reached those notes, and a Results screen whose counts stop at the failure
- * point would break the invariant `types.ts` states. Health is not applied again —
- * the bar is already at its floor, and re-applying `−8` per note would be a lie about
- * how far below zero it went.
+ * **Notes the player never reached are not judged.** This used to stamp every unjudged note
+ * `miss`, which made a run that died 20 notes in report the other 380 as misses — the reported
+ * "on failure, everything that never flew by is counted as a miss". A note that never reached the
+ * judgement line was not missed by anybody; it was never played. So the card describes the portion
+ * of the chart the player actually reached, and `result()`'s invariant is about the judgements
+ * that exist rather than about the chart's length.
+ *
+ * Health is not applied again — the bar is already at its floor, and re-applying `−8` per note
+ * would be a lie about how far below zero it went.
+ *
+ * The open holds are dropped rather than resolved: the run is over, its pointer set is gone, and a
+ * hold that was being sustained when the bar emptied has no tail left to judge.
  */
 function fail(state: GameplayState, wallClockMs: number | undefined): GameplayState {
   if (state.status === 'failed') return state;
 
-  const counts = { ...state.counts };
-  const judgements: Record<number, Judgement> = { ...state.judgements };
-
-  for (const note of state.notes) {
-    if (judgements[note.index] !== undefined) continue;
-    judgements[note.index] = 'miss';
-    counts.miss += 1;
-  }
-
   return {
     ...state,
     status: 'failed',
-    judgements,
-    counts,
     combo: 0,
     openHolds: {},
     holdPointers: {},
@@ -1046,9 +1043,23 @@ export function countedTotal(state: GameplayState): number {
  *
  * Throws when the run is still in flight: a results card for a run that has not
  * finished is not a partial answer, it is the wrong question, and a caller that can
- * return one would put the outro on screen mid-song. Also throws if the counts do not
- * sum to the note count — the invariant `types.ts` states, checked at the one place it
- * is observable rather than trusted.
+ * return one would put the outro on screen mid-song.
+ *
+ * # The finished invariant, and why it is about the judgements rather than the chart
+ *
+ * Two things are checked, and they are the whole of "the card adds up":
+ *
+ * 1. **Every judgement is counted exactly once** — the five counts sum to the number of notes
+ *    carrying a judgement. This is `countedTotal === judgedCount` at the instant the run ends,
+ *    and it is what `types.ts` states.
+ * 2. **No more judgements than notes** — a counted total above the chart's length would mean a
+ *    note was judged twice, which the one-judgement-per-note rule forbids.
+ *
+ * A **failed** run legitimately has fewer judgements than notes: `fail()` does not invent misses
+ * for notes that never reached the judgement line, because the player never played them. So
+ * `noteCount` reports the notes actually resolved rather than the chart's length — the same
+ * meaning `docs/telemetry-schema.md` already gives the field ("total notes judged") — and the card
+ * describes the portion of the chart the run reached.
  */
 export function result(state: GameplayState): GameplayResult {
   if (state.status !== 'cleared' && state.status !== 'failed') {
@@ -1056,11 +1067,17 @@ export function result(state: GameplayState): GameplayResult {
   }
 
   const total = countedTotal(state);
-  const noteCount = state.notes.length;
-  if (total !== noteCount) {
+  const judged = judgedCount(state);
+  if (total !== judged) {
     throw new Error(
-      `session: the judgement counts sum to ${total} but the chart has ${noteCount} notes — ` +
-        'a Results card must add up (phase-3 plan decision 3)',
+      `session: the judgement counts sum to ${total} but ${judged} notes carry a judgement — ` +
+        'every judgement must be counted exactly once (phase-3 plan decision 3)',
+    );
+  }
+  if (judged > state.notes.length) {
+    throw new Error(
+      `session: ${judged} notes carry a judgement but the chart has ${state.notes.length} — ` +
+        'a note was judged twice',
     );
   }
 
@@ -1076,7 +1093,7 @@ export function result(state: GameplayState): GameplayResult {
     stamp: stampFor(state.counts, failed),
     judgementCounts: state.counts,
     maxCombo: state.maxCombo,
-    noteCount,
+    noteCount: judged,
     outcome: failed ? 'failed' : 'cleared',
     finishedAtMs: state.finishedAtMs ?? 0,
   };

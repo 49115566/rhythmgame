@@ -357,6 +357,32 @@ export function snapTo(position: number, velocity: number, rowCount: number): nu
 }
 
 /**
+ * Which tier a difficulty arrow lands on, `step` places from `index`, wrapping both ways.
+ *
+ * The arrows exist because a strip of four medallions gives no way to move *one* step at a glance,
+ * and the reported defect was worse than a missing arrow: the one chevron that existed pointed
+ * **left** and called a `next` that added one, so the only affordance on the screen moved the
+ * selection the opposite way to the way it drew.
+ *
+ * The sign convention is therefore the whole contract, and it is the reading a player has:
+ * **the arrow points along the strip**. Left is one tier easier (`index − 1`), right is one tier
+ * harder (`index + 1`), because `DIFFICULTY_IDS` is ordered `easy → expert` and the medallions are
+ * drawn in that order.
+ *
+ * Wrapping rather than clamping is the phase-6 deviation-5 decision, kept: a chevron that does
+ * nothing at one end is the dead control §3.1 forbids, and the medallions remain the direct path to
+ * any tier. An unknown index or an empty list answers `0` so a caller can never get `NaN`.
+ */
+export function stepDifficulty(index: number, step: -1 | 1, tierCount: number): number {
+  'worklet';
+  if (!(tierCount > 0) || !Number.isFinite(index)) return 0;
+  const current = clamp(Math.round(index), 0, tierCount - 1);
+  // `+ tierCount` before the second modulo so a step of −1 from 0 lands on the last tier rather
+  // than on −1: JavaScript's `%` keeps a negative dividend's sign.
+  return (current + step + tierCount) % tierCount;
+}
+
+/**
  * How long the settle from `position` to `index` should take, ms.
  *
  * Proportional to the distance travelled so a two-row snap does not arrive as abruptly as a

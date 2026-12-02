@@ -16,6 +16,7 @@ import { advanceTo, pause, start, type GameplayState } from '@/game/session';
 import { LANES, hitTargetCentre, type LaneIndex } from '@/game/geometry';
 import type { NoteInstance } from '@/game/types';
 import {
+  beginRun,
   clear,
   clearResult,
   clearRun,
@@ -25,6 +26,7 @@ import {
   recordResult,
   recordReward,
   result,
+  resultRun,
   reward,
   snapshot,
   subscribe,
@@ -150,6 +152,60 @@ describe('recordResult', () => {
 
     assert.equal(snapshot(), null, 'the run is gone');
     assert.equal(result()?.score, 42, 'the card is not');
+  });
+
+  test('a second run in one app session records its own card', () => {
+    /*
+     * The reported "the results screen only shows the results from the first song played since
+     * app startup". The store's half of that is this round trip: the slot is cleared when a run
+     * begins, so the next handoff is accepted rather than refused as a duplicate.
+     *
+     * Written before the fix because the store looked right: if this passes, the defect is in the
+     * route wiring (a run that does not clear its own slot) rather than here, and the fix has to
+     * make "first card of *this* run" true by construction instead of by mount order.
+     */
+    assert.equal(recordResult(card(100)), true, 'run one hands over');
+    assert.equal(result()?.score, 100);
+
+    clearResult();
+    assert.equal(result(), null, 'a new run starts with an empty slot');
+
+    assert.equal(recordResult(card(200)), true, 'run two hands over');
+    assert.equal(result()?.score, 200, 'the second run’s card is the one Results draws');
+  });
+
+  test('a run token scopes the slot to one run, so a late handoff cannot land on the next', () => {
+    /*
+     * The robust fix for the same report: a run mints a token when it begins, and `recordResult`
+     * takes that token. A handoff from a *previous* run — a late effect, a second navigation, a
+     * card left from a run that never cleared — is refused because its token is stale, while the
+     * current run's card is accepted whether or not anything cleared the slot in between.
+     *
+     * That is what makes "the first card of **this** run" true by construction rather than by the
+     * order of two effects.
+     */
+    const first = beginRun();
+    const second = beginRun();
+
+    assert.equal(recordResult(card(100), first), false, 'a stale run’s handoff was accepted');
+    assert.equal(result(), null, 'and it did not land in the slot');
+
+    assert.equal(recordResult(card(200), second), true, 'the current run’s handoff is accepted');
+    assert.equal(result()?.score, 200);
+
+    assert.equal(recordResult(card(300), second), false, 'a second handoff from the same run is refused');
+    assert.equal(result()?.score, 200, 'and does not overwrite the card being read');
+  });
+
+  test('the slot forgets its owner when the next run begins', () => {
+    const token = beginRun();
+    recordResult(card(7), token);
+    assert.equal(resultRun(), token, 'the slot names the run its card belongs to');
+
+    const next = beginRun();
+    assert.notEqual(next, token, 'two runs must not share a token');
+    assert.equal(result(), null, 'beginning a run retires the previous card');
+    assert.equal(resultRun(), null, 'and the slot names no owner, because it holds no card');
   });
 });
 

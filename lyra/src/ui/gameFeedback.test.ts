@@ -337,10 +337,20 @@ describe('src/feedback/haptics.ts is the whole map and nothing else', () => {
     // A device with haptics off rejects; a native module can also throw synchronously, and from
     // inside a React effect that would take the run down. `HapticsProbe.tsx` records both outcomes
     // reaching the same catch, so both are handled here.
+    //
+    // The bug-fix pass added an optional `onFailure` observer for the diagnostics overlay, so the
+    // rejection handler is now a block rather than a bare `warn` reference. The claim is unchanged
+    // and is asserted as the two things that actually matter: both paths reach `warn`, and each
+    // reaches it **once** — a failure that warned twice would double-log every dead buzz.
     assert.ok(/try \{/.test(DEVICE_HALF), 'haptics.ts has no try, so a synchronous throw would escape into the effect');
-    assert.ok(/\.catch\(warn\)/.test(DEVICE_HALF), 'haptics.ts does not catch the rejected promise');
+    assert.ok(/\.catch\(/.test(DEVICE_HALF), 'haptics.ts does not catch the rejected promise');
+    const warns = DEVICE_HALF.match(/warn\(error\)/g) ?? [];
+    assert.equal(warns.length, 2, `haptics.ts warns ${warns.length} times; the rejection path and the throw path, once each`);
     assert.ok(/console\.warn\('\[lyra\] haptic did not fire'/.test(DEVICE_HALF), 'the failure has no distinct warn line');
     assert.ok(/catch \(error: unknown\)/.test(DEVICE_HALF), 'the synchronous path is not caught');
+    // The observer is called beside the warn, on both paths, so the overlay cannot miss a failure.
+    const observed = DEVICE_HALF.match(/onFailure\?\.\(error\)/g) ?? [];
+    assert.equal(observed.length, 2, `the failure observer is called ${observed.length} time(s); both paths must report`);
   });
 
   test('it imports the device and the vocabulary, and nothing else', () => {

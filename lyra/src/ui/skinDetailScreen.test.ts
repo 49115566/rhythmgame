@@ -208,7 +208,10 @@ describe('the purchase flow', () => {
       /useSyncExternalStore\(subscribe, snapshot, snapshot\)/.test(SCREEN),
       'the store read is not the documented (subscribe, snapshot, snapshot) shape',
     );
-    assert.ok(/import \{ purchaseItem, snapshot, subscribe \} from '@\/state\/store'/.test(SCREEN), 'the store is not imported');
+    assert.ok(
+      /import \{ equipItem, purchaseItem, snapshot, subscribe \} from '@\/state\/store'/.test(SCREEN),
+      'the store is not imported with both write paths the button can take',
+    );
   });
 
   test('the pressed button buys, and every outcome goes to the one message map', () => {
@@ -223,6 +226,28 @@ describe('the purchase flow', () => {
     const kindsCompared = SCREEN.match(/outcome\.kind ===/g) ?? [];
     assert.equal(kindsCompared.length, 1, `the screen branches on ${kindsCompared.length} outcome kinds; only 'purchased' earns a branch`);
     assert.ok(/outcome\.kind === 'purchased'/.test(SCREEN), 'the purchased branch is missing, so the chime cannot be gated on it');
+  });
+
+  test('an owned shelf item equips, because that is what its label says', () => {
+    /*
+     * The reported defect: the button read `Equip` for an owned item and called `purchaseItem`,
+     * which answered `already-owned` and changed nothing. The branch is **owned and not SOLD**
+     * rather than "owned and priced", so `primary` (SOLD *and* owned) keeps producing the
+     * `sold-out` outcome the shelf promises, while Default and Mascot — owned, on no shelf, and
+     * unpriced — equip rather than being labelled and answered as sold out.
+     */
+    assert.ok(/equipItem\(resolved\.kind, resolved\.id\)/.test(SCREEN), 'the owned path does not equip');
+    assert.ok(
+      /!resolved\.soldOut && owns\(app\.profile, resolved\.kind, resolved\.id\)/.test(SCREEN),
+      'the equip branch is not gated on being owned and not SOLD',
+    );
+    assert.ok(
+      /KIT_CONTROLS\.equip/.test(SCREEN),
+      'an equip from the pop-up is not logged as an equip, so test-kit task 3 cannot see it',
+    );
+    assert.ok(/equipConfirmationMessage\(/.test(SCREEN), 'an equip has no confirmation, so the press looks dead');
+    // The write goes through the store's one equip path, never through the profile object.
+    assert.ok(!/profile\.equipped\s*=/.test(SCREEN), 'the pop-up writes the equipped cosmetics directly');
   });
 
   test('all five outcome kinds have a line the screen can show', () => {
@@ -255,21 +280,13 @@ describe('the purchase flow', () => {
 
   test('the button is labelled by the function the Shop’s cards use', () => {
     assert.ok(
-      /import \{ purchaseActionLabel, purchaseMessage \} from '@\/state\/economy'/.test(SCREEN),
+      /import \{[^}]*purchaseActionLabel[^}]*\} from '@\/state\/economy'/.test(SCREEN),
       'purchaseActionLabel is not imported',
     );
     assert.ok(/purchaseActionLabel\(profile, item\.kind, item\.id\)/.test(SCREEN), 'the button label is not purchaseActionLabel');
     // A hand-written price anywhere would be the drift that function exists to stop.
     assert.ok(!/['"]5000['"]|['"]5,000['"]|['"]10,000['"]/.test(SCREEN), 'a price is written as a literal');
     assert.ok(!/['"]SOLD['"]/.test(SCREEN), 'the SOLD label is written as a literal instead of coming from the economy');
-  });
-
-  test('nothing is equipped from here — that seam is milestone 10’s', () => {
-    // The plan's milestone 10 makes the equipped skin change gameplay. Writing it from the Shop's
-    // pop-up would pre-empt that milestone, and the plan's own gate for this one is the five
-    // *purchase* outcomes.
-    assert.ok(!/equipItem/.test(SCREEN), 'the pop-up equips an item');
-    assert.ok(!/profile\.equipped\s*=/.test(SCREEN), 'the pop-up writes the equipped cosmetics');
   });
 });
 

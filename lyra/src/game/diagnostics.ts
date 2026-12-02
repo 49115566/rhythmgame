@@ -273,6 +273,17 @@ export type DiagnosticsSnapshot = {
   readonly calibration: CalibrationSnapshot;
   /** One row per gesture, in `GESTURE_KEYS` order. */
   readonly gestures: readonly TypeBreakdown[];
+  /**
+   * The haptics chain's three links — see `observeHaptic`.
+   *
+   * `fired` reached the native call, `gated` was refused by the player's toggle, `failed` threw or
+   * rejected. None of them is a sensation; the tester reads them together with a finger.
+   */
+  readonly haptics: {
+    readonly fired: number;
+    readonly gated: number;
+    readonly failed: number;
+  };
 };
 
 const EMPTY_CALIBRATION: CalibrationSnapshot = {
@@ -350,6 +361,11 @@ export class SessionDiagnostics {
   /* Frames and calibration. */
   private frameRate = Number.NaN;
   private frameCount = 0;
+
+  /* Haptics — see `observeHaptic`. Session-scoped like the clock's evidence, not per-run. */
+  private hapticsFired = 0;
+  private hapticsGated = 0;
+  private hapticsFailed = 0;
   private calibration: {
     grid: CalibrationGrid;
     deltas: number[];
@@ -425,6 +441,31 @@ export class SessionDiagnostics {
     if (!Number.isFinite(total) || total < 0) return;
     if (total > this.lastReportedLateMisses) this.lateMisses += total - this.lastReportedLateMisses;
     this.lastReportedLateMisses = total;
+  }
+
+  /**
+   * Record one haptic attempt, and whether the player's toggle let it through.
+   *
+   * This exists because "haptics worked in the spike but are never felt in the app" cannot be
+   * answered from the code — the wiring reads correct end to end, so the question is *which link
+   * is broken on a device*. Three numbers answer it, and they are the three ways the chain can fail:
+   *
+   * - `gated` — the player's Haptics setting refused the cue. A non-zero count with a toggle that
+   *   looks on means the save is the suspect (`settings.ts#shouldFireHaptic` is a strict `=== true`).
+   * - `fired` — the cue reached `fireHaptic`, which resolves whether or not the phone hummed. A
+   *   high `fired` with no sensation points at the device, the audio session, or Low Power Mode —
+   *   not at the route.
+   * - `failed` — the native call rejected or threw. `haptics.ts` warns once in that case; this
+   *   makes the same fact visible on the overlay a tester is already looking at.
+   *
+   * It is deliberately **not** a counter of sensations: nothing in JS can know whether a phone
+   * hummed. `fired - failed === gated`-style arithmetic would be a lie about evidence, so the
+   * three are recorded independently and the tester reads them together.
+   */
+  observeHaptic(outcome: 'fired' | 'gated' | 'failed'): void {
+    if (outcome === 'fired') this.hapticsFired += 1;
+    else if (outcome === 'gated') this.hapticsGated += 1;
+    else this.hapticsFailed += 1;
   }
 
   /**
@@ -553,6 +594,7 @@ export class SessionDiagnostics {
       frames: { fps: this.frameRate, count: this.frameCount },
       calibration: this.calibrationSnapshot(nowSongMs),
       gestures: byType,
+      haptics: { fired: this.hapticsFired, gated: this.hapticsGated, failed: this.hapticsFailed },
     };
   }
 

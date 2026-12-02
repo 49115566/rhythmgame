@@ -392,7 +392,7 @@ diagnostics overlay, not in any result), so no stored data is affected.
 
 ### Start — `/` → `wireframes/06_start_screen.json`
 
-**What moved.** Three things, and only the first is visible at a glance:
+**What moved.** Four things, and only the first is visible at a glance:
 
 1. **`logo_cloud` draws the wordmark, not `[LOGO]`.** The spec writes `[LOGO]` inside a
    cloud-shaped blob. The build draws a Skia path for the blob and the product's name — `lyra` —
@@ -403,6 +403,10 @@ diagnostics overlay, not in any result), so no stored data is affected.
    Home menu"; the build also calls `startMenuBgm()` on the same press.
 3. **The diagnostics strip moved to Home.** `/` carried an instrument tray of dev links; it is now
    on `/home` (see the Home section).
+4. **The stage is the safe area, not 16:10.** The screen passes `aspect={deviceAspect(...)}` to
+   `DesignStage`, exactly as `/game` does, so the splash fills the phone instead of letterboxing
+   into the middle of it. Every rect is still its wireframe percentage — of a canvas that is now
+   the device's shape rather than the reference 16:10.
 
 **Why.**
 
@@ -416,6 +420,11 @@ diagnostics overlay, not in any result), so no stored data is affected.
   job, so a fast double tap cannot push `/home` twice or create a second native player.
 - The strip is an instrument tray, and it belongs on the hub a player sits on rather than on a
   splash they tap through. The move is the plan's (§ "Milestones", milestone 6).
+- The 16:10 stage is the *wireframe's* canvas, and on a ~19.5:9 phone it costs real size: the
+  letterbox leaves the card at 58 % × 62 % of a stage that is already only the middle band of the
+  screen. Phase 4 made the same trade for gameplay (decision 1: "the canvas is a device fact"), and
+  the splash is the screen where a zoomed-out card is most obviously wrong. The bug-fix pass took
+  it here for that reason.
 
 **What is preserved.**
 
@@ -427,6 +436,13 @@ diagnostics overlay, not in any result), so no stored data is affected.
   spec's; only what is *written inside* it changed.
 - **The hamburger's destination.** The spec draws a corner control; the build's opens
   `/settings`, which is milestone 11's route.
+
+**Recorded consequence — a rect's proportion relative to the 16:10 canvas changes.** Because
+`menuRect` converts against the canvas the stage reports, a value like `logo_cloud`'s `38 %` is 38 %
+of the *phone's* width rather than 38 % of 1600 design px. Positions stay percentages of the canvas
+the spec describes, but a reader comparing two screenshots on different phones will find the card
+wider in proportion on a wider phone. That is the trade the paragraph above accepts, and the
+alternative — keeping the letterbox — is what the report asked to have removed.
 
 **Recorded consequence — the splash is a one-way entrance.** Because `tap_to_start` pushes
 `/home` and Home's return-to-start *replaces* back to `/`, nothing in the app pushes to `/`. That
@@ -488,9 +504,13 @@ content this phase is the level and the coins.
 2. **Arrival is row 0**, not the sketch's lit third row.
 3. **The vertical divider is derived**, not a typed percentage — the midpoint between the two
    group rects in the table.
-4. **The selector's chevron and medallion sizes are invented.** The spec draws a bare `<` with no
-   rect and gives the medallions no diameter.
-5. **The chevron wraps** from `expert` back to `easy`.
+4. **The selector moved inside the card, and its one chevron became two arrows.** The spec draws
+   `difficulty_selector` at `{81, 47, 15, 6}` — off the card's right edge, in empty margin — with a
+   bare `<` at its left and no rect for the glyph and no diameter for the medallions. The build
+   derives the strip's rect from the card and the preview column (under Begin, one gutter clear,
+   the column's own width), and puts an arrow at each end. The spec's own rect stays in
+   `SELECT_LAYOUT` untouched, because the table is audited against the wireframe.
+5. **Both arrows wrap** — left from `easy` lands on `expert`, right from `expert` on `easy`.
 6. **The wash is `WASHES.cards`**, the menu family Home already draws; the screen has no wash of
    its own.
 7. **The list's clip box is derived** — from the disk's left edge to the list's right edge.
@@ -504,11 +524,19 @@ content this phase is the level and the coins.
   sketch's numbers would make the medallion and the song disagree.
 - Row 0 is what makes a clamped, non-looping carousel read correctly at **both** ends; opening on
   the sketch's middle row would put the first pair a swipe from a wall.
-- The divider, the chevron's box, the medallions' diameter and the clip box are all cases where
-  a rect is described but no element carries one — so they are **derived from the table's own
-  rects** rather than typed as new percentages, which is **decision 1**'s rule.
-- The wrapping chevron: a single affordance that is inert at one end is the dead button §3.1
-  forbids, and the medallions remain the direct path to any tier.
+- The divider, the medallions' diameter and the clip box are all cases where a rect is described
+  but no element carries one — so they are **derived from the table's own rects** rather than typed
+  as new percentages, which is **decision 1**'s rule.
+- The selector's move is a bug report, not a preference: drawn at the spec's rect it floated in the
+  screen's right margin, and because it sat outside the card's 69 % width it forced the preview
+  column to stay narrower than the space available. Inside the card it is both closer to the thing
+  it selects and no longer stealing width from the preview.
+- Two arrows, pointing the way they move. The single chevron pointed **left** and its handler added
+  one to the tier index, so the only affordance on the screen moved the selection opposite to the
+  direction it drew — the reported defect. `carousel.ts#stepDifficulty` owns the sign convention
+  (left = easier, right = harder) and `carousel.test.ts` pins it.
+- Both arrows wrap: a single affordance that is inert at one end is the dead button §3.1 forbids,
+  and the medallions remain the direct path to any tier.
 - `WASHES.cards` rather than a fourth wash: a new wash is phase-2/3 art work, not this phase's.
 - The refusal and the text-swap split are both "what a player can actually see": Begin cannot
   navigate into a missing chart, and a two-string swap at a half-row boundary would be a React
@@ -536,6 +564,7 @@ row 2".
 1. **The item cards are derived** from their grid box and the catalogue's shelf order, on a gap
    **borrowed** from `10_customization_menu.json#skins_grid` (cards 9.5 % wide on a 2.5 % pitch).
 2. **SOLD items are drawn and inert** — hatched and slashed, a plain `View` with no press handler.
+   **Vesper is the exception:** the sketch's second partner card is SOLD, and the build sells it.
 3. **The content is taller than one canvas**, so the two tab jumps and the two scroll glyphs do
    something visible.
 4. **The price line is `purchaseActionLabel`**, the same function the pop-up's button calls.
@@ -558,6 +587,13 @@ row 2".
   edge, so the maximum scroll puts that card at the viewport's top.
 - The shared label: two functions for one price would be two places for `5000`, `SOLD` or
   `Equip` to be worded differently.
+- **Vesper is sold, and that is the one place the catalogue overrides the sketch.** Drawn SOLD
+  *and* left unowned, `partner_two` was unreachable from both directions: the Shop refused it
+  `sold-out` and Customization could only answer `not-owned`. A creature the player can never have,
+  on two screens that advertise it, is a bug rather than a shop. It is now a 10,000-coin shelf item
+  — the price the sketch prints on the partner beside it — so the buy→equip round trip exists.
+  `state/cosmetics.ts`'s header states the same, and `cosmetics.test.ts` pins it as an explicit,
+  named exception so a second unrecorded disagreement still fails.
 
 **What is preserved.**
 
@@ -583,13 +619,17 @@ every preview at 60 Hz while a thumb is down.
 
 ### Skin Detail pop-up — `/shop-item` → `wireframes/08_skin_detail_popup.json`
 
-**What moved.** Three:
+**What moved.** Four:
 
 1. **The flavour box grows from 3 % to 5 % tall** (`y: 36 → 41`), keeping the spec's top and
    width exactly.
 2. **A deep link to a sold-out item renders `SOLD`**, and pressing it answers with the
    `sold-out` toast rather than being inert.
-3. **This pop-up is one of three modals built with two different mechanisms** — see below.
+3. **The confirm button equips an item the player owns**, rather than attempting a second
+   purchase. This is a bug fix, recorded because it changes the button's *meaning*, not just its
+   action: the label has read `Equip` for an owned item since milestone 2, while the press still
+   called `purchaseItem` and answered `already-owned`.
+4. **This pop-up is one of three modals built with two different mechanisms** — see below.
 
 **Why.**
 
@@ -602,6 +642,12 @@ every preview at 60 Hz while a thumb is down.
   ownership; that is milestone 2's decision about an item with no shelf entry, not this screen's
   to change. Pressing answers with the `sold-out` toast, which is true — the alternative, a button
   that reads `SOLD` and cannot be pressed, is a dead control on a screen the player can reach.
+- The equip: a button whose word is `Equip` and whose effect is nothing is the reported defect, and
+  the "do not pre-empt milestone 10" reason the old header gave has expired — Customization has
+  owned the equip write since milestone 10, and this screen now calls the same `store.equipItem`.
+  The branch is *owned and for sale*, not merely owned, so a SOLD-but-owned skin (`primary`) still
+  produces the `sold-out` outcome the shelf promises. A confirmation toast is needed here and not
+  on Customization, because there is no ring on this screen to show that anything happened.
 - The modal split is **phase-6 plan risk 11**: `/pause` and `/shop-item` are `transparentModal`
   routes, while Settings' three-step delete chain is an in-screen overlay. Both are deliberate.
   The pop-up is a route because the Shop must stay **mounted** under it (plan **decision 4**), so

@@ -6,9 +6,9 @@
  * One splash card (`screen_card`, `{9, 12, 69, 55}`, `corner_radius_px: 24`) with a vertical
  * divider inside it; on the left a curved **DJ-disk edge** and four song rows that "fan out from
  * this curved edge" and "recede toward the left disk edge"; on the right a jacket preview, the
- * song's title and artist, four availability dots and a Begin pill; hanging **outside** the
- * card's right edge, a strip of four difficulty medallions with a `<` chevron at its left; and a
- * house glyph in the card's top-right corner. Every rect is `SELECT_LAYOUT`'s, converted through
+ * song's title and artist, four availability dots, a Begin pill and — **inside the card**, under
+ * Begin — a strip of four difficulty medallions with an arrow on each end; and a house glyph in
+ * the card's top-right corner. Every rect from the spec is `SELECT_LAYOUT`'s, converted through
  * `menuRect`, and no percentage is re-stated here.
  *
  * # The interaction, and the one number that is easy to get wrong
@@ -64,15 +64,19 @@
  *    **derived** from the two group rects in the table — the midpoint between
  *    `leftCarouselGroup`'s right edge and `rightPreviewGroup`'s left edge — rather than typed as
  *    a new percentage.
- * 4. **The selector's chevron and medallion sizes are invented.** The spec draws a bare `<`
- *    outside the selector's left edge with no rect, and gives the medallions no diameter (unlike
- *    the availability dots, which state `22`). So the chevron gets a small rect immediately left
- *    of the selector with a generous hit slop, and the medallions are sized from the selector
- *    box's own height. The chevron is drawn with `GlyphMark`, not `IconButton`, because
- *    `IconButton` would draw a circle the wireframe does not.
- * 5. **The chevron wraps.** Pressing it with `easy` selected moves to `expert` rather than
- *    nothing: a single affordance that is inert at one end is the dead button §3.1 forbids, and
- *    the medallions themselves remain the direct path to any tier.
+ * 4. **The selector's row and its arrows are invented, and both are reported defects.**
+ *    `difficulty_selector` is at `{81, 47, 15, 6}` — **outside** the card, which ends at `x: 78`
+ *    — and the spec gives its chevron no rect and its medallions no diameter. Drawn as
+ *    transcribed, the strip floated in the empty right-hand margin, forced the preview column to
+ *    stay narrow, and the lone `<` at its left edge was wired to a `next` that *added* one: the
+ *    only affordance on the screen moved the selection opposite to the way it pointed. So the
+ *    strip is **derived** inside the card, immediately below Begin and on the preview column's own
+ *    width, with an arrow at each end that steps the way it points (left = easier, right =
+ *    harder). The spec's own rect stays in the table untouched, because `menuLayout.ts` is
+ *    asserted against the wireframe; the move is recorded in `docs/wireframe-mapping.md`.
+ * 5. **Both arrows wrap.** Pressing left with `easy` selected moves to `expert` rather than
+ *    nothing: an affordance that is inert at one end is the dead button §3.1 forbids, and the
+ *    medallions themselves remain the direct path to any tier.
  * 6. **`WASHES.cards`.** Song Select has no wash of its own; `cards` is the menu family Home
  *    already draws. A fourth wash is phase-2/3 art work, not this milestone's.
  * 7. **The list's clip box is derived.** Rows must be able to slide left over the disk (the fan
@@ -137,6 +141,7 @@ import {
   rowTransform,
   settleDurationMs,
   snapTo,
+  stepDifficulty,
 } from '@/ui/carousel';
 import { colors, fonts, neon, radii, space, type as typography } from '@/ui/theme';
 
@@ -181,15 +186,47 @@ const DIVIDER_PCT: Pct = (() => {
 })();
 
 /**
- * The chevron's rect: a small box immediately left of `difficulty_selector`'s own left edge,
- * vertically centred on it. The spec draws the glyph and gives it no rect — see deviation 4.
+ * The difficulty strip's rect — **derived inside the card**, below Begin and spanning the preview
+ * column. See deviation 4 in the header.
+ *
+ * The spec's own `difficultySelector` (`{81, 47, 15, 6}`) hangs off the card's right edge, in the
+ * margin. Drawn there it floated in dead space, squeezed the preview column, and left the strip's
+ * single arrow pointing away from the direction it moved. So the strip moves **inside** the card:
+ * the preview column's width, one gutter under Begin, and as tall as the space to the card's floor
+ * allows. `SELECT_LAYOUT.difficultySelector` is deliberately **not** edited — `menuLayout.ts` is
+ * audited against the wireframe by `menuLayout.test.ts`, and a derivation belongs here.
  */
-const CHEVRON_PCT: Pct = {
-  x: SELECT_LAYOUT.difficultySelector.x - 2.4,
-  y: SELECT_LAYOUT.difficultySelector.y + SELECT_LAYOUT.difficultySelector.h / 2 - 1.6,
-  w: 2,
-  h: 3.2,
-};
+const DIFFICULTY_STRIP_PCT: Pct = (() => {
+  const column = SELECT_LAYOUT.rightPreviewGroup;
+  const beginBottom = SELECT_LAYOUT.beginButton.y + SELECT_LAYOUT.beginButton.h;
+  const cardFloor = SELECT_LAYOUT.screenCard.y + SELECT_LAYOUT.screenCard.h;
+
+  // One gutter above and one below, and the rest of the space between Begin and the card's floor.
+  const gutter = 1.5;
+  const top = beginBottom + gutter;
+  const height = Math.max(3, cardFloor - gutter - top);
+
+  return { x: column.x, y: top, w: column.w, h: height };
+})();
+
+/**
+ * One arrow's rect, derived from the strip's own box.
+ *
+ * `side` is a fraction of the strip's height so the arrow scales with the strip; the inset from the
+ * strip's own border keeps the glyph inside the drawn outline rather than on it.
+ */
+function arrowPct(strip: Pct, edge: 'left' | 'right'): Pct {
+  const side = strip.h * 0.8;
+  return {
+    x: edge === 'left' ? strip.x + strip.h * 0.1 : strip.x + strip.w - side - strip.h * 0.1,
+    y: strip.y + (strip.h - side) / 2,
+    w: side,
+    h: side,
+  };
+}
+
+const PREVIOUS_ARROW_PCT: Pct = arrowPct(DIFFICULTY_STRIP_PCT, 'left');
+const NEXT_ARROW_PCT: Pct = arrowPct(DIFFICULTY_STRIP_PCT, 'right');
 
 /* -------------------------------------------------------------------------- */
 /* The screen                                                                 */
@@ -244,8 +281,9 @@ function SelectScreen({ metrics }: { metrics: StageMetrics }) {
         artist: menuRect(SELECT_LAYOUT.previewArtist, canvas, scale),
         dots: menuRect(SELECT_LAYOUT.availableDifficultyDots, canvas, scale),
         begin: menuRect(SELECT_LAYOUT.beginButton, canvas, scale),
-        selector: menuRect(SELECT_LAYOUT.difficultySelector, canvas, scale),
-        chevron: menuRect(CHEVRON_PCT, canvas, scale),
+        strip: menuRect(DIFFICULTY_STRIP_PCT, canvas, scale),
+        previousArrow: menuRect(PREVIOUS_ARROW_PCT, canvas, scale),
+        nextArrow: menuRect(NEXT_ARROW_PCT, canvas, scale),
       }) as const,
     [canvas, scale],
   );
@@ -374,9 +412,15 @@ function SelectScreen({ metrics }: { metrics: StageMetrics }) {
     settleTo(snapTo(rowPositionOf(position.value), 0, CAROUSEL_ROW_COUNT));
   }
 
-  /** The `<` chevron: one tier, wrapping. See deviation 5 in the header. */
-  function nextDifficulty(): void {
-    const next = DIFFICULTY_IDS[(difficultyIndex + 1) % DIFFICULTY_IDS.length];
+  /**
+   * Step the selected tier one place, in the direction the arrow points.
+   *
+   * `carousel.ts#stepDifficulty` owns the arithmetic and its sign convention: left is easier,
+   * right is harder, both wrap. Before this the screen had one chevron that pointed left and
+   * moved right, which is the reported defect.
+   */
+  function stepDifficultyBy(step: -1 | 1): void {
+    const next = DIFFICULTY_IDS[stepDifficulty(difficultyIndex, step, DIFFICULTY_IDS.length)];
     if (next !== undefined) setDifficulty(next);
   }
 
@@ -561,56 +605,53 @@ function SelectScreen({ metrics }: { metrics: StageMetrics }) {
        * The house glyph, in the card's top-right corner, returning to the Home menu
        * (`home_button`'s interaction, and `flows`' `song_select → home_menu`).
        *
-       * `back` when there is a screen to go back to and `replace('/home')` when there is not:
-       * `/pause` reaches this screen with a `replace`, and a deep-linked `/select` has an empty
-       * stack, so `back` alone would be a dead button on both. Home did not exist when the
-       * previous version of this file wrote `replace('/')`.
+       * `replace('/home')`, always — **not** `canGoBack() ? back() : …`. This control draws a
+       * house, so it goes to the house; the old version popped the stack first, which made the one
+       * home symbol on the screen behave like a back button (from `/shop` it went to `/shop`).
+       * `replace` rather than `push` for the reason `/result`'s exits use it: Home is a
+       * destination, not a step, and a deep-linked `/select` has no history to go back through.
        */}
       <IconButton
         glyph="house"
         rect={boxes.homeButton}
-        onPress={() => (router.canGoBack() ? router.back() : router.replace('/home'))}
+        onPress={() => router.replace('/home')}
         accessibilityLabel="Return to the Home menu"
         testID="select-home"
       />
 
       {/*
-       * The difficulty selector — a **sibling of the card**, not a child. `difficulty_selector`
-       * is at `x: 81` and the card ends at `78`, and `MenuCard` clips its children
-       * (`overflow: 'hidden'`), so a selector rendered inside it would be cut at the card's edge
-       * and nothing would fail.
+       * The difficulty strip — **inside** the card, under Begin, on the preview column's width.
+       * The spec's rect hangs off the card's edge in dead space; see deviation 4 in the header.
+       `MenuCard` clips its children (`overflow: 'hidden'`), so a selector drawn outside the card
+       could never be clipped — which is how it came to float in the margin in the first place.
+       * It is still a **sibling** of the card rather than a child, which keeps the card a plain
+       * painted surface and lets the strip's own outline sit on top of it.
        */}
       <DifficultySelector
-        box={boxes.selector}
+        box={boxes.strip}
         levels={levels}
         selected={difficulty}
         scale={scale}
         onSelect={setDifficulty}
+        leading={
+          <ArrowTarget
+            glyph="chevron-left"
+            accessibilityLabel="Previous difficulty"
+            box={boxes.previousArrow}
+            onPress={() => stepDifficultyBy(-1)}
+            testID="difficulty-previous"
+          />
+        }
+        trailing={
+          <ArrowTarget
+            glyph="chevron-right"
+            accessibilityLabel="Next difficulty"
+            box={boxes.nextArrow}
+            onPress={() => stepDifficultyBy(1)}
+            testID="difficulty-next"
+          />
+        }
       />
-
-      {/*
-       * The chevron: `GlyphMark`, not `IconButton`, because the spec draws a bare `<` and a
-       * circle would be chrome the wireframe does not contain. The hit slop is generous so the
-       * 2 %-wide rect is not the target.
-       */}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Next difficulty"
-        onPress={nextDifficulty}
-        hitSlop={14}
-        style={({ pressed }) => [
-          styles.chevron,
-          {
-            left: boxes.chevron.left,
-            top: boxes.chevron.top,
-            width: boxes.chevron.width,
-            height: boxes.chevron.height,
-          },
-          pressed ? styles.pressed : null,
-        ]}
-        testID="difficulty-next">
-        <GlyphMark glyph="chevron-left" box={{ width: boxes.chevron.width, height: boxes.chevron.height }} color={colors.textSecondary} />
-      </Pressable>
     </View>
   );
 }
@@ -942,12 +983,60 @@ function DjDisk({
 /* -------------------------------------------------------------------------- */
 
 /**
- * The four medallions, each carrying its tier's real level from the chart header.
+ * One step arrow at an end of the strip.
+ *
+ * `GlyphMark` rather than `IconButton`, because the spec draws a bare chevron and a circle would be
+ * chrome the wireframe does not contain. The pressable is the arrow's own box with a generous hit
+ * slop, so the drawn glyph is small without being hard to hit.
+ *
+ * The glyph is the one the arrow **points**: `chevron-left` on the left, `chevron-right` on the
+ * right. That is worth stating because the previous screen had one `chevron-left` wired to "next",
+ * which is the defect this replaces.
+ */
+function ArrowTarget({
+  glyph,
+  accessibilityLabel,
+  box,
+  onPress,
+  testID,
+}: {
+  glyph: 'chevron-left' | 'chevron-right';
+  /** The spoken label. Spelled at the call site so the label the audit pins stays a literal there. */
+  accessibilityLabel: string;
+  box: StageBox;
+  onPress: () => void;
+  testID: string;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      onPress={onPress}
+      hitSlop={14}
+      style={({ pressed }) => [
+        styles.arrow,
+        { left: box.left, top: box.top, width: box.width, height: box.height },
+        pressed ? styles.pressed : null,
+      ]}
+      testID={testID}>
+      <View style={{ width: box.width, height: box.height }}>
+        <GlyphMark glyph={glyph} box={{ width: box.width, height: box.height }} color={colors.textSecondary} />
+      </View>
+    </Pressable>
+  );
+}
+
+/**
+ * The four medallions and the two step arrows, inside one drawn strip.
  *
  * Sized from the selector box's own height rather than from a spec diameter: `difficulty_selector`
  * gives no `diameter_px`, unlike `available_difficulty_dots` (deviation 4). The tint is
  * `neon.difficulty`, which mirrors the pipeline's own difficulty hues, so a medallion here and a
  * note colour in play cannot disagree.
+ *
+ * The arrows are passed in as elements rather than drawn here so the screen owns their rects and
+ * their labels, and this component owns only the strip's arrangement — the same division
+ * `MenuCard` keeps between its box and its children.
  */
 function DifficultySelector({
   box,
@@ -955,15 +1044,20 @@ function DifficultySelector({
   selected,
   scale,
   onSelect,
+  leading,
+  trailing,
 }: {
   box: StageBox;
   levels: Record<DifficultyId, string>;
   selected: DifficultyId;
   scale: number;
   onSelect: (tier: DifficultyId) => void;
+  leading: React.ReactNode;
+  trailing: React.ReactNode;
 }) {
-  const diameter = box.height * 0.72;
-  const gap = (box.width - DIFFICULTY_IDS.length * diameter) / (DIFFICULTY_IDS.length + 1);
+  const diameter = box.height * 0.68;
+  const arrowWidth = box.height * 0.8;
+  const slot = (box.width - 2 * arrowWidth) / DIFFICULTY_IDS.length;
 
   return (
     <View
@@ -974,12 +1068,11 @@ function DifficultySelector({
           top: box.top,
           width: box.width,
           height: box.height,
-          gap,
-          paddingHorizontal: gap,
           borderRadius: box.height / 2,
         },
       ]}
       testID="difficulty-selector">
+      {leading}
       {DIFFICULTY_IDS.map(tier => {
         const active = tier === selected;
         return (
@@ -992,6 +1085,17 @@ function DifficultySelector({
             style={({ pressed }) => [
               styles.medallion,
               {
+                width: slot,
+                height: diameter,
+                // The medallion's own hit box is its slot; the drawn circle is smaller and centred,
+                // which keeps four targets side by side without them touching.
+                borderRadius: slot / 2,
+              },
+              pressed ? styles.pressed : null,
+            ]}
+            testID={`difficulty-${tier}`}>
+            <View
+              style={{
                 width: diameter,
                 height: diameter,
                 borderRadius: diameter / 2,
@@ -999,24 +1103,25 @@ function DifficultySelector({
                 borderWidth: active ? Math.max(2, 2.6 * scale) : Math.max(1, 1.2 * scale),
                 backgroundColor: neon.difficulty[tier],
                 opacity: active ? 1 : 0.55,
-              },
-              pressed ? styles.pressed : null,
-            ]}
-            testID={`difficulty-${tier}`}>
-            <Text
-              style={[
-                styles.medallionLevel,
-                {
-                  fontSize: diameter * 0.44,
-                  color: active ? colors.background : colors.textPrimary,
-                },
-              ]}
-              numberOfLines={1}>
-              {levels[tier]}
-            </Text>
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}>
+              <Text
+                style={[
+                  styles.medallionLevel,
+                  {
+                    fontSize: diameter * 0.44,
+                    color: active ? colors.background : colors.textPrimary,
+                  },
+                ]}
+                numberOfLines={1}>
+                {levels[tier]}
+              </Text>
+            </View>
           </Pressable>
         );
       })}
+      {trailing}
     </View>
   );
 }
@@ -1117,6 +1222,11 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
   chevron: {
+    position: 'absolute',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  arrow: {
     position: 'absolute',
     alignItems: 'center',
     justifyContent: 'center',

@@ -24,6 +24,7 @@ import { INITIAL_OWNED_PARTNERS, INITIAL_OWNED_SKINS } from '@/state/cosmetics';
 import {
   PURCHASE_OUTCOME_KINDS,
   equip,
+  equipConfirmationMessage,
   equipMessage,
   owns,
   purchase,
@@ -141,12 +142,29 @@ describe('purchase: all five outcomes from a real profile', () => {
     assert.equal(equipped.profile.equipped.skin, 'primary');
   });
 
-  test('sold-out — Partner Two, which is not owned, and stays not owned', () => {
+  test('Vesper is on the shelf: bought, then worn — the round trip the report asked for', () => {
+    /*
+     * The reported defect was that Vesper was **unreachable from both directions at once**: the
+     * shop refused it `sold-out`, and it was not in `INITIAL_OWNED_PARTNERS`, so Customization
+     * could only ever answer `not-owned`. Buy-then-equip is the whole assertion, because each half
+     * is reachable on its own while the pair is not.
+     *
+     * 10,000 of the sketch's first-launch 10,123 is the partner shelf's own price, and it leaves
+     * 123 — the same balance the two 5,000 skins leave, which is the phase-6 economy table's shape.
+     */
     const before = profile();
-    const { outcome, profile: after } = purchase(before, 'partner-two');
-    assert.equal(outcome.kind, 'sold-out');
-    assert.equal(after, before);
-    assert.ok(!owns(after, 'partner', 'partner-two'));
+    assert.ok(!owns(before, 'partner', 'partner-two'), 'Vesper is owned at first launch, so this proves nothing');
+
+    const bought = purchase(before, 'partner-two');
+    assert.equal(bought.outcome.kind, 'purchased');
+    assert.equal(bought.profile.coins, before.coins - 10000);
+    assert.ok(owns(bought.profile, 'partner', 'partner-two'));
+
+    const equipped = equip(bought.profile, 'partner', 'partner-two');
+    assert.ok(equipped.ok, 'a bought Vesper could not be equipped');
+    assert.equal(equipped.profile.equipped.partner, 'partner-two');
+    // And equipping moved the partner only.
+    assert.equal(equipped.profile.equipped.skin, before.equipped.skin);
   });
 
   test('sold-out — Default and Mascot, which are owned and on no shelf', () => {
@@ -306,17 +324,59 @@ describe('the messages', () => {
     assert.ok(equipMessage({ ok: false, reason: 'not-owned' })?.includes('Shop'));
   });
 
+  test('the Shop pop-up’s equip confirmation names the item, and a refusal keeps its own words', () => {
+    /*
+     * The pop-up has no selected-state ring, so a silent success there is indistinguishable from
+     * the button doing nothing — the reported "the equip button doesn't actually work". This line
+     * is the evidence, and the refusal half is delegated so the two screens cannot disagree about
+     * why an equip failed.
+     */
+    const ok = equipConfirmationMessage({ ok: true, profile: profile() }, 'Pip');
+    assert.ok(ok.includes('Pip'), `"${ok}" does not name the item`);
+    assert.equal(
+      equipConfirmationMessage({ ok: false, reason: 'not-owned' }, 'Pip'),
+      equipMessage({ ok: false, reason: 'not-owned' }),
+      'a refused equip was reworded rather than delegated',
+    );
+    assert.equal(
+      equipConfirmationMessage({ ok: false, reason: 'unknown-item' }, 'banana'),
+      equipMessage({ ok: false, reason: 'unknown-item' }),
+    );
+  });
+
   test('the pop-up’s button says the price, Equip, or SOLD', () => {
     const before = profile();
     assert.equal(purchaseActionLabel(before, 'skin', 'pastel'), '5,000');
     assert.equal(purchaseActionLabel(before, 'skin', 'primary'), 'SOLD');
     assert.equal(purchaseActionLabel(before, 'partner', 'partner-one'), '10,000');
-    assert.equal(purchaseActionLabel(before, 'partner', 'partner-two'), 'SOLD');
+    // Vesper is a shelf item now, so its button reads its price rather than SOLD — the fix for the
+    // partner that could not be reached from either the Shop or Customization.
+    assert.equal(purchaseActionLabel(before, 'partner', 'partner-two'), '10,000');
 
     const afterPastel = purchase(before, 'pastel').profile;
     assert.equal(purchaseActionLabel(afterPastel, 'skin', 'pastel'), 'Equip');
     // Owned *and* SOLD: the label is still SOLD, because the shelf card is what it describes, and
-    // the screen routes an owned item to Customization instead of to this button.
+    // the screen routes an owned item to its own equip path instead of to this button.
     assert.equal(purchaseActionLabel(afterPastel, 'skin', 'primary'), 'SOLD');
+
+    const afterVesper = purchase(before, 'partner-two').profile;
+    assert.equal(purchaseActionLabel(afterVesper, 'partner', 'partner-two'), 'Equip');
+  });
+
+  test('an owned item on no shelf says Equip, not SOLD', () => {
+    /*
+     * Default and Mascot are owned at first launch and have no price — they are not for sale at
+     * all. The label used to check `price === null` before ownership and answer `SOLD`, so a deep
+     * link to either said "sold out" about an item the player already has, and pressing it
+     * confirmed that lie. Same class as the pop-up's `Equip` button: the word has to match the
+     * action, and ownership is the fact that decides an equip.
+     *
+     * `primary` stays `SOLD` because it is a SOLD card on the shelf — that word describes the
+     * shelf, not the player's ownership.
+     */
+    const owned = profile();
+    assert.equal(purchaseActionLabel(owned, 'skin', 'default'), 'Equip');
+    assert.equal(purchaseActionLabel(owned, 'partner', 'mascot'), 'Equip');
+    assert.equal(purchaseActionLabel(owned, 'skin', 'primary'), 'SOLD', 'a SOLD shelf card still says SOLD');
   });
 });
