@@ -85,7 +85,17 @@ describe('publish', () => {
     const state = run();
     publish(state);
     assert.equal(notifications, 1);
-    assert.deepEqual(snapshot(), { songId: 'neon-skyline', difficulty: 'expert', status: 'countdown', health: 100 });
+    // The snapshot gained `reason` in phase 9, milestone 7 — the pause card's explanation of *why*
+    // the run stopped, which this phase-3 assertion now carries as `null` because nothing has
+    // paused it. The widening is that milestone's, and `reason` is described in `SessionSnapshot`'s
+    // docstring: it travels with the run so a stale reason cannot outlive it via `clearRun`.
+    assert.deepEqual(snapshot(), {
+      songId: 'neon-skyline',
+      difficulty: 'expert',
+      status: 'countdown',
+      health: 100,
+      reason: null,
+    });
 
     // The 60 Hz case: the same coarse view with a different `GameplayState` identity.
     // A new object per frame is exactly what the route produces, so this is the real
@@ -220,6 +230,76 @@ describe('a run that finishes', () => {
 
     publish(pause(playing));
     assert.equal(snapshot()?.status, 'paused');
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* The pause reason (phase 9, milestone 7)                                    */
+/* -------------------------------------------------------------------------- */
+
+describe('the pause reason travels with the run', () => {
+  test('a publish carrying a reason reaches the snapshot and notifies once', () => {
+    // The card's line comes from here, so the reason has to survive the coarse view. `publish` is
+    // keyed on the run and the reason together: a *re-pause* of the same song at the same health
+    // with a different cause is a change the card must redraw.
+    let notifications = 0;
+    subscribe(() => {
+      notifications += 1;
+    });
+
+    const one = run({ notes: [note(0)] });
+    const playing = advanceTo(one, 0);
+    publish(playing);
+    assert.equal(snapshot()?.reason, null, 'a playing run has no reason to give');
+
+    publish(pause(playing), 'backgrounded');
+    assert.equal(snapshot()?.status, 'paused');
+    assert.equal(snapshot()?.reason, 'backgrounded');
+    assert.equal(notifications, 2, 'the pause and its reason are one notification');
+  });
+
+  test('a repeated reason on a repeated frame does not notify', () => {
+    // The 60 Hz rule still holds with the fifth field: the route publishes every frame with the
+    // same reason, and the reason must not make each frame a change.
+    const one = run({ notes: [note(0)] });
+    const paused = pause(advanceTo(one, 0));
+    publish(paused, 'interrupted');
+
+    let notifications = 0;
+    subscribe(() => {
+      notifications += 1;
+    });
+    publish(paused, 'interrupted');
+    publish({ ...paused, health: paused.health }, 'interrupted');
+    assert.equal(notifications, 0);
+  });
+
+  test('a different reason while paused is a change', () => {
+    const one = run({ notes: [note(0)] });
+    const paused = pause(advanceTo(one, 0));
+    publish(paused, 'interrupted');
+
+    let notifications = 0;
+    subscribe(() => {
+      notifications += 1;
+    });
+    publish(paused, 'audio-stall');
+    assert.equal(notifications, 1, 'a second cause for the same pause must redraw the card');
+    assert.equal(snapshot()?.reason, 'audio-stall');
+  });
+
+  test('clearRun drops the reason with the run, so it cannot go stale', () => {
+    // The whole reason the reason lives *in* the snapshot rather than beside it: `clearRun` replaces
+    // the snapshot with `null`, so the next run cannot inherit this one's explanation.
+    const one = run({ notes: [note(0)] });
+    publish(pause(advanceTo(one, 0)), 'backgrounded');
+    assert.equal(snapshot()?.reason, 'backgrounded');
+
+    clearRun();
+    assert.equal(snapshot(), null, 'the reason went with the run');
+
+    publish(run());
+    assert.equal(snapshot()?.reason, null, 'a new run starts with no reason');
   });
 });
 
