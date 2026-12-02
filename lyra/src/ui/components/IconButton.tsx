@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Canvas, Group, Path } from '@shopify/react-native-skia';
 
+import { TAP_CONTROLS, noteControl } from '@/telemetry/store';
 import { colors, neon } from '@/ui/theme';
 import type { StageBox } from '@/ui/menuLayout';
 
@@ -171,13 +172,23 @@ export function IconButton({
     borderRadius: side / 2,
   };
 
+  /*
+   * The press, with the recorder's one call in front of it. `noteControl` is fire-and-forget
+   * (`store.ts`'s header), so the handler is attached only when the button is live — a disabled
+   * icon emits nothing, visibly.
+   */
+  function handlePress() {
+    noteControl(TAP_CONTROLS.icon, accessibilityLabel);
+    onPress();
+  }
+
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled }}
       disabled={disabled}
-      onPress={onPress}
+      onPress={disabled ? undefined : handlePress}
       testID={testID}
       hitSlop={hitSlop > 0 ? { top: hitSlop, bottom: hitSlop, left: hitSlop, right: hitSlop } : undefined}
       style={({ pressed }) => [

@@ -7,6 +7,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { TEXTURES } from '@/assets/registry';
+import { TAP_CONTROLS, noteControl } from '@/telemetry/store';
 import { colors, motion, neon, radii } from '@/ui/theme';
 import { GlyphMark, type GlyphName } from './IconButton';
 import type { StageBox } from '@/ui/menuLayout';
@@ -191,13 +192,26 @@ export function PillButton({
     depth.value = withTiming(0, { duration: motion.pressMs });
   }
 
+  /*
+   * The press, with the recorder's one call in front of it.
+   *
+   * `noteControl` returns `undefined` and cannot throw (`store.ts`'s header), so the caller's
+   * `onPress` is what drives the screen and the log is a side effect of it. The handler is
+   * attached only when the pill is live, so "a disabled pill emits nothing" is visible here
+   * rather than merely true at runtime.
+   */
+  function handlePress() {
+    noteControl(TAP_CONTROLS.pill, label);
+    onPress();
+  }
+
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled: inactive }}
       disabled={inactive}
-      onPress={onPress}
+      onPress={inactive ? undefined : handlePress}
       onPressIn={inactive ? undefined : handlePressIn}
       onPressOut={inactive ? undefined : handlePressOut}
       testID={testID}

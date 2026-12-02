@@ -162,16 +162,23 @@ import {
   NOTE_SPEED_MIN,
   OFFSET_MAX_MS,
   OFFSET_MIN_MS,
+  type SettingKey,
+  type Settings,
 } from '@/state/settings';
 import {
-  bumpSettingValue,
+  bumpSettingValue as bumpStoredSetting,
   resetToFirstLaunch,
   saveData,
-  setSetting,
+  setSetting as writeStoredSetting,
   settingText,
   snapshot,
   subscribe,
 } from '@/state/store';
+// Telemetry's two write functions, aliased: this screen already imports `snapshot`/`subscribe`
+// from the profile store, and `store.ts`'s header documents the collision as this shape. The
+// aliases are on the *writes* because this screen reads nothing from the recorder — it subscribes
+// to one store, not two.
+import { append as appendTelemetryEvent, stamp as telemetryStamp } from '@/telemetry/store';
 import { IconButton, MenuCard, PillButton, SectionTab, Stepper, Toast, ToggleRow, VolumeSlider } from '@/ui/components';
 import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
 import { SETTINGS_LAYOUT, menuRect, type StageBox } from '@/ui/menuLayout';
@@ -251,6 +258,57 @@ type DeleteStep = 'closed' | 'first' | 'second' | 'typed';
 
 /** Which of the two cards is in view. Drives the one tab's active state. */
 type Section = 'game' | 'app';
+
+/* -------------------------------------------------------------------------- */
+/* The settingChange seam                                                     */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Log one settings move, with both sides of it.
+ *
+ * `from` and `to` are read **from the store**, never computed: `bumpSettingValue` returns `void`
+ * and a slider's value is clamped by `store.ts`, so a `to` this file calculated could disagree
+ * with the value that was actually written. Reading after the write is what makes the event agree
+ * with the screen by construction.
+ *
+ * A move that did not move — a stepper clamped at either end, a slider released on the value it
+ * already had — appends nothing. That is `store.ts`'s own no-op rule carried to the log: there was
+ * no change, so there is no `settingChange`, and task 2's "set the note speed to 12.0" cannot be
+ * satisfied by a press that changed nothing.
+ */
+function noteSettingChange(
+  key: SettingKey,
+  from: Settings[SettingKey],
+  to: Settings[SettingKey],
+): void {
+  if (from === to) return;
+  appendTelemetryEvent({ ...telemetryStamp(), kind: 'settingChange', key, from, to });
+}
+
+/**
+ * The screen's two writers: the store's own call, bracketed by one read on each side.
+ *
+ * These shadow `state/store.ts`'s names on purpose, and the imports above are aliased so the two
+ * can coexist. Every row's call site stays `bumpSettingValue('noteSpeed', 1)` or
+ * `setSetting('bgmVolume', next)` — the wording `settingsScreen.test.ts` pins, and the wording a
+ * reader of the JSX expects — while the write and the `settingChange` event become one act. A
+ * call site that went straight to the store would be the one place a settings move could happen
+ * silently, which is exactly the gap this milestone exists to close.
+ *
+ * Read-before/write/read-after rather than computing `to`: `bumpSettingValue` returns `void` and
+ * `setSetting` clamps, so the store's answer is the only `to` that cannot disagree with the screen.
+ */
+function setSetting(key: SettingKey, value: Settings[SettingKey]): void {
+  const from = snapshot().settings[key];
+  writeStoredSetting(key, value);
+  noteSettingChange(key, from, snapshot().settings[key]);
+}
+
+function bumpSettingValue(key: SettingKey, direction: 1 | -1): void {
+  const from = snapshot().settings[key];
+  bumpStoredSetting(key, direction);
+  noteSettingChange(key, from, snapshot().settings[key]);
+}
 
 /* -------------------------------------------------------------------------- */
 /* The route                                                                  */

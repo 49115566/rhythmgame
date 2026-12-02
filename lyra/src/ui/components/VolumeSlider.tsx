@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 
+import { TAP_CONTROLS, noteControl } from '@/telemetry/store';
 import { colors, neon } from '@/ui/theme';
 import type { StageBox } from '@/ui/menuLayout';
 
@@ -154,6 +155,21 @@ export function VolumeSlider({
         onStartShouldSetResponder={() => !disabled}
         onMoveShouldSetResponder={() => !disabled}
         onResponderGrant={event => {
+          /*
+           * One tap per drag, on **grant only** — never on `onResponderMove`.
+           *
+           * A move fires at 60 Hz, so instrumenting it would put sixty `tap` events in the log for
+           * one gesture and fill `EVENT_CAPACITY` in a dozen drags. The grant is the moment the
+           * player touched the track, which is the fact a tap records; the values it drags to are
+           * `settingChange` events, appended by the screen from the store.
+           *
+           * The `disabled` guard is belt-and-braces beside `onStartShouldSetResponder` above: a
+           * disabled track never becomes the responder, so this cannot run — but the guard makes
+           * "a disabled control emits nothing" visible at the seam, which is the rule the other
+           * five components state by attaching their handler conditionally.
+           */
+          if (disabled) return;
+          noteControl(TAP_CONTROLS.slider, accessibilityLabel);
           lastReported.current = clamped;
           report(valueAt(event));
         }}

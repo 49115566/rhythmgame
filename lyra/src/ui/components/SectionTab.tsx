@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Canvas, Group, Path } from '@shopify/react-native-skia';
 
+import { TAP_CONTROLS, noteControl } from '@/telemetry/store';
 import { colors, neon, radii } from '@/ui/theme';
 import type { StageBox } from '@/ui/menuLayout';
 
@@ -138,12 +139,21 @@ export function SectionTab({
     );
   }
 
+  /*
+   * The press, with the recorder's one call in front of it. A tab with no `onPress` is a header and
+   * returns above, so this function is only ever reached by a control.
+   */
+  function handlePress() {
+    noteControl(TAP_CONTROLS.tab, label);
+    onPress?.();
+  }
+
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ selected: active }}
-      onPress={onPress}
+      onPress={handlePress}
       testID={testID}
       style={({ pressed }) => [
         styles.placement,

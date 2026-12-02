@@ -171,8 +171,14 @@ import { CHARACTERS } from '@/render/characters/registry';
 import { useNoteSkinImage } from '@/render/NoteSprite';
 import { cosmeticFor, titleFor, type CosmeticItem } from '@/state/cosmetics';
 import { purchaseActionLabel, purchaseMessage } from '@/state/economy';
+// A second statement rather than one more name in the brace above: `skinDetailScreen.test.ts`
+// (milestone 9's file, not this milestone's) pins that import line verbatim, and the type is only
+// needed for the refusal table below.
+import type { PurchaseOutcomeKind } from '@/state/economy';
 import type { ProfileState } from '@/state/profile';
 import { purchaseItem, snapshot, subscribe } from '@/state/store';
+import { KIT_CONTROLS } from '@/telemetry/testKit';
+import { noteControl, type RefusalKind } from '@/telemetry/store';
 import { IconButton, MenuCard, PillButton, Toast } from '@/ui/components';
 import { SKIN_DETAIL_LAYOUT, menuRect, type StageBox } from '@/ui/menuLayout';
 import { computeStageRect } from '@/ui/stageMetrics';
@@ -198,6 +204,25 @@ const FLAVOR_FONT_PX = 18;
  * caller) for the same reason `PillButton` has `hitSlopVertical`.
  */
 const ICON_HIT_SLOP_DP = 16;
+
+/**
+ * Which refusal a purchase outcome is, if any — **totality by type**, not a branch.
+ *
+ * This screen has one rule about outcome kinds and it is pinned: the kind is never tested to
+ * choose words (`purchaseMessage` owns those), and only `'purchased'` earns a `===` — for the
+ * chime. Phase 8's instrumentation must *not* be the second thing that branches on a kind, so the
+ * refusal mapping is a table instead: `Record<PurchaseOutcomeKind, …>` makes a sixth outcome in
+ * `economy.ts` a `typecheck` failure here, and `satisfies Record<…, RefusalKind | undefined>`
+ * makes a renamed refusal one too. `purchased: undefined` is "no refusal", which `noteControl`
+ * omits entirely rather than writing as a key.
+ */
+const PURCHASE_REFUSAL = {
+  purchased: undefined,
+  insufficient: 'insufficient',
+  'already-owned': 'already-owned',
+  'sold-out': 'sold-out',
+  'unknown-item': 'unknown-item',
+} as const satisfies Record<PurchaseOutcomeKind, RefusalKind | undefined>;
 
 /* -------------------------------------------------------------------------- */
 /* The route                                                                  */
@@ -435,9 +460,21 @@ export default function ShopItemRoute() {
    * The outcome is passed straight to `purchaseMessage`, which is total over the five kinds, so
    * this screen cannot word an outcome differently from the economy. Only `purchased` needs a
    * branch of its own, and it is for the sound rather than for the words.
+   *
+   * The recorder gets the outcome too, as a **refusal** on the tap that caused it — this is phase
+   * 8's "every refusal" half, and task 3 of the Test Kit is its main reader: `purchased` is the
+   * accepted press (`refusal` omitted) and the other four are exactly
+   * `PURCHASE_OUTCOME_KINDS`'s failures. The mapping is `PURCHASE_REFUSAL` above rather than a
+   * second `===` here, so this stays the one place a kind is compared — see that constant.
    */
   const buy = useCallback(() => {
     const outcome = purchaseItem(itemId);
+    const resolved = cosmeticFor(itemId);
+    noteControl(
+      KIT_CONTROLS.purchase,
+      resolved === null ? itemId : resolved.title,
+      PURCHASE_REFUSAL[outcome.kind],
+    );
     setToast(purchaseMessage(outcome));
     if (outcome.kind === 'purchased') void playChime();
   }, [itemId, playChime]);

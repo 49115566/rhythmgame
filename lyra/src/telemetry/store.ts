@@ -86,10 +86,27 @@
  * deliberately not wrapped here: producing a `TaskEntry` is milestone 4's vocabulary (a `KIT_TASKS`
  * id, an `awaiting-seq` outcome), and a `recordTask` invented now would be a second spelling of it.
  *
+ * # `noteControl` is the one call every control makes
+ *
+ * Milestone 3 wraps the eight kit components and the four non-kit seams with **one** helper here
+ * rather than letting each of them build a `TapEvent`. Three properties of its shape are the
+ * mitigation for phase risk 11 — that instrumenting the kit makes eight components depend on
+ * telemetry:
+ *
+ * 1. **It is fire-and-forget and returns `undefined`.** Nothing a screen renders may depend on the
+ *    log, so a press can never become a control-flow dependency on the recorder.
+ * 2. **It cannot throw.** A broken recorder costs an event, never a press — the same trade
+ *    `app/game.tsx` already makes for a failed tap sound.
+ * 3. **`refusal` is absent on an accepted press**, not present-and-`undefined`: `record.ts`'s
+ *    header explains why `'none'` would be a lie the export repeats for every successful tap.
+ *
+ * `TAP_CONTROLS` beside it is the one spelling of every `control` string — the six kit names, plus
+ * `testKit.ts`'s three cross-milestone ones spread in rather than retyped. A control name that is
+ * not in that table is a `typecheck` failure at the call site, which is what keeps
+ * `record.ts`'s deliberately-`string` field from being a typo waiting to happen.
+ *
  * # What this file does not do
  *
- * - **No `noteControl`** — every tap, and every refusal, is milestone 3's, at the eight kit
- *   components and the four non-kit seams.
  * - **No task upsert, no SEQ presenter** — milestones 4 and 5.
  * - **No export, no sharing** — milestone 7; this module never serialises beyond what
  *   `logSession.ts` already writes.
@@ -104,14 +121,17 @@ import {
   screenOf,
   withRun,
   withSurvey,
+  type RefusalKind,
   type RunEntry,
   type RunEvent,
   type ScreenViewEvent,
   type SurveyEntry,
   type SurveyEvent,
+  type TapEvent,
   type TelemetryEvent,
   type TelemetryRecord,
 } from './record';
+import { KIT_CONTROLS } from './testKit';
 import { createLogSession, type LogOutcome, type LogSession } from './logSession';
 
 /* -------------------------------------------------------------------------- */
@@ -142,6 +162,50 @@ export type TelemetryStamp = {
   /** The normalised route key — `screenOf(pathname)`. */
   readonly screen: string;
 };
+
+/* -------------------------------------------------------------------------- */
+/* The controls                                                               */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Every `tap.control` string the app can emit — the one place the list exists.
+ *
+ * `record.ts` leaves `TapEvent.control` a `string` on purpose and says milestone 3 owns that list;
+ * this is the list. The six kit names are declared here, and `testKit.ts`'s three cross-milestone
+ * ones are **spread in** rather than retyped, so `'purchase'`, `'equip'` and `'sheet'` have exactly
+ * one spelling across the two files that have to agree about them.
+ *
+ * `as const` gives each a literal type, so `noteControl(TAP_CONTROLS.pilll, …)` is a `typecheck`
+ * failure rather than a misspelt event no predicate will ever match.
+ */
+export const TAP_CONTROLS = {
+  ...KIT_CONTROLS,
+  /** `PillButton` — a neon pill. */
+  pill: 'pill',
+  /** `IconButton` — a circular glyph button. */
+  icon: 'icon',
+  /** `SectionTab` — the notched banner tab, when it is a control and not a header. */
+  tab: 'tab',
+  /** `Stepper` — either end of a `+ / −` pair. The label says which. */
+  stepper: 'stepper',
+  /** `ToggleRow` — a row whose value is `On` / `Off`. */
+  toggle: 'toggle',
+  /** `VolumeSlider` — the 0–100 drag track. One event per drag, on grant. */
+  slider: 'slider',
+} as const;
+
+/** Every control name the log can carry. */
+export type TapControl = (typeof TAP_CONTROLS)[keyof typeof TAP_CONTROLS];
+
+/**
+ * The six refusals, re-exported because `noteControl` is the only thing a screen needs them for.
+ *
+ * A screen that logs a refusal already has one — `PURCHASE_OUTCOME_KINDS`'s failures or
+ * `EquipRefusal` — so the only reason to name the type at a route is to pass it here. Re-exporting
+ * it means an emitter imports from one module (`@/telemetry/store`) rather than two, which keeps
+ * `record.ts`'s vocabulary out of the routes' import lists.
+ */
+export type { RefusalKind };
 
 /* -------------------------------------------------------------------------- */
 /* The stitched record                                                        */
@@ -302,6 +366,40 @@ function appendNow(event: TelemetryEvent): boolean {
 /** Append one already-built event, live. The public `append` for every emitter in later milestones. */
 export function append(event: TelemetryEvent): boolean {
   return appendNow(event);
+}
+
+/**
+ * Note that a control was pressed. **The one call every instrumented control makes.**
+ *
+ * Fire-and-forget by design, and every part of that is load-bearing (phase risk 11):
+ *
+ * - **It returns `undefined`.** No component can make a press depend on the log, and no caller can
+ *   branch on a result that does not exist.
+ * - **It cannot throw.** `appendNow` is total — `mutate` returns `false` and writes nothing when
+ *   there is no session or the read has not resolved — so a broken recorder costs one event rather
+ *   than the press the player made.
+ * - **It stamps at the seam.** `stamp()` reads both clocks here, so the event's time is the moment
+ *   of the press rather than the moment of a later flush.
+ *
+ * The `refusal` field is **omitted entirely** on an accepted press, via two object literals rather
+ * than `refusal: undefined`: `record.ts`'s header explains why a present-but-undefined key would be
+ * a lie the export repeats for every successful tap, and milestone 4's task-3 predicate is
+ * `event.refusal === undefined` either way — but only one of the two survives a JSON round trip
+ * without a key the schema then has to explain.
+ *
+ * `label` is the control's own words: a pill's label, an icon's accessible name, a stepper's
+ * `noteSpeed increase`. It is what makes a `tap` readable in an export without a lookup table.
+ */
+export function noteControl(
+  control: TapControl,
+  label: string,
+  refusal?: RefusalKind,
+): void {
+  const event: TapEvent =
+    refusal === undefined
+      ? { ...stamp(), kind: 'tap', control, label }
+      : { ...stamp(), kind: 'tap', control, label, refusal };
+  appendNow(event);
 }
 
 /**

@@ -135,6 +135,8 @@ import {
 import { equipMessage, owns } from '@/state/economy';
 import type { ProfileState } from '@/state/profile';
 import { equipItem, snapshot, subscribe } from '@/state/store';
+import { KIT_CONTROLS } from '@/telemetry/testKit';
+import { noteControl, type RefusalKind } from '@/telemetry/store';
 import { CHARACTERS } from '@/render/characters/registry';
 import { useNoteSkinImage } from '@/render/NoteSprite';
 import { IconButton, MenuCard, SectionTab, Toast } from '@/ui/components';
@@ -299,9 +301,20 @@ function CustomizationScreen({ metrics }: { metrics: StageMetrics }) {
    * The haptic is for the success only — a refusal has words instead — and is gated on the
    * snapshot's own `settings.haptics`, read at press time rather than captured at mount, so
    * flipping the setting and coming back is honoured without a re-read elsewhere.
+   *
+   * The tap is logged with the **economy's own refusal**, not this screen's words: an accepted
+   * equip carries no `refusal` field and `not-owned`/`unknown-item` are `EquipRefusal`'s two
+   * members, so `KIT_TASKS`' third task (buy, then equip) can read "an accepted equip" as
+   * `event.refusal === undefined`. `satisfies RefusalKind` fails `typecheck` if the economy
+   * renames a refusal.
    */
   const equip = useCallback((kind: CosmeticKind, id: ItemId) => {
     const result = equipItem(kind, id);
+    noteControl(
+      KIT_CONTROLS.equip,
+      titleFor(id),
+      result.ok ? undefined : (result.reason satisfies RefusalKind),
+    );
     setToast(equipMessage(result));
     if (!result.ok) return;
 

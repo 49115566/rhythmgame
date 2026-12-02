@@ -47,9 +47,12 @@ import {
   type TelemetryRecord,
 } from './record';
 import { LOG_KEY } from './logSession';
+import { KIT_CONTROLS, KIT_PROFILE_SHEET_LABEL } from './testKit';
 import {
+  TAP_CONTROLS,
   append,
   currentScreen,
+  noteControl,
   recordRun,
   recordScreenView,
   recordSurvey,
@@ -628,6 +631,113 @@ describe('a refused stored payload', () => {
     assert.ok(reparsed.ok, reparsed.ok ? '' : `the replacing record was refused: ${reparsed.reason}`);
     assert.equal(reparsed.record.events.length, 1);
     handle.stop();
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* noteControl — milestone 3's one call                                       */
+/* -------------------------------------------------------------------------- */
+
+describe('noteControl is fire-and-forget', () => {
+  test('it appends one tap with both clocks, the control and the label', async () => {
+    const handle = record(createMemoryStore());
+    await handle.load();
+
+    const counter = counted();
+    // The return value is deliberately not asserted-for-truthiness: it is `undefined` by type, and
+    // the assertion below is that fact made checkable (risk 11 — no press may depend on the log).
+    const returned = noteControl(TAP_CONTROLS.pill, 'Rhythm Game');
+
+    assert.equal(returned, undefined, 'noteControl returned a value, so a press could depend on it');
+
+    const published = snapshot();
+    assert.ok(published !== null);
+    assert.equal(published.events.length, 1, 'the tap was not stored');
+
+    const event = published.events[0];
+    assert.equal(event.kind, 'tap');
+    assert.ok(event.kind === 'tap');
+    assert.equal(event.control, 'pill');
+    assert.equal(event.label, 'Rhythm Game');
+    // Both clocks came from the seam, which is what makes the tap's time the moment of the press.
+    assert.equal(event.atMs, MONO_MS, 'atMs did not come from the injected monotonic clock');
+    assert.equal(event.wallMs, WALL_MS, 'wallMs did not come from the injected wall clock');
+    assert.equal(event.screen, currentScreen(), 'the tap is not stamped with the current screen');
+    assert.equal(counter.get(), 1, `one tap notified ${counter.get()} times; it must be once`);
+    handle.stop();
+  });
+
+  test('an accepted press carries no refusal key at all', async () => {
+    // `record.ts`'s rule: `'none'` is not a refusal, and `refusal: undefined` is a key the export
+    // would have to explain. Milestone 4's task 3 reads `event.refusal === undefined`, so the
+    // distinction is load-bearing rather than cosmetic.
+    const handle = record(createMemoryStore());
+    await handle.load();
+
+    noteControl(TAP_CONTROLS.purchase, 'Pastel');
+
+    const event = snapshot()?.events[0];
+    assert.ok(event !== undefined && event.kind === 'tap');
+    assert.ok(!('refusal' in event), 'an accepted press carries a refusal key');
+    assert.equal(event.refusal, undefined);
+    handle.stop();
+  });
+
+  test('a refused press carries the refusal it was given', async () => {
+    const handle = record(createMemoryStore());
+    await handle.load();
+
+    noteControl(TAP_CONTROLS.purchase, 'Pastel', 'already-owned');
+
+    const event = snapshot()?.events[0];
+    assert.ok(event !== undefined && event.kind === 'tap');
+    assert.equal(event.refusal, 'already-owned');
+    handle.stop();
+  });
+
+  test('it is silent and does not throw when nothing is recording', () => {
+    // `beforeEach` reset the store, so there is no session at all. A press must still be a press:
+    // the call returns `undefined` and the screen carries on.
+    assert.equal(snapshot(), null);
+    assert.doesNotThrow(() => noteControl(TAP_CONTROLS.equip, 'Primary'));
+    assert.equal(snapshot(), null, 'a tap with no session published something');
+  });
+
+  test('it is silent before the read resolves, and the store stays unpublished', async () => {
+    // The other ordering half: a cold-launch tap a frame after mount, before `logSession` has read.
+    // It is dropped rather than buffered (`logSession.ts`'s rule), which is the documented cost.
+    const gated = gatedStorage(serializeRecord(aStoredRecord()));
+    const handle = record(gated.storage, { newSessionId: () => 'minted' });
+
+    assert.doesNotThrow(() => noteControl(TAP_CONTROLS.profileSheet, KIT_PROFILE_SHEET_LABEL));
+    assert.equal(snapshot(), null, 'a pre-read tap published a snapshot');
+
+    gated.release();
+    await handle.load();
+
+    const published = snapshot();
+    assert.ok(published !== null);
+    assert.equal(published.events.length, 3, 'the pre-read tap was secretly kept');
+    handle.stop();
+  });
+
+  test('TAP_CONTROLS holds the kit names and Spreads testKit’s three', () => {
+    // The cross-milestone contract, made a single list: `testKit.ts` owns `purchase`/`equip`/`sheet`
+    // and milestone 3 must not restate them, so they are spread in rather than written again.
+    assert.deepEqual(Object.keys(TAP_CONTROLS).sort(), [
+      'equip',
+      'icon',
+      'pill',
+      'profileSheet',
+      'purchase',
+      'slider',
+      'stepper',
+      'tab',
+      'toggle',
+    ]);
+    assert.equal(TAP_CONTROLS.profileSheet, KIT_CONTROLS.profileSheet);
+    assert.equal(TAP_CONTROLS.purchase, KIT_CONTROLS.purchase);
+    assert.equal(TAP_CONTROLS.equip, KIT_CONTROLS.equip);
   });
 });
 
