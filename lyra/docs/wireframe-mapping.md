@@ -137,9 +137,12 @@ horizontal pair sits on the line the thumbs already rest on, is the diamond's ow
 and leaves `y` — the axis every radius and HUD box is measured on — untouched.
 
 **Why add them at all.** Six lanes at one note density halves the same-lane gap and gives a
-generated or hand-authored chart twice the room to spread, which is what makes a chart read as
-movement rather than as a repeating figure. The placeholder's minimum same-lane gap went from 714 ms
-to 1428 ms for exactly this reason.
+hand-authored chart twice the room to spread, which is what makes a chart read as movement rather
+than as a repeating figure. The shipped Expert charts are the evidence: 4.45–4.79 notes/s with a
+minimum same-lane gap of 200–267 ms, sustained across six lanes. Phase 3 measured the same effect on
+its generated chart, whose gap went from 714 ms to 1428 ms when the two side lanes were added; that
+chart and its figure are gone as of milestone 8, so the argument now rests on the four charts that
+ship.
 
 **What is preserved.** `lane: 0–3` still means the four corner lanes, because the two new ids are
 **appended** to `LANE_ORDER` rather than interleaved. The corner lanes' pinned geometry is unchanged
@@ -238,9 +241,10 @@ lane count is the minimum change that makes the rule implementable.
    It also suits the mechanic: a row change is anticipated from the music, not reacted to.
 5. **A down slide is unspecified.** The quote describes compression on a missed **up** slide and says
    nothing about a successful or missed down swipe. The build lets a down change be claimed exactly
-   as an up one (the recogniser needs no direction rule beyond the change's own), and the placeholder
-   chart contracts in one step at a section boundary rather than stepping down a bar. Both are
-   readings, not quotes.
+   as an up one (the recogniser needs no direction rule beyond the change's own). No shipped chart
+   exercises it: the four Hard charts step only upward (4 → 5 → 6), so whether a chart should contract
+   in one step at a section boundary or step down a bar remains a reading, not a quote — and now also
+   an unmeasured one.
 6. **A missed change is permanent for the song's remainder.** The player stays at the count they had,
    so a later change that asks for a *lower* count is already satisfied — they are simply never asked
    to swipe for it. There is no catch-up mechanic, which follows from the quote's own

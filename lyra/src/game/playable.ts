@@ -42,7 +42,7 @@
  * has not gone away: a chart file removed by a later refactor, or a slot forgotten while a
  * pair is moved, should still fail here — loudly, naming the pair — rather than reach the
  * playfield as a note list that is silently short or a route that crashes. Phase 3's
- * generated placeholder chart is gone as of phase 5 milestone 8; this is the guard that
+ * generated chart is gone as of phase 5 milestone 8; this is the guard that
  * outlived it.
  */
 

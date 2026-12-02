@@ -291,9 +291,10 @@ export const HOLD_MIN_SUSTAIN_MS = 120;
  *
  * `Wireframe fact:` the wireframe shows a score of `1234000` on a 224-note chart, so
  * the *magnitude* is bounded loosely — the score is a seven-digit number, not a
- * percentage. These bases put a flawlessly played 116-note placeholder chart at
- * about 1.55 million before any tuning, which is the right order of magnitude for
- * that bound, and the tuning pass owns the final figure.
+ * percentage. These bases put a flawlessly played Neon Skyline Expert chart (199
+ * notes, 3 of them breaks, scored by `noteScore`) at `2745000` before any tuning,
+ * which is a seven-digit figure of the same order as that bound, and the tuning pass
+ * owns the final figure.
  *
  * Integers, and `bad` is nonzero: the milestone's rule is that Bad breaks combo and
  * costs health, not that it scores nothing. A `miss` scores nothing.

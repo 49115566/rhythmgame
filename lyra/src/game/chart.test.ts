@@ -463,7 +463,7 @@ describe('the committed Neon Skyline Expert chart', () => {
   });
 
   test('carries both slide directions — this is the chart that exercises `inward`', () => {
-    // The format offers two directions and the placeholder only ever used `outward`, so
+    // The format offers two directions and phase 3's generated chart only ever used `outward`, so
     // `judgement.ts`'s inward branch and the input layer's negated axis went unexercised
     // against a shipped chart. The authored Expert chart is the first one to use both.
     const slides = chart.notes.filter(note => note.type === 'slide');

@@ -30,7 +30,7 @@ route needs to be typed into a URL bar:
 | Route | Screen | Notes |
 |---|---|---|
 | `/` | Start | `tap to start` → Song Select. A diagnostics strip links the two instruments below. |
-| `/select` | Song Select | Placeholder; phase 5 replaces it. One of the sixteen pairs has a chart. |
+| `/select` | Song Select | Placeholder; phase 6 replaces it. All sixteen pairs playable; each medallion is its chart's level. |
 | `/game` | Gameplay | `?song=…&difficulty=…`; defaults to Neon Skyline / Expert. |
 | `/pause` | Pause menu | A transparent modal over `/game`; Resume, Restart, Quit. |
 | `/results` | Results | Placeholder; phase 6 replaces it. |
