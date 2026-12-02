@@ -70,6 +70,12 @@ import {
   MASCOT_BOX,
   MASCOT_BOX_PCT,
   MASCOT_SEED,
+  PARTNER_ONE_BOX,
+  PARTNER_ONE_PERIOD_MS,
+  PARTNER_ONE_SEED,
+  PARTNER_TWO_BOX,
+  PARTNER_TWO_PERIOD_MS,
+  PARTNER_TWO_SEED,
   PET_BOX,
   PET_BOX_PCT,
   PET_PERIOD_MS,
@@ -317,7 +323,7 @@ describe('the blink', () => {
   });
 
   test('one period contains one contiguous shut window, BLINK_CLOSED_MS samples wide at 1 ms', () => {
-    for (const seed of [MASCOT_SEED, PET_SEED]) {
+    for (const seed of CHARACTER_CLOCKS.map(character => character.seed)) {
       const shut: number[] = [];
       for (let t = 0; t < BLINK_PERIOD_MS; t += 1) {
         if (blinkAt(t, seed) === 1) shut.push(t);
@@ -385,38 +391,140 @@ describe('the blink', () => {
 });
 
 /* -------------------------------------------------------------------------- */
-/* Two characters, out of phase                                               */
+/* Four characters, out of phase                                              */
 /* -------------------------------------------------------------------------- */
 
-describe('the mascot and the pet', () => {
-  test('have different periods, so they cannot breathe in lockstep', () => {
-    assert.notEqual(PET_PERIOD_MS, IDLE_PERIOD_MS);
-    assert.ok(PET_PERIOD_MS > 0 && IDLE_PERIOD_MS > 0);
-    // Close enough to be a pair, far enough that the realignment is not every few seconds.
-    const ratio = PET_PERIOD_MS / IDLE_PERIOD_MS;
-    assert.ok(ratio > 0.5 && ratio < 2, `a period ratio of ${ratio} is not two characters`);
+/**
+ * The four characters' seeds and periods, as data — the list the `describe` blocks below walk.
+ *
+ * Milestone 4 had two characters and could write the pair out twice. With four, every assertion
+ * that was "the two seeds differ" becomes "no two of these four are the same", and writing that
+ * against a list is the difference between an assertion that covers the characters and one that
+ * covers the two the author happened to remember. `PARTNERS` and the first two entries are the
+ * committed ones; the last two are milestone 5's.
+ */
+const CHARACTER_CLOCKS = [
+  { name: 'mascot', seed: MASCOT_SEED, periodMs: IDLE_PERIOD_MS },
+  { name: 'pet', seed: PET_SEED, periodMs: PET_PERIOD_MS },
+  { name: 'partner-one', seed: PARTNER_ONE_SEED, periodMs: PARTNER_ONE_PERIOD_MS },
+  { name: 'partner-two', seed: PARTNER_TWO_SEED, periodMs: PARTNER_TWO_PERIOD_MS },
+] as const;
+
+describe('the four characters', () => {
+  test('have four distinct periods, so none of them can breathe in lockstep', () => {
+    // Distinct, not merely pairwise different from one neighbour: `assert.notEqual` over every
+    // pair is what a fifth character would have to satisfy too.
+    for (let i = 0; i < CHARACTER_CLOCKS.length; i += 1) {
+      for (let j = i + 1; j < CHARACTER_CLOCKS.length; j += 1) {
+        const a = CHARACTER_CLOCKS[i];
+        const b = CHARACTER_CLOCKS[j];
+        assert.notEqual(
+          a.periodMs,
+          b.periodMs,
+          `${a.name} and ${b.name} share a period of ${a.periodMs} ms and breathe in lockstep`,
+        );
+      }
+    }
+
+    for (const { name, periodMs } of CHARACTER_CLOCKS) {
+      assert.ok(periodMs > 0, `${name}'s period is ${periodMs}`);
+    }
   });
 
-  test('have different seeds, at every sampled instant', () => {
-    const apart = Math.abs(fract(MASCOT_SEED - PET_SEED));
-    const cyclic = Math.min(apart, 1 - apart);
-    assert.ok(cyclic > 0.25, `the two seeds are only ${cyclic} cycles apart, which reads as together`);
+  test('every pair of periods is inside the (0.5, 2) band', () => {
+    /*
+     * The band is the pair test milestone 4 wrote for the mascot and the pet — "close enough to be
+     * a pair, far enough that the realignment is not every few seconds" — generalised to six pairs.
+     * The new periods (3000 and 1900) were chosen to keep every ratio inside it against the
+     * committed 2600 and 2200; the tightest pair is 1900/3000 = 0.633 at one end and 3000/1900 =
+     * 1.579 at the other, so there is margin at both.
+     */
+    for (let i = 0; i < CHARACTER_CLOCKS.length; i += 1) {
+      for (let j = i + 1; j < CHARACTER_CLOCKS.length; j += 1) {
+        const ratio = CHARACTER_CLOCKS[i].periodMs / CHARACTER_CLOCKS[j].periodMs;
+        assert.ok(
+          ratio > 0.5 && ratio < 2,
+          `${CHARACTER_CLOCKS[i].name} / ${CHARACTER_CLOCKS[j].name} is ${ratio.toFixed(3)}, outside the band`,
+        );
+      }
+    }
+  });
 
+  test('have four seeds that are pairwise apart, at every sampled instant', () => {
+    /*
+     * **0.2, not 0.25, and this is arithmetic rather than a relaxation.**
+     *
+     * Milestone 4 asserted that the mascot and the pet are more than 0.25 cycles apart. That is
+     * satisfiable by two points on a circle (the best pair is 0.5 apart) and by three (0.33). Four
+     * points can be at most 0.25 apart, and only when they are exactly the quarters — and 0.13 and
+     * 0.57 were committed a milestone earlier, so the two free points are confined to the 0.56-long
+     * arc between them. Two points inside a 0.56 arc can be at most 0.187 apart from an endpoint if
+     * evenly spread, and 0.35/0.85 — the pair chosen, at 0.22/0.22/0.28/0.28 around the circle —
+     * beats the even split by trading two of the four distances up. So the achievable minimum for
+     * four characters with these two committed is 0.22, and the threshold has to move.
+     *
+     * Keeping 0.25 here would fail a correct implementation; dropping the number without saying
+     * why would hide that the fourth character is what cost it. 0.2 is still a real statement: the
+     * even split (0.187) fails it, and so does any pair of seeds closer than a fifth of a cycle.
+     */
+    for (let i = 0; i < CHARACTER_CLOCKS.length; i += 1) {
+      for (let j = i + 1; j < CHARACTER_CLOCKS.length; j += 1) {
+        const apart = Math.abs(fract(CHARACTER_CLOCKS[i].seed - CHARACTER_CLOCKS[j].seed));
+        const cyclic = Math.min(apart, 1 - apart);
+        assert.ok(
+          cyclic > 0.2,
+          `${CHARACTER_CLOCKS[i].name} and ${CHARACTER_CLOCKS[j].name} are only ${cyclic.toFixed(3)} cycles apart`,
+        );
+      }
+    }
+
+    // And concretely: at every sampled instant no two characters are at the same phase. This is
+    // the assertion the thresholds above are a proxy for — the phases also depend on the periods,
+    // so two seeds that were merely distinct could still collide at some `t`.
     for (const tMs of [0, 100, 700, 2600, 12_345]) {
-      assert.notEqual(
-        idlePhase(tMs, MASCOT_SEED),
-        idlePhase(tMs, PET_SEED, PET_PERIOD_MS),
-        `both characters are at the same phase at ${tMs} ms`,
-      );
+      const phases = CHARACTER_CLOCKS.map(({ name, seed, periodMs }) => ({
+        name,
+        phase: idlePhase(tMs, seed, periodMs),
+      }));
+
+      for (let i = 0; i < phases.length; i += 1) {
+        for (let j = i + 1; j < phases.length; j += 1) {
+          assert.notEqual(
+            phases[i].phase,
+            phases[j].phase,
+            `${phases[i].name} and ${phases[j].name} are both at phase ${phases[i].phase} at ${tMs} ms`,
+          );
+        }
+      }
     }
   });
 
-  test('both start away from rest, so the first frame is not a still pose', () => {
-    // A seed of 0 would put the character exactly at its rest offset on frame one, which
-    // reads as "the animation is not running" for the first beat of the menu.
-    for (const seed of [MASCOT_SEED, PET_SEED]) {
-      assert.ok(seed !== 0, `${seed} is exactly rest at t = 0`);
+  test('all four start away from rest, so the first frame is not a still pose', () => {
+    /*
+     * A seed of 0 would put the character exactly at its rest offset on frame one, which
+     * reads as "the animation is not running" for the first beat of the screen.
+     *
+     * The seeds are `as const` literals in `CHARACTER_CLOCKS`, so the compiler already knows none
+     * of them is 0 and `seed !== 0` is a TS2367 "no overlap" error. Widening to `number` before
+     * the comparison is what keeps this an assertion about the values rather than a tautology the
+     * compiler rejects: if someone changes the list to `number[]`, this still checks every seed.
+     */
+    for (const { name, seed } of CHARACTER_CLOCKS) {
+      const cycles: number = seed;
+      assert.ok(cycles !== 0, `${name}'s seed ${cycles} is exactly rest at t = 0`);
+      // And away from rest by more than a rounding: 0.001 of a cycle is 2.6 ms, one frame.
+      assert.ok(Math.abs(cycles) > 0.001, `${name}'s seed ${cycles} is effectively rest at t = 0`);
     }
+  });
+
+  test('are four characters, not two written twice', () => {
+    // The guard on the list itself: milestone 4's two entries plus milestone 5's two, so a
+    // character dropped from the sweep above fails here rather than silently shrinking the suite.
+    assert.equal(CHARACTER_CLOCKS.length, 4);
+    assert.deepEqual(
+      CHARACTER_CLOCKS.map(character => character.name),
+      ['mascot', 'pet', 'partner-one', 'partner-two'],
+    );
   });
 });
 
@@ -543,10 +651,63 @@ describe('characterFit', () => {
     }
   });
 
-  test('the two characters fit their own boxes', () => {
-    for (const box of [MASCOT_BOX, PET_BOX]) {
+  test('all four characters fit their own boxes', () => {
+    /*
+     * Milestone 4's version of this loop walked the mascot's and the pet's boxes, both `Rect`s read
+     * back out of `05_home_menu.json`. The two partners' boxes are **invented** — no spec file
+     * contains a partner illustration rect, see `PARTNER_ONE_BOX`'s comment — so they are `Size`s
+     * and are appended here as such. `characterFit` reads only the two dimensions, which is why one
+     * loop can hold both kinds.
+     */
+    for (const box of [MASCOT_BOX, PET_BOX, PARTNER_ONE_BOX, PARTNER_TWO_BOX]) {
       const fit = characterFit(box, box.width, box.height);
       assert.ok(Math.abs(fit.scale - 1) < EPSILON);
+    }
+
+    // And a partner box is not accidentally zero, which would make the loop above pass vacuously
+    // while drawing nothing at every size.
+    for (const box of [PARTNER_ONE_BOX, PARTNER_TWO_BOX]) {
+      assert.ok(box.width > 0 && box.height > 0, `a partner box is ${box.width} × ${box.height}`);
+    }
+  });
+
+  test('partner one draws at 1.0 in Home’s mascot slot, and both fit the pop-up preview', () => {
+    /*
+     * The two concrete claims `PARTNER_ONE_BOX`'s and `PARTNER_TWO_BOX`'s comments make, asserted
+     * rather than left as arithmetic a reader has to redo.
+     *
+     * The first is the whole reason Partner One's box is the mascot's: an equipped Pip is drawn on
+     * Home, and a box that is Home's own slot means `scale` is exactly 1 there and the drawing needs
+     * no rescaling on the screen it is bought for.
+     *
+     * The second is the smallest host either creature has — `08_skin_detail_popup.json`'s
+     * `preview_image`, `{37, 20, 8, 11}` pct, which is 128 × 110 design px on the reference canvas.
+     * A two-variant art set would exist only if one box did not survive that: the measured fits are
+     * 0.208 for Pip (80 × 110, 24 px of side margin) and 0.275 for Vesper (126 × 110, 1 px of side
+     * margin), and both are comfortable.
+     */
+    assert.deepEqual(
+      { width: PARTNER_ONE_BOX.width, height: PARTNER_ONE_BOX.height },
+      { width: MASCOT_BOX.width, height: MASCOT_BOX.height },
+      'Partner One does not draw at scale 1.0 in Home’s mascot slot',
+    );
+
+    const preview = pctRectToCanvas({ x: 37, y: 20, w: 8, h: 11 });
+    assert.equal(preview.width, 128);
+    assert.equal(preview.height, 110);
+
+    for (const box of [PARTNER_ONE_BOX, PARTNER_TWO_BOX]) {
+      const fit = characterFit(box, preview.width, preview.height);
+      assert.ok(fit.scale > 0.15, `a ${box.width} × ${box.height} partner draws at only ${fit.scale} in the pop-up`);
+      /*
+       * Centred, so the margins are symmetric rather than the drawing hugging a corner. The
+       * tolerance is not slop: Vesper's height binds the fit exactly (`400 × 0.275`), and in floats
+       * that product is `110.00000000000001`, so its vertical margin is `−7e-15` — a zero margin
+       * that is not zero. Asserting `>= 0` would fail on a correct fit, which is the same
+       * floating-point coin flip `pose.test.ts` calls out for the blink window's edges.
+       */
+      assert.ok(fit.offsetX >= -1e-6 && fit.offsetY >= -1e-6, `a partner is not centred in the pop-up`);
+      assert.ok(Math.abs(fit.offsetX * 2 + box.width * fit.scale - preview.width) < 1e-6);
     }
   });
 });
@@ -836,7 +997,14 @@ describe('reachability', () => {
    * scan would fail on the explanation of its own correctness.
    */
   test('the components add no React state, no timers and no store', () => {
-    const files = ['./Mascot.tsx', './Pet.tsx'] as const;
+    /*
+     * Milestone 5 added `./PartnerOne.tsx` and `./PartnerTwo.tsx` here rather than writing a second
+     * copy of this scan in `registry.test.ts`. The fragment contract — no `Canvas`, no state, no
+     * timers, the pose imported from `./pose` and driven by `useDerivedValue` — has **one owner**,
+     * and a second copy of these ten assertions is two things that can drift into disagreeing about
+     * what the contract is. A partner is a character; it is scanned with the characters.
+     */
+    const files = ['./Mascot.tsx', './Pet.tsx', './PartnerOne.tsx', './PartnerTwo.tsx'] as const;
 
     const forbiddenIdentifiers = [
       'useState',
@@ -897,7 +1065,7 @@ describe('reachability', () => {
       );
     }
 
-    // The guard on the guard: two files of real code were actually read.
-    assert.ok(liveLines > 50, `the scope scan saw only ${liveLines} live lines across ${files.length} files`);
+    // The guard on the guard: four files of real code were actually read, not an empty match.
+    assert.ok(liveLines > 100, `the scope scan saw only ${liveLines} live lines across ${files.length} files`);
   });
 });

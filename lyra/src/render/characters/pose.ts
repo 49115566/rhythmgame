@@ -1,10 +1,13 @@
 /**
- * The two menu characters' motion arithmetic — phase 6, milestone 4.
+ * The menu characters' motion arithmetic — phase 6, milestones 4 and 5.
  *
  * `05_home_menu.json` draws a mascot at `{47, 22, 24, 53}` and a pet at
  * `{48, 68, 24, 12}`, and phase 6's decision 7 splits what that drawing *does* from
  * what it *is*: this file owns every number that can be checked without eyes, and
  * `Mascot.tsx` / `Pet.tsx` turn them plus their own path strings into Skia nodes.
+ * Milestone 5 adds the two partners the shop sells — `PartnerOne.tsx` and
+ * `PartnerTwo.tsx` — on the same contract, which is why the four seeds, the four
+ * periods and the four boxes all live here rather than two to a component.
  *
  * That split is the `layout.ts` / `NoteSprite.tsx` one, and it exists for the same
  * mechanical reason: a component importing `@shopify/react-native-skia` cannot be loaded
@@ -78,6 +81,27 @@ export const IDLE_PERIOD_MS = 2600;
  * phase. The test asserts the inequality, not the value.
  */
 export const PET_PERIOD_MS = 2200;
+
+/**
+ * Partner One's bob period, ms — the third distinct period.
+ *
+ * 3.0 s is the slowest of the four, which suits a creature that is bought as *company*
+ * rather than as decoration: it settles where the mascot breathes. Against the committed
+ * 2.6 s and 2.2 s and Partner Two's 1.9 s, **every pairwise ratio stays inside the
+ * `(0.5, 2)` band `pose.test.ts` asserts** (0.73…1.58), and all four are distinct, so no
+ * two characters can hold a fixed relation and read as one mechanism.
+ */
+export const PARTNER_ONE_PERIOD_MS = 3000;
+
+/**
+ * Partner Two's bob period, ms — the fastest of the four, deliberately.
+ *
+ * 1.9 s: the bug-like creature is drawn at card and pop-up size only
+ * (`PartnerTwo.tsx`'s header says why), so its motion has to read over a smaller
+ * silhouette in a shorter glance. 1900 / 2600 = 0.731 keeps it inside the same band as
+ * the other three.
+ */
+export const PARTNER_TWO_PERIOD_MS = 1900;
 
 /**
  * `Tuning choice:` how far a character bobs from its rest position, design px.
@@ -154,8 +178,45 @@ export const MASCOT_SEED = 0.13;
 /** The pet's phase offset, in cycles — see {@link MASCOT_SEED}. */
 export const PET_SEED = 0.57;
 
+/**
+ * Partner One's phase offset, in cycles — see {@link MASCOT_SEED}.
+ *
+ * # Why the four-character threshold is 0.2 and not 0.25
+ *
+ * `pose.test.ts` asserted that two seeds are more than **0.25 cycles** apart, which is
+ * satisfiable by two points on a unit circle (the maximum achievable minimum spacing for two
+ * is 0.5) and by three (0.33). Four points on a circle can be at most **0.25** apart, and only
+ * when they are exactly the quarters — and 0.13 and 0.57 are already committed, so the
+ * remaining two cannot be at the quarters either. The best available pair, with 0.13 and 0.57
+ * fixed, is 0.35 and 0.85:
+ *
+ * | pair | cyclic distance |
+ * |------|-----------------|
+ * | 0.13 – 0.35 | 0.22 |
+ * | 0.35 – 0.57 | 0.22 |
+ * | 0.57 – 0.85 | 0.28 |
+ * | 0.85 – 0.13 | 0.28 |
+ *
+ * The minimum is therefore 0.22 < 0.25, and no choice of two new seeds can do better while
+ * the committed two stay put: the free arc between 0.57 and 0.13 (forward through 1) is 0.56
+ * long, and two new points inside it are at best 0.187 from each other and from an endpoint if
+ * they are evenly spread — 0.35/0.85 is better than the even split because it trades two of
+ * the four distances up rather than minimising the sum. The threshold drops to **0.2**, which
+ * is a real statement (0.187 would fail it) and is what the fourth character costs.
+ */
+export const PARTNER_ONE_SEED = 0.35;
+
+/**
+ * Partner Two's phase offset, in cycles — see {@link PARTNER_ONE_SEED} for the arithmetic.
+ *
+ * 0.85 is the second of the best available pair, 0.28 from the mascot (wrapping through 1)
+ * and 0.28 from Partner One. It is also the largest cycle offset of the four, which means it
+ * starts *furthest* from rest — the property `pose.test.ts` checks for every seed.
+ */
+export const PARTNER_TWO_SEED = 0.85;
+
 /* -------------------------------------------------------------------------- */
-/* The boxes, transcribed from the wireframe                                  */
+/* The boxes: two transcribed, two invented                                   */
 /* -------------------------------------------------------------------------- */
 
 /**
@@ -177,6 +238,52 @@ export const MASCOT_BOX: Rect = pctRectToCanvas(MASCOT_BOX_PCT);
 
 /** The pet's box on the reference canvas, design px: 384 × 120 at (768, 680). */
 export const PET_BOX: Rect = pctRectToCanvas(PET_BOX_PCT);
+
+/*
+ * The two partners' boxes are **invented**, and they are `Size`s rather than `Rect`s or `Pct`s.
+ *
+ * That is the honest shape of the fact. No wireframe file contains a partner *illustration*
+ * rect: `07_shop.json#partners_grid` draws two cards with a `preview_doodle` and no per-item
+ * `bounds_pct` at all, and `10_customization_menu.json` draws two card previews whose rects are
+ * already transcribed as `CUSTOMIZATION_LAYOUT.partnerOne` / `partnerTwoLocked` in
+ * `@/ui/menuLayout`. So there is no `bounds_pct` to transcribe, nothing for `pose.test.ts` to
+ * read back out of a spec file, and — per decision 1's rule that `menuLayout.ts` holds
+ * wireframe-derived rects only — nothing to put in that table either. A partner is drawn
+ * *inside* host rects that other screens own, at whatever size they allocate, and
+ * `characterFit` is what makes that one art set work at every host size.
+ *
+ * They are `Size` and not `Rect` because they have no position: `characterFit(box, width,
+ * height)` uses only the two dimensions, and a fabricated `x`/`y` would be a number that means
+ * nothing waiting for someone to believe it.
+ */
+
+/**
+ * Partner One's design box, `384 × 530` — exactly Home's mascot slot.
+ *
+ * The purchasable partner replaces the mascot on Home (§3.5, §3.6), so it is drawn in the
+ * mascot's own box: an equipped Pip then draws at `scale 1.0` on the screen it is bought for,
+ * and every other host centres it through `characterFit` with no second art set.
+ *
+ * The smallest host is the Skin Detail pop-up's `preview_image` — `{37, 20, 8, 11}` pct, which
+ * is 128 × 110 design px on the reference canvas. Pip into that box is
+ * `min(128/384, 110/530) = 0.2075`, i.e. 80 × 110 drawn with 24 px of margin either side.
+ * Comfortable; a two-variant art set would not have been worth it.
+ */
+export const PARTNER_ONE_BOX: Size = { width: 384, height: 530 };
+
+/**
+ * Partner Two's design box, `460 × 400` — wider than it is tall, because Vesper is wide-winged.
+ *
+ * A judgement, and recorded as one: there is no wireframe number to appeal to (see above). The
+ * silhouette is the reason — wings and splayed legs spread sideways, so a tall narrow box would
+ * waste its height and force the body small. Its hosts are squarish: the Shop card's preview,
+ * Customization's `{10.5, 17}` card (168 × 170 design px) and the pop-up's 128 × 110, into
+ * which it fits at `0.275` leaving 1 px of horizontal margin.
+ *
+ * It is the **only** character that can never be equipped (`CATALOGUE['partner-two'].soldOut`),
+ * so this box never has to fit Home's mascot slot — which is exactly why it need not be 384 × 530.
+ */
+export const PARTNER_TWO_BOX: Size = { width: 460, height: 400 };
 
 /* -------------------------------------------------------------------------- */
 /* Motion                                                                     */
