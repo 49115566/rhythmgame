@@ -220,8 +220,15 @@ describe('sold-out cards are drawn and have no press handler', () => {
 
 describe('the screen’s controls', () => {
   test('an available card pushes the pop-up route with its id, exactly once', () => {
-    const pushes = SHOP.match(/router\.push\(`\/shop-item\?item=\$\{id\}`\)/g) ?? [];
+    // Milestone 12 appends the preview's on-screen rect as `fromX`/`fromY`/`fromW`/`fromH` so the
+    // pop-up can grow its preview out of this card. The claim is unchanged — one navigation target,
+    // carrying the item's id — so the pattern anchors on `?item=${id}` and allows the rect tail.
+    const pushes = SHOP.match(/router\.push\(`\/shop-item\?item=\$\{id\}&/g) ?? [];
     assert.equal(pushes.length, 1, `the pop-up route appears ${pushes.length} time(s) as a navigation target`);
+    assert.ok(
+      /fromX=\$\{x\}&fromY=\$\{y\}&fromW=\$\{w\}&fromH=\$\{h\}/.test(SHOP),
+      'the pressed card does not pass its preview rect, so the hero transition has no start',
+    );
   });
 
   test('the tabs jump the scroll view rather than being labels', () => {

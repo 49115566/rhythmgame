@@ -40,6 +40,13 @@
  * sheet's open/closed boolean. A screen that lifted a bob offset into `useState` would re-render
  * Home 60 times a second and the buttons would stutter.
  *
+ * Milestone 12's divider animation obeys the same rule from the other side: the highlight's travel
+ * and the bolt's breath are two Reanimated shared values looped by `withRepeat`, with the bolt's
+ * opacity a `useDerivedValue` over one of them — and they add **no second `useClock()` and no
+ * second `<Canvas>`**, because the one-clock, one-canvas composition is milestone 4's decision and
+ * `menuScreens.test.ts` asserts it. The highlight itself is a React Native `Image` over the
+ * canvas, not a Skia node, so it is animated on the view tree rather than through the drawing.
+ *
  * # The mascot setting hides the character *and* the pet
  *
  * `settings.mascot` off renders no character group at all. Hiding the mascot but leaving the pet
@@ -56,16 +63,24 @@
  *
  * # What this file does not do
  *
- * No transitions and no motion beyond the characters' own idle (`_layout.tsx` and milestone 12 own
- * those); no divider animation (the bolt is static, and milestone 12 animates it); no persistence
- * (phase 7). `app/select.tsx`, `app/shop.tsx`, `app/settings.tsx` and `app/customization.tsx` are
+ * No route transitions (`_layout.tsx` owns those); no persistence (phase 7). The divider's motion
+ * and the pills' press depth are milestone 12's and both land here through a single clock and the
+ * kit. `app/select.tsx`, `app/shop.tsx`, `app/settings.tsx` and `app/customization.tsx` are
  * milestones 7–11's files and this one does not touch them.
  */
 
-import { useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Canvas, Group, Path, useClock } from '@shopify/react-native-skia';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useDerivedValue,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+} from 'react-native-reanimated';
 
 import { TEXTURES, WASHES, SONGS } from '@/assets/registry';
 import { SONG_IDS } from '@/assets/types';
@@ -77,7 +92,7 @@ import { formatScore } from '@/game/handoff';
 import { CurrencyPill, IconButton, MenuCard, PillButton } from '@/ui/components';
 import { DesignStage, type StageMetrics } from '@/ui/DesignStage';
 import { HOME_LAYOUT, menuRect, type StageBox } from '@/ui/menuLayout';
-import { colors, fonts, neon, radii } from '@/ui/theme';
+import { colors, fonts, motion, neon, radii } from '@/ui/theme';
 
 /* -------------------------------------------------------------------------- */
 /* The route                                                                  */
@@ -254,6 +269,26 @@ const DIVIDER_BOLT_PATH = 'M 74 0 L 34 300 L 70 312 L 40 640 L 110 312 L 74 300 
 const DIVIDER_BOX = { width: 160, height: 640 } as const;
 
 /**
+ * The lit part of the highlight, as a fraction of the segment's length — milestone 12.
+ *
+ * A drawing choice, not a wireframe number: the spec says only that the divider is animated. The
+ * value is what makes the highlight read as a band travelling **down** the bolt rather than as a
+ * bar sliding **across** it — a full-length highlight whose ends leave the segment looks like
+ * something passing behind the card. A third is short enough to travel visibly along a 300 px
+ * segment (≈117 px of lit band on a phone) and long enough that the streak's own taper shows.
+ */
+const HIGHLIGHT_BAND_FRACTION = 1 / 3;
+
+/**
+ * The fraction of the band's travel over which it fades in and out.
+ *
+ * Symmetric, and `triangleOpacity` uses the same number at both ends so the band cannot be
+ * brighter arriving than leaving. `dividerSweepMs` (in `theme.ts#motion`) is one full pass; the
+ * edge ramp is what hides the wrap between passes.
+ */
+const HIGHLIGHT_EDGE_FRACTION = 0.16;
+
+/**
  * The upper segment, which the divider texture highlights: from the box's top edge down to the
  * first notch.
  *
@@ -300,6 +335,44 @@ function HomeArtwork({
   const clock = useClock();
 
   /*
+   * The divider's own two motions — milestone 12. Both are Reanimated's clock, not Skia's: the
+   * highlight is a React Native `Image` sliding over a Skia drawing, so it is a view animation,
+   * and driving it from the Skia clock would mean a derived value per frame through the UI
+   * runtime for a view that is not on that runtime at all.
+   *
+   * `sweep` travels 0 → 1 along the bolt's upper segment and `breath` is a triangle 0 → 1 → 0.
+   * The loop is started once by the effect below and **never re-armed by a render**: a shared
+   * value assigned inside the render body would reset on every store notification (a coin
+   * changing, the mascot row toggling) and the divider would stutter whenever anything else on
+   * the screen moved.
+   *
+   * Neither value is React state and neither is read during render, so this adds no per-frame
+   * render — the same rule the characters' `useDerivedValue` poses follow just below.
+   */
+  const sweep = useSharedValue(0);
+  const breath = useSharedValue(0);
+
+  useEffect(() => {
+    /*
+     * `withRepeat(…, -1, false)` for the sweep, so each cycle starts again at the top of the
+     * segment — the highlight fades to zero at both ends of its travel (see `sweepOpacity`
+     * below), so the wrap is invisible. `true` for the breath, because a triangle that reversed
+     * would otherwise jump from full to empty at the wrap.
+     */
+    sweep.value = 0;
+    sweep.value = withRepeat(
+      withTiming(1, { duration: motion.dividerSweepMs, easing: Easing.inOut(Easing.quad) }),
+      -1,
+      false,
+    );
+    breath.value = withRepeat(
+      withTiming(1, { duration: motion.dividerBreathMs, easing: Easing.inOut(Easing.sin) }),
+      -1,
+      true,
+    );
+  }, [sweep, breath]);
+
+  /*
    * The equipped partner, resolved through the registry. `CHARACTERS` is
    * `Readonly<Record<CosmeticPartnerId, CharacterComponent>>`, so this cannot be `undefined` and
    * needs no fallback — that is the whole point of the total map (`registry.ts`'s header). This
@@ -316,20 +389,54 @@ function HomeArtwork({
   const boltScale = Math.min(dividerBox.width / DIVIDER_BOX.width, dividerBox.height / DIVIDER_BOX.height);
 
   /*
-   * The highlight: `TEXTURES.divider` is a 512 × 32 streak, laid along the bolt's upper segment
-   * and drawn **static**. Milestone 12 animates it; this milestone draws it. It is a React
-   * Native `Image` over the asset handle rather than a Skia image, for the reason `MenuCard`
-   * and `CurrencyPill` give — the committed bytes are already a `require()` handle, and an RN
-   * image composites over the canvas with no second asset-loading path.
+   * The highlight, and the two values that move it — milestone 12.
+   *
+   * `TEXTURES.divider` is a 512 × 32 streak, laid along the bolt's upper segment. It is a React
+   * Native `Image` over the asset handle rather than a Skia image, for the reason `MenuCard` and
+   * `CurrencyPill` give — the committed bytes are already a `require()` handle, and an RN image
+   * composites over the canvas with no second asset-loading path. It is untinted: the asset is
+   * generated in `neon.bolt` (see `theme.ts`), and a `tintColor` would flatten the texture's own
+   * gradient to that one hue.
    *
    * The length is the segment's authored length times `boltScale` and **nothing else**: one
    * scale, the same one the bolt itself is drawn with, so the highlight and the path cannot
    * disagree about how big the divider is. Its thickness keeps the texture's own 512 : 32 aspect
    * rather than being chosen separately, so the streak is stretched along the segment and never
    * smeared across it.
+   *
+   * # The band, not the full segment, is what travels
+   *
+   * `HIGHLIGHT_BAND_FRACTION` of the segment is the lit part that moves; the rest of the segment
+   * is empty. A full-length highlight translating would slide its ends off the bolt and read as a
+   * bar drifting across the card, where a short band running *down* the bolt reads as a signal
+   * travelling along it — which is what §3.6 asks of "the neon lightning-bolt divider on Home is
+   * animated". Its opacity is a triangle over the travel, so it fades in as it enters the segment
+   * and out as it leaves, and the wrap between loops is invisible.
    */
   const highlightLength = DIVIDER_HIGHLIGHT_SEGMENT.length * boltScale;
   const highlightThickness = highlightLength * (32 / 512);
+  const bandLength = highlightLength * HIGHLIGHT_BAND_FRACTION;
+  const bandTravel = highlightLength + bandLength;
+
+  /*
+   * The wrapper is what is placed and rotated; the band inside it only translates. That split is
+   * deliberate — a `translateX` and a `rotate` on one view would be applied in the order the
+   * transform array lists them, and getting that order wrong would send the band off the bolt at
+   * an angle instead of along it. With the rotate on the parent, `translateX` on the child is
+   * unambiguously *along* the segment at every stage size.
+   */
+  const bandStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: -bandLength + sweep.value * bandTravel }],
+    opacity: triangleOpacity(sweep.value, HIGHLIGHT_EDGE_FRACTION),
+  }));
+
+  /*
+   * The bolt's own breath: one derived value into the glow path's opacity, so the divider is not
+   * only a highlight running over a static shape. The range tops out at 1 rather than at 0.5 so
+   * the glow never falls below its token's own alpha — this modulates `neon.glow`, it does not
+   * replace it.
+   */
+  const glowOpacity = useDerivedValue(() => 0.55 + breath.value * 0.45);
 
   return (
     <>
@@ -341,7 +448,7 @@ function HomeArtwork({
         {/* The divider, in its own box: one group translated to the box, one uniform scale. */}
         <Group transform={[{ translateX: dividerBox.left }, { translateY: dividerBox.top }]}>
           <Group transform={[{ scale: boltScale }]}>
-            <Path path={DIVIDER_BOLT_PATH} color={neon.glow} />
+            <Path path={DIVIDER_BOLT_PATH} color={neon.glow} opacity={glowOpacity} />
             <Path
               path={DIVIDER_BOLT_PATH}
               style="stroke"
@@ -368,14 +475,13 @@ function HomeArtwork({
       </Canvas>
 
       {/*
-       * The divider's highlight, along the bolt's upper segment. Positioned so its own centre is
-       * the segment's midpoint, then rotated — a React Native `rotate` turns about the view's
-       * centre, so the highlight stays on the segment whatever the stage size.
+       * The divider's highlight, along the bolt's upper segment. The wrapper's own centre is the
+       * segment's midpoint and it is rotated there — a React Native `rotate` turns about the
+       * view's centre, so the band stays on the segment whatever the stage size, and the child's
+       * `translateX` runs along it.
        */}
-      <Image
-        source={TEXTURES.divider}
+      <Animated.View
         pointerEvents="none"
-        resizeMode="stretch"
         style={[
           styles.dividerHighlight,
           {
@@ -391,10 +497,31 @@ function HomeArtwork({
             height: highlightThickness,
             transform: [{ rotate: `${DIVIDER_HIGHLIGHT_SEGMENT.angleDeg}deg` }],
           },
-        ]}
-      />
+        ]}>
+        <Animated.Image
+          source={TEXTURES.divider}
+          pointerEvents="none"
+          resizeMode="stretch"
+          style={[styles.dividerBand, { width: bandLength, height: highlightThickness }, bandStyle]}
+        />
+      </Animated.View>
     </>
   );
+}
+
+/**
+ * A triangle over `0…1`: 0 at both ends, 1 across the middle, with `edge` as the width of each
+ * ramp.
+ *
+ * A worklet, because the only caller runs on the UI runtime, and a function here rather than an
+ * `interpolate` call because Skia-free arithmetic is one fewer deprecation to track and the shape
+ * is the whole point: a band that pops in at the top of the bolt is a band you notice starting.
+ */
+function triangleOpacity(t: number, edge: number): number {
+  'worklet';
+  if (t <= edge) return t / edge;
+  if (t >= 1 - edge) return (1 - t) / edge;
+  return 1;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -575,9 +702,19 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFill,
     opacity: 0.34,
   },
+  /**
+   * The rotating wrapper that places the highlight on the bolt's upper segment. No opacity here:
+   * the band inside it fades itself over its travel, so a constant alpha here would multiply the
+   * triangle and leave the band dimmer at its ramps than intended.
+   */
   dividerHighlight: {
     position: 'absolute',
-    opacity: 0.5,
+  },
+  /** The lit band inside the wrapper — the one thing that translates. */
+  dividerBand: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
   },
   /** Bottom-right, past the card's x = 73 %, and small: an instrument tray, not a menu. */
   diagnostics: {

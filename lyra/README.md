@@ -29,11 +29,16 @@ route needs to be typed into a URL bar:
 
 | Route | Screen | Notes |
 |---|---|---|
-| `/` | Start | `tap to start` → Song Select. A diagnostics strip links the two instruments below. |
-| `/select` | Song Select | Placeholder; phase 6 replaces it. All sixteen pairs playable; each medallion is its chart's level. |
+| `/` | Start | `tap to start` → Home, and starts the menu music. The diagnostics strip now lives on Home. |
+| `/home` | Home | Five destinations: Rhythm Game, Customization, Profile (an in-screen sheet), Settings, Shop. |
+| `/select` | Song Select | The DJ-disk carousel. All sixteen pairs playable; each medallion is its chart's level. |
+| `/shop` | Shop | Skins and Partner sections in one scrolling screen; a card opens the Skin Detail pop-up. |
+| `/shop-item` | Skin Detail | `?item=…`; a transparent modal over the Shop — the purchase flow and the preview toggle. |
+| `/customization` | Customization | Equip a skin or a partner. Every card is pressable; refusals come from the economy. |
+| `/settings` | Settings | Eight live rows, export save data, clear local cache, and the three-step delete chain. |
 | `/game` | Gameplay | `?song=…&difficulty=…`; defaults to Neon Skyline / Expert. |
 | `/pause` | Pause menu | A transparent modal over `/game`; Resume, Restart, Quit. |
-| `/results` | Results | Placeholder; phase 6 replaces it. |
+| `/results` | Results | Placeholder; phase 7 replaces it. |
 | `/dev/clock` | Audio clock | The status-interval and anchor-error distributions. |
 | `/spike` | Device spike | The phase-1 harness: device facts, four probes, the copied report. |
 | `/spike/render`, `/spike/haptics`, `/spike/audio` | Probes | Reached from the harness rows. |

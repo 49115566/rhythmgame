@@ -93,7 +93,12 @@
  * # What this file does not do
  *
  * No purchase, no price button and no toast — milestone 9 owns the pop-up and the economy's write
- * path; this screen only reads. No transition animation (milestone 12). No SFX shop: `A_SFX`
+ * path; this screen only reads. No route transition of its own: the push to `/shop-item` slides and
+ * the pop-up fades, and both are declared in `app/_layout.tsx` (milestone 12). The one motion this
+ * file owns is the **hero hand-off** — an available card passes its preview's on-screen rect as
+ * route params, so the pop-up's preview can grow out of the card the player touched. That is why
+ * `handleScroll` writes `scrollY` into a ref: the rect is only right if the scroll offset is
+ * current, and a state write per frame would re-render every card. No SFX shop: `A_SFX`
  * ("[can also buy special SFX for rhythm gameplay]") is a bracketed annotation with no element and
  * no rect, and this phase's description does not name SFX sales, so it is recorded rather than
  * invented. `A_SHOP_LABEL` (the vertical "Shop" word beside the cards) is likewise an annotation,
@@ -187,6 +192,13 @@ function ShopScreen({ metrics }: { metrics: StageMetrics }) {
    * instead of to the mounted view.
    */
   const scrollRef = useRef<ScrollViewInstance | null>(null);
+  /*
+   * The live scroll offset, **in a ref and not in state**. The hero transition below needs the
+   * current offset at the instant a card is pressed; a state write on every scroll would re-render
+   * both cards and every preview at 60 Hz while a thumb is down, which is the cost `handleScroll`'s
+   * gated section write exists to avoid. A ref is read at press time and never during render.
+   */
+  const scrollY = useRef(0);
 
   /** The atlas sheet, decoded once for the three skin previews. `null` for the first frames. */
   const atlasImage = useNoteSkinImage();
@@ -241,9 +253,37 @@ function ShopScreen({ metrics }: { metrics: StageMetrics }) {
    * update returns the previous value when the derived section is the same, so React bails out.
    */
   function handleScroll(event: NativeSyntheticEvent<NativeScrollEvent>) {
+    // The offset is kept for the hero transition and never read during render — see `scrollY`.
+    scrollY.current = event.nativeEvent.contentOffset.y;
     const next: ShopSection =
       event.nativeEvent.contentOffset.y > boxes.partnerTop / 2 ? 'partner' : 'skins';
     setSection(previous => (previous === next ? previous : next));
+  }
+
+  /**
+   * Open an item's pop-up, handing it the preview's **on-screen** rect so the pop-up's preview can
+   * grow out of the card the player actually touched.
+   *
+   * Three coordinate spaces meet here, and the rect is only right when all three are added:
+   * `previewBox` is local to the item card, the item card is local to its `MenuCard` (`local`, above
+   * — the same re-origining every child of a card gets), and both cards live inside the scrolled
+   * content. So the stage rect is `parent + card + preview`, and the screen rect subtracts the
+   * scroll offset. Skip the parent and the preview launches from the card's top-left corner; skip
+   * the offset and pressing a card after a swipe launches it from above the screen — both read as
+   * bugs rather than as transitions.
+   *
+   * Values are rounded integers: a route param is a string, and a sub-pixel float in a URL is
+   * precision nobody can use. `shop-item.tsx` treats an absent or non-finite pair as "no hero",
+   * which is the deep-link path — `economy.ts` allows `/shop-item?item=…` on its own.
+   */
+  function openItem(id: ItemId, parent: StageBox, card: StageBox): void {
+    const preview = previewBox(card);
+    const x = Math.round(parent.left + card.left + preview.left);
+    const y = Math.round(parent.top + card.top + preview.top - scrollY.current);
+    const w = Math.round(preview.width);
+    const h = Math.round(preview.height);
+
+    router.push(`/shop-item?item=${id}&fromX=${x}&fromY=${y}&fromW=${w}&fromH=${h}`);
   }
 
   function jumpTo(target: ShopSection) {
@@ -295,10 +335,12 @@ function ShopScreen({ metrics }: { metrics: StageMetrics }) {
             <SkinCard
               key={id}
               balance={boxes.skinsCards[index]}
+              parent={boxes.skinsCard}
               id={id}
               profile={app.profile}
               image={atlasImage}
               scale={scale}
+              onOpen={openItem}
             />
           ))}
         </MenuCard>
@@ -330,11 +372,13 @@ function ShopScreen({ metrics }: { metrics: StageMetrics }) {
             <PartnerCard
               key={id}
               balance={boxes.partnerCards[index]}
+              parent={boxes.partnerCard}
               id={id}
               profile={app.profile}
               clock={clock}
               frozenClock={frozenClock}
               scale={scale}
+              onOpen={openItem}
             />
           ))}
 
@@ -438,16 +482,20 @@ function previewBox(card: StageBox): StageBox {
  */
 function SkinCard({
   balance,
+  parent,
   id,
   profile,
   image,
   scale,
+  onOpen,
 }: {
   balance: StageBox;
+  parent: StageBox;
   id: CosmeticSkinId;
   profile: ProfileState;
   image: ReturnType<typeof useNoteSkinImage>;
   scale: number;
+  onOpen: (id: ItemId, parent: StageBox, card: StageBox) => void;
 }) {
   const item = CATALOGUE[id];
   const preview = previewBox(balance);
@@ -462,10 +510,12 @@ function SkinCard({
   return (
     <ItemCardFrame
       box={balance}
+      parent={parent}
       id={id}
       profile={profile}
       scale={scale}
       soldOut={item.soldOut}
+      onOpen={onOpen}
       preview={
         <Canvas style={StyleSheet.absoluteFill} pointerEvents="none">
           <SkinPreview image={image} frame={frame} box={preview} />
@@ -570,18 +620,22 @@ function SoldOutOverlay({ box }: { box: StageBox }) {
  */
 function PartnerCard({
   balance,
+  parent,
   id,
   profile,
   clock,
   frozenClock,
   scale,
+  onOpen,
 }: {
   balance: StageBox;
+  parent: StageBox;
   id: CosmeticPartnerId;
   profile: ProfileState;
   clock: SharedValue<number>;
   frozenClock: SharedValue<number>;
   scale: number;
+  onOpen: (id: ItemId, parent: StageBox, card: StageBox) => void;
 }) {
   const item = CATALOGUE[id];
   const Character = CHARACTERS[id];
@@ -590,10 +644,12 @@ function PartnerCard({
   return (
     <ItemCardFrame
       box={balance}
+      parent={parent}
       id={id}
       profile={profile}
       scale={scale}
       soldOut={item.soldOut}
+      onOpen={onOpen}
       preview={
         <Canvas
           style={StyleSheet.absoluteFill}
@@ -630,17 +686,21 @@ function PartnerCard({
  */
 function ItemCardFrame({
   box,
+  parent,
   id,
   profile,
   scale,
   soldOut,
+  onOpen,
   preview,
 }: {
   box: StageBox;
+  parent: StageBox;
   id: ItemId;
   profile: ProfileState;
   scale: number;
   soldOut: boolean;
+  onOpen: (id: ItemId, parent: StageBox, card: StageBox) => void;
   preview: React.ReactNode;
 }) {
   const item = CATALOGUE[id];
@@ -710,7 +770,7 @@ function ItemCardFrame({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${name}, ${price}`}
-      onPress={() => router.push(`/shop-item?item=${id}`)}
+      onPress={() => onOpen(id, parent, box)}
       testID={`shop-item-${id}`}
       style={({ pressed }) => [styles.itemCard, frameStyle, pressed ? styles.pressed : null]}>
       {body}
