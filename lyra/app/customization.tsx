@@ -66,12 +66,19 @@
  *
  * # Haptics, and no audio of this screen's own
  *
- * A successful equip ticks with `Haptics.selectionAsync()`, gated on `settings.haptics` (§3.6's
- * master toggle, milestone 11's row) and with its promise caught — a rejected haptic must not
- * cost the press that caused it, the same `.catch` discipline `_layout.tsx` uses for the
- * orientation lock. No `setAudioModeAsync` and no player: `src/audio/menuBgm.ts` already
- * allowlists `/customization` and `MenuBgmHost` is mounted outside the stack, so the menu loop is
- * already playing here and a second audio owner would fight it.
+ * A successful equip ticks through `src/feedback/haptics.ts#fireHaptic('flickTick')` — the same
+ * module gameplay fires all five cues through, and the same `selectionAsync()` call this screen used
+ * to make directly. The rewrite is phase 9's milestone 6: there is **one** importer of
+ * `expo-haptics` in the app, so "no route imports it" is a property rather than a habit per screen.
+ *
+ * Gated on `settings.haptics` (§3.6's master toggle, milestone 11's row) and read at press time
+ * rather than captured at mount, so flipping the setting and coming back is honoured without a
+ * restart — the same live read `app/game.tsx`'s `fireCue` makes. The `.catch` that used to be here
+ * is now `haptics.ts`'s: it swallows a rejection *and* a synchronous throw with one warn, which is
+ * strictly more than this screen did, and a rejected haptic still cannot cost the press that caused
+ * it. No `setAudioModeAsync` and no player: `src/audio/menuBgm.ts` already allowlists
+ * `/customization` and `MenuBgmHost` is mounted outside the stack, so the menu loop is already
+ * playing here and a second audio owner would fight it.
  *
  * # Scroll, and why it exists at all
  *
@@ -115,13 +122,13 @@ import {
   type ScrollViewInstance,
 } from 'react-native';
 import { router } from 'expo-router';
-import * as Haptics from 'expo-haptics';
 import { Canvas, Group, Image as SkiaImage, Path, useClock } from '@shopify/react-native-skia';
 import { useSharedValue, type SharedValue } from 'react-native-reanimated';
 
 import { ATLAS_MAP, frameFor } from '@/assets/atlas';
 import { WASHES } from '@/assets/registry';
 import type { AtlasFrame } from '@/assets/types';
+import { fireHaptic } from '@/feedback/haptics';
 import {
   CATALOGUE,
   CUSTOMIZATION_PARTNER_ORDER,
@@ -319,11 +326,10 @@ function CustomizationScreen({ metrics }: { metrics: StageMetrics }) {
     if (!result.ok) return;
 
     if (snapshot().settings.haptics) {
-      // Caught, not dropped: a device with haptics switched off at the OS level rejects, and that
-      // must not cost the press. `_layout.tsx` handles the orientation lock's promise the same way.
-      Haptics.selectionAsync().catch((error: unknown) => {
-        console.warn('[lyra] equip haptic did not fire', error);
-      });
+      // Through the one module, the same one gameplay uses — phase 9, milestone 6. `flickTick` is
+      // `selectionAsync()` by construction, so the feeling is unchanged; the failure handling
+      // (rejection *and* a synchronous throw, one warn) moved into `haptics.ts` with it.
+      fireHaptic('flickTick');
     }
   }, []);
 

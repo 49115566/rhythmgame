@@ -30,8 +30,10 @@
  *    version typechecks.
  * 6. **The SOLD partner is muted on a frozen clock**, and the character canvases are hidden from a
  *    screen reader on both platforms.
- * 7. **The haptic is gated on `settings.haptics` and its promise is handled** — a rejection must
- *    not cost the press that caused it.
+ * 7. **The haptic goes through the one feedback module and honours the toggle** — a rejection must
+ *    not cost the press that caused it. Phase 9's milestone 6 moved the device call into
+ *    `src/feedback/haptics.ts`; this file's assertion moved with it rather than being deleted, and
+ *    the failure-handling half now lives in `gameFeedback.test.ts`.
  * 8. **`to Shop` pushes, and the back control falls back to Home** when there is no history, so a
  *    deep link to `/customization` cannot strand the player.
  *
@@ -321,12 +323,28 @@ describe('the card previews', () => {
 /* -------------------------------------------------------------------------- */
 
 describe('the screen’s controls', () => {
-  test('the haptic is gated on the settings toggle and its promise handled', () => {
-    assert.ok(/Haptics\.selectionAsync\(\)/.test(SCREEN), 'a successful equip is not haptic');
+  test('the haptic goes through the one module, gated on the settings toggle', () => {
+    // Phase 9, milestone 6 moved this screen's tick onto `src/feedback/haptics.ts` — the one
+    // importer of `expo-haptics` — so the claim here changed shape rather than subject: a
+    // successful equip still ticks, still honours the toggle, and still cannot fail the press.
+    //
+    // The old assertions (`/Haptics\.selectionAsync\(\)/`, `/\.catch\(/`) are **moved, not
+    // deleted**: `flickTick` *is* `selectionAsync()`, so the call is the same one by construction,
+    // and the failure handling now lives in `haptics.ts` — `src/ui/gameFeedback.test.ts` is where
+    // the `try`, the `.catch` and the warn are asserted. Re-asserting a `.catch` here would demand a
+    // second copy of it in the screen, which is exactly what the milestone removed.
+    assert.ok(/fireHaptic\('flickTick'\)/.test(SCREEN), 'a successful equip is not haptic');
     assert.ok(/snapshot\(\)\.settings\.haptics/.test(SCREEN), 'the haptic is not gated on settings.haptics');
-    // A rejection on a device with haptics off must not cost the press. The `.catch` is the claim.
-    assert.ok(/\.catch\(/.test(SCREEN), 'the haptic promise is not handled');
     assert.ok(/if \(!result\.ok\) return;/.test(SCREEN), 'the haptic is not gated on the equip succeeding');
+
+    // One importer, and it is not a route. The namespace import is what a direct call needs; its
+    // absence is what makes "no route touches expo-haptics" true of this screen.
+    assert.ok(!/from 'expo-haptics'/.test(SCREEN), 'app/customization.tsx imports expo-haptics directly');
+    assert.ok(!/Haptics\./.test(SCREEN), 'app/customization.tsx calls the haptics namespace directly');
+    assert.ok(
+      /import \{ fireHaptic \} from '@\/feedback\/haptics'/.test(SCREEN),
+      'the tick does not come from the feedback module',
+    );
   });
 
   test('the screen owns no audio, because the menu loop is already playing here', () => {

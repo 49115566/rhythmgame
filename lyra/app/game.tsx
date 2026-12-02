@@ -94,8 +94,8 @@
  *
  * # What this file does with the Settings screen — phase 6, milestone 11
  *
- * Four of the eight settings reach a run, and all four are **read once per run** (the phase-6
- * plan's decision 6), because a value that changed mid-song would move notes under a thumb:
+ * Five of the eight settings reach a run. Four are **read once per run** (the phase-6 plan's
+ * decision 6), because a value that changed mid-song would move notes under a thumb:
  *
  * - **Note Speed** → `travelMsFor(settings.noteSpeed)`, at resolve time. It is read in the same
  *   `useMemo` that resolves the song, so a Restart or a fresh run picks up a new value and a
@@ -112,9 +112,24 @@
  *   `noteIndex % TAP_VARIATIONS.length` and there is no pan: both are phase-9 tuning, stated here
  *   rather than half-built.
  *
- * **Still phase 8/9's, and deliberately absent:** haptics, particles, hit effects, latency
- * compensation and per-lane pan. "No haptics and no tap SFX" was this header's claim through
- * phase 5 and half of it is now false; the half that remains is haptics.
+ * The fifth is **Haptics** (phase 9, milestone 6), and it is the one that is **read live** rather
+ * than frozen — `fireCue` reads `profileSnapshot().settings` at each fire, joining
+ * `customization.tsx`'s press-time read and `SfxHost.tsx`'s per-play gain rather than the four
+ * above. The reasoning is at that helper: a feedback preference is not a gameplay knob, nothing in
+ * the run's arithmetic depends on it, and a player who flips it should hear the change without a
+ * restart the way they cannot with Note Speed.
+ *
+ * # What reaches the phone, and through which file
+ *
+ * Five haptic cues, all through `src/feedback/haptics.ts` and all gated by the one helper:
+ * the judgement effect fires the note cue (`tapHit` / `flickTick` / `breakImpact`, from a single
+ * `hapticCueForNote` call), a health-keyed effect fires `healthCritical` on the downward crossing of
+ * 25, and the handoff fires `fullCombo` for an FC or an AP stamp. **No route imports
+ * `expo-haptics`** — this file never does, and `src/ui/gameFeedback.test.ts` walks every file in
+ * `src/` and `app/` to keep that a fact rather than a habit.
+ *
+ * **Still phase 9's, and deliberately absent:** particles beyond milestone 2's bursts, hit effects
+ * beyond the burst table, latency compensation, per-lane pan and any haptic on a hot path.
  *
  * No tuning changes (milestone 9). Milestone 6's failure
  * card is gone: a failure now **routes to `/results`** immediately, which is what the milestone
@@ -152,6 +167,11 @@ import { BACKGROUNDS, TAP_VARIATIONS } from '@/assets/registry';
 import { DIFFICULTY_IDS, SONG_IDS, type DifficultyId, type SkinId, type SongId } from '@/assets/types';
 import { playUiSfx } from '@/audio/SfxHost';
 import { RENDER_BACKEND } from '@/config/renderBackend';
+// Phase 9, milestone 6: the vocabulary is `cues.ts`'s and the device call is `haptics.ts`'s. This
+// route decides only *where* in the run each cue belongs — and the toggle is read in exactly one
+// place here (the `fireCue` helper below), so the five call sites cannot disagree about it.
+import { hapticCueForNote, healthCriticalCrossed, shouldFireHaptic, type HapticCue } from '@/feedback/cues';
+import { fireHaptic } from '@/feedback/haptics';
 import { countdownLabelFor, countdownProgress, isStalled, showOutroCard } from '@/game/countdown';
 import { beatMsFor, SessionDiagnostics, type JudgedTimingSample } from '@/game/diagnostics';
 import { gameplayLayout, type GameplayLayout } from '@/game/geometry';
@@ -702,6 +722,37 @@ function GameSession({
   const latestStateRef = useRef(state);
   latestStateRef.current = state;
 
+  /**
+   * Fire one cue, if the player's toggle allows it — **the one place this route reads the setting**.
+   *
+   * Phase 9, milestone 6. Every haptic below goes through this, so "the toggle means something" is
+   * one line of code with one reader rather than three call sites that each have to remember. The
+   * decision itself is not here: `cues.ts#shouldFireHaptic` owns the strict `=== true` read (a
+   * hand-edited save holding `'yes'` must not buzz), and {@link HapticCue} is a closed union so a
+   * typo is a `typecheck` failure.
+   *
+   * # Read live, not frozen at mount — a conscious divergence from decision 6
+   *
+   * Note Speed, Offset, Background Brightness, Tap Sounds and SFX Volume are all resolved once at
+   * run mount, because a value that changed mid-song would move notes under a thumb. Haptics is
+   * not that: a feedback preference is not a gameplay knob, nothing about the run's arithmetic
+   * depends on it, and `customization.tsx` (its equip tick) and `SfxHost.tsx` (its per-play gain)
+   * both read their feedback settings live. So this joins *those* two rather than the run-frozen
+   * group.
+   *
+   * Today the two choices are observationally identical — Settings is unreachable without leaving
+   * the run — and that is exactly why it is written down: if `/pause` ever gains a Settings link,
+   * reading once would freeze a toggle the player had just flipped.
+   *
+   * `null` is accepted because `hapticCueForNote` returns it for a miss and a bad (a note that was
+   * not hit has nothing to confirm), so a call site can pass the lookup's result straight in.
+   */
+  const fireCue = useCallback((cue: HapticCue | null) => {
+    if (cue === null) return;
+    if (!shouldFireHaptic(profileSnapshot().settings)) return;
+    fireHaptic(cue);
+  }, []);
+
   useEffect(() => {
     if (lastJudgedIndex === undefined || lastJudgement === undefined) return;
     telemetry.append({
@@ -764,8 +815,64 @@ function GameSession({
       if (judgedNote.type === 'break' && lastJudgement !== 'miss') {
         judgeBreak(judged.songTimeMs);
       }
+
+      /*
+       * The note cue — phase 9, milestone 6 — and **one call for all three note cues**.
+       *
+       * `hapticCueForNote` returns `flickTick` for a flick, `breakImpact` for a break and `tapHit`
+       * for everything else, and `null` for a miss or a bad. So a break buzzes *here* and must not
+       * be given a second `fireHaptic('breakImpact')` in the `judgeBreak` branch above: a break
+       * would then feel two medium impacts for one note. That is the milestone's first risk, and
+       * the only reason it is stated at the call site rather than in a comment somewhere above.
+       *
+       * The silence for a miss is **inherited, not re-implemented** — there is deliberately no
+       * `lastJudgement !== 'miss'` guard of this kind here. `cues.ts` decides it, checks the
+       * judgement before the note type (so a missed *break* is silent rather than a thud), and
+       * `cues.test.ts` pins the whole 5 × 5 table. A second guard in this route would be a second
+       * spelling of one rule, free to disagree.
+       *
+       * Two notes finalised in one frame fire **one** haptic, for the reason the burst above
+       * documents: this effect is keyed on the newest index, so the earlier judgement of the pair
+       * never reaches a call site. Accepted, written down, and carried to
+       * `docs/device-testing.md` §13 rather than left to be discovered on the phone.
+       */
+      fireCue(hapticCueForNote(judgedNote.type, lastJudgement));
     }
-  }, [lastJudgedIndex, lastJudgement, lastJudgedTiming, state.config.songId, state.config.difficulty, spawn, judgeBreak]);
+    // One line, and it stays one line: `tapInstrumentation.test.ts` locates this array by
+    // searching for `}, [lastJudged` after the judgement event literal, which is how it proves the
+    // append is keyed on the note identity rather than on the timing object. Reformatting it is a
+    // red test in a file this milestone does not own.
+  }, [lastJudgedIndex, lastJudgement, lastJudgedTiming, state.config.songId, state.config.difficulty, spawn, judgeBreak, fireCue]);
+
+  /*
+   * The health-critical warning — phase 9, milestone 6.
+   *
+   * Its own effect, keyed on `state.health` (a primitive), against a ref of the previous value, and
+   * **not** folded into the judgement effect above. Two reasons, and both are real:
+   *
+   * 1. `healthCriticalCrossed` asks "did the bar go from above 25 to at or below it", and that is a
+   *    fact about the bar, not about a note. Health moves on an auto-miss, on a hold's settlement
+   *    and on a heal, and the judgement effect's `lastJudgedIndex` guard returns early for several
+   *    of those.
+   * 2. Two notes in one frame update the bar twice and this effect sees the final value once — the
+   *    right count for one crossing, where the judgement effect would have fired on the first
+   *    note's intermediate health.
+   *
+   * **A pause can fire this**, if pausing settles an open hold into a miss that crosses the line.
+   * That is left ungated on purpose: the player did just drop near death, and the run is about to
+   * resume into it. It is a decision, not an accident — `pause()` settling a hold is `session.ts`'s
+   * documented behaviour, and silence there would be the game declining to say what it just did.
+   *
+   * The ref starts at the run's initial health (full, through `start()`), so a run that began below
+   * the line cannot fire on its first render: `healthCriticalCrossed` is `previous > threshold &&
+   * next <= threshold`, and `previous === next` is no crossing.
+   */
+  const previousHealthRef = useRef(state.health);
+  useEffect(() => {
+    const previous = previousHealthRef.current;
+    previousHealthRef.current = state.health;
+    if (healthCriticalCrossed(previous, state.health)) fireCue('healthCritical');
+  }, [state.health, fireCue]);
 
   /*
    * The tap SFX — three players, one per variation, created once per run.
@@ -1398,6 +1505,25 @@ function GameSession({
     // payout), so the array and the event describe one run identically.
     const reward = completeRun(ended.result);
     recordReward(reward);
+
+    /*
+     * Full Combo's success notification — phase 9, milestone 6, in the handoff because the stamp
+     * only exists once the run has ended.
+     *
+     * **`allPerfect` earns it too**, and that is a decision the plan left open. `stampFor` returns
+     * `allPerfect` whenever every note is Perfect, `fullCombo` for no Miss and no Bad — so an
+     * `allPerfect` run *is* a full combo and strictly better, and a success cue that fell silent on
+     * the better result is a bug a player would notice on the first one they earned. `clear` and
+     * `failed` are silent: the first claims nothing and the second is not a success.
+     *
+     * The stamp is read here rather than re-derived from the counts, so this cannot disagree with
+     * the word Results is about to draw. Placed after `recordReward`, inside the `handoffRef`
+     * guard, so one run yields one buzz.
+     */
+    if (ended.result.stamp === 'fullCombo' || ended.result.stamp === 'allPerfect') {
+      fireCue('fullCombo');
+    }
+
     /*
      * Task 1's evidence, and the export's "gameplay results".
      *
@@ -1414,7 +1540,7 @@ function GameSession({
       // Releasing is the unmount's job; a failed pause only costs a few ms of tail audio.
     }
     router.replace('/results');
-  }, [state, outroElapsed, clock.player]);
+  }, [state, outroElapsed, clock.player, fireCue]);
 
   const countdownWord = countdownLabelFor(state.songTimeMs, song.countdownWindow);
   const countdownFade = 1 - countdownProgress(state.songTimeMs, song.countdownWindow) * 0.35;
