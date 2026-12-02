@@ -283,12 +283,23 @@ export function PillButton({
           ]}
         />
 
+        {/*
+         * The leading glyph, wrapped in a `View` of its own size.
+         *
+         * `GlyphMark`'s canvas is `position: 'absolute'`, and the plate is a flex row — so an
+         * unwrapped mark positions itself against the **plate**, not against the row, and the icon
+         * lands in the plate's top-left corner instead of beside the label. A sized wrapper is the
+         * flex item the row lays out, and it is what `app/select.tsx` and `app/rewards.tsx` both do
+         * at their own call sites. The gap is the plate's `gap: 6`.
+         */}
         {glyph === undefined ? null : (
-          <GlyphMark
-            glyph={glyph}
-            box={{ width: rect.height * 0.62, height: rect.height * 0.62 }}
-            color={labelColor}
-          />
+          <View style={{ width: rect.height * 0.62, height: rect.height * 0.62 }}>
+            <GlyphMark
+              glyph={glyph}
+              box={{ width: rect.height * 0.62, height: rect.height * 0.62 }}
+              color={labelColor}
+            />
+          </View>
         )}
         <Text
           numberOfLines={1}
