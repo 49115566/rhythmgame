@@ -375,7 +375,25 @@ describe('health depletion fails the run', () => {
     assert.equal(finished.outcome, 'failed');
     assert.equal(finished.stamp, 'failed');
     assert.equal(finished.grade, 'F', 'a failure is F whatever the accuracy');
-    assert.equal(countedTotal(state), notes.length, 'every remaining note is accounted for');
+    /*
+     * **The failed card describes the portion of the chart that was reached.** Notes that never
+     * flew by are not misses — the reported accounting bug — so the five counts sum to the notes
+     * the run actually resolved, not to the chart's length.
+     *
+     * Twenty notes 400 ms apart starting at 1000: the bar empties on the seventh miss
+     * (`−8 × 7 = −56` from 100 after the first five are also missed; `HEALTH_DELTA` keeps it
+     * binary-exact), so every note at or before that instant is judged and nothing after it is.
+     */
+    assert.ok(
+      countedTotal(state) < notes.length,
+      'the failure stamped notes the player never reached — the bug this test now pins',
+    );
+    assert.equal(
+      countedTotal(state),
+      Object.keys(state.judgements).length,
+      'every judgement is counted exactly once',
+    );
+    assert.equal(finished.noteCount, countedTotal(state), 'the card reports notes resolved');
   });
 
   test('a failed run cannot lose further health or judge further notes', () => {
@@ -695,11 +713,13 @@ describe('lastJudgement names the newest resolved note, not the highest index', 
     state = playTo(state, 12000);
 
     assert.equal(state.status, 'failed');
-    // `fail()` writes the remaining notes as misses directly rather than through `resolveNote`,
-    // so the field holds the last verdict the reducer actually resolved — a miss either way,
-    // and never `undefined` on a run whose every note is judged.
-    assert.equal(state.lastJudgement, 'miss');
-    assert.equal(countedTotal(state), notes.length);
+    // `fail()` no longer writes remaining notes as misses at all — it only closes the run — so the
+    // field holds the last verdict the reducer actually resolved. A run whose every note was
+    // judged is the cleared case, where this must never be `undefined`; a failed run stops at the
+    // note that emptied the bar, which is always a miss or a bad.
+    assert.ok(state.lastJudgement === 'miss' || state.lastJudgement === 'bad');
+    assert.equal(countedTotal(state), Object.keys(state.judgements).length);
+    assert.ok(countedTotal(state) <= notes.length, 'a failure cannot judge more notes than exist');
   });
 
   test('input after a failure does not move the newest judgement', () => {
@@ -808,15 +828,30 @@ describe('the counting invariants hold for every sequence', () => {
       // Finish the song.
       state = advanceTo(state, notes[notes.length - 1].timeMs + 5000, 2_000_000);
 
-      assert.equal(
-        countedTotal(state),
-        notes.length,
-        `seed ${seed}: the five counts must sum to the note count`,
-      );
       assert.ok(
         state.status === 'cleared' || state.status === 'failed',
         `seed ${seed} ended ${state.status}`,
       );
+
+      /*
+       * The invariant is **outcome-aware**, and that is the bug-fix pass's change: a cleared run
+       * judged every note, a failed run judged only the ones that reached the judgement line.
+       * Comparing a failure against the chart's length would demand the old behaviour — stamping
+       * notes the player never saw as misses — so the assertion follows the run's own outcome.
+       */
+      assert.equal(
+        countedTotal(state),
+        Object.keys(state.judgements).length,
+        `seed ${seed}: every judgement must be counted exactly once`,
+      );
+      assert.ok(countedTotal(state) <= notes.length, `seed ${seed}: more judgements than notes`);
+      if (state.status === 'cleared') {
+        assert.equal(
+          countedTotal(state),
+          notes.length,
+          `seed ${seed}: a cleared run must account for every note`,
+        );
+      }
 
       const finished = result(state);
       const summed = Object.values(finished.judgementCounts).reduce((total, value) => total + value, 0);
@@ -972,7 +1007,7 @@ describe('the counting invariants hold for every sequence', () => {
     );
   });
 
-  test('the real Expert chart: the card adds up', () => {
+  test('the real Expert chart: a failure stops counting at the note that ended it', () => {
     // The committed chart, resolved the way the app resolves it. `playable.ts` cannot be
     // imported here (the registry `require`s an `.m4a`), so the two files it binds are
     // read directly — the same approach `chart.test.ts` uses and documents.
@@ -992,21 +1027,32 @@ describe('the counting invariants hold for every sequence', () => {
       breakSection: meta.breakSection === null ? null : { startMs: meta.breakSection.startMs, endMs: meta.breakSection.endMs },
     });
 
-    // Played with no input at all: everything auto-misses, the bar empties and the run
-    // fails — the failure path must still account for all 199 notes, including the ones
-    // after the failure point.
+    /*
+     * Played with no input at all: everything auto-misses, the bar empties and the run fails. The
+     * failure stops at the note that emptied the bar — the notes after it never flew by, so they
+     * are **not** counted, which is the reported accounting bug. Before the fix this run stamped
+     * all 199 as misses.
+     */
     state = playTo(state, 0);
     state = playTo(state, meta.schema.lengthMs + 1000);
 
     assert.equal(state.status, 'failed');
     const finished = result(state);
-    assert.equal(finished.noteCount, noteCount);
     assert.equal(finished.outcome, 'failed');
     assert.equal(finished.stamp, 'failed');
     assert.equal(finished.grade, 'F');
+
+    const resolved = Object.values(finished.judgementCounts).reduce((total, value) => total + value, 0);
+    assert.equal(resolved, finished.noteCount, 'the card reports the notes it judged');
+    assert.ok(resolved > 0, 'the run judged nothing at all, so this proves nothing');
+    assert.ok(
+      resolved < noteCount,
+      'a failure after a handful of misses cannot have judged all 199 notes — the old bug is back',
+    );
     assert.equal(
-      Object.values(finished.judgementCounts).reduce((total, value) => total + value, 0),
-      noteCount,
+      countedTotal(state),
+      Object.keys(state.judgements).length,
+      'every judgement is counted exactly once',
     );
   });
 });
@@ -1144,7 +1190,19 @@ describe('endSession is the one way out', () => {
     assert.equal(first.result.grade, 'F');
     assert.equal(first.result.stamp, 'failed');
     assert.deepEqual(second.result, first.result, 'a repeated handoff is the same card');
-    assert.equal(countedTotal(first.state), notes.length, 'and every note is still accounted for');
+    // The card reports the notes the run actually judged, so a failure is a **partial** card —
+    // `fail()` no longer stamps the notes the player never reached (the reported bug). The
+    // arithmetic still holds: every judgement is counted exactly once.
+    assert.equal(
+      countedTotal(first.state),
+      Object.keys(first.state.judgements).length,
+      'every judgement is counted exactly once',
+    );
+    assert.equal(first.result.noteCount, countedTotal(first.state), 'the card reports notes judged');
+    assert.ok(
+      countedTotal(first.state) < notes.length,
+      'the failure judged notes the player never reached',
+    );
   });
 
   test('handoff on a run that is still in flight throws, naming the status', () => {

@@ -127,6 +127,9 @@ export const JUDGEMENT_LABELS: Record<Judgement, string> = {
  * Walked from `JUDGEMENTS` rather than from the record's keys, and never filtered: the
  * sum of these five numbers equalling `noteCount` is the invariant the whole phase is
  * built on (decision 3), and a card that hid the zeroes would hide the evidence.
+ *
+ * On a failed run the five rows describe the portion of the chart the player reached, because
+ * `noteCount` is notes resolved and `session.ts#fail` no longer stamps notes that never flew by.
  */
 export function judgementRows(
   counts: JudgementCounts,
