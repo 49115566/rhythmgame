@@ -985,6 +985,30 @@ description owns "polish", and the HUD is not a menu. So no HUD box moved in thi
 Gameplay row above is unchanged, and the composition remains a known open state rather than a
 silent one.
 
+**Extended by phase 9, milestone 4 — the composition still has not moved, and the motion has.**
+§3.6 asks for "judgement pop animation, combo counter punch, health-bar shake on damage", and this
+phase built exactly those three and nothing else. The decisions live in
+`src/render/hudMotion.ts` — `COMBO_PUNCH_SCALE`/`_MS`, `JUDGEMENT_POP_SCALE`/`_MS`,
+`HEALTH_SHAKE_PX`/`_MS`, and the three predicates `punchCueFor`, `popCueFor`, `shakeCueFor` — and
+`Hud.tsx` renders them as three `useSharedValue`s with `Animated.View` transforms. It decides
+nothing: every predicate is imported, and `hudMotion.test.ts` asserts the call sites exist so the
+decisions cannot drift back into the component.
+
+Three things about that are worth recording here rather than in the code, because they are the
+kind of claim a reader compares against the sketch:
+
+- **`judgementKey` is threaded from `app/game.tsx` as `state.lastJudgedIndex`, and the pop is keyed
+  on it rather than on the word.** `judgement: string | null` is unchanged — the pop animates the
+  word that was already there. Keying on the word would have made two Perfects in a row pop once,
+  which is the observation §13.7 of `device-testing.md` exists to check.
+- **Each motion fires on a *direction*, not on a change.** The combo punches only on an increase
+  (a reset to 0 does not punch), the health bar shakes only on a decrease (a heal does not shake),
+  and the judgement pops only when the key changed to something that is not `undefined` (so a
+  re-render cannot re-pop, and an auto-miss with no note to name does not pop a stale word).
+- **No box moved.** The transforms are relative, so every rect in the table above is still the
+  rect the sketch draws; the HUD's *composition* remains open, exactly as the paragraph above says,
+  and this milestone added motion inside it rather than taking it.
+
 ### Both post-song screens are silent, deliberately (decision 10)
 
 **This is superseded — phase 9, milestone 5.** The paragraph this section was written with said both
