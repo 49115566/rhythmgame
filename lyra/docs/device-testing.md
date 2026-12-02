@@ -13,8 +13,10 @@ Related: `project-description.md` §5.1 (stack and known risks), §3.6 (art dire
 `phase-1-implementation-plan.md` (the milestone list this document belongs to).
 
 **A later section is not phase 1's:** §10 is phase 7's persistence script ("Persistence across
-restarts"), added by phase 7 milestone 7. Everything in §1–§9 is phase 1's record and is unchanged;
-a reader who came here for the save-file check can go straight to §10.
+restarts"), added by phase 7 milestone 7; §11 is phase 8's one complete session; and §12 and §13 are
+phase 9's — the performance measurement (milestone 9) and the full playthrough (milestone 10).
+Everything in §1–§9 is phase 1's record and is unchanged; a reader who came here for the save-file
+check can go straight to §10, for the telemetry session to §11, and for the playthrough to §13.
 
 ---
 
@@ -1136,3 +1138,654 @@ everywhere (a different question: sustained hold overlap, not burst concurrency,
 derived from it would drop most of the feedback a player earned), and asserts this section states
 the 145. It deliberately does **not** assert a frame rate: a test that demanded one would be pressure
 to invent it.
+
+---
+
+## 13. The full playthrough (phase 9)
+
+Added by phase 9 milestone 10. §§1–9 are phase 1's record, §10 is phase 7's, §11 is phase 8's and §12 is
+phase 9's performance measurement; this section is untouched by any of them and it renumbers nothing.
+
+This is the phase's closing deliverable: **every flow, every route, in order, with a pass condition and a
+next step for each failure**, run once on the phone and recorded in §13.18. A pass here means a tester
+walked the whole build in the order below and every flow's condition held; a row that did not is a finding
+with a name, not a gap in the script.
+
+The section is checked for completeness by `src/ui/deviceQa.test.ts`, and §13.20 says exactly what that
+scan can and cannot prove. Read those two paragraphs together before treating a green suite as a walked
+session: the scan proves the *script* is complete, and only a person with a phone proves the *build* is.
+
+### 13.1 What this proves, and what it does not
+
+A **pass** means: on the iPhone named in §13.18, through Expo Go with Metro attached, landscape, a tester
+followed §13.4 to §13.16 in order and every pass condition in them held — every route in `app/` was
+reached, the four songs and four difficulties were all playable, the four edge cases the description names
+were provoked on purpose, and the recording block in §13.18 carries a figure or a stated absence for every
+row.
+
+**The playthrough itself has not been run at this head.** This section was written and built on 2026-12-02
+without a phone in the room, exactly as §12 was, so every cell in §13.18 reads `NOT MEASURED — device
+session required`. That is a **stated absence rather than a measurement**, and it is the same choice §12.4
+made one milestone earlier: a plausible-looking grade or timing in that block would be indistinguishable
+from a real one to every reader downstream, which is the single most damaging thing this document could
+produce (§11's closing rules, and §12.4's three).
+
+Three things this build does **not** have, and §13 walks all three anyway. This is the awkward part of the
+section and it is stated here rather than discovered by a tester:
+
+- **Gameplay fires no haptics (phase 9, milestone 6).** `src/feedback/haptics.ts` does not exist at this
+  commit, and the only non-probe `expo-haptics` import is still `app/customization.tsx`. The five cues of
+  §3.6 are a vocabulary in `src/feedback/cues.ts` and nothing fires them during a run. §13.7's haptics step
+  is still written as a step, and today it is **unmet — milestone 6's**, in §11.1's sense: a missing call is
+  not a wrong cue. §4's haptics row and §5.2's qualified `pass` remain the record of what a probe did feel.
+- **A backgrounded run is not paused by anything (milestone 7).** There is no `AppState` listener in
+  `app/game.tsx` and no `src/game/interruptions.ts`, so pulling the notification shade mid-song today very
+  likely reproduces §12's monotone-`songTime` hazard: the worklet's `playing` gate can still read true on
+  return, the whole background interval is extrapolated into `songTime`, and every note in between
+  auto-misses. **That is a finding to record in §13.18, not something this milestone fixes.** §13.16's
+  edge-case step walks it, and §13.17's table has the row ready.
+- **No accessibility audit exists (milestone 8).** `src/ui/accessibilityAudit.test.ts` does not exist, so
+  nothing in the headless gate proves a control carries a role and a label. §13.16's VoiceOver step is
+  therefore the only evidence available for the other half of "every control named", and §13.1's last
+  bullet says what one pass on one flow is worth.
+
+Two more inherited absences ride along, both with precedent in this document: **`app/sus.tsx` does not
+exist** (§11.5 records the dead press and calls that row *unmet, not failed*), so the SUS step is walked and
+recorded as a gap; and **the frame rate is not restated here** — §12 owns it (§13.18 says why).
+
+Five things this section explicitly does **not** prove:
+
+- **That the build is correct.** It proves a script was followed and lists what happened. Whether a
+  judgement *should* have been a Great is §10's and `docs/gameplay-tuning.md`'s question, and phase 4's owed
+  rung stays owed (`npm run doc:check` is red at this head and this milestone must not "fix" it).
+- **Anything about a different phone, iOS version or Expo Go build.** One device, one build, one verdict, as
+  in §1. **No Android** — out of scope for the whole project.
+- **A release build.** Expo Go with Metro attached, the same configuration and the same caveat as §12.
+- **That the frame rate in §12 was reached again.** §12's figure stands on its own run; this section cites
+  it and adds nothing, because two places holding one measurement will eventually disagree.
+- **That a screen-reader user can play the game.** §13.16 asks for VoiceOver on one flow. That is evidence
+  about one flow, not an accessibility audit, and milestone 8 owns the other half.
+
+### 13.2 Prerequisites
+
+1. **Walk §3's checklist first** — Expo Go current, the phone on the same Wi-Fi as Metro, ringer switch off,
+   **Low Power Mode off**, auto-lock at 2 minutes or more, brightness up. Every item costs a session if it
+   is skipped, and §3 states each one's reason; it is not re-derived here.
+2. **Low Power Mode off matters twice in this walk**, and §13.7's haptics step repeats it: Low Power Mode
+   makes every haptic a no-op, and a failed haptics row caused by a battery setting is a false finding about
+   the code (the phase plan's risk 7).
+3. **`cd lyra && npm test` green**, apart from the reds already named in §11.9 — the two that were this
+   phase's were cleared by phase 9 milestone 1, so a new red here is a real one and the walk should not
+   start on it.
+4. **`cd lyra && npx tsx --test src/ui/deviceQa.test.ts` green.** This is the scan §13.20 describes. It
+   passing does not mean the walk happened; it means the walk you are holding is complete.
+5. **A fresh state, by §11.3's device-level recipe.** There is still no in-app way to clear the telemetry
+   log, and the delete chain does not reach it. Two things follow, and both are load-bearing for the walk:
+   a fresh state returns the **profile** to first launch — 10,123 coins, `default` + `primary` owned,
+   `mascot` equipped (`src/state/profile.ts#INITIAL_COINS`, `src/state/cosmetics.ts`) — which is exactly the
+   state §13.12's refusals need; and it makes §13.11's Rewards figures a first-run's rather than a
+   continuation's.
+6. **Metro's terminal visible**, so a reload is noticed rather than discovered afterwards. A reload mid-run
+   resets the frame counter and loses the run's diagnostics, and a playthrough that reloaded three times is a
+   playthrough with three sessions in its log.
+7. **A stopwatch or the phone's timer**, for §13.7's breakdown and §13.18's timings. §11.4's stopwatch row
+   went unmet for the want of one, and a timing with no second clock behind it is a number the panel
+   reported about itself.
+
+### 13.3 The order of the walk, and why it is this order
+
+The order is not cosmetic; each block depends on the state the one before it leaves behind.
+
+**Menus before gameplay**, because a Settings change has to be visible in a run that comes *after* it. The
+settings read-once rule (`wireframe-mapping.md`, decision 6) means a mid-run change does nothing until the
+next run, so Note Speed, Offset, Brightness, Tap Sounds and SFX Volume are all walked in §13.13 and observed
+in §13.7 and §13.8. The same rule has a tester-facing consequence worth knowing before you meet it: the
+haptics and SFX settings are **read once per run**, so turning haptics off mid-song gives you one more song
+of them (the phase plan's risk 8). That is not a bug, and §13.7 says so at the step.
+
+**Gameplay before Results**, because Results has nothing to draw without a real run behind it — and the
+Expert and Easy runs are the two runs the rest of the walk reads: §13.10's counts, §13.11's coin credit and
+§13.14's export all describe one of them.
+
+**The surveys before the export**, because the export is the artefact the surveys are answers *in*, and
+exporting first would capture a file whose `surveys` array is short one SEQ.
+
+**Delete account and the export last, in that order — export first, then delete.** Both end or capture the
+state the earlier steps depend on: the export hands off the session's log, and Delete account wipes the
+profile to first launch, which is exactly the state §13.12 needed for its refusals and §13.11 needed for its
+first-run figures. A walk that deleted first would replay half the script against a reset profile.
+
+The harness screens (§13.15) sit outside the ordered walk because they are instruments rather than flows.
+They are reached from Home's diagnostics band, a tester will press them, and a script that reported full
+coverage while the band was unwalked would be worse than no script — so they have their own subsection and
+their own recording rows.
+
+### 13.4 Start — `/`
+
+`app/index.tsx`. The front door, and the only screen that does two jobs with one press.
+
+1. Cold-launch the project from Metro while watching its terminal. Record whether the bundle loaded on the
+   first attempt.
+2. Read the screen before touching it: the splash card, the cloud-shaped logo lockup, and "Tap to start"
+   near the bottom.
+3. **Tap to start.** Watch the logo animation settle.
+4. **Listen.** The menu loop should begin on that gesture rather than on launch — iOS gives the app no audio
+   session before a user gesture, which is why the gesture is the trigger and not a mount.
+5. Read the hamburger in the corner and tap it: it goes to `/settings` (§13.13). Come back to `/` with the
+   back gesture, which is the only route in the walk where the system gesture is used on purpose.
+
+**Pass condition.** Tap to start opens `/home` exactly once (a double-push would print `/home` twice in the
+telemetry log); the logo animation completes; the menu loop is audible from that press onward; the hamburger
+reaches `/settings` and the back gesture returns to `/`.
+
+**If it fails.** A press that does nothing, or one that opens `/home` twice, is `app/index.tsx`'s
+`router.push` seam — see §13.17. A silent menu loop with the ringer switch off is §4's audio row, not this
+step's.
+
+### 13.5 Home — `/home`
+
+`app/home.tsx`. Five destinations, the artwork, and the profile sheet.
+
+1. Confirm the card, the wash and the divider's bolt are drawn, and that the pet and the equipped partner
+   are **animating** rather than static. They share one clock and one canvas; two different speeds is a
+   finding.
+2. **The four destination pills**, in the wireframe's order: Rhythm Game → `/select`, Customization →
+   `/customization`, Settings → `/settings`, Shop → `/shop`. Press each and come back. Do not skip
+   Customization's return — it is the one destination whose back path differs.
+3. **The fifth destination is the Profile pill.** Open it and read the sheet: the last play's score, the
+   grade and the song. It must be a real run from §13.7 or §13.8, not a zero.
+4. Close the sheet with the scrim, then with Cancel — both must dismiss it, and a dialog that cannot be
+   dismissed is a dead end.
+5. **The house icon** returns to `/` by `replace`, so the back gesture from `/` does not re-enter Home.
+6. **The diagnostics band.** Three links under the card: "audio clock" → `/dev/clock`, "characters" →
+   `/dev/characters`, "device spike" → `/spike`. Press each once and confirm it opens rather than
+   erroring; the full walk of them is §13.15. They are low-contrast on purpose — they are instruments, not
+   the game.
+
+**Pass condition.** All five destinations reached; the profile sheet shows this session's last run's real
+score; both dismissal paths work; all three diagnostics links resolve.
+
+**If it fails.** A pill that opens the wrong screen is `DESTINATIONS`' route in `app/home.tsx`; a sheet with
+a zero where a score belongs means §13.7's run did not record, and §13.17's handoff row is the next read.
+
+### 13.6 Song Select — `/select`
+
+`app/select.tsx`. The carousel, the four medallions, and the jacket preview.
+
+1. **Drag the list vertically.** It moves as a single shared value in design px and snaps to a row on
+   release; the jacket preview cross-fades continuously while it moves and the text swaps on settle.
+2. Check the snap at both ends: dragging past the first or last song must settle back rather than leave a
+   row half-off the viewport.
+3. **All four songs** must be reachable: `neon-skyline`, `bloom-theory`, `overclock`, `pixel-heart`. Name
+   them as you cycle — a song that cannot be selected is a chart the walk never plays.
+4. **The medallions.** The strip of four difficulties sits at the selector's right with a `<` chevron at its
+   left. Press each of the four — easy, normal, hard, expert — and confirm the level number under the
+   medallion changes to that chart's header: `neon-skyline` is 3 / 7 / 11 / 15, `bloom-theory` 2 / 6 / 10 /
+   13+, `overclock` 4 / 8 / 12 / 16, `pixel-heart` 1 / 5 / 9 / 12+ (`src/game/handoff.ts#SONG_LEVELS`). A
+   level that does not change with the tier is the finding.
+5. Press the chevron too — it is a second path to the same selection, and a broken one is invisible if only
+   the medallions are used.
+6. Read the jacket preview for each song. It must be that song's art, not the previous song's while the text
+   already changed.
+
+**Pass condition.** Every one of the four songs × four difficulties is selectable, the medallion's level
+matches the chart for that pair, the carousel snaps at both ends, and the jacket preview follows the song.
+
+**If it fails.** A level that never changes is `formatLevel` or a stale `chartFor` read; a medallion whose
+press does nothing is the selector's own hit box — §13.17's first row is the general read.
+
+### 13.7 Gameplay, run 1 — Expert, for the difficulty curve
+
+`app/game.tsx`, reached at the route `/game` with a song and a difficulty in the query
+(`/game?song=…&difficulty=…`). The first of the two named runs. §3.6's five note types all
+appear on Expert and only on Expert-and-above, which is why this run carries the "all five" condition and
+§13.8 does not.
+
+1. **Low Power Mode off** — check it again here. This is the run the haptics step belongs to, and a battery
+   setting is the most likely cause of a false haptics finding.
+2. Select `neon-skyline` on `expert` and start. Watch the **countdown**: `3 · 2 · 1 · SONG`, driven by the
+   audio clock rather than a timer, so the labels cannot drift from the music.
+3. **Read the HUD before the first note.** Score `0`, combo `0`, health full (100), no judgement word. Note
+   the position of the four HUD boxes — nothing in this milestone moved them.
+4. **The five note types.** Play through and name each as it arrives: `tap`, `flick`, `slide`, `hold` and
+   `break`. A type you cannot identify is worth a note in §13.18 even if the run clears; the Easy run in
+   §13.8 has three of the five and cannot carry this condition.
+5. **The judgement pop.** On each judged note the word should pop — most visibly on two Perfects in a row,
+   because the pop is keyed on the judgement's index rather than on the word, so a repeated word must still
+   re-pop. A pop that fires only when the word changes is the bug this observation exists for.
+6. **The combo punch.** The counter punches up on each increase and **does not** punch when the combo resets
+   to zero on a miss.
+7. **The health shake.** The bar shakes on damage and **not** on a heal. Deliberately take one `bad` and
+   watch; then let a Perfect heal and watch that it does not shake.
+8. **The hit particles.** A tap sparks at the hit target, a flick ticks, a slide streaks, a hold glows. Two
+   consecutive taps must not look like one sprite repeated — the per-note jitter is what makes them differ.
+9. **The break supernova.** On a judged break, the centre star expands to fill the outer rim and **stops at
+   it**. Play a break you deliberately miss: it must charge faintly and **never expand**, because the
+   expansion is feedback for a hit.
+10. **The haptics cues.** With Haptics on in Settings and Low Power Mode off, check each of the five cues
+    individually: a light impact per tap hit, a selection tick on a flick, a medium impact on a break, a
+    success notification on Full Combo, a warning on health-critical. Record which were felt and which
+    resolved only — §5.2's wording, "resolved is not felt", is the standard. **Today this row is unmet:
+    milestone 6's.** See §13.1 and write it down as unmet rather than failed.
+11. **Pause via the HUD.** Press the pause button once: `/pause` opens (§13.9). Resume and confirm the run
+    continues from where it stopped rather than restarting.
+12. **The diagnostics long press.** Press and hold the pause button for 600 ms
+    (`src/render/Hud.tsx#DIAGNOSTICS_LONG_PRESS_MS`). The overlay opens and the button tints. Do not release
+    over the pause menu — a press the overhead registers as a long press is suppressed so the menu does not
+    open as well. Close it before playing on. §12.3 documents the gesture and its suppression; this step
+    only checks that it works from a live run.
+13. **Play to the end**, or to a failed health bar. Either reaches `/results` (§13.10).
+
+**Pass condition.** The countdown agrees with the music; all five note types seen; the pop re-fires on a
+repeated word; the punch fires on an increase and not on a reset; the shake fires on damage and not on a
+heal; particles are visible and distinguishable between two adjacent taps; the supernova reaches the rim on
+a hit and never expands on a miss; the pause button opens `/pause` and Resume returns to the same position;
+the long press opens the overlay without also opening the menu.
+
+The **haptics clause is recorded separately** and is expected to read *unmet — milestone 6* today.
+
+**If it fails.** A run that stutters before a break's node load is §12's question, not this one. A note type
+you never see on Expert is a chart or a renderer finding — record which type and the timestamp. A pause that
+loses the run's position is `useSongClock`'s anchor gate, and §4's stall row is the first read.
+
+### 13.8 Gameplay, run 2 — Easy, for "clearable by a first-time tester"
+
+`app/game.tsx` via `/game?song=…&difficulty=easy`. The second named run, and it exists for a different
+question: not the difficulty curve, but `docs/gameplay-tuning.md` §7's criterion — **the chart must be
+clearable by someone who has not played it before**.
+
+1. Pick a song you have not played this session, on **easy**. `pixel-heart` on easy is the shortest.
+2. Play it through without a warm-up, at normal Note Speed. Do not restart to improve a section; the point
+   is the first attempt.
+3. **Expect three note types, not five.** Every `.easy.json` chart carries only `tap`, `hold` and `break` —
+   there is no `flick` and no `slide` in any of the four easy charts. A missing flick on Easy is **not** a
+   finding; it is the chart, and a script that demanded five types here would be a bug report against a
+   chart behaving correctly.
+4. Let the health bar deplete on purpose once, on a second attempt, to see `/results`' `FAILED` stamp and
+   the failure line in the speech bubble. Then re-enter and clear it.
+
+**Pass condition.** The run reaches Results with a clear on the first attempt by a tester who has not played
+that chart; the three note types that exist on Easy all appear; the failed stamp reads `FAILED` as a word
+and a cleared run's stamp is a badge.
+
+**If it fails.** A first attempt that cannot clear is a chart-difficulty finding for
+`docs/gameplay-tuning.md`, **not** a bug to fix in this milestone — record the judgement counts from
+§13.10 and leave the tuning document alone.
+
+### 13.9 Pause — `/pause`
+
+`app/pause.tsx`, reached from the HUD's pause button and from the stall watchdog.
+
+1. Mid-run, press pause. The card shows the song, the tier, the chart's level and the current health.
+2. **Resume** returns to the run at the same position — the audio and the picture must agree on return, and
+   the note cursor must not have jumped.
+3. **Restart** returns to the countdown with the same chart, not to Song Select.
+4. **Quit** leaves for `/select`. Note that it writes **no run record**: `endSession(state, 'quit')` returns
+   `null`, so neither a `run` event nor a `runs` entry is written (§11.9 records this being discovered the
+   hard way). A quit that adds a run to the export is the finding.
+5. **A finished run offers no Resume.** Reach `/pause` after a run has ended — via a stall, or by resuming a
+   stale session — and confirm Resume is **absent**, not merely disabled.
+6. Read the note under the buttons: it says Restart and Quit are both unrecoverable.
+
+**Pass condition.** Resume preserves the position and the audio/picture agreement; Restart re-counts down
+the same chart; Quit reaches `/select` without recording a run; Resume is absent once the run is over.
+
+**If it fails.** A Resume that jumps the note cursor is the monotone-clock hazard §12 and §13.16 share — stop
+the walk and record it before continuing.
+
+### 13.10 Results — `/results`
+
+`app/results.tsx`. The card the run paid for.
+
+1. Read the **ten stats rows** and the grade band. Accuracy is two decimals; the score uses thousands
+   separators.
+2. **The five judgement counts must sum to the note count.** Perfect + Great + Good + Bad + Miss equals
+   `noteCount` — that sum is the invariant the card exists to show, and a card whose rows do not add up is
+   the most serious finding in this section.
+3. **The grade** is the one the counts earn. Cross-check one grade by hand against
+   `src/game/tuning.ts#GRADE_THRESHOLDS_TENTHS` if the run was close to a boundary.
+4. **The stamp.** `CLEAR`, `FULL COMBO`, `ALL PERFECT` or `FAILED`. A cleared run's badge settles from
+   `STAMP_START_SCALE` to 1 over `motion.stampMs` and **`stamp-hit` is audible** as it lands — that sound is
+   phase 9 milestone 5's, and a silent stamp is this step's finding.
+5. **Mascot-or-jacket.** With Mascot on in Settings the slot draws the equipped partner; with it off it
+   draws the song's jacket. A pose only the mascot has, so Pip or Vesper draw idle in the same slot — that
+   is the honest rendering, not a broken pose.
+6. Read the speech bubble. A failed run says so there as well as on the stamp.
+7. **The arrow** goes to `/rewards` by `replace`; the Song Select shortcut replaces too. Both must clear the
+   run behind them, so the back gesture cannot re-enter a finished run.
+
+**Pass condition.** Counts sum to the note count; the grade matches the counts; the stamp word/badge matches
+the outcome and `stamp-hit` is heard; the mascot/jacket swap follows the setting; both exits clear the run.
+
+**If it fails.** A sum that is short is a handoff finding: `judgementRows` and the card's own arithmetic are
+the two places to read, and §13.17's first row is the general shape.
+
+### 13.11 Rewards — `/rewards`
+
+`app/rewards.tsx`. XP, coins, missions — and the one screen where a sound is timed to a number.
+
+1. **The XP bar fills**, and `purchase-chime` sounds when the bar's last leg lands so the sound and the
+   number arrive together. With no level-up pending, the bar should still show its fraction.
+2. **The coin panel** credits this run's coins and shows the new balance. Read both numbers and write them
+   in §13.18; they are checkable against the export's `runs` entry.
+3. **The mission rows.** Each incomplete row shows `(progress/target)`; a row this run completed shows
+   `+{rewardCoins}`; a row already complete shows nothing. The targets are the missions' own, never a
+   literal from a sketch.
+4. **Shop** goes to `/shop` by push; the Home and Song Select shortcuts replace.
+5. Leave and come back to `/rewards`. The card re-prints the same numbers — the reward is session-scoped and
+   reading is not paying. A second visit that credits coins again is the finding.
+
+**Pass condition.** The chime is heard as the fill completes; the coin panel equals this run's coins plus
+the mission payouts; mission captions advance only for rows this run moved; a second visit pays nothing.
+
+**If it fails.** A silent chime is §4's audio read; a card that pays twice is the session-scoped reward rule
+in `wireframe-mapping.md`'s cross-cutting notes.
+
+### 13.12 Shop — `/shop`, and Skin Detail — `/shop-item`
+
+`app/shop.tsx` and `app/shop-item.tsx`. This is where the two economy refusals become observable, and the
+fresh state from §13.2 is what makes them reachable.
+
+1. **Read both shelves.** Skins and Partner, each with its own tab and its own balance line. The tabs jump
+   the scroll rather than re-rendering.
+2. **The sold-out cards are not interactive.** Every build ships `primary` (a skin, owned at first launch
+   and sold out on the shelf) and `vesper` (a partner, sold out and not owned). Each is drawn hatched and
+   slashed across the preview, its price line reads as unavailable, and **a press does nothing** — there is
+   no handler to intercept. A sold-out card that opens the pop-up is the finding.
+3. **Buy the 5,000 skin.** Open `pastel` (or `tropical`) and buy it. The pop-up's preview animates,
+   `purchase-chime` sounds, the balance drops by 5,000, and the toast reads the message
+   `src/state/economy.ts#purchaseMessage` produces — "Purchased. Equip it in Customization."
+4. **Press the price button a second time.** The label has changed (`purchaseActionLabel`), and the refusal
+   is `already-owned`: "You already own that — equip it in Customization." The button must not offer to sell
+   a second copy.
+5. **Insufficient coins.** The balance is now 5,123 (10,123 − 5,000) and `Pip` costs 10,000. Open `Pip` and
+   press buy. The refusal is `insufficient`, and the copy is **exactly** what the build produces rather
+   than a paraphrase: "Not enough coins: need 10,000 · you have 5,123." Record the numbers you actually
+   see — if the coffee earlier in the walk cost coins, yours will differ, and the shape of the sentence is
+   the assertion, not the figures.
+6. **The pop-up's back path** returns to `/shop` (`router.replace`, so a failed deep link with no item also
+   lands on the shop rather than a blank).
+
+**Pass condition.** Sold-out cards are drawn hatched and crossed and do not open; a purchase chimes, deducts
+and toasts; a second press is refused `already-owned`; the 10,000 partner is refused `insufficient` with the
+message quoting both numbers; the pop-up always returns to `/shop`.
+
+**If it fails.** A refusal with no toast is `purchaseMessage`'s switch; a sold-out card that opens is the
+`View`-not-`Pressable` rule in `app/shop.tsx`'s header. Phase 9's milestone 7 confirmed no code was needed
+for these two refusals; this step is the walk that keeps that claim true.
+
+### 13.13 Customization — `/customization`, and Settings — `/settings`
+
+`app/customization.tsx`, then `app/settings.tsx`. Menu changes first, so §13.7's and §13.8's runs can observe
+them.
+
+**Customization.**
+
+1. The row draws the mascot plus the two partners; the equipped item carries the selection ring.
+2. **Equip the skin just bought.** The ring moves and, because a skin changes the notes, **a later run's
+   note visuals change** — the observation is in §13.7's or §13.8's next run, not on this screen, and a run
+   that looks identical is the finding.
+3. Equipping a partner changes Home's artwork on return.
+4. **Unowned items are greyed and crossed.** Press one: the refusal comes from `equipMessage` — "You do not
+   own that yet — find it in the Shop." — and that copy is the toast, not a sentence written here.
+5. **to Shop** pushes `/shop`.
+6. Equipping **fires a haptic tick** on success in this build — `app/customization.tsx` is the one non-probe
+   `expo-haptics` importer, gated on `settings.haptics`. Feel for it with Haptics on.
+
+**Settings.**
+
+7. **All eight rows, in order:** Note Speed (1.0–20.0 by 0.1), Offset (−100.0 to 100.0 ms by 0.1), Background
+   Brightness, Tap Sounds, Mascot, BGM Volume, SFX Volume, Haptics. Step one numeric row past its clamp at
+   each end and confirm it stops rather than wrapping.
+8. **Note Speed's steps must be exact.** Press `+` ten times from 11.0 and read `12.0`, not
+   `11.999999999999998`.
+9. **Background Brightness** must visibly change the playfield on the next run, not live.
+10. **SFX Volume is the one live control, and deliberately so.** Drag it to 0: the **next** UI tick is
+    silent, with no restart in between. Drag it back: the tick after is audible. That divergence from the
+    read-once rule is recorded in `wireframe-mapping.md` and is the one setting whose liveness this walk
+    checks.
+11. **Haptics off**: nothing fires — including, later, gameplay's cues once milestone 6 lands. Remember the
+    read-once rule: a mid-run toggle gives one more song of the old setting.
+12. **The Test Kit panel** is below the Haptics row and **you must scroll to it** — the panel extends the
+    scroll content past the wireframe's card stack, and a tester following the sketch alone will not find it.
+    Read the four rows and their state text (`Not started · …`, `Awaiting SEQ · …`, `Answered · …`).
+13. **Export save data** copies the profile as text to the clipboard — not the same document as §13.14's
+    export, and the two labels must not be confused.
+14. **Clear local cache** and **Delete account** are the two account entries; Delete account is §13.14's.
+
+**Pass condition.** Every row changes its own value and clamps at both ends; Note Speed steps exactly; the
+brightness change lands on the next run; SFX Volume is heard live and Haptics is not heard mid-run; the Test
+Kit panel is reachable by scrolling; every row's own label is what the screen draws.
+
+**If it fails.** A stepper that overshoots by a hair is the float-rounding rule in `src/state/settings.ts`
+(§13.17 has the row); a value that changes live when it should not is a read-once violation.
+
+### 13.14 Delete account, the surveys, and the export
+
+Three flows, in this order, because the first two write state the export carries and the export is the last
+thing that may happen to the log.
+
+**Delete account** (`app/settings.tsx`).
+
+1. Press **Delete account**. Step one asks "Delete account?" and names the consequence; Cancel is the
+   default-weight action.
+2. **Delete** moves to step two, which restates the consequence. Cancel still works, from every step.
+3. **Delete** again moves to step three, which requires the word `DELETE` typed into a field.
+4. Type it (case- and whitespace-insensitive) and press the destructive control. `resetToFirstLaunch()` runs,
+   a toast confirms, and the route is replaced with `/` after ~900 ms (`DELETE_EXIT_MS`) so the toast is read.
+5. **Relaunch the app.** It comes up at first launch: 10,123 coins, `default` + `primary` owned, mascot
+   equipped. That relaunch is the proof the wipe persisted and not merely re-rendered.
+6. **Note what this does not clear:** the telemetry log (`LOG_KEY`). The delete chain wipes the profile and
+   leaves the session's log behind — §11.3's gap, still open.
+
+**The surveys.**
+
+7. **One Test Kit task, to see the SEQ auto-present.** Start `play-a-song`, then play any song to Results.
+   The SEQ rises over the screen by itself — it is the `/seq` route, presented as a transparent modal rather
+   than pushed on the stack, so it sits over whichever screen the task completed on. Answer 1–7; it records
+   the answer and returns you.
+8. **The SUS entry.** Press the **SUS questionnaire** pill at the foot of the panel. **Today this press is
+   dead**: `app/sus.tsx` does not exist, so expo-router resolves it to its not-found route and you are
+   returned to a screen the log calls `/`. Record the `atMs` of the press and of the following view; that row
+   is **unmet, not failed** — §11.5 is the precedent, and §11.9 shows the same press in an exported file.
+9. Do **not** hand-score the SUS from `sus.test.ts`'s fixtures. That test proves the formula; the block wants
+   a person's answers.
+
+**The export.**
+
+10. **Settings → Export session data.** The iOS share sheet appears over the app.
+11. AirDrop the file to a Mac (or mail it to yourself). Record the filename exactly: it is
+    `lyra-<sessionId>-<YYYYMMDD-HHmmss>.json`, and the timestamp is **UTC**.
+12. Check the toast's `<fileName> — <characters> chars, <itemCount> events`, and that `itemCount` equals
+    `counts.events` in the file you are about to open.
+13. Open it on the Mac and walk §11.7's table against it — the eleven top-level keys, the four task timings,
+    the four SEQ answers, the SUS row as unmet, the runs, `droppedEvents: 0`, and `counts` equal to the
+    arrays. **§11.6 and §11.7 are not re-derived here**: they are the checklist, and a copy in this section
+    would be a second place to keep true.
+14. Confirm the refusals are distinguishable in the log: accepted taps carry **no** `refusal` key, and a
+    refused purchase carries one of the six. §13.12's refusals are what make this checkable this time —
+    §11.9 records that the earlier session never exercised one.
+
+**Pass condition.** The three-step chain wipes and a relaunch shows first launch; the SEQ auto-presents and
+records; the SUS press is recorded as the gap it is; the export arrives on a Mac as valid JSON meeting
+§11.7's rows; `droppedEvents` is 0.
+
+**If it fails.** A relaunch that shows the old profile means `resetToFirstLaunch` never wrote — §13.17's
+delete row. A SUS press that *does* open a questionnaire means the route landed, and this section's unmet
+row is stale and must be updated with it.
+
+### 13.15 The harness screens — `/dev/clock`, `/dev/characters`, `/spike`
+
+Reached from Home's diagnostics band (§13.5). These are **instruments, not flows**: they are outside the
+ordered walk, they are not player routes, and the playthrough visits them to confirm they still open and
+still read.
+
+| Screen | What it is | What to confirm |
+| --- | --- | --- |
+| `/dev/clock` | The audio clock's live readout over a real track | It opens, prints a monotonic clock, and the numbers move while a song plays |
+| `/dev/characters` | The character and pet art at play | It opens, and the mascot, pet and partner all draw |
+| `/spike` | The phase 1 harness index | It opens with its four rows and the orientation panel |
+| `/spike/render` | The Skia probe, with its `svg` toggle | It draws, and the toggle switches backend without a red line |
+| `/spike/haptics` | The six-button haptics probe | It opens; pressing a button reports Low Power Mode honestly |
+| `/spike/audio` | The 440 Hz tone probe with the ringer switch off | It plays, or it reports `timeControlStatus` in its own log |
+
+**Pass condition.** All six open from the band without an error screen, and each still does the one job
+listed. Their *verdicts* are §5's and §6's, recorded in 2026-11-30's session; this step checks that the
+instruments still run, not that they pass again.
+
+**If it fails.** A harness screen that 404s is a route that moved — §13.17's route row. A probe whose panel
+is blank is §4's render row, and it does not block the rest of the walk.
+
+### 13.16 The edge cases
+
+The four the description names, plus force-quit and VoiceOver. Each is provoked on purpose, and each is
+written to be walked **today**, while three of the five have no code behind them.
+
+1. **Backgrounding — pull the notification shade mid-song.** Start a run, play eight or ten seconds, then
+   drag the shade down and leave it for ~5 seconds. Bring the app back.
+   **Expected when milestone 7 lands:** the run is **paused**, the card says the app went to the background,
+   and the audio and the picture agree. Press Resume and confirm it continues from where it stopped.
+   **What this build will very likely do instead:** nothing pauses the run, `songTime` extrapolates the whole
+   background interval, the note cursor jumps forward, and every note in between auto-misses. If that is what
+   you see, it is **milestone 7's absence, not a new bug**: record how many seconds you were away, whether
+   the run failed on the spot, and stop. Do not restart the walk to hide it.
+2. **An interruption — take an incoming call (or invoke Siri).** Same observation, different trigger, and a
+   different audio-session path: the call takes the session away and `expo-audio`'s status is not guaranteed
+   to flip. Record what the run did. Milestone 7 owns the pause; a call that destroys the run is this phase's
+   finding to record.
+3. **`inactive` is not `background`.** Swipe Control Centre partly up and back down without leaving the app.
+   This is the transition milestone 7 treats as a pause, and it is worth provoking separately from a full
+   backgrounding because the two take different routes.
+4. **Force-quit and relaunch.** Swipe the app away mid-session and reopen it from Metro. The save must
+   survive (phase 7's §10 already proved this; re-confirm rather than assume) and the telemetry log must
+   **continue** the same session rather than start a new one — a relaunch adopts the stored record, so the
+   export's `counts` should grow rather than reset.
+5. **Insufficient coins and sold out** are §13.12's steps 2, 4 and 5. They are listed again here because the
+   description names them as edge cases and a reader will look for them under that heading; the procedure is
+   not duplicated.
+6. **VoiceOver, on one flow.** Turn VoiceOver on (Settings → Accessibility), then walk **Song Select → a
+   song → the play button** and out again. Record what is announced for each control, whether a disabled or
+   selected state is spoken, and whether the playfield's gesture hint is reachable before the first note.
+   **What this proves:** one flow, one device. **What it does not:** that the app is usable with a screen
+   reader. Milestone 8's audit is the missing half, and this is the only evidence there is for the other one
+   — so it is worth doing even though it is one flow.
+
+**Pass condition.** Each of the six is provoked and recorded with what happened; the two refusals behave as
+§13.12 describes; the VoiceOver pass names at least the play button and one difficulty medallion.
+
+**If it fails.** Backgrounding and interruption failures are milestone 7's and are recorded, not fixed. A
+refusal that cannot be provoked is a **balance** problem — spend coins in §13.12 first, or reset to §13.2's
+fresh state. VoiceOver announcing nothing is a milestone 8 finding.
+
+### 13.17 What a failure looks like
+
+One row per symptom this walk can produce. The load and connection failures are §4's, and its table is not
+copied here.
+
+| Symptom | What it means | What to do |
+| --- | --- | --- |
+| A route shows expo-router's not-found screen | That file does not exist, or exists and is not declared in `app/_layout.tsx`'s `<Stack>` | Record which route, and stop the walk past it: every later step assumes it. `app/sus.tsx` is the known case (§11.5) and is unmet, not a regression |
+| A press does nothing on a screen whose press works elsewhere | The control's handler, or its hit box, rather than the screen's state | Record the control's spoken label and its screen; §13.17's `atMs` of the press is what makes the export legible |
+| Counts on Results do not sum to the note count | The handoff's arithmetic, not the card's layout | Record all six numbers verbatim. This is the most serious finding in the section |
+| The stamp is silent with SFX Volume up | Phase 9 milestone 5's one owner — `SfxHost`'s `stamp-hit` | Record the volume shown on Settings, and whether the UI tick was heard |
+| A refusal shows no toast | `purchaseMessage` or `equipMessage` has no line for that outcome | Record which outcome you expected and what the balance was |
+| The run jumps forward after returning from the shade or a call | `songTime` extrapolated the background interval — milestone 7's absence | Stop the run. Record the seconds away and whether it failed. Do not attempt a workaround |
+| Nothing is felt for any haptic | Low Power Mode on, Haptics off, or milestone 6's absence | Read Low Power Mode on the phone first. If both settings are right, this row is **unmet — milestone 6** |
+| A relaunch shows the pre-delete profile | `resetToFirstLaunch` never wrote to `SAVE_KEY` | Record whether the toast appeared and how long you waited before relaunching |
+| The export's `itemCount` does not equal `counts.events` | A truncated write, or a read that raced it | Record both numbers verbatim; `shareExport.ts` awaits the write, so this is a real bug |
+| A step changes because Settings was left mid-walk | The read-once rule: the change lands on the **next** run | Not a failure. Note which setting and re-run the affected step once |
+| The screen reloads by itself | Metro pushed a change, or a crash-and-remount | Note it in the block: a reloaded session is a new session and the export will show two |
+
+### 13.18 The recording
+
+**Every cell below is `NOT MEASURED`.** This section was written and built without a phone in the room, on
+2026-12-02, so the rows below are the block's shape and not its contents — the same choice §12.4 made one
+milestone earlier, for the same reason. Nothing here is inferred from another build or another phase's
+numbers: a fill-in that is guessed rather than read would be indistinguishable from a measurement to every
+reader downstream, and a plausible number in this block is the single most damaging thing this section can
+produce.
+
+| Field | This session |
+| --- | --- |
+| Date and session | NOT MEASURED — device session required |
+| Device, iOS, Expo Go build | NOT MEASURED — device session required |
+| Metro attached | NOT MEASURED — device session required |
+| Start (`/`) | NOT MEASURED — device session required |
+| Home (`/home`) | NOT MEASURED — device session required |
+| Song Select (`/select`) | NOT MEASURED — device session required |
+| Gameplay, Expert run | NOT MEASURED — device session required |
+| Gameplay, Easy run | NOT MEASURED — device session required |
+| Pause (`/pause`) | NOT MEASURED — device session required |
+| Results (`/results`) | NOT MEASURED — device session required |
+| Rewards (`/rewards`) | NOT MEASURED — device session required |
+| Shop (`/shop`) and skin detail (`/shop-item`) | NOT MEASURED — device session required |
+| Customization (`/customization`) | NOT MEASURED — device session required |
+| Settings (`/settings`) | NOT MEASURED — device session required |
+| Delete account | NOT MEASURED — device session required |
+| SEQ, on one task | NOT MEASURED — device session required |
+| SUS (`/sus`) | NOT MEASURED — device session required |
+| Export | NOT MEASURED — device session required |
+| Harness screens | NOT MEASURED — device session required |
+| Backgrounding | NOT MEASURED — device session required |
+| Interruption | NOT MEASURED — device session required |
+| Force-quit and relaunch | NOT MEASURED — device session required |
+| Insufficient coins and sold out | NOT MEASURED — device session required |
+| VoiceOver, one flow | NOT MEASURED — device session required |
+| Run grade and judgement counts | NOT MEASURED — device session required |
+| Frame rate | See §12.4 |
+
+**The frame rate's row is a reference, not a reading, and that is deliberate.** §12 owns the one measured
+frame rate in this document, and two places holding one measurement will eventually disagree — the
+`sfxGainFor` rule, applied to a document: one owner per fact. If you take a fresh reading during this walk,
+it goes in §12.4 with its configuration, and §13 refers to it.
+
+**The playthrough has not been run.** That is the phase's real gate and it stays open: this section is the
+script, complete and checkable, and §13.1's three-absence paragraph says which parts of it cannot pass yet.
+Do not read a green `deviceQa.test.ts` as a walked session — §13.20 says exactly what it does and does not
+prove.
+
+Three rules for filling the block in, each of which still stands for a future session:
+
+- **Verbatim, not rounded.** A grade, a judgement count, a filename and a timestamp are copied to the digit
+  the build printed. A rounded number cannot be compared against a second session's.
+- **Never invented.** `NOT MEASURED — device session required` is a fact; a guess is a lie with a date on it.
+  This is §11's closing rule and §12.4's, unchanged.
+- **A failure is recorded as it happened, in its row.** The backgrounding step is the one most likely to fail
+  today, and a row reading "failed — the run was destroyed, 5 s away" is worth more to the next reader than
+  an empty cell or a second attempt that hides it.
+
+### 13.19 What this section leaves open
+
+- **The walk has not been performed.** Every row in §13.18 is owed, and the phase's closing gate — "the
+  playthrough ran, with its figures recorded" — is open rather than closed.
+- **Three features the script walks do not exist**: gameplay haptics (milestone 6), a backgrounding pause
+  (milestone 7) and an accessibility audit (milestone 8). §13.1 lists them, and §13.7, §13.16 and §13.16's
+  VoiceOver step record them as **unmet** rather than writing around them. A later build that lands any of
+  the three makes §13.20's milestone assertion fail, and that is correct: the record must change when the
+  code does.
+- **The SUS route is still missing** (§11.5), so one Settings button is walked and recorded as a dead press.
+- **`npm run doc:check` is still red**: `docs/gameplay-tuning.md` §9's rung is phase 4's owed device
+  decision, and this milestone must not edit that document or "fix" the finding. §13.8 records a
+  first-attempt clear-or-fail observation for it, which is the most this section may contribute.
+
+### 13.20 The scan that keeps this section complete
+
+`src/ui/deviceQa.test.ts` is this section's guard, and it is the reason "every flow" is a list a script can
+check rather than a claim.
+
+**What it enforces.** That §13 exists, names phase 9, and is the document's last numbered section; that every
+player route in `app/` is named in it in backticks, enumerated from disk with `readdirSync` so a route added
+tomorrow is covered the day it lands; that `app/`'s subdirectories are exactly the two documented harnesses,
+so a third cannot escape the scan silently; that `_layout.tsx` is the one exemption, in one place, with its
+reason; that every harness screen is named; that all four songs and all four difficulties appear — imported
+from `@/assets/types` rather than retyped, so a renamed song fails this test rather than passing it; that the
+four edge cases are named; that the section's tables have no empty, `TBD` or `not recorded` cell — the
+`check-tuning-doc.mjs` cell rule, reimplemented locally because that script's other rules belong to a
+different document; that the recording block states what it did rather than leaving a hole; and that
+`wireframe-mapping.md` still has ten rows *after* this milestone edited it.
+
+**What it cannot enforce.** That anybody played the game. Every assertion above holds just as well over a
+section written and never walked, and the honesty vocabulary it checks for is words rather than evidence. It
+also asserts no *figure*: no grade, no timing, no frame rate — a test that demanded one would be the pressure
+to invent it, which is §12.5's rule and does not weaken because this section is longer. The milestone's real
+gate is a person, a phone and §13.18, and this file says so rather than implying otherwise.
