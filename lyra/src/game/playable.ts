@@ -32,27 +32,33 @@
  * keyed on `(songId, difficulty)` with the same throwing behaviour on first use; that is
  * a change to this file alone, and the error it throws is already the loud one.
  *
- * # Every pair without a chart has a named refusal
+ * # Every pair is filled, and the refusal outlives the gap
  *
- * This phase ships thirteen charts now — hand-authored Easy, Normal and Hard charts on all four songs
- * (Neon Skyline, Bloom Theory, Overclock, Pixel Heart), plus Neon Skyline Expert, which is still the phase
- * 3 placeholder — so three of the sixteen song × difficulty pairs have none: the other three Experts.
- * `loadPlayableSong` throws `MissingChartError` for those rather than returning `undefined`, because
- * milestone 7's stand-in Song Select draws all sixteen buttons: the moment a player taps Bloom Theory on
- * Expert, the honest result is a named error the caller can turn into "not in this build", not a blank
- * gameplay screen.
+ * This phase ships **fifteen hand-authored charts** — all four tiers on Neon Skyline, Bloom Theory,
+ * Overclock and Pixel Heart — plus phase 3's generated placeholder, which still answers Neon Skyline
+ * Expert. So **none of the sixteen song × difficulty pairs is missing**, and `loadPlayableSong`'s
+ * `MissingChartError` branch is now unreachable from the shipped record.
+ *
+ * It stays, deliberately, and so does the placeholder wiring for Neon Skyline Expert: milestone 8 deletes
+ * `charts/placeholder/`, the tests that read it by path and `MissingChartError`'s stale message together.
+ * Splitting that here would leave the placeholder on disk with nothing loading it, and the two test files
+ * that assert its exact numbers (`chart.test.ts`, `session.test.ts`) would still be green against a file
+ * the app no longer plays.
  */
 
 import bloomTheoryEasy from '../../charts/bloom-theory/bloom-theory.easy.json';
+import bloomTheoryExpert from '../../charts/bloom-theory/bloom-theory.expert.json';
 import bloomTheoryHard from '../../charts/bloom-theory/bloom-theory.hard.json';
 import bloomTheoryNormal from '../../charts/bloom-theory/bloom-theory.normal.json';
 import neonSkylineEasy from '../../charts/neon-skyline/neon-skyline.easy.json';
 import neonSkylineHard from '../../charts/neon-skyline/neon-skyline.hard.json';
 import neonSkylineNormal from '../../charts/neon-skyline/neon-skyline.normal.json';
 import overclockEasy from '../../charts/overclock/overclock.easy.json';
+import overclockExpert from '../../charts/overclock/overclock.expert.json';
 import overclockHard from '../../charts/overclock/overclock.hard.json';
 import overclockNormal from '../../charts/overclock/overclock.normal.json';
 import pixelHeartEasy from '../../charts/pixel-heart/pixel-heart.easy.json';
+import pixelHeartExpert from '../../charts/pixel-heart/pixel-heart.expert.json';
 import pixelHeartHard from '../../charts/pixel-heart/pixel-heart.hard.json';
 import pixelHeartNormal from '../../charts/pixel-heart/pixel-heart.normal.json';
 import placeholderNeonSkylineExpert from '../../charts/placeholder/neon-skyline.expert.json';
@@ -67,29 +73,46 @@ import type { Chart } from '@/game/types';
 /**
  * The chart files this build ships, keyed the way the app asks for them.
  *
- * Thirteen entries today: hand-authored Easy, Normal and Hard charts on all four songs, and Neon Skyline
- * Expert. Phase 4 fills the record with the 16 hand-authored charts at `lyra/charts/` — which is also the
- * point at which `placeholder/` should be dropped from it, so the placeholder cannot quietly outlive the
- * phase that made it.
+ * Fifteen hand-authored entries today — all four tiers on all four songs — plus phase 3's placeholder
+ * still answering Neon Skyline Expert. Milestone 8 replaces that last line with
+ * `neonSkylineExpert` and deletes `placeholder/`, so the generated chart cannot quietly outlive the
+ * phase that made it; until then the app plays the placeholder while `charts:check` validates the
+ * hand-authored `neon-skyline.expert.json` beside it.
  *
- * Deliberately `Partial`: a missing pair is the normal state of this phase, not an
- * anomaly, and `Record<…, Chart>` would make "Bloom Theory Expert" a `typecheck` failure
- * for a build that is supposed to say so at run time instead.
+ * Deliberately `Partial`: the type is what the refusal is built on, and `loadPlayableSong` throws
+ * `MissingChartError` rather than returning `undefined`. Narrowing it to `Record<…, Chart>` now would
+ * delete the shape milestone 8 needs to keep.
  */
 const CHART_SOURCES: Record<SongId, Partial<Record<DifficultyId, unknown>>> = {
-  // Easy, Normal and Hard are hand-authored charts on every song
-  // (`tools/charts/schedules/<song>.<tier>.mjs`); Neon Skyline's Expert is still phase 3's generated
-  // placeholder. They coexist deliberately until milestone 8 deletes the placeholder, so the same song is
-  // playable at all four tiers while the other three Experts are authored.
+  // Every tier on every song is a hand-authored chart
+  // (`tools/charts/schedules/<song>.<tier>.mjs`) — except Neon Skyline Expert, which still points at
+  // phase 3's generated placeholder. The hand-authored `neon-skyline.expert.json` exists and passes
+  // `charts:check`; the switch is one line in milestone 8, made together with deleting `placeholder/`
+  // and the two test files that read it by path.
   'neon-skyline': {
     easy: neonSkylineEasy,
     normal: neonSkylineNormal,
     hard: neonSkylineHard,
     expert: placeholderNeonSkylineExpert,
   },
-  'bloom-theory': { easy: bloomTheoryEasy, normal: bloomTheoryNormal, hard: bloomTheoryHard },
-  overclock: { easy: overclockEasy, normal: overclockNormal, hard: overclockHard },
-  'pixel-heart': { easy: pixelHeartEasy, normal: pixelHeartNormal, hard: pixelHeartHard },
+  'bloom-theory': {
+    easy: bloomTheoryEasy,
+    normal: bloomTheoryNormal,
+    hard: bloomTheoryHard,
+    expert: bloomTheoryExpert,
+  },
+  overclock: {
+    easy: overclockEasy,
+    normal: overclockNormal,
+    hard: overclockHard,
+    expert: overclockExpert,
+  },
+  'pixel-heart': {
+    easy: pixelHeartEasy,
+    normal: pixelHeartNormal,
+    hard: pixelHeartHard,
+    expert: pixelHeartExpert,
+  },
 };
 
 /**
