@@ -48,6 +48,7 @@ import {
   laneStateAt,
   laneStatesAt,
   lanesAt,
+  markPerformed,
   nearestOn,
   notesForLaneHistory,
   refoldChange,
@@ -488,6 +489,71 @@ describe('laneModelFrom — the model is the chart, plus one boolean per arc (D3
     assert.deepEqual(first, second);
     assert.equal(JSON.stringify(first), JSON.stringify(second));
     assert.equal(JSON.stringify(changes), before, 'the authored specs are the caller’s, untouched');
+  });
+});
+
+describe('markPerformed — the one write the session makes to the model (D3)', () => {
+  const spec = (lane: LaneId, toLane: LaneId, timeMs: number, durationMs: number) => ({
+    lane,
+    toLane,
+    timeMs,
+    durationMs,
+  });
+
+  const model = () =>
+    laneModelFrom(
+      ['upperLeft', 'upperRight'],
+      [spec('upperLeft', 'lowerLeft', 10000, 2000), spec('upperLeft', 'left', 16000, 2000)],
+    );
+
+  test('it flips exactly one flag, and only that one', () => {
+    const marked = markPerformed(model(), 1);
+
+    assert.deepEqual(
+      marked.changes.map(change => change.performed),
+      [false, true],
+      'the second arc, and nothing else',
+    );
+    assert.deepEqual(
+      marked.changes.map(change => change.spec),
+      model().changes.map(change => change.spec),
+      'the specs stay authored — a refold lives on the resolved note, never here',
+    );
+    assert.deepEqual(marked.opening, model().opening);
+  });
+
+  test('it is immutable: the model it was given is untouched', () => {
+    const before = model();
+    const marked = markPerformed(before, 0);
+
+    assert.notEqual(marked, before);
+    assert.notEqual(marked.changes, before.changes);
+    assert.equal(before.changes[0].performed, false, 'the earlier model still says not performed');
+    assert.equal(marked.changes[0].performed, true);
+  });
+
+  test('it is idempotent: re-marking a performed change returns the identical model', () => {
+    // Load-bearing rather than tidy: a replayed release must not allocate a second model, and the
+    // identity is what a caller can check without diffing.
+    const once = markPerformed(model(), 0);
+    const twice = markPerformed(once, 0);
+
+    assert.equal(twice, once, 'the same object, not merely an equal one');
+  });
+
+  test('an index outside the model returns it unchanged rather than throwing', () => {
+    // Unreachable from the session (it looks an arc up in the model it is about to mark), and a
+    // reducer should not throw where a run can simply keep playing.
+    const before = model();
+    assert.equal(markPerformed(before, 9), before);
+    assert.equal(markPerformed(before, -1), before);
+    assert.equal(markPerformed(laneModelFrom(['upperLeft'], []), 0).changes.length, 0);
+  });
+
+  test('two runs that performed the same arc hold deep-equal models', () => {
+    // D3's determinism claim read at the model: the flags, not a history, are what a run holds.
+    assert.deepEqual(markPerformed(model(), 1), markPerformed(model(), 1));
+    assert.equal(JSON.stringify(markPerformed(model(), 1)), JSON.stringify(markPerformed(model(), 1)));
   });
 });
 
