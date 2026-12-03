@@ -1,398 +1,300 @@
-# Phase 1 — Device Spike: Implementation Plan
+# Phase 1 — The live-lane model: implementation plan
 
-## What this phase delivers
+## What this phase is
 
-The approved description (§ "Phases", phase 1) gives this phase exactly one job:
+One new pure module, plus the rewiring that lets it replace `rows.ts` outright. The exit bar
+(`project-description.md`, phases §1): `lanes.ts` pure and Node-loadable; new unit tests cover the fold
+(both branches, idempotence, totality), the three states, the kind derivation, the refold on each miss
+case, and the two-players-same-miss determinism claim; `typecheck` green.
 
-> Stand up the Expo + TypeScript app in `lyra/`, run it in Expo Go on the iPhone over the LAN, and confirm
-> the four things that could invalidate the whole plan: Skia renders, haptics fire, audio plays with the
-> ringer switch off, and landscape orientation locks. Decide the SVG-vs-Skia fallback here and record it in
-> `lyra/docs/device-testing.md`. Nothing else is built until this is green on the real phone.
+Not in this phase: chart format (phase 2), judging or settling a lane change in the reducer (phase 3),
+drawing (phase 4), chart files (phase 5), docs (phase 6).
 
-So the phase ends with two artifacts and nothing else:
+## Repository state, verified at `38d82ec`
 
-1. A minimal, real Expo + TypeScript app in `lyra/` that boots in Expo Go on the iPhone over the LAN and
-   contains one screen per probe, each making a claim the person can confirm or deny in a few seconds.
-2. `lyra/docs/device-testing.md` — how to run it, the four probe results from the actual device, and the
-   recorded Skia-vs-SVG decision with its consequences for later phases.
+- **Replaced:** `lyra/src/game/rows.ts` (478 lines). Exports `ROW_COUNT_MIN/MAX/DEFAULT`, `ROW_COUNTS`,
+  `RowChange`, `isRowCount`, `rowCountAt`, `activeLaneIndices`, `middleLaneOf`, `compressLane`,
+  `effectiveLane`, `RelaneableNote`, `notesForRowHistory`, `PendingRowChange`, `directionOfChange`,
+  `pendingRowChange`, `ROW_SWIPE_WINDOW_MS`, `ROW_SWIPE_MIN_SPEED_PX_PER_S`, `ROW_SWIPE_MIN_DISTANCE_PX`,
+  `ROW_SWIPE_AXIS_RATIO`, `RowSwipeDirection`, `directionFor`, `classifyRowSwipe`. It ends (line 465) with a
+  load-time assertion that `ROW_COUNT_MAX === LANE_ORDER.length` — the idiom worth keeping.
+  Its test `lyra/src/game/rows.test.ts` (432 lines, 34 tests) goes with it.
+- **Every importer** (six files): `chart.ts:97` (`ROW_COUNT_MAX/MIN`, `isRowCount`, `rowCountAt`);
+  `song.ts:75` (`notesForRowHistory`, `RelaneableNote`, `RowChange`); `session.ts:103–112`
+  (`ROW_COUNT_DEFAULT`, `activeLaneIndices`, `classifyRowSwipe`, `notesForRowHistory`, `pendingRowChange`,
+  `rowCountAt`, `RelaneableNote`, `RowChange`); `types.ts:42` + `:91` (`RowChange`, type-only import and
+  re-export); `rows.test.ts:42`; `scripts/validate-charts.ts:85` (`ROW_SWIPE_WINDOW_MS`).
+  `lyra/app/game.tsx` and `lyra/src/render/**` do **not** import it — they reach it through
+  `rowCount(state)` (`game.tsx:2032`) and `SessionConfig.rowTimeline`. That is why this phase can leave the
+  app route and the renderer untouched.
+- **Geometry it measures against,** already in `geometry.ts`: `LaneId` (:322), `LaneIndex` (:361),
+  `LANE_ORDER = ['upperLeft','upperRight','lowerLeft','lowerRight','left','right']` (:380), `Lane` (:354),
+  `hitTargetCentre` (:864), `gameplayLayout` (:545), `REFERENCE_LAYOUT` (:708), `layout.centre` (:420).
+  There is **no** side field or side table anywhere in the repo; the new module owns the split.
+- **Format stays v2:** `CHART_SCHEMA_VERSION = 2` (`chart.ts:111`), `ChartHeader.rows: RowChange[]` (`types.ts:120`),
+  `ChartNote.lane: LaneIndex` (`types.ts:141`). Phase 1 deletes the module *named* after that field while
+  keeping the field readable.
+- **Charts:** all 16 carry a `rows` timeline. Twelve are a single constant entry (easy/normal `count: 4`,
+  expert `count: 6`); the four `hard` charts are `0→4` then two more steps (bloom-theory 12800/19200,
+  neon-skyline 14286/22857, overclock 12414/19310, pixel-heart 13714/20571). So `charts:check` is a cheap,
+  strong proof that the new fold reproduces v2 semantics on every shipped chart.
+- **Mirrors stay untouched:** `tools/validate-charts/fold.mjs`, `budget.mjs:140`
+  (`ROW_CHANGE_MIN_SPACING_MS = 700`, cross-checked against `ROW_SWIPE_WINDOW_MS` at
+  `validate-charts.ts:1093`), `tools/charts/authoring.mjs:109`. Phases 5 and 6 own them; `charts:check`
+  passes without them knowing `rows.ts` is gone.
+- **Gates:** `npm run typecheck` (`tsc --noEmit`), `npm test` (`tsx --test "src/**/*.test.ts"`),
+  `npm run charts:check` (`tsx scripts/validate-charts.ts`), `npm run charts:expand:check`.
+  `lyra/node_modules/` is **absent** — one `npm install` before anything runs; it is ignored, so a fresh
+  worktree needs it again.
+- **No check tiers are declared** (no `.agent/checks.json`), so every milestone is `**Tier:** none` and the
+  commands in "Tests and verification" are the real gate.
 
-No gameplay, no menu screens, no charts, no asset pipeline. The smallest app that can answer "does the
-stack hold?", and then the answer.
+## Decisions this plan takes
 
-## How the no-pause constraint shapes this plan
+**D1 — the fold is measured on the layout.** `foldLane(authored, live, lanes)` compares `hitTargetCentre`
+distances, because targets move with canvas width: identity if `authored ∈ live`; else nearest open lane on
+the same side; else nearest open lane anywhere; else `LANE_ORDER[0]` when `live` is empty (the total-function
+fallback, mirroring `compressLane`'s `rows.ts:195` defensive branch). The identity branch is what makes the
+fold idempotent, so it is written first. **Ties are real**: folding `left` onto `{upperLeft, lowerLeft}` is an
+exact tie at every width (the two corner targets mirror about `layout.centre.y`), so the tie-break is stated —
+`LANE_ORDER` order wins — not discovered.
 
-The build system runs milestones back to back and only stops between phases. There is **no human in the
-loop between milestones**, so any milestone whose result is a person looking at a phone would stall the
-run. This plan is organized around that fact:
+**D2 — sides are a table pinned by a load-time assertion.** `LANE_SIDES: Record<LaneId, 'left'|'right'>` is a
+property of the id, not of geometry; at module load the file asserts, per lane, that
+`laneById(id).anchor.x < REFERENCE_LAYOUT.centre.x` iff the table says `left`. A seventh lane or an asymmetric
+playfield fails at import with a name, not as a silently wrong fold.
 
-1. **Milestones 1–6 never touch the phone.** Every one of them ends at something a machine can check:
-   `typecheck`, `expo-doctor`, `expo config`, and `expo export` (a full offline Metro bundle of every
-   route). They are ordered so the app is bundleable at the end of each.
-2. **Both render backends are built before the session, not after.** The earlier draft of this plan said
-   "do not start the SVG fallback unless the device says Skia fails" — that is impossible without a pause,
-   because the device's answer arrives only in the last step. So milestone 3 builds the Skia probe *and*
-   the `react-native-svg` variant of the same geometry, behind a one-line backend constant. The Skia
-   verdict then costs one tap inside the single session instead of another build turn.
-3. **The decision is a constant, not a paragraph.** `lyra/src/config/renderBackend.ts` holds
-   `'skia' | 'svg'`. The default committed by the run is `'skia'`; milestone 7 flips it only if the phone
-   says otherwise. Phase 3 reads that constant, so the verdict needs no re-decision and no extra turn.
-4. **The doc is seeded before the session and filled during it.** Milestone 6 writes
-   `lyra/docs/device-testing.md` complete except for the four result cells, so the person runs the session
-   *by following the document they are about to complete* — with a pre-session checklist, a recovery table
-   for the two likely infrastructure failures, and an attempt log. Milestone 7 is then transcription plus
-   the verdict, not authoring.
+**D3 — exactly one lane per arc is in flux, and the flip keeps the endpoint that fits.** In-flux = the lane the
+arc changes: an **opening** arc puts `toLane` in flux (drawn as §6's ghost, not routable); a **closing** arc puts
+`lane` in flux (still drawn and hittable, not routable). The window is `[spec.timeMs − travelMs, settled)` where
+`settled = spec.timeMs + durationMs`; the lane settles at the **authored** end, never at the release. §4.6's flip
+rule: keep the endpoint already in the state the new kind needs, re-pick the other from the required set by the
+same nearest-distance rule, maintaining `lane !== toLane` and one side. *Flagged as open question 1.*
 
-Consequence for the run: **milestone 7 is the phase gate.** The run builds 1–6 straight through and stops
-there. It must not declare the phase green on inference, an `expo export` success, or a simulated result;
-the description's whole premise is "nothing else is built until this is green on the real phone." If the
-session cannot be completed, the phase ends ungreen with that recorded, and the next phase does not start.
+**D4 — the v2 bridge is one shape conversion, named for the phase that deletes it.** `laneSetForCount(n) =
+LANE_ORDER.slice(0, n)` is faithful by construction (`rows.ts`'s live set *is* a prefix), which makes v2's
+"lane index < count" rule exactly the new "the note's lane is open". `LaneCountChange` is a structural
+`{ timeMs, count }` — deliberately **not** an import of `RowChange`, so `lanes.ts` never imports `rows.ts` and
+milestone 3's deletion is a file deletion. `lanesAt` takes the last entry at or before the instant (as
+`rowCountAt` does) and treats an empty history as every lane (v2-only).
 
-A second, less obvious consequence: because the session happens once, probes must be **independently
-pass/fail and recordable**, and the session must **continue past a failure** rather than abort — a silent
-audio probe must not cost the Skia verdict that the fallback decision depends on. The harness therefore
-collects a verdict per probe and copies one report block off the phone.
+**D5 — the interim row swipe moves into `lanes.ts`, fenced.** `classifyRowSwipe`, `pendingRowChange`,
+`directionOfChange`, `directionFor`, `RowSwipeDirection` and the four `ROW_SWIPE_*` constants move verbatim,
+comments included, under a heading saying phase 3 deletes them. Not into `session.ts`: `validate-charts.ts:85`
+imports `ROW_SWIPE_WINDOW_MS`, and taking it from the reducer would drag `tuning.ts` and the session graph into
+the validator. Purity holds — the section's only import is `measureMotion`/`PointerTrail` from `./judgement`,
+which `rows.ts` already imports and which `tsx` loads today.
 
-## Repository state this plan is written against
+**D6 — two resolution functions, one wired.** `notesForLaneHistory(notes, history, lanes, centre)` replaces
+`notesForRowHistory` now (fold key = the note's own instant, as v2 has no arcs). `resolveSpawnLanes(model, notes,
+travelMs, lanes)` implements §4.4's spawn-time rule, is **pure and tested but unwired** — `session.ts` does not
+know `travelMs` today (`app/game.tsx` computes it) and wiring it is phase 3's. `travelMs` is always an argument,
+never an import of `tuning.ts`, which is what keeps the module Node-loadable.
 
-Verified in the worktree at `3a8a2c9` before planning:
+**D7 — the break-note wart is preserved.** `rows.ts:286` aims every `break` at `centre` and never folds it;
+`notesForLaneHistory` keeps that branch verbatim. Fixing it would move every break star off the rim
+(`breakStar.ts:242` reads the note's `target` because of this) — an art change, and phase 1 ships none.
 
-- The repository contains only `project-description.md`, `Everett_Truitt_UIUXProjectProposal.md`,
-  `Mobile_Rhythm_Game_UIUX_Presentation.md`, `wireframe_notes_and_annotations.md`, and `wireframes/`
-  (10 JSON specs). There is **no** `lyra/`, no root `package.json`, no `.gitignore`, no `.agent/`.
-  Every path this plan names under `lyra/` is new, created by milestone 1 or later.
-- `node v24.18.0`, `npm 12.0.2` — inside Expo's `engines` range.
-- `ffmpeg`, `ffprobe`, ImageMagick `convert`, and `curl` are on the machine. Only `ffmpeg` is needed this
-  phase (one spike tone); the rest belong to phase 2.
-- The npm registry is reachable (`npm view expo version` → `58.1.0`), so `npm install` works during the
-  build and `npx expo-doctor` can resolve.
-- The wireframe JSON is the layout contract and is read-only. `wireframes/01_gameplay_screen.json` declares
-  `canvas 1600×1000` (`aspect_ratio "16:10"`), playfield `bounds_pct {x:27, y:14, w:46, h:68}`, and
-  `vanishing_point_pct {x:50, y:48}`. Milestone 3 draws against those numbers, so the spike exercises the
-  geometry the whole game depends on rather than an unrelated rectangle.
+## The module's surface
 
-**Version pins are evidence, not guesses.** Read out of `expo@58.1.0`'s published
-`bundledNativeModules.json` (the module set Expo Go ships natively, so none of these needs a native
-rebuild):
+Named so the build turn and reviewers agree on one spelling. The last two groups are temporary.
 
-| Module | Bundled version | Needed by |
-|---|---|---|
-| `@shopify/react-native-skia` | `2.14.0` | probe: Skia render |
-| `react-native-svg` | `15.16.0` | documented fallback, built in milestone 3 |
-| `expo-haptics` | `~58.0.8` | probe: haptics |
-| `expo-audio` | `~58.0.12` | probe: audio |
-| `expo-screen-orientation` | `~58.0.4` | probe: landscape lock |
-| `react-native-reanimated` | `4.7.1` | UI-thread animation |
-| `react-native-worklets` | `0.13.0` | Reanimated 4 runtime |
-| `expo-router` | `~58.0.33` | navigation, routes |
-| `react-native-safe-area-context` | `~5.11.1` | notch insets |
-| `react-native-screens` | `~4.30.1` | router peer |
-| `expo-status-bar` | `~58.0.5` | hidden status bar |
-| `expo-constants` | `~58.0.16` | SDK version readout |
-| `expo-device` | `~58.0.5` | device model / iOS version in the report |
-| `expo-clipboard` | `~58.0.4` | "Copy report" in the harness |
-| `react-native` / `react` | `0.88.1` / `19.3.0` | runtime |
+```
+type LaneSide = 'left'|'right';  const LANE_SIDES: Record<LaneId, LaneSide>        (+ D2 assertion)
+const LANES_PER_SIDE_MIN = 1; const LANES_PER_SIDE_MAX = 3; const LANE_SET_SIZES = [2,3,4,5,6]
+function isLaneCount(n: unknown): n is number;  type LaneSet = readonly LaneId[];  function laneSetOf(ids)
 
-Three consequences worth stating, because they are what keeps this phase cheap:
+type LaneState = 'open'|'closed'|'inFlux';  type LaneStates = Record<LaneId, LaneState>
+function laneStatesAt(model, timeMs, travelMs): LaneStates
+function laneStateAt(model, lane, timeMs, travelMs): LaneState
+function routableLanesAt(model, timeMs, travelMs): LaneSet        (open only — in flux is not routable)
 
-- **Skia and SVG are both inside Expo Go already**, so the fallback decision costs no rebuild, no reinstall
-  and no extra device session — it changes an import behind a constant and a verdict in the doc.
-- **`expo-audio` exposes `setAudioModeAsync({ playsInSilentMode, interruptionMode, … })`**, and
-  `playsInSilentMode` is the exact knob that decides whether the session category plays through the
-  ringer switch. The probe tests the real mechanism the finished app will use. The probe sets it
-  *explicitly* rather than trusting a default, and milestone 5 confirms the field name against the
-  installed package's own type definitions.
-- **Everything this phase needs is in the bundled set.** No custom fonts, no config plugin that needs a
-  dev client, nothing that would force an EAS build — which the description explicitly rules out.
+function foldLane(authored: LaneId, live: LaneSet, lanes: readonly Lane[]): LaneId
+function foldLaneIndex(authored: LaneIndex, live: LaneSet, lanes: readonly Lane[]): LaneId   (v2)
+function nearestOn(lane, candidates, lanes): LaneId | null
 
-## Scope guard
+type LaneChangeSpec = { lane: LaneId; toLane: LaneId; timeMs: number; durationMs: number }
+type LaneChangeKind = 'opening'|'closing'
+function laneChangeKind(spec, openAtHead: LaneSet): LaneChangeKind | null
+type PlannedLaneChange = { spec: LaneChangeSpec; performed: boolean }
+type LaneModel = { opening: LaneSet; changes: readonly PlannedLaneChange[] }
+function refoldChange(spec, model, lanes): { spec: LaneChangeSpec; kind: LaneChangeKind }
 
-In scope: `lyra/` scaffold, landscape lock, hidden status bar, a 16:10 design stage, four probe screens
-(render, haptics, audio, orientation), one spike audio file, the harness, and `lyra/docs/device-testing.md`.
+function laneInvariantFindings(model, lanes): string[];  function assertLaneInvariants(model, lanes): void
 
-Out of scope, each owned by a later phase — do not build it here, and do not let a probe grow into it: the
-asset pipeline and four songs (phase 2), gameplay/clock/judgement (phase 3), charts (phase 4), menu screens
-and the vector mascot (phase 5), economy and persistence (phase 6), telemetry/SUS/SEQ (phase 7), particles
-and haptic tuning (phase 8). The spike tone is a throwaway signal generator, not the start of `tools/synth`.
-Everything under `src/spike/` is disposable by design; only `src/ui/DesignStage.tsx`, `src/ui/theme.ts` and
-`src/config/renderBackend.ts` are meant to survive into phase 3.
+// v2 bridge — phase 2 deletes
+type LaneCountChange = { readonly timeMs: number; readonly count: number }
+type LaneSetChange = { readonly timeMs: number; readonly lanes: LaneSet }
+function laneSetForCount(count): LaneSet;  function laneSetHistoryOf(changes): LaneSetChange[]
+function lanesAt(history, timeMs): LaneSet
+type RelaneableNote = { index, timeMs, endTimeMs?, lane: LaneIndex, type, slideDir? }   (as today)
+function notesForLaneHistory(notes, history, lanes, centre): NoteInstance[]
+function resolveSpawnLanes(model, notes, travelMs, lanes): NoteInstance[]              (D6, unwired)
+
+// interim v2 row swipe — phase 3 deletes
+ROW_SWIPE_WINDOW_MS, ROW_SWIPE_MIN_SPEED_PX_PER_S, ROW_SWIPE_MIN_DISTANCE_PX, ROW_SWIPE_AXIS_RATIO,
+RowSwipeDirection, directionFor, directionOfChange, pendingRowChange, classifyRowSwipe
+```
+
+State arithmetic: `inFlux(t) = { opening ? toLane : lane | timeMs − travelMs ≤ t < settled }`, and
+`routable(t) = opening ∪ {toLane : performed ∧ settled ≤ t} ∖ {lane : performed ∧ settled ≤ t} ∖ inFlux(t)`.
+The grade never enters: §4.5 says a performed arc moves the lane even when graded Bad, so `performed` is a
+boolean the session derives and the model stays pure.
+
+Import budget, stated in the module header: values from `./geometry` only, types from `./types`, and
+`measureMotion`/`PointerTrail` from `./judgement` for the fenced D5 section. Nothing reaches React, RN, the
+asset registry or `tuning.ts`.
+
+## What does not change in this phase
+
+- No chart file, no schedule, no `tools/` edit (`lyra/charts/**`, `tools/charts/**`, `tools/validate-charts/**`,
+  `lyra/assets/**`).
+- No renderer or `app/game.tsx` edit. `Playfield`'s `rowCount?: number` prop keeps working because phase 1's
+  sets are all prefixes (D4); phase 4 replaces it.
+- No judgement or tuning edit; no `CHART_SCHEMA_VERSION` bump; `ChartHeader.rows` and `ChartNote.lane` stay.
+- No `lyra/docs/*.md` edit. Code comments in touched files that name a deleted symbol are updated in place.
 
 ## Milestones
 
-### 1. Scaffold the `lyra/` Expo + TypeScript workspace
+### 1. `lanes.ts` in full, with its tests
 
-Create the npm project by hand — not via `create-expo-app`, so the tree matches §5.2 and nothing extraneous
-lands — with a pinned SDK 58 dependency set installed through `npx expo install`.
+Write the whole module and its test file — lane set, sides, three states, geometric fold, kind derivation,
+the in-flux window with spawn-time resolution, the refold and flip, the §4.3 invariant findings, the resolver,
+the v2 bridge and the fenced interim swipe — with no importer yet, so `rows.ts` still serves every caller and
+every gate stays green.
 
-`lyra/package.json`: `main: "expo-router/entry"`, scripts `start`, `start:tunnel`, `ios`, `typecheck`
-(`tsc --noEmit`), `deps:check` (`node scripts/check-deps.mjs`), `spike:tone`. Dependencies: `expo`,
-`expo-router`, `expo-constants`, `expo-device`, `expo-status-bar`, `expo-clipboard`,
-`expo-screen-orientation`, `expo-haptics`, `expo-audio`, `@shopify/react-native-skia`, `react-native-svg`,
-`react-native-reanimated`, `react-native-worklets`, `react-native-safe-area-context`, `react-native-screens`,
-`react`, `react-native` — installed with `npx expo install` so every version lands on the bundled pins
-above. Dev dependencies: `typescript`, `@types/react`.
-
-`lyra/app.json`: name/slug `lyra`, a `scheme`, `"orientation": "landscape"`,
-`"statusBar": {"hidden": true}`, `plugins: ["expo-router"]`, `newArchEnabled: true`, an iOS
-`bundleIdentifier`. `lyra/tsconfig.json`: strict, extending `expo/tsconfig.base`, with a `paths` alias for
-`@/*` → `src/*`. `lyra/.gitignore`: `node_modules/`, `.expo/`, `dist/`, `*.tsbuildinfo`, `.DS_Store`.
-`lyra/app/_layout.tsx`: `SafeAreaProvider` + `<Stack screenOptions={{ headerShown: false }} />`.
-`lyra/app/index.tsx`: placeholder dark screen reading "Lyra — device spike". `lyra/README.md`: the three
-commands needed to run it.
-
-`lyra/scripts/check-deps.mjs` is the milestone's real safety net: it reads
-`node_modules/expo/bundledNativeModules.json`, compares it against the versions actually installed, and
-exits non-zero on any mismatch. That catches the single most likely scaffold mistake at the phase's most
-expensive moment — a hand-typed version Expo Go cannot load, discovered at the far end of the build.
-
-**Files:** lyra/package.json, lyra/app.json, lyra/tsconfig.json, lyra/.gitignore, lyra/app/_layout.tsx, lyra/app/index.tsx, lyra/scripts/check-deps.mjs, lyra/README.md
+**Files:** lyra/src/game/lanes.ts, lyra/src/game/lanes.test.ts
 **Tier:** none
 
-### 2. Landscape lock, hidden status bar, and the 16:10 design stage
+Build it in this order, so each block has its tests before the next depends on it: set and sides (D2) → fold
+(D1) → states, kind and flux window (D3) → refold (§4.6) → invariants + determinism → `notesForLaneHistory`
+and the bridge (D4/D6) → the fenced swipe (D5). If a build turn finds this too large to review in one pass, the
+honest split is after the fold; the plan does not pre-split it because the fold's tests are what give the rest
+their vocabulary.
 
-Make orientation a property of the running app, not just of `app.json`: `ScreenOrientation.lockAsync(
-OrientationLock.LANDSCAPE)` on mount in `app/_layout.tsx`, with an on-screen readout of
-`getOrientationAsync()` and the platform lock so the lock is *visible* rather than inferred. Build
-`src/ui/DesignStage.tsx`: measures the window, computes the largest 16:10 rectangle inside the
-safe-area-adjusted landscape area, renders children inside it, and fills the remainder with a flat colour.
-That is §3.8's "fixed 16:10 design stage scaled to fit" in its smallest form, and it exists now so all the
-`bounds_pct` work in later phases has one place to scale from. `src/ui/theme.ts`: dark background plus a
-few colour and type constants. Print the window size and the four safe-area insets on screen — the numbers
-that later phases need and that a reviewer will want in the session report.
+### 2. Every importer moves onto `lanes.ts`
 
-**Files:** lyra/app/_layout.tsx, lyra/app.json, lyra/app/index.tsx, lyra/src/ui/DesignStage.tsx, lyra/src/ui/theme.ts
+Rewire the five source importers and the three test files that pin them, so the app runs entirely on the new
+module while `rows.ts` still exists with no source consumer — the milestone that proves §1's "anything that
+imported them moves to the new module".
+
+**Files:** lyra/src/game/chart.ts, lyra/src/game/types.ts, lyra/src/game/song.ts, lyra/src/game/session.ts, lyra/scripts/validate-charts.ts, lyra/src/game/chart.test.ts, lyra/src/game/song.test.ts, lyra/src/game/session.test.ts
 **Tier:** none
 **Depends-on:** 1
 
-### 3. Render probe — Skia and the SVG fallback, side by side
+Specifics the build turn should not have to guess:
+- `chart.ts`: `isRowCount` → `isLaneCount`, `rowCountAt` → the new open-set query, `WIDEST_LANE_RANGE` (:117)
+  from `LANES_PER_SIDE_MAX`; `parseRows` (:268) keeps every rule (non-empty, first at `0`, integer in range,
+  no no-op) because the *file format* is phase 2's; `parseNote`'s range rule becomes "the note's lane is open
+  at the note's time" (D4's equivalence). `chart.test.ts` fixtures are valid v2 charts and should need no
+  change — a build turn rewriting fixtures has misread the phase.
+- `types.ts`: `ChartHeader.rows` and the `RowChange` re-export stay until milestone 3; only the comments at
+  :86–91 and :128 that explain the prefix model via `rowCountAt`/`compressLane` change.
+- `song.ts`: the count timeline is already shifted at :293–299; map it through `laneSetHistoryOf` and call
+  `notesForLaneHistory` at :301. `rowHistory?: readonly RowChange[]` (:168) keeps its type and meaning.
+- `session.ts`: `foldNotes` (:381), `activeLaneIndicesFor` (:1200 → live-set membership), `rowCount` (:1188)
+  **kept** as the live set's size with a comment naming phase 4; `rowSwipe` (:881), `claimedRowChanges` and
+  `SessionConfig.rowTimeline` (:168) unchanged, so `app/game.tsx` compiles untouched.
+- `validate-charts.ts`: `ROW_SWIPE_WINDOW_MS` from `@/game/lanes`; header lines :16 and :42
+  (`rowCountAt` from `@/game/rows`) follow; the self-test fixtures and the :1093 cross-check are unchanged.
+- `session.test.ts`: the `rows — …` block (:1640–1904) keeps each test's *claim*, and rewrites the ones that
+  assert a count into assertions about the live set's size **and** membership. The two determinism tests
+  (:1843 and :1850) survive in intent.
+- `song.test.ts`: the fold proof (:193–246) keeps its structure — a uniform shift is invariant, a note-only
+  shift is not — but its "middle of four lanes" arithmetic is replaced by a live set in which the note's
+  authored lane is closed, so the note-only shift demonstrably folds elsewhere. The "teeth" assertion
+  (:241–246) survives verbatim in intent.
 
-Add route `app/spike/render.tsx`, component `src/spike/RenderProbe.tsx`, and the shared geometry helper
-`src/spike/playfield.ts` that converts `bounds_pct` percentages into stage pixels (percent-of-1600×1000
-in, coordinates out — the same helper shape phase 3 will need). The probe draws the real playfield from
-`wireframes/01_gameplay_screen.json`: diamond at `{x:27, y:14, w:46, h:68}`, four lane lines radiating from
-the vanishing point at 50%/48%, four hit targets at the playfield corners, and several notes animating outward
-from the centre along the lanes so it proves *animation*, not a static draw — Skia's `useClock`/`useDerivedValue`
-if the installed build exposes them, Reanimated shared values otherwise; milestone 3 checks which and commits
-to one.
+### 3. `rows.ts` is deleted and the phase's exit bar is met
 
-`src/config/renderBackend.ts` exports `export type RenderBackend = 'skia' | 'svg'` and
-`export const RENDER_BACKEND: RenderBackend = 'skia'`, with a comment naming the doc section that records
-the verdict. The screen renders `SkiaProbe` or `SvgProbe` from that constant and offers an on-screen toggle
-to swap backends live, so a failure is diagnosed in one tap. Both variants draw the same geometry from the
-same helper, so the comparison is honest. On screen: the active backend, the Skia runtime version, an
-`onLayout` size report, and a frame counter. The fallback is **a switch, not a rewrite** — which is the
-whole point of building it before the session.
+Delete the replaced module and its test, give `RowChange` a home in `types.ts`, and prove the retired names
+are gone — including a green `charts:check`, which is the evidence that the bridge reproduces v2 on all 16
+charts.
 
-**Files:** lyra/app/spike/render.tsx, lyra/src/spike/RenderProbe.tsx, lyra/src/spike/playfield.ts, lyra/src/config/renderBackend.ts
+**Files:** lyra/src/game/rows.ts, lyra/src/game/rows.test.ts, lyra/src/game/types.ts
 **Tier:** none
-**Depends-on:** 1, 2
+**Depends-on:** 2
 
-### 4. Haptics probe
+- Delete `rows.ts` and `rows.test.ts`. Anything still importing either is a rewiring missed by milestone 2, and
+  `typecheck` names it.
+- Declare `RowChange` in `types.ts` beside `ChartHeader`, drop the type-only import at :42 and the re-export at
+  :91 **in the same edit** (leaving either is a duplicate declaration and an edge to a deleted file), and
+  document it as a v2 chart-file shape that phase 2 removes — not a lane-model type.
+- Record by search that `ROW_COUNT_MIN/MAX/DEFAULT`, `ROW_COUNTS`, `isRowCount`, `middleLaneOf`,
+  `compressLane`, `activeLaneIndices`, `notesForRowHistory` and `effectiveLane` appear nowhere.
+  `ROW_SWIPE_*` remains in `lanes.ts`, `session.ts` and `validate-charts.ts` (phase 3's); `rowCount` remains in
+  `session.ts` and `game.tsx` (phase 4's).
 
-Add route `app/spike/haptics.tsx` and `src/spike/HapticsProbe.tsx`: one labelled button per call the game
-will actually make — `impactAsync(Light)`, `impactAsync(Medium)`, `impactAsync(Heavy)`, `selectionAsync()`,
-`notificationAsync(Success)`, `notificationAsync(Warning)` — each logging its own name plus completion or
-error into an on-screen list, so a rejection is visible rather than silent. Each button records its own
-pass/fail into the shared results store (milestone 6) as it is pressed. On-screen notes: haptics are
-additive in this project (never the only feedback for a hit) and Low Power Mode suppresses them, so the
-session must record the Low Power Mode state.
+## Tests and verification
 
-**Files:** lyra/app/spike/haptics.tsx, lyra/src/spike/HapticsProbe.tsx
-**Tier:** none
-**Depends-on:** 1, 2
+Per milestone, in this order:
 
-### 5. Audio probe and the spike tone
-
-Add route `app/spike/audio.tsx`, `src/spike/AudioProbe.tsx`, and `lyra/scripts/gen-spike-tone.mjs` wired as
-`npm run spike:tone`. The script uses `ffmpeg` to write `lyra/assets/audio/spike/spike-tone.m4a` — three
-seconds of 440 Hz sine, a soft click at the attack, a short fade out, AAC ~128 kbps, well under ~60 KB —
-deterministic, and the exact command recorded in the doc so the file can be regenerated. It is marked
-spike-only: phase 2's `tools/synth` supersedes it.
-
-The screen has a **Tap to start** button (the iOS user-gesture requirement, and the same priming gesture the
-Start screen will use), which calls `setAudioModeAsync` with `playsInSilentMode: true` and
-`interruptionMode: 'doNotMix'` set explicitly, then `createAudioPlayer(...)` + `play()`. It displays live
-`useAudioPlayerStatus` data — `playing`, `currentTime`, `duration`, `isBuffering` — plus a sanity tick every
-100 ms off the status updates, and an averaged status-update interval readout, which is raw input for phase
-3's audio-clock risk. The pass condition is a sentence the person can judge without equipment: *with the
-physical ringer switch off, the tone is audible at normal volume*.
-
-**Files:** lyra/app/spike/audio.tsx, lyra/src/spike/AudioProbe.tsx, lyra/scripts/gen-spike-tone.mjs, lyra/assets/audio/spike/spike-tone.m4a, lyra/package.json
-**Tier:** none
-**Depends-on:** 1, 2
-
-### 6. Harness, results capture, and the seeded `device-testing.md`
-
-Turn `app/index.tsx` into the spike harness: four rows (Render, Orientation, Haptics, Audio) linking to the
-probe routes, the live device readout (device model and iOS version from `expo-device`, project SDK version
-from `expo-constants`, orientation lock state, window size, safe-area insets), and the orientation probe's
-own panel (rotating the phone while the harness is up is the test). Add `src/spike/results.ts` — a
-module-level store of `{probe, verdict: 'pass' | 'fail' | 'not-run', note}` with a `useSyncExternalStore`
-hook, deliberately not persisted (one session, one process) — and `src/spike/SpikeReport.tsx`, which renders
-the four verdicts, lets the person set pass/fail and type a one-line note per probe, and produces a single
-plain-text report block (device, iOS, SDK, Expo Go note, four verdicts with notes, audio status interval)
-copied with `expo-clipboard`'s `setStringAsync`. That is the artifact the run fills the doc from: with no
-mid-phase pause, a paste-back report is how observation reaches the repository.
-
-Then write `lyra/docs/device-testing.md` complete **except** for the observations. Sections: what this
-document proves and does not (sample-accurate timing stays unproven until phase 3); the run instructions
-(`cd lyra && npx expo start`, scan the QR; `npx expo start --tunnel` as the documented network fallback);
-the pre-session checklist (Expo Go updated in the App Store, phone and laptop on the same Wi-Fi, ringer
-switch **off**, Low Power Mode off, auto-lock lengthened, brightness up); the recovery table — Expo Go /
-SDK mismatch, `--tunnel` needed, silent audio, invisible haptics, blank Skia canvas — with the exact action
-for each; the four-row results table with `TBD` cells; the decision section (Skia baseline, SVG + Reanimated
-fallback, the `RENDER_BACKEND` constant as the single source of truth, and what the fallback costs phases 3
-and 8 and §3.6 character art); the spike-tone command; the recorded audio status-update interval; and an
-attempt log table (attempt, date, verdicts, what changed).
-
-**Files:** lyra/app/index.tsx, lyra/src/spike/results.ts, lyra/src/spike/SpikeReport.tsx, lyra/docs/device-testing.md
-**Tier:** none
-**Depends-on:** 1, 2, 3, 4, 5
-
-### 7. The device session, the verdict, and the completed document
-
-The phase gate, and the only milestone that requires a phone. Run the app in Expo Go on the iPhone over the
-LAN and walk one session in a fixed order, easiest first so confidence is high before the risky one:
-harness readout → orientation (rotate all four ways, status bar hidden, 16:10 stage letterboxed, non-zero
-insets) → render (Skia animating; tap the toggle and confirm the SVG variant draws too) → haptics (all six
-buttons distinguishable) → audio (tone audible **with the ringer switch off**, `currentTime` advancing).
-Record every verdict and note in the harness, press **Copy report**, and get the block back into the
-session. Every failure is recorded and the session **continues** — one probe failing must not erase the
-others' evidence.
-
-Then fill the doc: the four result cells, the observed device/iOS/Expo Go versions, the attempt-log row,
-and the audio status interval. If Skia failed on the device, flip `RENDER_BACKEND` to `'svg'` so phase 3
-inherits the decision mechanically; the doc records the verdict, the evidence, and the consequences either
-way. If any probe failed for a code reason, the run fixes and a second session is one more row in the
-attempt log — budgeted, not a surprise. If a probe fails for a *platform* reason (audio silent under
-Expo Go, Skia absent from the Expo Go build), the doc records the failure and the phase ends there for a
-person's decision, exactly as the description requires: nothing else is built until this is green.
-
-**Files:** lyra/docs/device-testing.md, lyra/src/config/renderBackend.ts
-**Tier:** none
-**Depends-on:** 3, 6
-
-## Verification
-
-This project declares **no check tiers** — there is no `.agent/checks.json` anywhere in the worktree — so
-every milestone is `**Tier:** none` and nothing is harness-gated. Verification is the terminal plus, once,
-the person's hands. If tiers should exist, `.agent/checks.json` must be created before the build turn
-starts (see open questions), and this plan re-issued with a `typecheck` tier.
-
-**Headless gate, run at the end of every one of milestones 1–6** (all must pass; the run does not carry a
-broken tree into the next milestone):
-
-```bash
-cd lyra && npm run deps:check                  # installed native modules match Expo Go's bundled pins
-cd lyra && npm run typecheck                   # tsc --noEmit, strict
-cd lyra && npx expo-doctor                     # config / plugin / dependency sanity
-cd lyra && npx expo config --type public       # orientation=landscape, statusBar.hidden=true, expo-router plugin
-cd lyra && npx expo export --platform ios --output-dir dist   # every route bundles; fails on an unresolvable import
+```
+cd lyra
+npm install                             # once, before milestone 1; node_modules is absent
+npm run typecheck
+npx tsx --test "src/game/lanes.test.ts" # milestone 1 only: the new module in isolation
+npm test
 ```
 
-`expo export` is the load-bearing one. Because there is no device feedback until the very end, a broken
-route or bad import must be caught here and not during the single session: it bundles the real app graph
-offline and fails loudly on a bad `expo-router` entry, a missing asset, or a module that is not in the
-bundled set.
+Milestone 2 adds `npm run charts:check` (16/16 — the real proof of D4). Milestone 3 runs all four gates plus
+`npm run charts:expand:check` (byte-identical, and running it is how a build turn proves no chart moved).
 
-**Pre-session pre-flight (milestone 7, person, five minutes):** Expo Go at the current App Store version;
-phone and laptop on the same Wi-Fi; ringer switch physically off; Low Power Mode off; auto-lock ≥ 2 min.
-This is the phase's only chance to catch an infrastructure problem before it costs the session, so it is a
-numbered checklist in the doc, not a sentence.
+What the new tests must be able to fail on — one row per exit-bar item, all in `lanes.test.ts`:
 
-**On-device pass conditions (recorded per probe in milestone 7):**
-
-| Probe | Pass condition, observed on the phone |
+| Exit-bar item | The test that has teeth |
 |---|---|
-| Orientation (ms 2) | With iOS rotation lock off, rotating the phone all four ways keeps the app landscape; status bar hidden; the 16:10 stage letterboxes with filled margins; non-zero safe-area insets reported |
-| Render (ms 3) | Diamond, four lanes and outward-moving notes render and animate smoothly on Skia — no red box, no blank canvas, frame counter advancing; the SVG toggle draws comparable geometry |
-| Haptics (ms 4) | All six buttons produce a distinguishable tap; no rejection logged; Low Power Mode off |
-| Audio (ms 5) | Tone audible after the tap gesture **with the physical ringer switch off**; `currentTime` advances; status ticks appear |
+| fold, same-side branch | distances computed in the test from `hitTargetCentre`, not copied from the implementation; a live set where the nearest open same-side lane is not the lowest-indexed one, so a "first open on the side" shortcut fails |
+| fold, cross-side branch | a hand-built set with an empty side folds to the nearest open lane on the other side |
+| totality | every lane × every valid set × the empty set returns a lane; never `undefined` |
+| idempotence | exhaustive `fold(fold(l,L),L) === fold(l,L)` over 6 lanes × all valid sets (the assertion `rows.test.ts` makes for `compressLane`) |
+| the three states | in-flux is distinguishable from open and closed in one instant; both window boundaries asserted (`timeMs − travelMs − 1` prior, `timeMs − travelMs` in flux, `settled − 1` in flux, `settled` moved for a performed arc) |
+| kind derivation | both kinds plus all four `null` rejections (`lane === toLane`, closed start, closed `toLane` on a closing arc, opposite sides) |
+| refold on each miss case | one test per case of §4.6, plus the exhaustion "for every valid open set and every authored same-side pair, the refolded kind holds" — the property §4.6 asserts in prose |
+| two-players-same-miss determinism | two independently built histories and note arrays resolve to byte-identical `JSON.stringify` output, **and** a different miss set produces a different array (the structure `song.test.ts:241–246` already uses for teeth) |
+| width stability (D1's risk) | every (lane, live set) folds to the same lane at `gameplayLayout(1600)`, `(2027)`, `(2600)` — the widths `geometry.test.ts:64–66` pins |
 
-**Machine-checkable bounds on milestone 7**, since the observation itself is not: the completed
-`lyra/docs/device-testing.md` contains no `TBD` cells, four verdicts with notes, the device/iOS/Expo Go
-versions, an attempt-log row, and — if any verdict is `fail` — the phase status line saying the phase is
-**not** green. Grep for `TBD` as the closing check, plus a re-run of the five headless commands.
+Also: a break in a closed lane still resolves to `target === centre` (D7); `notesForLaneHistory` is idempotent
+when fed its own output; `lanesAt`'s last-entry-wins on the four hard charts' three-entry shapes.
+
+Not verifiable here: there is no device, so nothing about the arc's readability or the ghost endpoint is
+confirmed — that is phase 4's drawing and phase 7's checklist, and those items will be recorded NOT-RUN.
 
 ## Risks and edge cases
 
-1. **The session is all-or-nothing, so scaffold mistakes surface late.** With no pause, a mistake that only
-   the phone could reveal is discovered at the end. Mitigations: `deps:check` after every milestone;
-   `expo export` after every milestone so the bundle graph is proven offline; the harness's own device
-   readout, so an SDK or version mismatch is visible in the first ten seconds of the session rather than at
-   the audio probe. Residual risk remains and is the price of the no-pause constraint.
-2. **Expo Go SDK mismatch.** The App Store build of Expo Go supports one SDK at a time. If the phone's
-   Expo Go is not on SDK 58, Metro refuses the bundle and the session is dead on arrival. Mitigations: pin
-   SDK 58 (the current release, matching the pins above); the pre-session checklist says update Expo Go
-   before starting; the doc's recovery table gives the exact action (`npx expo install expo@^<SDK Expo Go
-   reports> --fix`, re-run `deps:check`, new attempt-log row). This is the most likely way to lose the
-   session, so it is the first item on the checklist and the first row of the recovery table.
-3. **Ringer-switch audio may not be fixable in Expo Go.** `playsInSilentMode: true` is the mechanism; if it
-   still fails, the Expo Go host's audio session is overriding it. The description rules out EAS/TestFlight
-   and a local dev client cannot be built on this Linux box, so a failure is a **plan-level stop for a
-   person**, not a workaround — which is precisely why the description probes it in phase 1.
-4. **Skia is the plan's biggest single dependency.** If it fails, the fallback is `react-native-svg` +
-   Reanimated, already installed and already drawn in milestone 3, so the decision costs one constant and
-   no extra session. The real cost is the particle ceiling in §3.6 and phase 8 polish; the doc records that,
-   not just the verdict.
-5. **Probe interference in a single sitting.** Audio and haptics on one screen make a failure ambiguous;
-   they are separate routes for that reason, walked one at a time in the fixed order above, with verdicts
-   captured per screen.
-6. **Haptics are conditional by nature.** Nothing happens in Low Power Mode, and per-device behaviour
-   varies, so the session records device model and Low Power Mode state, and no later feature may treat a
-   haptic as the only feedback.
-7. **LAN connectivity is outside the run's reach.** The sandbox cannot see the phone or the Wi-Fi; AP
-   isolation, guest networks and firewalls all break `expo start`. The doc lists `--tunnel` as the fallback
-   (needs network for `@expo/ngrok`), and if neither works the session cannot start and the phase stops with
-   that written down.
-8. **Reanimated 4 requires the New Architecture** (`react-native-worklets` 0.13.0). Expo Go SDK 58 is
-   New-Arch only, so this should be a non-issue — but it argues for keeping the probes minimal and avoiding
-   legacy animation APIs that would muddy a diagnosis.
-9. **A failed-but-fixable probe costs a second session.** The plan budgets for it via the attempt log and
-   says so in the doc, rather than pretending one session always suffices.
-10. **The scaffold is a template magnet.** No `create-expo-app`; hand-written tree, `lyra/.gitignore`
-    committed first so `node_modules/` and `.expo/` never enter the tree, and nothing in `lyra/` that §5.2
-    does not list except `scripts/` and `src/spike/`.
-11. **Custom fonts and extra native modules** are the classic "works on my machine, not in Expo Go" trap.
-    Phase 1 uses system fonts and only bundled modules; fonts arrive with the art in later phases.
-12. **Spike tone hygiene.** It must not become the audio pipeline: it lives under `lyra/assets/audio/spike/`,
-    is generated by a named script, and the doc says phase 2 replaces it. If Metro does not resolve `.m4a`
-    (it is in Metro's default `assetExts`, but confirm), milestone 5 adds it to `metro.config.js`
-    `assetExts` rather than switching formats.
-13. **`npm install` needs the registry.** Reachable now; if it is not during the build, milestone 1 cannot
-    complete and everything downstream is blocked — better known at milestone 1 than at milestone 5.
-14. **The run cannot press the buttons.** Every verdict in the table is a human observation carried back as
-    text. The machine can prove the code typechecks and bundles; only the person can prove the phone hums,
-    beeps and stays sideways — which is exactly why milestone 7 is the gate and not an inference.
-15. **`src/spike/` is disposable.** Anything that turns out to be worth keeping (the playfield percentage
-    helper, the DesignStage) is named in the doc so phase 3 moves it deliberately rather than depending on
-    a probe file.
+1. **The bridge can ossify.** `laneSetForCount`, `laneSetHistoryOf`, `LaneCountChange`, `lanesAt` and the fenced
+   swipe exist only until phases 2 and 3 delete them; each is marked with its deleter in the module, and D4/D5
+   name the deletion sites so a later plan has a task rather than a discovery.
+2. **The fold's determinism may be per-layout.** Because §3.3 measures between targets, a sufficiently different
+   canvas width could in principle fold differently. The width-stability test decides whether that is
+   theoretical; if it bites, compare distances with a tolerance and break ties by `LANE_ORDER`, making stability
+   a property rather than luck.
+3. **`Playfield`'s `rowCount` prop assumes a prefix** (`Playfield.tsx:227` slices `layout.lanes`). Phase 1's sets
+   are all prefixes, so nothing breaks — but any test that builds a non-prefix set must not route through
+   `Playfield`, and `rowCount(state)` must carry a comment saying it is only sound while sets are prefixes.
+4. **Milestone 2 is where coverage can quietly evaporate.** Rewriting `session.test.ts`'s 264-line rows block and
+   `song.test.ts`'s fold proof against a new API is the moment a claim becomes a rename. The two tests named
+   above (session :1843/:1850, song :193–246) must keep their claims, not just their names.
+5. **`RowChange`'s rehoming collides with its own re-export** (`types.ts:42` and `:91`) — declaration, import
+   removal and comment rewrite are one edit, proven by `tsc --noEmit`.
+6. **`charts:check` runs under `tsx` and imports a game module.** A non-pure import added to `lanes.ts` breaks
+   the validator rather than the app, which is the less obvious failure. D8's import budget plus milestone 2's
+   immediate `charts:check` is the guard.
+7. **`Tier: none` does not mean "no verification"** — it means the harness cannot gate and the commands above
+   are the gate. A milestone treated as done at `tsc` alone is exactly what this phase's bar is not.
 
-## Open questions that need a decision
+## Open questions for you
 
-1. **Which Expo Go / SDK is on the phone right now?** This decides whether the scaffold pins SDK 58 or must
-   be pinned lower. It is the largest late-discovery risk under the no-pause constraint, so the answer is
-   worth having before the build rather than at milestone 7; the plan assumes "update Expo Go, pin SDK 58".
-2. **Is the LAN usable for Expo Go, or should `--tunnel` be the documented primary?** If the network
-   isolates clients, `expo start` fails and the doc should lead with the tunnel (which in turn needs network
-   for `@expo/ngrok`).
-3. **If Skia fails, does the run accept the SVG fallback automatically, or stop for a decision?** My
-   recommendation: accept automatically and record the consequences, since the fallback is an approved path
-   in §5.1 — but say so, because milestone 7 flips the constant without asking again. A different
-   preference here changes milestone 7's instructions.
-4. **If audio is silent with the ringer switch off under Expo Go, what is acceptable?** Stop and reconsider
-   the audio stack, ship a visible "check your ringer switch" affordance for testers, or accept a documented
-   limitation for usability testing. This genuinely needs your call; it will not be worked around silently.
-5. **Create `.agent/checks.json` before the build?** The description names tiers for `typecheck`,
-   `charts:check` and `assets:build`. Tiers must be declared by the project to be usable, so this plan is
-   `none` throughout and leans on the shell commands above. If you want milestone gates, that file has to
-   exist before the build turn starts and this plan should be re-issued with a `typecheck` tier on
-   milestones 1–6.
-6. **How will the session report reach the repository?** The plan assumes you press **Copy report** in the
-   harness and paste it into the conversation, and the run fills the doc from it — with "read the screen and
-   type the four verdicts" as the fallback if the clipboard route is awkward on the phone.
-7. **Do the spike routes stay afterwards?** My recommendation: keep `app/spike/*` as a hidden diagnostic
-   surface (phase 7 adds diagnostics anyway; re-proving the stack on a new Expo Go version is cheaper than
-   rebuilding the probes), and let phase 5 decide. Say if you would rather they be deleted.
-8. **Is the committed `.m4a` spike tone acceptable,** or should it be generated at install time only? A
-   committed ~60 KB file keeps the spike reproducible on a fresh clone with no `ffmpeg`; generating it
-   instead adds a prerequisite. I lean committed, with the command recorded.
+1. **The flip's endpoint choice (§4.6).** D3 keeps the endpoint already in the state the new kind requires
+   (closing→opening keeps the open `toLane` as the new start; opening→closing keeps `lane`), re-picks the other
+   by nearest distance, and maintains `lane !== toLane` on one side. The alternative is to fold both endpoints
+   by the ordinary rule and accept whatever kind falls out. Confirm D3, or say which endpoint wins.
+2. **What an opening arc's `toLane` reports while on screen.** D3 reports `inFlux`, because §4.4 treats it as
+   closed for routing while §3.1 says an in-flux lane is still drawn and §6 draws its ghost. If you would rather
+   a not-yet-existing lane report `closed`, that is one branch and two tests.
+3. **The tie-break.** `LANE_ORDER` order, since folding `left` onto `{upperLeft, lowerLeft}` is an exact
+   geometric tie. Confirm, or name another rule (by anchor `y`, by index distance) — either is fine as a
+   decision, neither is fine as a fallthrough.
+4. **Whether to declare check tiers.** There is no `.agent/checks.json`, so nothing wires `typecheck`, `test` or
+   `charts:check` into the harness. Create one before the build if you want the run to gate on them; leave it
+   absent if the terminal commands in the build turn's record are enough. The plan works either way.
