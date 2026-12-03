@@ -888,7 +888,7 @@ The first four are exactly what a per-gesture bias points at: `flick` late → t
 
 | Constant | Current | Kind | Tuned |
 |---|---|---|---|
-| `MISS_GRACE_MS` | 40 | tuning choice | unchanged — not exercised (Route B not run, §8) |
+| `MISS_GRACE_MS` | 120 | tuning choice | raised from 40 — covers one 80 ms stalled frame plus handler latency; not yet re-measured on device |
 | `HOLD_TAIL_TOLERANCE_MS` | 160 | tuning choice | unchanged — not exercised (Route B not run, §8) |
 | `HOLD_MIN_SUSTAIN_MS` | 120 | tuning choice | unchanged — not exercised (Route B not run, §8) |
 
@@ -897,6 +897,15 @@ and its note had already stopped being judgeable"; if it is consistently above z
 small for the JS thread this build runs on, and raising it is the documented move. If it is zero across
 a whole song, the grace is at least adequate and may be *lowered* — with the caution that a lower value
 makes the game less forgiving of a genuinely late handler, so leaving it is also defensible.
+
+**It was raised from 40 to 120 for the overload fix, and that is a code change rather than a session
+finding.** 40 was one 24 fps frame plus a hiccup; the reported failure is a 60–80 ms JS stall, during
+which the tick jumps, every note whose window closed inside the gap expires in one call, and the
+player's on-time tap is delivered a frame later to find nothing claimable. 120 covers the whole
+late-delivery path with margin. The *verdict* is unchanged — a claim past `bad` is judged `miss` either
+way — so this widens who settles the note, not the judgement window. `lateInputCount` is still the
+measurement that decides whether 120 is enough, and the row above should be re-recorded from a device
+session rather than trusted from this note.
 
 ### 7.6 Scoring and health (listed for completeness; not this session's target)
 

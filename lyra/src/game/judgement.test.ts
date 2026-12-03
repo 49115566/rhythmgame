@@ -53,6 +53,7 @@ import {
   HIT_RADIUS_DESIGN_PX,
   BREAK_RADIUS_DESIGN_PX,
   JUDGEMENT_WINDOWS,
+  MISS_GRACE_MS,
   SLIDE_MIN_DURATION_MS,
   hitRadiusPxFor,
   judgementWindowsFor,
@@ -308,7 +309,13 @@ describe('auto-miss expiry', () => {
 
   test('past bad + grace the claim finds nothing', () => {
     const noteAt1000 = note({ timeMs: 1000 });
-    const tooLate = sample(noteAt1000.target, 1201);
+    /*
+     * Derived from the constant rather than written as a literal: the claim window is
+     * `bad + MISS_GRACE_MS`, and the grace is exactly the number this suite exists to keep
+     * honest (`tuning.ts` explains the 120). A hard-coded `1201` here was the old 40's
+     * boundary and stopped meaning anything the moment the grace moved.
+     */
+    const tooLate = sample(noteAt1000.target, 1000 + EXPERT.bad + MISS_GRACE_MS + 1);
     assert.equal(claimNote([noteAt1000], tooLate, undefined, NO_BREAK_SECTION).claimed, undefined);
   });
 });
