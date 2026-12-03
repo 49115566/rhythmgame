@@ -1672,6 +1672,186 @@ export function activeLaneIndicesFor(state: GameplayState): readonly LaneIndex[]
 }
 
 /**
+ * What a lane's **target** is doing at this instant — the three states of §6's "ghost endpoint".
+ *
+ * - `solid` — the lane is there to be hit: it is open, an opening arc has been performed for it, or
+ *   a note is still on its way to it;
+ * - `ghost` — an opening arc is on screen promising this lane and the release has not happened yet;
+ * - `hidden` — there is nothing at this lane to show: it is closed with nothing in flight, or the arc
+ *   that would have opened it is finally a Miss.
+ */
+export type LaneTargetState = 'solid' | 'ghost' | 'hidden';
+
+/** Every lane's target state, by id — the sibling of `lanes.ts#LaneStates`, one level further out. */
+export type LaneTargetStates = Record<LaneId, LaneTargetState>;
+
+/** `solid` outranks `ghost`, which outranks `hidden` — see `raise` in `laneTargetStates`. */
+const TARGET_STRENGTH: Record<LaneTargetState, number> = { hidden: 0, ghost: 1, solid: 2 };
+
+/**
+ * Has this note reached its spawn instant — `timeMs − travelMs`, with `lanes.ts#windowStartMs`'s
+ * finite guard.
+ *
+ * Mirrored rather than imported (`windowStartMs` is private to `lanes.ts`) so that the ghost and the
+ * in-flux window agree on the head of a hand-built fixture with a non-finite `travelMs`: both
+ * collapse onto the head rather than one of them opening a window the other never sees.
+ */
+function hasSpawned(noteTimeMs: number, travelMs: number, timeMs: number): boolean {
+  return (Number.isFinite(travelMs) ? noteTimeMs - travelMs : noteTimeMs) <= timeMs;
+}
+
+/**
+ * Has this note **landed** — finished its flight and been judged for good?
+ *
+ * Not the same question as "is it judged", and the difference is the hold: a hold's head is judged
+ * at the press (`resolveNote` writes the tier then), while its body is still in flight, so
+ * `judgements[note.index]` is already set for a note that is emphatically still on its way. Reading
+ * "unjudged" as "in flight" would therefore drop a sustained hold out of rule 3 and make §4.4's
+ * "their target stays drawn until the last of them lands" false for the one note that can actually
+ * still be in the air when a lane settles — a tap's flight is exactly `travelMs`.
+ *
+ * So a note has landed when it has a judgement *and* is not an open hold. A head that missed, or an
+ * expiry, resolves with no open hold and therefore lands immediately: nothing more is coming to that
+ * lane.
+ */
+function hasLanded(state: GameplayState, note: NoteInstance): boolean {
+  if (state.judgements[note.index] === undefined) return false;
+  return state.openHolds[note.index] === undefined;
+}
+
+/**
+ * Every lane's **target** at this instant — solid, ghost or hidden (§4.4 and §6).
+ *
+ * The renderer's other half of a lane change. `activeLaneIndicesFor` says which lanes are *drawn*
+ * (`open` or in flux); this says what to draw **at** them, and the two are deliberately different
+ * questions — which is the finding phase 4 has to be handed rather than left to guess:
+ *
+ * - a closing arc's lane is *drawn* with **no** target at all, since it is about to disappear;
+ * - a lane whose rail has already gone can still hold a **solid** target, because §4.4 says of the
+ *   notes already in flight "their target stays drawn until the last of them lands".
+ *
+ * So a renderer that derived targets from `activeLaneIndicesFor` would draw the first case wrong and
+ * drop the second. Rails come from the lane set; targets come from here.
+ *
+ * # Three rules, three clocks
+ *
+ * The plan's §4.4/§6 rules are kept as three separate facts and then composed, rather than written
+ * as one `laneStatesAt` chain — the chain would hide every ghost behind the closed-lane rule, since
+ * the lane a ghost is drawn on **is** in flux (not open) at exactly the instant that matters:
+ *
+ * 1. **Liveness — the lane's own clock (`laneStatesAt`).** One call per derive, never one per lane,
+ *    and an `open` lane's target is solid. No other clock is consulted.
+ * 2. **The arc's life — spawn, release, Miss.** An **opening** arc's effective end lane
+ *    (`note.toLane`, the resolved pair, so the ghost is drawn where the release must land) is a
+ *    ghost from the arc's spawn until it is judged; it is **solid from the release** (§6: "The
+ *    target becomes solid at the release") and **hidden once its Miss is final**. Solidity and
+ *    liveness are therefore two instants before the lane settles: the release makes the target
+ *    solid, the authored end makes the lane open. A performed arc's contribution stops at its own
+ *    authored end — from then on rule 1 owns the lane, which is what lets a later closing arc take
+ *    the target away again.
+ * 3. **The notes' clock — the last one lands.** Any lane with an **unjudged, already-spawned** note
+ *    in flight on it is solid, and keeps being solid for as long as the last such note is. This is
+ *    §4.4's closing clause, and it is the one rule that can outlive the rail it belongs to.
+ *
+ * # Composition order is load-bearing
+ *
+ * Strongest wins: `solid > ghost > hidden`. A note flying at a lane now cannot be less true than "a
+ * target is coming", and an arc's ghost cannot hide a lane that is open. A final Miss does not
+ * override a solid either, for the same reason: a Miss hides the *arc's* promise, not a note that is
+ * already in the air.
+ *
+ * # Two exclusions, and neither is cosmetic
+ *
+ * **`laneChange`** notes do not count as in flight on their own lane: a closing arc's unjudged head
+ * sits on the very lane it is closing, so counting it would make rule 3 trivially true and leave the
+ * §4.4 clause unreachable. **`break`** notes do not either: their target is the playfield centre
+ * (`config.centre`), a lane they never land on.
+ *
+ * A `hold` counts until its tail, because that is when it lands — and a hold is the note that makes
+ * "unjudged" the wrong test for this rule: its head is judged at the press, so `judgements` is
+ * already set while its body is still in flight. `hasLanded` is that distinction, and a tap never
+ * needs it, since a tap's flight is exactly `travelMs` and can never still be open at a settle.
+ *
+ * # Indexing and cost
+ *
+ * Arcs are paired positionally with `state.notes`, on `SessionConfig.notes`'s documented invariant
+ * that `index` and array position never diverge: `start` builds `laneModel.changes` from exactly the
+ * notes `plannedArcs` accepts, in chart order, with no filtering between them. The kind of each arc
+ * comes from `refoldChange` — the chart's intent, repaired against the run — rather than from the
+ * resolved endpoints alone, so a flipped arc names the lane it is really drawn between. That is one
+ * `refoldChange` per arc (1–4) per call, and the drive is a walk over the notes already in hand, so
+ * a frame costs one `laneStatesAt`, O(notes) hasLanded lookups and one refold per arc — never one
+ * `laneStatesAt` or one note scan per lane.
+ *
+ * A **failed** run drops its open arcs without judging them (`fail`), so the picture can freeze
+ * with a ghost still showing. That is harmless — the run is over and nothing is drawn — and it is
+ * recorded here rather than patched, because inventing a verdict for an arc nobody released would
+ * be the thing `fail` exists to avoid.
+ */
+export function laneTargetStates(state: GameplayState): LaneTargetStates {
+  const config = state.config;
+  const timeMs = state.songTimeMs;
+
+  const targets = {} as LaneTargetStates;
+  for (const id of LANE_ORDER) targets[id] = 'hidden';
+
+  /** Keep the strongest claim on a lane; `solid > ghost > hidden`. */
+  const raise = (lane: LaneId, to: LaneTargetState): void => {
+    if (TARGET_STRENGTH[to] > TARGET_STRENGTH[targets[lane]]) targets[lane] = to;
+  };
+
+  // Rule 1 — the lane's own clock, one `laneStatesAt` for all six lanes.
+  const states = laneStatesAt(state.laneModel, timeMs, config.travelMs);
+  for (const id of LANE_ORDER) {
+    if (states[id] === 'open') raise(id, 'solid');
+  }
+
+  // Rule 3 — one pass over the notes, never one per lane.
+  for (const note of state.notes) {
+    if (note.type === 'laneChange' || note.type === 'break') continue;
+    if (hasLanded(state, note)) continue;
+    if (!hasSpawned(note.timeMs, config.travelMs, timeMs)) continue;
+    raise(note.geometry.id, 'solid');
+  }
+
+  /*
+   * Rule 2 — the arc's own life. Only an **opening** arc has a ghost: a closing arc's destination is
+   * already open (rule 1) and its source lane is rule 3's business. The orientation comes from
+   * `refoldChange` (the chart's intent, repaired against the run) and the lane from the resolved
+   * note, so a flipped arc ghosts the lane it is really drawn towards.
+   *
+   * The changes are paired positionally: `start` builds `laneModel.changes` from exactly the notes
+   * `plannedArcs` accepts, in chart order, with no filtering between them — the same pairing
+   * `releasePointer` relies on. The walk is over `state.notes` rather than a fresh `plannedArcs`
+   * array so this allocates nothing on a per-frame path.
+   */
+  let changeIndex = 0;
+  for (const note of state.notes) {
+    if (note.type !== 'laneChange') continue;
+    if (note.endTimeMs === undefined || note.toLane === undefined) continue;
+    const change = state.laneModel.changes[changeIndex];
+    changeIndex += 1;
+    if (change === undefined) continue;
+
+    if (refoldChange(change.spec, state.laneModel, config.lanes).kind !== 'opening') continue;
+
+    if (change.performed) {
+      // Solid at the **release**, held only until the lane settles: at the authored end rule 1 owns
+      // the lane, which is what lets a later closing arc take the target away again.
+      if (timeMs < note.endTimeMs) raise(note.toLane, 'solid');
+      continue;
+    }
+    // A Miss is final, and it was never a solid — the ghost goes with the verdict, not the clock.
+    if (state.judgements[note.index] !== undefined) continue;
+    // Before the spawn there is nothing on screen to be a ghost of.
+    if (!hasSpawned(note.timeMs, config.travelMs, timeMs)) continue;
+    raise(note.toLane, 'ghost');
+  }
+
+  return targets;
+}
+
+/**
  * The mid-run invariant, as a number: `perfect + great + good + bad + miss`.
  *
  * Equal to `judgedCount` at every instant and to `noteCount` when the run is over.

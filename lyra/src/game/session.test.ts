@@ -50,6 +50,7 @@ import {
   endSession,
   input,
   judgedCount,
+  laneTargetStates,
   pause,
   pendingCount,
   restart,
@@ -61,7 +62,7 @@ import {
   type SessionInit,
 } from '@/game/session';
 import { chartTimingOf, resolveSong } from '@/game/song';
-import { laneSetOf, refoldChange } from '@/game/lanes';
+import { laneSetOf, laneStatesAt, refoldChange } from '@/game/lanes';
 import type { PointerSample } from '@/game/judgement';
 import { HOLD_TAIL_TOLERANCE_MS, MISS_GRACE_MS, NOTE_SPEED_DEFAULT, judgementWindowsFor, travelMsFor } from '@/game/tuning';
 import type { NoteInstance } from '@/game/types';
@@ -2235,5 +2236,263 @@ describe('the arc gesture in the reducer', () => {
     assert.equal(judgedCount(state), 1);
     assert.equal(countedTotal(state), 1);
     assert.equal(state.judgements[arc.index], 'good', 'the second release changed nothing');
+  });
+
+  /* ------------------------------------------------------------------------ */
+  /* The ghost target’s lifetime — phase 3, milestone 4                       */
+  /* ------------------------------------------------------------------------ */
+
+  /**
+   * §4.4 and §6, as three clocks rather than one.
+   *
+   * The milestone's two sentences are the ones under test, and they are deliberately kept apart
+   * because they run on different instants: a **ghost** becomes **solid at the release** (§6) while
+   * its lane only *settles* and becomes **open** at the authored end (§4.4); and a lane's target
+   * **outlives its rail** while a note it was drawn for is still in flight, disappearing when the
+   * last of them lands. Both are statements about `laneTargetStates` and neither can be read off
+   * `activeLaneIndicesFor` — which is the point of the derivation existing at all.
+   */
+  describe('the ghost target’s lifetime', () => {
+    /** The arc's spawn: `timeMs − travelMs`, the instant the ghost first appears (§4.4). */
+    const ARC_SPAWN_MS = ARC_HEAD_MS - travelMs;
+
+    /** One lane's target state, the way the renderer reads it. */
+    function targetOf(state: GameplayState, lane: LaneId) {
+      return laneTargetStates(state)[lane];
+    }
+
+    /**
+     * Does anything still have to land on `lane` — rule 3's own question, asked independently.
+     *
+     * "Has a judgement" is *not* the same question, and the hold is why: a sustained hold carries its
+     * head's verdict from the press while its body is still in flight. So a note is still up there
+     * while it is unjudged **or** while an open hold keeps it alive.
+     */
+    function inFlightOn(state: GameplayState, lane: LaneId): boolean {
+      return state.notes.some(
+        note =>
+          note.geometry.id === lane &&
+          note.type !== 'laneChange' &&
+          note.type !== 'break' &&
+          (state.judgements[note.index] === undefined || state.openHolds[note.index] !== undefined),
+      );
+    }
+
+    test('the ghost appears at the arc’s spawn and not a millisecond before', () => {
+      /*
+       * `openingArc` on a three-lane opening set: `left` is closed, so before the arc spawns there is
+       * nothing at that lane at all. The instant the arc spawns, §6's ghost endpoint is there.
+       *
+       * This case also pins that a ghost outranks the closed-lane fallback: at the spawn `left` is
+       * `inFlux` — drawn, and emphatically not open — so a derivation that composed these as an
+       * if/else chain over `laneStatesAt` would answer `hidden` here and the ghost would never show.
+       */
+      const { state: fresh } = rig([openingArc()], THREE_LANES);
+
+      assert.equal(targetOf(playTo(fresh, ARC_SPAWN_MS - 1), 'left'), 'hidden', 'nothing to promise yet');
+      const spawned = playTo(fresh, ARC_SPAWN_MS);
+      assert.equal(targetOf(spawned, 'left'), 'ghost', 'the ghost appears exactly at the spawn');
+      assert.ok(drawn(spawned, 'left'), 'and the lane is drawn — in flux, not open');
+    });
+
+    test('it is a ghost through the head, for as long as the gesture is unreleased', () => {
+      // The press earns no judgement (§5), so nothing about the target changes at the head: it is a
+      // ghost when the arc reaches the judgement line and a ghost while the finger is still tracing.
+      const { state: fresh, from, to } = rig([openingArc()], THREE_LANES);
+      let state = input(fresh, down(from, ARC_HEAD_MS));
+
+      assert.equal(targetOf(playTo(state, ARC_HEAD_MS), 'left'), 'ghost', 'a ghost at the head');
+      state = input(state, move(chordPoint(from, to, 0.5), ARC_HEAD_MS + 200));
+      assert.equal(targetOf(playTo(state, ARC_HEAD_MS + 400), 'left'), 'ghost', 'still a ghost mid-trace');
+    });
+
+    test('a performing release makes the target solid before the lane settles', () => {
+      /*
+       * The milestone's two instants, and the reason they are two: §6 says "the target becomes solid
+       * at the release", §4.4 says the *lane* changes at the authored end. Here they are 2 s apart,
+       * and this test stands in the gap — released at 11 900 (`good`), inspected at 11 999 while the
+       * lane is still `inFlux`.
+       *
+       * An **opening** arc on purpose: it is the arc with a ghost endpoint, so the transition
+       * ghost → solid at the release is the thing being pinned.
+       */
+      const { state: fresh, arc, from, to } = rig([openingArc()], THREE_LANES);
+      let state = input(fresh, down(from, ARC_HEAD_MS));
+      state = playTo(state, ARC_END_MS - 150);
+      assert.equal(targetOf(state, 'left'), 'ghost', 'a ghost right up to the release');
+
+      state = feed(state, dragTravel(from, to, ARC_END_MS - 100));
+      assert.equal(state.judgements[arc.index], 'good', 'the tier comes from the release delta');
+      assert.equal(state.laneModel.changes[0].performed, true);
+
+      const beforeSettle = playTo(state, ARC_END_MS - 1);
+      assert.equal(targetOf(beforeSettle, 'left'), 'solid', 'solid at the release, not at the settle');
+      assert.equal(
+        laneStatesAt(beforeSettle.laneModel, beforeSettle.songTimeMs, beforeSettle.config.travelMs).left,
+        'inFlux',
+        'and the lane itself has not settled yet',
+      );
+
+      const settled = playTo(state, ARC_END_MS);
+      assert.equal(targetOf(settled, 'left'), 'solid', 'the target is still solid once the rail arrives');
+      assert.equal(
+        laneStatesAt(settled.laneModel, settled.songTimeMs, settled.config.travelMs).left,
+        'open',
+        'now the lane has settled — the second instant',
+      );
+    });
+
+    test('an unperformed arc’s ghost is hidden on the Miss, not on the window closing', () => {
+      /*
+       * The inverse of the case above: pressed and released with no travel, so the arc is a Miss at
+       * 11 900 — while its lane is still drawn (in flux until 12 000). A rail with no target, which
+       * is exactly the picture §4.5's "the lane does not change" implies.
+       */
+      const { state: fresh, arc, from, to } = rig([openingArc()], THREE_LANES);
+      let state = input(fresh, down(from, ARC_HEAD_MS));
+      state = playTo(state, ARC_END_MS - 150);
+      assert.equal(targetOf(state, 'left'), 'ghost');
+
+      // Dead on the end target and inside the window, so only the travel test is wrong.
+      state = input(state, up(to, ARC_END_MS - 100));
+      assert.equal(state.judgements[arc.index], 'miss');
+      assert.equal(state.laneModel.changes[0].performed, false);
+
+      const afterMiss = playTo(state, ARC_END_MS - 1);
+      assert.equal(targetOf(afterMiss, 'left'), 'hidden', 'the Miss took the ghost with it');
+      assert.ok(drawn(afterMiss, 'left'), 'even though the arc’s rail is still drawn until the authored end');
+    });
+
+    test('an unperformed arc’s window closing hides the ghost once the Miss is final', () => {
+      // Nobody presses: the expiry anchor is the arc's authored end (D8), so the Miss lands one
+      // `bad + grace` past 12 000 — and the ghost is gone at that verdict.
+      const { state: fresh, arc } = rig([openingArc()], THREE_LANES);
+      assert.equal(playTo(fresh, ARC_END_MS + HEAD_EXPIRY_MS).judgements[arc.index], undefined);
+
+      const missed = playTo(fresh, ARC_END_MS + HEAD_EXPIRY_MS + 1);
+      assert.equal(missed.judgements[arc.index], 'miss');
+      assert.equal(targetOf(missed, 'left'), 'hidden');
+    });
+
+    test('the ghost survives the gap between its window closing and its Miss being final', () => {
+      /*
+       * The case the milestone's two sentences disagree about, pinned so the reading is visible
+       * rather than left to whoever reads the code next: §6 hides a ghost "once a Miss is final",
+       * and a Miss is not final at the authored end — it is final `bad + grace` later. So between
+       * 12 000 (window closed, lane closed) and 12 280 the lane's target is still the arc's ghost.
+       */
+      const { state: fresh, arc } = rig([openingArc()], THREE_LANES);
+      const gap = playTo(fresh, ARC_END_MS + 100);
+
+      assert.equal(gap.judgements[arc.index], undefined, 'the Miss is not final yet');
+      assert.ok(!drawn(gap, 'left'), 'and the lane itself has already gone');
+      assert.equal(targetOf(gap, 'left'), 'ghost', 'only a final Miss hides an opening arc’s ghost');
+    });
+
+    /**
+     * A closing arc with a hold in flight across its settle — **in chart order**.
+     *
+     * The hold is index 0 and the arc index 1, because that is the only order the two can be
+     * authored in: `index` and array position never diverge, and a chart's times are strictly
+     * increasing. So the hold's head at 9 000 precedes the arc's at 10 000, which is exactly what
+     * puts its spawn (7 545) before the arc's window opens (8 545) and therefore draws it on `left`,
+     * the lane the arc is about to close. It stays in flight until its tail at 14 000.
+     *
+     * The hold is the honest fixture and not a convenience: a tap's flight is exactly `travelMs`, so
+     * it always lands before an arc's authored end can pass it, and only a sustained note can still
+     * be in the air when a lane settles.
+     */
+    function closingArcWithHoldInFlight() {
+      const hold = note(0, { type: 'hold', lane: 'left', timeMs: 9_000, durationMs: 5_000 });
+      const arcNote = note(1, {
+        timeMs: ARC_HEAD_MS,
+        lane: 'left',
+        type: 'laneChange',
+        toLane: 'lowerLeft',
+        durationMs: ARC_DURATION_MS,
+      });
+      const fresh = playTo(session({ notes: [hold, arcNote] }), 0);
+
+      const arc = fresh.notes[1];
+      assert.equal(arc.type, 'laneChange');
+      assert.equal(
+        fresh.notes[0].geometry.id,
+        'left',
+        'the hold spawned before the arc’s window, so it is drawn on `left`',
+      );
+
+      /** Press the hold on pointer 3, perform the arc on pointer 1, and land at `ARC_END_MS + 1`. */
+      function play(): GameplayState {
+        let state = input(fresh, down(fresh.notes[0].target, 9_000, 3));
+        state = input(state, down(arc.target, ARC_HEAD_MS));
+        state = feed(state, dragTravel(arc.target, hitTargetCentre(laneById(arc.toLane as LaneId)), ARC_END_MS - 100));
+        return playTo(state, ARC_END_MS + 1);
+      }
+
+      return { fresh, hold, arc, play };
+    }
+
+    test('a closed lane keeps a solid target while a note in flight is still on it', () => {
+      /*
+       * §4.4's closing clause, and the milestone's second sentence: "Their target stays drawn until
+       * the last of them lands; then the lane's target disappears."
+       */
+      const { hold, arc, play } = closingArcWithHoldInFlight();
+      const closed = play();
+
+      assert.equal(closed.judgements[arc.index], 'good', 'the arc performed');
+      assert.equal(closed.laneModel.changes[0].performed, true);
+      assert.ok(
+        !activeLaneIndicesFor(closed).includes(LANE_ORDER.indexOf('left') as LaneIndex),
+        'the lane is no longer drawn: its rail went with the closing',
+      );
+      assert.equal(targetOf(closed, 'left'), 'solid', 'and its target outlives the rail, on the hold’s clock');
+
+      const landed = playTo(closed, 14_000);
+      assert.equal(landed.judgements[hold.index], 'perfect', 'the tail is the landing');
+      assert.equal(targetOf(landed, 'left'), 'hidden', 'the last note landed, so the target disappears');
+    });
+
+    test('a closing arc’s own lane is hidden at its spawn when nothing else is in flight on it', () => {
+      /*
+       * The exclusion that makes the rule above meaningful: a closing arc's unjudged head is itself
+       * an already-spawned note sitting on the very lane it closes, so counting `laneChange` notes as
+       * in flight would leave §4.4's clause trivially true and never reachable.
+       *
+       * The literal reading of §4.4 for the same reason: a closing arc's lane is about to disappear,
+       * so its target is hidden from its own spawn — the press point is phase 4's head marker's job,
+       * not a ring's. Reversing that decision would invert this test and nothing else.
+       */
+      const { state: fresh, from } = rig([closingArc()]);
+      const state = playTo(input(fresh, down(from, ARC_HEAD_MS)), ARC_END_MS - 2_000);
+
+      assert.ok(drawn(state, 'left'), 'the lane is still drawn — a closing arc’s source is in flux');
+      assert.equal(targetOf(state, 'left'), 'hidden', 'but it has no target of its own');
+    });
+
+    test('the derivation is pure, total, and never lets a target outlive every reason for it', () => {
+      const { play } = closingArcWithHoldInFlight();
+      const state = play();
+
+      const first = laneTargetStates(state);
+      const second = laneTargetStates(state);
+      assert.deepEqual(first, second, 'same state, same answer');
+      assert.notEqual(first, second, 'and a fresh record each call, so a caller may keep one');
+
+      for (const lane of LANE_ORDER) {
+        assert.ok(
+          first[lane] === 'solid' || first[lane] === 'ghost' || first[lane] === 'hidden',
+          `${lane} carries one of exactly three states`,
+        );
+        // The invariant that makes a rail-less solid legitimate rather than a bug: something at this
+        // lane is either drawn, or has a note on its way to it.
+        if (first[lane] === 'solid') {
+          assert.ok(
+            drawn(state, lane) || inFlightOn(state, lane),
+            `${lane} is solid only while it is drawn or something is still flying at it`,
+          );
+        }
+      }
+    });
   });
 });
