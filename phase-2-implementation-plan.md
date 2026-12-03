@@ -1,546 +1,468 @@
-# Phase 2 — Asset Pipeline: Implementation Plan
+# Phase 2 — Format v3: implementation plan
 
-## What this phase delivers
+## What this phase is
 
-The approved description (§ "Phases", phase 2) gives this phase exactly one job:
+The approved description (`project-description.md`, phases §2) gives this phase one job: make the
+**chart file** speak the lane model that phase 1 built.
 
-> Build and run the deterministic generators: `tools/synth` producing the four songs (intro → A → B →
-> BREAK → outro, 45–60s each, at the tempos and lengths in §3.3) plus tap, break, UI, purchase and stamp
-> SFX and the menu BGM loop; `tools/artgen` producing four jackets, four gameplay backgrounds, menu washes,
-> the note-skin atlas and icons. Wire `npm run assets:build` so everything regenerates from scratch offline.
-> Listen to and look at the output before moving on.
+> `src/assets/types.ts` and `src/game/types.ts`: `NOTE_TYPES` becomes tap, flick, laneChange, hold,
+> break; `SlideDir` goes; `ChartHeader.rows` becomes `ChartHeader.lanes`; `ChartNote` gains `toLane`
+> and loses `slideDir`. `chart.ts#parseChart` becomes the schema-v3 reader — lane ids, `toLane` and
+> `durationMs` present only on `laneChange`, `lanes` 2–6 with at least one per side, no duplicate
+> ids. `tools/charts/authoring.mjs` serialises v3 so the byte-compare against schedules keeps
+> working.
+>
+> *Exit bar:* `chart.test.ts` rewritten against v3 fixtures including every rejection case; the
+> expander round-trips one chart; `typecheck` green.
 
-So the phase ends with four artifacts and nothing else:
+Not in this phase: judging or settling a lane change in the reducer (phase 3), the hold fill and the
+arc (phase 4), the sixteen **re-authored** charts and `LANE_POLICY` (phase 5), the vocabulary sweep
+through docs and the remaining prose (phase 6).
 
-1. **`tools/`** — a root-level, dependency-free (no `node_modules` required) set of ESM scripts: an audio
-   synth that renders the four songs and the SFX set, an art generator that renders every raster, and one
-   orchestrator that runs both.
-2. **Generated assets in `lyra/assets/`** — four songs with per-song timing data, seven-plus SFX,
-   the menu BGM loop, four jackets, four gameplay backgrounds, menu washes, the note-skin atlas with its
-   frame map, and the icon/texture set. Committed, because §3.6 says "Deterministic, regenerable, committed".
-3. **`npm run assets:build`** — regenerates all of the above from scratch, offline, byte-identically.
-4. **A review packet plus two documents** — `lyra/docs/asset-pipeline.md` (how the pipeline works, what
-   guarantees it makes) and `lyra/docs/asset-review.md` (the listen-and-look record, with the measurements
-   beside the aesthetic verdict).
+The phase is bigger than its paragraph, and the reason is structural: **`chart.ts` is the hub.**
+`ChartHeader.rows` is read by `song.ts`, `app/game.tsx` and `scripts/validate-charts.ts`;
+`ChartNote.lane` is a `LaneIndex` and `NoteInstance.lane` copies it; `SlideDir` is re-exported
+through `NoteInstance` into `judgement.ts`, `render/layout.ts`, `render/NoteSprite.tsx` and
+`render/effects/bursts.ts`; and `src/assets/atlas.ts` walks `NOTE_TYPES` **at module load** and
+throws on a frame map that disagrees. So a type change in this phase cannot be a one-file change and
+still leave `typecheck` green — the phase's own exit bar.
 
-No gameplay, no charts, no menu screens, no player state. Phase 2 produces the bytes; phases 3–8 consume
-them.
+This draft is the **collapsed** shape of the plan: six milestones became four, by merging the three
+pairs that were one review unit each.
 
-## Repository state this plan is written against
+- old 1 (types) + old 3 (the reader) → **milestone 1**. A type change that nothing can read is not a
+  reviewable state; the vocabulary and the reader that enforces it are one commit-sized change.
+- old 4 (`chart.test.ts`) + old 6 (every hand-built note/chart fixture) → **milestone 3**. Both are
+  "the test suite tells the truth again", and splitting them produced two consecutive milestones
+  that each left `npm test` red for the same reason.
+- old 2 and old 5 stay separate: they land in different languages (TypeScript consumers vs. a `.mjs`
+  authoring tool) and each ends at its own gate.
 
-Verified in the worktree at `8ed207b` before planning:
+## Repository state, verified at `4cf5ac4`
 
-- `lyra/` exists with the phase-1 spike: `app/{index,_layout}.tsx`, `app/spike/{render,haptics,audio}.tsx`,
-  `src/spike/*`, `src/ui/{DesignStage.tsx,theme.ts}`, `src/config/renderBackend.ts`,
-  `scripts/{check-deps.mjs,gen-spike-tone.mjs}`, `docs/device-testing.md`,
-  `assets/audio/spike/spike-tone.m4a` (44,391 bytes), `package.json`, `app.json`, `tsconfig.json`.
-- There is **no** `tools/` directory, no `lyra/assets/audio/songs/`, no `lyra/assets/img/`, no root
-  `package.json`, and **no `.agent/checks.json`**. Every path this plan names outside the list above is new.
-- `lyra/package.json` scripts today: `start`, `start:tunnel`, `ios`, `typecheck`, `deps:check`, `spike:tone`.
-  Dependencies already include `expo-asset` (`~58.0.21`), which the registry milestone can use.
-- `lyra/node_modules/` is **absent** in this worktree. Nothing under `lyra/` typechecks or bundles until
-  `npm install` runs once (needs the npm registry). The asset generators themselves must not need it — that
-  is one of this phase's guarantees.
-- `lyra/.gitignore` is `node_modules/`, `.expo/`, `dist/`, `*.tsbuildinfo`, `.DS_Store`. It does not ignore
-  anything under `lyra/assets/`, so generated assets will be committed by default — which is what §3.6 wants,
-  and why the temporary-WAV directory needs an ignore entry in milestone 1.
-- `RENDER_BACKEND` is `'skia'`, recorded green by the phase-1 device session. Phase 2 is renderer-agnostic:
-  it emits PNG raster, which both backends display identically.
-- The wireframe JSON is the layout contract and is read-only. §5.2 fixes the tree: `tools/synth/`,
-  `tools/artgen/`, `tools/validate-charts/` are **top-level, siblings of `lyra/`**; generated output lives in
-  `lyra/assets/`. So `lyra`'s script invokes `node ../tools/build-assets.mjs`, and the generators write to
-  `../lyra/assets/…`. `tools/validate-charts/` is phase 4 and is not touched here.
+Read in this worktree before planning. Line numbers are as they stand today.
 
-### Toolchain measured on this machine
+- **Phase 1 landed.** `lyra/src/game/rows.ts` and `rows.test.ts` are gone (commit `4cf5ac4`).
+  `lyra/src/game/lanes.ts` is the live-lane model: `LANE_SIDES` (`:95`), `LANES_PER_SIDE_MIN/MAX`
+  (`:105`/`:113`), `LANE_SET_SIZES` (`:122`), `isLaneCount` (`:128`), `LaneSet`/`laneSetOf`
+  (`:146`/`:154`), `foldLane` (`:248`), `foldLaneIndex` (`:277`), `laneChangeKind`,
+  `LaneModel`/`LaneChangeSpec`/`PlannedLaneChange`, `laneStatesAt`, `routableLanesAt`,
+  `refoldChange`, `laneInvariantFindings`, `assertLaneInvariants` (`:834`).
+- **The v2 bridge survives in `lanes.ts`, fenced** (`:840`–end, headed "the v2 bridge — phase 2
+  deletes this section"): `LaneCountChange` (`:860`), `LaneSetChange` (`:868`), `laneSetForCount`
+  (`:891`), `laneSetHistoryOf` (`:896`), `lanesAt` (`:908`), `RelaneableNote` (`:926`),
+  `notesForLaneHistory` (`:953`), `resolveSpawnLanes` (`:1010`). It stays, with one deletion — see D2.
+- **The types to change.** `lyra/src/assets/types.ts:93` —
+  `NOTE_TYPES = ['tap','flick','slide','hold','break']`. `lyra/src/game/types.ts`: `SlideDir` (`:70`);
+  `RowChange` (`:87`); `ChartHeader` (`:110`–`:122`, `rows: RowChange[]` at `:121`); `ChartNote`
+  (`:142`–`:151`, `lane: LaneIndex` at `:145`, `durationMs?` `:147`, `slideDir?` `:150`);
+  `NoteInstance` (`:171`–`:185`, `lane: LaneIndex` at `:178`, `slideDir?` at `:180`).
+  `LaneIndex` and `LaneId` both live in `lyra/src/game/geometry.ts` (`:361`, `:322`);
+  `LANE_ORDER` is `geometry.ts:380`.
+- **The reader.** `lyra/src/game/chart.ts`: `CHART_SCHEMA_VERSION = 2` (`:118`), `SLIDE_DIRS`
+  (`:121`), `WIDEST_LANE_RANGE` (`:130`), `HEADER_KEYS` (`:133`, includes `rows`), `NOTE_KEYS`
+  (`:146`, includes `slideDir`), `ROW_CHANGE_KEYS` (`:149`), `parseRows` (`:281`), `parseHeader`
+  (`:338`), `parseNote` (`:396`, the per-note lane-range rule at `:424`–`:441`, `durationMs` pairing
+  at `:448`, `slideDir` pairing at `:456`), `parseNotes` (`:484`, the hold end check at `:500`),
+  `parseChart` (`:536`, which calls `laneSetHistoryOf(header.rows)` at `:545`),
+  `breakNotesOutsideSection` (`:559`).
+- **The expander.** `tools/charts/authoring.mjs`: `SCHEMA_VERSION = 2` (`:89`), `ROW_COUNT_MIN/MAX`
+  (`:109`), `rowCountAt` (`:193`), `expandSchedule` (`:224`; the rows block at `:229`–`:260`, the
+  lane-count assertion at `:348`–`:356`, the `slideDir` pairing at `:300`–`:309`), `serialiseChart`
+  (`:396`; `slideDir` line at `:404`, `rows` block at `:421`), `report` (`:440`, `rowsText` at
+  `:450`), `selfTest` (`:528`), and the
+  `import.meta.url === pathToFileURL(process.argv[1]).href` guard at the foot — which is what lets a
+  test import `expandSchedule`/`serialiseChart` without running the CLI.
+- **The atlas is an import-time dependency of `NOTE_TYPES`.** `lyra/src/assets/atlas.ts` walks
+  `SKIN_IDS × NOTE_TYPES` (`:227`), rejects frame keys it does not know (`:238`), and requires
+  `columns === NOTE_TYPES.length` (`:281`). `lyra/assets/img/atlas/note-skins.json` has
+  `columns: 5`, `cellSize: 256`, four skins, and each skin's `frames` keyed
+  `break, flick, hold, slide, tap`. Renaming `NOTE_TYPES` without renaming that key makes the module
+  **throw at import**, which is a red `npm test` for every suite that imports `@/assets/atlas` —
+  which is `render/noteSkin.test.ts`, `render/playfield.test.ts`, and, indirectly,
+  `src/game/chart.ts` and `src/game/playable.ts`, both of which import `@/assets/atlas`. See D4.
+- **The generator mirror.** `tools/artgen/palettes.mjs:199` — `NOTE_TYPES`; the four skins' colour
+  blocks keyed `slide` (`:105`, `:126`, `:163`, `:181`); and the validation loop at `:423` that
+  reads `skin[noteType]` for every entry of `NOTE_TYPES`, so the two renames must land together or
+  the generator throws. `tools/artgen/atlas.mjs` — the drawing table keyed `slide` (`:478`, `:485`,
+  `:492`, `:499`), `ATLAS_WIDTH = CELL * NOTE_TYPES.length` (`:112`), and the frame map it writes
+  (`:940`).
+- **Every other `slide` site in `src/` (non-test).** `game/judgement.ts:206` (`note.type === 'slide'
+  && note.slideDir === 'inward'`), `:287` and `:362` (`'needs-sustained-slide'`),
+  `render/layout.ts:263` (`spriteRotationOffsetDeg`), `:288`–`:297`
+  (`spriteRotationDeg`/`Rad` take `slideDir`), `render/NoteSprite.tsx:164`,
+  `render/effects/bursts.ts:180` (`{ tap:0, flick:0, slide:0, hold:0, break:0 }` typed
+  `Record<NoteType, number>`), `feedback/cues.ts:111` (`HAPTIC_NOTE_TYPES`),
+  `game/diagnostics.ts:138` (`GESTURE_KEYS = NOTE_TYPES`), `game/song.ts:282` (`slideDir` into
+  `RelaneableNote`), `game/lanes.ts:933`, `:982`, `:1033`.
+- **The `chart.rows` call sites (three, plus the reader).** `game/song.ts:295`
+  (`rowHistory ?? chart.rows`), `app/game.tsx:725` (`song.chart.rows.map(…)` → `start`'s
+  `rowTimeline`), `scripts/validate-charts.ts:447` (`rowFindings`) and `:561`–`:571`
+  (`rowsLabel`, `foldLines`, printed at `:1144`).
+- **`validate-charts.ts` has a second, sharper dependency on the format than its `chart.rows`
+  reads.** `summarise()` (`:255`) groups notes into `new Map<number, ChartNote[]>()` (`:290`) and
+  sorts keys numerically (`:299`); with `lane` a `LaneId` those two lines stop compiling.
+  `fixtureChart()` (`:832`) builds a **v2** known-good value (`schemaVersion: 2`,
+  `rows: [{ timeMs: 0, count: 4 }]` at `:864`–`:870`), and the `--self-test` cases at `:1013`
+  ("a lane equal to the row count at its time"), `:1027` (rows push) and `:1035` (`durationMs` on a
+  tap) all mutate that v2 value. So `charts:check --self-test` goes red at milestone 1 unless the
+  fixture is lifted. `npm run charts:check` does **not** pass `--self-test` (`package.json:20`), so
+  this is not on the default red/green line — but a self-test whose "known-good fixture fails every
+  rule" case fails is worse than no self-test, so the fixture moves with the reader (milestone 2).
+- **The committed charts and schedules are all v2.** Sixteen JSON files, every one
+  `schemaVersion: 2`, `rows` either `[4]`, `[6]` or `[4,5,6]`; **46 `slide` notes** in total
+  (bloom 9, neon 14, overclock 12, pixel 11), matching the description's count. Sixteen schedules
+  under `tools/charts/schedules/`, each exporting `rows` and numeric `lane`s.
+- **Gates.** `npm run typecheck` = `tsc --noEmit` over `**/*.ts` **and** `**/*.tsx` (so `.test.ts`
+  files are typechecked); `npm test` = `tsx --test "src/**/*.test.ts"`; `npm run assets:check` =
+  `node ../tools/build-assets.mjs --check`; `npm run charts:check` = `tsx scripts/validate-charts.ts`;
+  `npm run charts:expand:check` = `node ../tools/charts/authoring.mjs --check`;
+  `npm run palette:check` = `node scripts/check-palette-sync.mjs`.
+- **Measured in this worktree:** `node v24.18.0`. `lyra/node_modules/` is **absent**, so one
+  `npm install` in `lyra/` is needed before any gate runs (ignored by git, so it never lands).
+  `node ../tools/build-assets.mjs --check` was run just now from the repo root and reports
+  **49 step(s) checked, 0 mismatch(es)** — that is the baseline the atlas milestone must keep.
+  `node ../tools/charts/authoring.mjs --self-test` passes today, and its last case is literally
+  `ok   a lane the row timeline does not have is refused`. `node scripts/check-palette-sync.mjs`
+  passes. `node scripts/check-tuning-doc.mjs` is **already red at HEAD** for an unrelated reason
+  (its phase verdict cell refuses "rung: not chosen"), so `doc:check` is not a gate this phase can
+  hold or break. `node scripts/check-deps.mjs` needs `node_modules`.
+- **No check tiers are declared** (there is no `.agent/checks.json`), so every milestone below is
+  `**Tier:** none` and the commands in "Tests and verification" are the real gate. If you want tiers
+  wired, create `.agent/checks.json` with entries for `typecheck`, `test` and `assets:check` before
+  the build starts.
 
-Not assumed — measured, because the phase's central claim is "deterministic, regenerable".
+## Decisions this plan takes
 
-| Tool | Version / capability | Used for |
-|---|---|---|
-| `node` | v24.18.0 | all generators, WAV authoring, manifest, checks |
-| `npm` | 12.0.2 | `npm run assets:build` |
-| `ffmpeg` | 6.1.1-3ubuntu5+esm15 | WAV → `.m4a` (AAC), loudness, spectrograms |
-| `ffprobe` | present | duration / sample-rate / channel assertions |
-| encoders | `aac`, `pcm_s16le`, `flac`, `libmp3lame` | AAC for delivery, PCM for the intermediate |
-| filters | `ebur128`, `loudnorm`, `astats`, `showwavespic`, `showspectrumpic`, `afade`, `adelay`, `highpass`, `lowpass`, `areverse` | loudness normalisation, review art, band analysis |
-| ImageMagick | 6.9.12-98 Q16 — `convert`, `identify`, `montage` | PNG post-processing, contact sheets |
-| `rsvg-convert` | 2.58.0 (also ImageMagick's `svg` delegate) | SVG → PNG for all art |
-| fontconfig | 2250 system fonts | see "no baked text" below |
-| node synth cost | 6 voices × 50 s = **215 ms** compute + **57 ms** WAV write (8.8 MB stereo 16-bit 44.1 kHz) | the whole audio pipeline is seconds, not minutes |
-| ffmpeg cost | 50 s stereo AAC 160 kbps ≈ **830 KB**, ~5 s | four songs ≈ 3.3 MB, well under a minute |
+**D1 — `durationMs` means two different pairs, and the description's sentence is read as the narrow
+one.** Phase 2's paragraph says "`toLane` and `durationMs` present only on `laneChange`". Read
+literally that forbids `durationMs` on a hold, which would delete the hold from the format. Read
+against §4.1 (a laneChange "carries … `durationMs`") the sentence is about the **pair**: `toLane` is
+laneChange-only, and the `durationMs` it names is the laneChange's own. So v3's rule is
+**`durationMs` on `hold` and on `laneChange`, on nothing else; `toLane` on `laneChange` only.** Each
+of those two fields gets the existing two-sided check (present on its type, rejected on every other
+type), which is what `parseNote` already does for `durationMs` at `:448`. *Flagged as open
+question 1.*
 
-### Determinism, measured — four findings that shape the plan
+**D2 — the v2 bridge in `lanes.ts` stays; this phase deletes exactly one function from it.**
+`lanes.ts`'s fence (`:845`) guessed that phase 2 would delete `LaneCountChange`, `laneSetForCount`,
+`laneSetHistoryOf` and `lanesAt` "when the chart file carries `lanes: LaneId[]` at 0 ms". That guess
+is wrong in one direction and right in another, and the plan corrects it rather than following it:
 
-I ran each of these rather than trusting the tools' reputations. Two of the four changed the design.
+- `laneSetForCount` and `laneSetHistoryOf` **stay**, because `song.ts` (`:295`–`:303`) and
+  `session.ts` (`:399`, `:1211`) still take their lane history as counts. Retiring those is phase 3's
+  rewiring of the session, not this phase's.
+- `foldLaneIndex` (`:277`) **goes**, because v3 authors a lane id and there is no index left to
+  bridge. `notesForLaneHistory` (`:960`) and `resolveSpawnLanes` (`:1019`) call `foldLane(note.lane,
+  …)` directly, and `RelaneableNote.lane` becomes a `LaneId` (`:931`).
+- `LaneCountChange`, `LaneSetChange` and `lanesAt` stay, and `LaneSetChange` becomes what `song.ts`
+  seeds from `chart.lanes`.
 
-1. **`ffmpeg` AAC output is byte-identical run to run**, including with default multithreading (two 20 s
-   encodes: `sha256` equal; also equal with `-threads 1` and with `-movflags +faststart`). Passing
-   `-map_metadata -1 -fflags +bitexact -flags:a +bitexact` keeps encoder and version strings out. **So the
-   committed `.m4a` files can be byte-compared, and a clean-room rebuild can be asserted exactly.**
-2. **ImageMagick PNGs are *not* byte-identical by default.** Two identical `convert` runs differed:
-   the file carried a `tIME` chunk. Pixel data was identical (`convert png -> rgb:- | sha256` matched), so the
-   difference is container metadata only. Adding `-strip -define png:exclude-chunk=date,time` made the files
-   byte-identical across three runs at 1600×1600. **Every PNG the pipeline writes goes through that flag
-   set**, and `-depth 8` too (`+noise` produced a 16-bit file, which would double the size and break
-   comparisons).
-3. **`convert` on an SVG input is not deterministic; `rsvg-convert` is.** Two `convert in.svg` runs gave
-   different hashes; two `rsvg-convert` runs of the same SVG gave identical bytes at 1200×1200 and 1600×1600.
-   **All SVG rasterisation goes through `rsvg-convert`**, and `convert` is used only for post-processing PNG.
-   `montage` contact sheets are deterministic with the same `-strip`/`exclude-chunk` flags.
-4. **AAC decoding is not sample-aligned to the source, but the container is.** A 4.000000 s source
-   (176,400 frames) decodes to 177,152 frames — 752 extra, the encoder priming and padding — and the 1.000 s
-   test click moves **−0.612 ms**. `ffprobe` reports `duration=4.000000`, `duration_ts=176400` exactly.
-   **Consequence: chart/audio agreement is defined against container duration and the generator's declared
-   sample length, never against a decoded frame count**, and −0.6 ms is two orders of magnitude inside any
-   judgement window §3.2 will use. This is written into `asset-pipeline.md` so phase 4 does not rediscover it
-   as a bug.
+**D3 — `RowChange` outlives `ChartHeader.rows`.** The description removes the header field, not the
+record. `RowChange` is the **session's own** history shape (`types.ts:87` already says so: "it is not
+a lane-model type"), and `session.ts` reads it in eight places (`:173`, `:282`, `:315`, `:350`,
+`:372`, `:913`, `:1205`). Deleting it here would pull phase 3's session rewiring into phase 2 for no
+gain. It stays, its doc comment is rewritten to say it is now only the session's record, and
+phase 3 retires it with `rowCount`.
 
-A fifth finding is a limitation, stated rather than papered over: **`unshare -rn` is refused in this sandbox**
-(`write failed /proc/self/uid_map: Operation not permitted`), so "offline" cannot be proven by a network
-namespace here. The plan's substitute is a static import scan plus a no-`node_modules` build, and a documented
-one-minute human proof (fresh clone, Wi-Fi off). See milestone 7 and the risks.
+**D4 — the atlas's third column is renamed *in place* in this phase, and only renamed.** This work
+is not in the phase's paragraph, and it is forced by it: `atlas.ts` validates `NOTE_TYPES` at import,
+so a `note-skins.json` still keyed `slide` throws *before any test asserts anything*, and
+`chart.ts`/`playable.ts` import `atlas.ts`. The minimum that keeps `npm test`, `assets:check` and
+`atlas.ts` honest is a **key rename with the drawing unchanged**: `tools/artgen/palettes.mjs`'s
+`NOTE_TYPES` plus its four `slide:` colour blocks (the `:423` validation loop forces both),
+`tools/artgen/atlas.mjs`'s four table keys, and a regenerated `note-skins.json`. Because the
+description's §6 gives the column "replaced in place … so no atlas geometry moves", the PNG stays
+byte-identical and `assets:check` stays at 49/0. **Phase 4 replaces the drawing**; this phase only
+stops the name from lying. The drawing functions keep their names (`defaultSlide` and friends) or
+are renamed freely — either way no pixel changes, so rename them only if it costs nothing.
+*Flagged as open question 2 — it is the one milestone item that is not literally in the phase's
+text.*
 
-## Design decisions this plan makes
+**D5 — `parseChart` enforces the format; `lanes.ts` enforces §4.3.** Phase 2's list is a *format*
+list (ids, pairing, `lanes` 2–6 with one per side, no duplicates). The authoring constraints of §4.3
+— no arc across the centre, a closing arc's start is not the side's last open lane, a closing arc
+never ends closed — are already implemented once, as `laneInvariantFindings`, and a second spelling
+in `parseChart` is exactly the duplication this repository keeps deleting. So `parseChart` checks
+that `lane` and `toLane` are ids `LANE_ORDER` knows and that they differ; it does **not** reject a
+laneChange on a closed lane (the fold handles that, §3.3), it does **not** check sides, and it does
+**not** check the 4-bar spacing (that is `LANE_POLICY`, phase 5).
 
-### 1. No text baked into generated rasters
+**D6 — the per-note lane-range rule disappears from the format, and that is a behaviour change worth
+a test.** `chart.ts:424`–`:441` currently refuses a note whose lane is not live at its own instant,
+because v2's live set is a prefix and a lane index meant "the *n*th live lane". In v3 a lane is a
+name, and a note on a closed lane is **folded, not refused** (§3.3). So v3 deletes that rule and
+`WIDEST_LANE_RANGE` with it. The replacement rule is weaker and must be stated in the test as an
+*acceptance*, not a rejection: a note naming a lane the header's `lanes` does not list is a legal
+chart. The one lane-shaped rejection left is "an id the layout does not draw".
 
-The jackets need the song title and artist. The wireframe draws those as **separate label elements**
-(`preview_song_name`, `preview_artist` in `04_song_select.json`), not inside the jacket art, and the app has
-real `Text` for them. So the generators emit **imagery only**, and the app composites type at runtime.
+**D7 — `lanes` order is not constrained; the serialiser normalises to `LANE_ORDER`.** `parseChart`
+accepts any order with no duplicates, and normalises through `laneSetOf` so every reader sees one
+canonical order — the same normalisation the determinism claim already depends on.
+`serialiseChart` writes `laneSetOf(header.lanes)`, so a schedule listing its opening set in a
+different order expands to the same bytes and the byte-compare stays meaningful.
 
-That decision removes an entire class of nondeterminism and licensing work. I measured the alternative: with a
-private `FONTCONFIG_FILE` pointing at one vendored `.ttf`, text rendering *is* byte-identical across runs — but
-it differed from the system-fontconfig render (`48d065b…` vs `5a403cf…`), and system fontconfig resolved a
-deliberately-missing family to Noto Sans Regular. Font fallback is the cliff. Keeping glyphs out of the raster
-means the art is reproducible on any machine with `rsvg-convert` and no font policy at all. If a later phase
-genuinely needs baked text, the private-fontconfig recipe is in `asset-pipeline.md` as the documented path.
+**D8 — `toLane` is resolved onto `NoteInstance` in this phase, as `LaneId`, and nothing else about the
+arc is.** Phase 3 needs both endpoints on the resolved note to judge a release, and phase 4 needs both
+to draw the curve; leaving `toLane` behind on `ChartNote` would make both reach back to the chart by
+index. So `NoteInstance` gains `toLane?: LaneId` and — because a laneChange has a length — keeps its
+`endTimeMs` from `durationMs` (the field that already exists for holds; `song.ts:256`–`:272` is where
+the hold's is derived, and the laneChange branch sits beside it). No gesture, tier or arc geometry is
+added: that is phase 3's path and phase 4's Bezier.
 
-### 2. Song timing data is a first-class output, not a side effect
+**D9 — the break-note wart is preserved, restated in ids.** `lane` stays required on every note
+including `break`, and stays exempt from lane **validity** (`chart.ts:76`–`:85`). In v3 the exemption
+reads "the lane must be a `LaneId`, and it need not appear in the header's `lanes`". The existing
+three tests at `chart.test.ts:342`–`:365` become the id-spelled version of themselves; the
+`lane: 6` fixture becomes an id, and "a non-break note with an id the layout does not draw" replaces
+"lane 6".
 
-§3.3: "Stems stay simple and readable … so the same note data can drive both audio and onset checking."
-§3.4: charts are "written against the drum/lead events the synth script already knows about, so alignment is
-checkable rather than asserted."
+**D10 — `song.ts` seeds its lane history from `chart.lanes`, and keeps its `rowHistory` argument.**
+`rowHistory ?? chart.rows` (`:295`) becomes `rowHistory ?? (chart.lanes seeded at 0 ms)`. Keeping the
+argument is deliberate: `session.ts` and `app/game.tsx` pass it, and removing it would silently change
+runtime folding for every four-lane chart (an empty history means *every* lane, `lanes.ts:909`). The
+argument's doc comment gains one line saying it is a v2-shaped bring-your-own history that phase 3
+replaces with the lane model. *Flagged as open question 3.*
 
-So each song emits three files: the `.m4a`, a `meta.json` (BPM, sample rate, exact `lengthSamples`,
-`lengthMs`, section boundaries in samples and ms, loop points) and an `events.json` (every kick, snare, hat,
-bass, chord and lead onset with its **sample index**). Phase 4's validator reads `events.json`; phase 3 reads
-`meta.json` for the audio's real duration and the section map. This is the single most load-bearing
-interchange in the project and it is cheap to produce now.
+## What this phase deliberately leaves red
 
-### 3. Sample-exact lengths, with the awkward tempo handled explicitly
+This is the honest part of the plan, and the Build turn must not "fix" it by inventing phase-5 work.
 
-Bars at 4/4 give these lengths — all four inside §3.3's 45–60 s:
-
-| Song | BPM | ms/bar | Section bars (intro/A/B/BREAK/outro) | Total bars | Length |
-|---|---|---|---|---|---|
-| Neon Skyline | 168 | 1428.571… | 6 / 10 / 10 / 6 / 4 | 36 | 51.43 s |
-| Bloom Theory | 150 | 1600 | 4 / 8 / 8 / 6 / 6 | 32 | 51.20 s |
-| Overclock | 174 | 1379.310… | 4 / 10 / 10 / 6 / 6 | 36 | 49.66 s |
-| Pixel Heart | 140 | 1714.286… | 4 / 8 / 8 / 4 / 4 | 28 | 48.00 s |
-
-`44100 × 60 / BPM` is an integer for 168 (15,750), 150 (17,640) and 140 (18,900) but **not for 174**
-(15,206.896…). A naive per-beat float accumulation drifts, and phase 4's validator would then disagree with
-the audio by an audible margin at the end of the song. The synth therefore advances by an **integer sample
-accumulator** (`beat n at round(n × samplesPerBeat)`), declares `lengthSamples` as `round(totalBars × 4 ×
-samplesPerBeat)`, truncates or pads the rendered buffer to exactly that count, and exports every onset as an
-integer sample index. Charts then derive `timeMs = round(sample / 44.1)` from data that is exact by
-construction. Recorded as a hard rule in `asset-pipeline.md`.
-
-### 4. Formats, dimensions and a size budget
-
-| Asset group | Format | Dimensions | Why |
-|---|---|---|---|
-| Songs (×4), menu BGM | `.m4a` AAC 44.1 kHz stereo, 160 kbps | 45–60 s; BGM ~20 s loop | matches the spike tone's container; `expo-audio` plays it |
-| SFX (tap ×3, break charge, UI tick, purchase chime, stamp hit) | `.m4a` AAC 44.1 kHz, mono | 60–600 ms | one decoder, one codec; tap ×3 panned per lane |
-| Jackets | PNG (24-bit, `-depth 8`) | 1600 × 1600 | §3.6 states the size |
-| Gameplay backgrounds | PNG | 2400 × 1000 | §3.8 needs bleed past the 1600×1000 stage |
-| Menu washes | PNG | 1600 × 1000 | flat gradients, compress hard |
-| Note-skin atlas + frame map | PNG + JSON | 2 skins × 5 note types, 256 px cells | see milestone 5 |
-| Icons / UI textures | PNG | 64–512 px | coin, item, stamps, badges |
-
-Measured sizes: 1600×1600 full-colour PNG ≈ 555 KB, `png8` ≈ 270 KB, JPEG q88 ≈ 92 KB (JPEG is also
-deterministic); 2400×1000 PNG ≈ 496 KB. **Budget: `lyra/assets/` under 15 MB committed.** PNG everywhere
-(neon line art wants lossless); if the budget is exceeded, `png8` for jackets and JPEG q88 for the four
-backgrounds are both measured-deterministic fallbacks, and the choice is recorded in the manifest rather than
-made silently.
-
-### 5. One orchestrator, one manifest, one determinism contract
-
-`tools/build-assets.mjs` is the only entry point. It runs an ordered step list, each step declaring its
-outputs, and writes `lyra/assets/manifest.json`: `{ schemaVersion, generator: { name, version }, steps:
-[{ id, outputs: [{ path, bytes, sha256, kind, meta }] }] }` — sorted, no timestamps, no absolute paths.
-
-Contract every step must satisfy, and which the build asserts:
-
-- **Deterministic** — same inputs, byte-identical outputs. The build has a `--check` mode that re-runs every
-  step into a temp directory and compares hashes against the manifest, then exits non-zero on any mismatch.
-- **Hermetic** — reads only files under the repo, spawns only `ffmpeg`/`ffprobe`/`rsvg-convert`/`convert`.
-  No network, no clock, no `Math.random`, no environment-dependent font lookup.
-- **Scratch-clean** — `--clean` deletes only its own declared outputs. **`lyra/assets/audio/spike/` is never
-  touched**: the phase-1 tone stays as the device-testing record and the pipeline must not eat it.
-- **Idempotent** — running it twice in a row changes nothing, including the manifest.
-- **Self-asserting** — every step verifies its own output (duration, sample rate, channels, dimensions,
-  non-blank variance, loudness band) before the manifest is written; a bad render fails the build rather than
-  landing in the repository.
-
-## Scope guard
-
-In scope: `tools/` (synth, artgen, orchestrator, shared lib), generated audio and raster under
-`lyra/assets/`, the `assets:build` / `assets:check` npm scripts, an in-app asset registry so the bytes are
-reachable from code, the review packet, and `lyra/docs/{asset-pipeline,asset-review}.md`.
-
-Out of scope, each owned by a later phase — do not build it here: the gameplay engine, clock, judgement,
-and the consumption of note sprites (phase 3); the 16 charts and `tools/validate-charts/` (phase 4, though it
-will read this phase's `events.json`); menu screens and the vector mascot — the mascot is Skia/SVG paths in
-code, **not** a generated raster (phase 5); economy and persistence (phase 6); telemetry (phase 7); particles
-and on-device tuning (phase 8). The phase-1 spike tone is superseded by this pipeline but is not deleted here.
+1. **The sixteen committed charts stay schema v2**, so after milestone 1 every parse of a committed
+   file throws. That is `charts:check` at **0/16** and `charts:expand:check` red. Phase 5 re-authors
+   all sixteen schedules and regenerates the JSON; the description's phase 5 exit bar is where
+   `16/16` and the byte-compare return.
+2. **Every test that reads a committed chart through `parseChart` goes red** until phase 5:
+   `song.test.ts`'s all-sixteen loop, `session.test.ts`'s two real-chart runs (`:1036`, `:1155`), and
+   `chart.test.ts`'s own committed-chart sections (`:396`, `:519`). This is why the phase's exit bar
+   says **fixtures**: `chart.test.ts` is rewritten against v3 fixtures and its committed-chart
+   sections are retargeted (milestone 3), so `chart.test.ts` is green while the rest of that list is
+   not.
+3. **`render/effects/budget.test.ts` and `breakStar.test.ts`** read the committed charts as raw JSON
+   and assert counts on them; the slide deletion and the hold re-timing are phase 5's, so any
+   count-shaped assertion there that depends on `slide` stays red until then. Name them in the
+   milestone-4 report rather than editing them.
+4. **`validate-charts.ts` loses `rowFindings` and the fold print** (`:447`, `:561`–`:571`), because
+   `chart.rows` no longer exists. Phase 5 restores the measurement as `LANE_POLICY` plus the new fold
+   report (§8 of the description). The plan deletes them rather than inventing a v3 stopgap, and
+   leaves `tools/validate-charts/fold.mjs` untouched (it is addressed by `lane: number` internally
+   and is phase 5's to rewrite).
+5. **`deviceQa.test.ts:350` and `check-tuning-doc.mjs:212` keep the word `slide`.** Both are prose
+   claims about the QA doc and the tuning doc, and the description puts the vocabulary sweep in phase
+   6. Neither is typechecked against `NOTE_TYPES`, so both stay green as they are.
 
 ## Milestones
 
-### 1. Pipeline skeleton, shared audio core, and the SFX set
+### 1. The v3 format: the vocabulary and the reader that enforces it
 
-Stand up `tools/` as a dependency-free ESM tree (no `package.json`, no `node_modules` needed) and prove the
-whole determinism contract end to end on the smallest real deliverable: the SFX set from §3.3.
+Change the vocabulary and the chart record, then rewrite `chart.ts` as the schema-v3 reader in the
+same milestone, because a type nothing can parse is not a state worth reviewing. In
+`src/assets/types.ts`: `NOTE_TYPES` becomes `['tap','flick','laneChange','hold','break']` (third
+position, so the atlas column does not move). In `src/game/types.ts`: `SlideDir` is deleted;
+`ChartHeader.lanes: readonly LaneId[]` replaces `rows`; `ChartNote.lane` becomes a `LaneId`, gains
+`toLane?: LaneId`, loses `slideDir`; `NoteInstance.lane` becomes a `LaneId`, loses `slideDir`, gains
+`toLane?: LaneId`; `RowChange` stays as the session's own record with its comment rewritten (D3). In
+`chart.ts`: bump `CHART_SCHEMA_VERSION` to 3 with an error message that says the format moved rather
+than that the file is malformed; swap `rows` for `lanes` in `HEADER_KEYS` and add `parseLanes` (an
+array, 2–6 entries, every entry a `LaneId` the layout draws, no duplicates, at least one lane per side
+via `LANE_SIDES`, normalised through `laneSetOf` per D7); swap `slideDir` for `toLane` in
+`NOTE_KEYS`; in `parseNote`, delete the per-note lane-range rule and `WIDEST_LANE_RANGE` (D6),
+validate `lane` as a `LaneId`, and enforce the `{toLane, durationMs}` pair per D1 with `lane !==
+toLane` and a `durationMs > 0` guard (a zero-length arc is a gesture with no length — see risk 8);
+in `parseChart`, drop `laneSetHistoryOf(header.rows)` (`:545`) and its `ChartTiming`-only plumbing
+for the note range; restate the break exemption in ids (D9); delete `parseRows`, `SLIDE_DIRS`,
+`ROW_CHANGE_KEYS` and the slide message block.
 
-`tools/lib/wav.mjs` writes 16-bit PCM WAV from `Float32Array` channels — RIFF/`fmt `/`data` headers, explicit
-channel count, sample rate and frame count, no reliance on any library. `tools/lib/ffmpeg.mjs` wraps
-`spawnSync` with a preflight that fails on `ENOENT` with "install ffmpeg" rather than a Node error code,
-mirrors the argument-array style (and the printed-command trick) of the existing
-`lyra/scripts/gen-spike-tone.mjs`, and encodes with the exact flags measured above
-(`-c:a aac -b:a … -ar 44100 -ac … -map_metadata -1 -fflags +bitexact -flags:a +bitexact`).
-`tools/lib/rng.mjs` is a seeded `mulberry32`-style PRNG — the only randomness allowed in the pipeline.
-`tools/lib/manifest.mjs` builds and writes the sorted, timestamp-free manifest. `tools/lib/assert.mjs` is the
-shared assertion kit (fail with a path and a reason, never a stack trace alone).
-
-`tools/synth/sfx.mjs` synthesises, per §3.3: **tap ×3 variations, each panned per lane** (four lanes → the
-game pans by lane and picks one of three, so the set is a short pitched click with three slightly different
-timbre/decay profiles); **break charge** (a rising noise-plus-sine swell, ~600 ms); **UI tick** (~60 ms
-soft blip); **purchase chime** (two-note arpeggio, ~450 ms); **stamp hit** (a low thump plus metallic sparkle,
-~300 ms). Each is peak-normalised to about −3 dBFS. Per-lane panning is authored into the file where §3.3 asks
-for it (three tap variations, panned), and the lane assignment is documented in `meta`.
-
-`tools/build-assets.mjs` is the orchestrator: ordered step list, `--clean`, `--check`, `--only <id>`, a
-`--jobs` free sequential run (determinism before speed), and the manifest write. It starts with the SFX steps
-only; later milestones append. `lyra/package.json` gains `assets:build` (`node ../tools/build-assets.mjs`),
-`assets:check` (`… --check`) and `assets:clean` (`… --clean`). `lyra/.gitignore` gains
-`assets/.tmp/` so intermediate WAVs never enter the tree.
-
-**Files:** tools/build-assets.mjs, tools/lib/wav.mjs, tools/lib/ffmpeg.mjs, tools/lib/rng.mjs, tools/lib/manifest.mjs, tools/lib/assert.mjs, tools/synth/sfx.mjs, lyra/package.json, lyra/.gitignore, lyra/assets/manifest.json
+**Files:** lyra/src/assets/types.ts, lyra/src/game/types.ts, lyra/src/game/chart.ts
 **Tier:** none
 
-### 2. Song engine and "Neon Skyline"
+### 2. Every non-test consumer follows the vocabulary, and the atlas column is renamed in place
 
-Build the synthesis engine and take one song all the way to a committed `.m4a` with its timing data, so the
-engine's shape is proven before three more songs depend on it.
+Take the slide out of the code that branches on it, and make the rest of the tree compile against
+milestone 1. `judgement.ts`: the `acceptanceAxis` slide branch (`:206`) goes and its comment is
+narrowed to the flick, `'needs-sustained-slide'` leaves `ClaimRejection` (`:287`) and the
+`slide`-tail of `motionRejection` (`:356`–`:362`) goes with it — `measureMotion` stays, the flick
+uses it and phase 3 will. `render/layout.ts`: the slide case in `spriteRotationOffsetDeg` (`:263`)
+and the `slideDir` parameters of `spriteRotationDeg`/`Rad` (`:288`–`:297`). `NoteSprite.tsx:164`.
+`bursts.ts:180`'s record keys. `cues.ts:111`'s `HAPTIC_NOTE_TYPES` (the fallthrough already gives a
+laneChange `tapHit`; only the tuple and the comment change). `diagnostics.ts`'s tables follow
+`NOTE_TYPES` automatically — assert it rather than assume it. `lanes.ts`: delete `foldLaneIndex`
+(`:277`) and its callers' indirection (`:960`, `:1019`), `RelaneableNote.lane: LaneId` (`:931`),
+and the two `slideDir` copies (`:982`, `:1033`). `song.ts`: the `chart.rows` seed (D10, `:295`), the
+`slideDir` spread (`:282`), and the laneChange branch that derives `endTimeMs` from `durationMs`
+beside the hold's (`:256`–`:272`), passing `toLane` through to `NoteInstance` (D8). `session.ts`:
+comment-only — `rowHistory`/`rowTimeline` and `foldNotes` are phase 3's, and the point of this
+milestone is that they compile untouched. `app/game.tsx:725`: seed `rowTimeline` from `chart.lanes`
+as the same one-entry timeline `session.start` already opens in, so this phase does not change how a
+run folds. `scripts/validate-charts.ts`: `rowFindings`/`rowsLabel`/`foldLines` deleted (leaves-red 4)
+and the orphaned `checkRowPolicy`/`foldReport`/`describeFold`/`FoldEntry` imports removed;
+`summarise`'s `Map<number, …>` and numeric sort (`:290`, `:299`) re-keyed on `LaneId` in
+`LANE_ORDER` order, and `rowFindings`-shaped call sites at `:556` moved; `fixtureChart()` (`:832`)
+lifted to a v3 known-good value (`schemaVersion: 3`, a `lanes` opening set, lane ids) with self-test
+cases 9, 11 and 12 (`:1013`, `:1027`, `:1035`) rewritten against it — case 9's "lane equal to the row
+count" has no v3 analogue and is replaced by "an id the layout does not draw", which is the one
+lane-shaped refusal v3 keeps. Then the atlas rename of D4: `tools/artgen/palettes.mjs` (`.mjs`
+`NOTE_TYPES` plus the four `slide:` colour blocks) and `tools/artgen/atlas.mjs` (the four table keys),
+then `npm run assets:build` to regenerate `lyra/assets/img/atlas/note-skins.json`, then
+`npm run assets:check` to certify the PNG did not move.
 
-`tools/synth/voices.mjs` gives the voices §3.3 names, kept deliberately simple and readable: `kick`, `snare` /
-`hat` (noise plus envelope), `bass` (sine/saw with a low-pass), `chordPad` (detuned saw stack), `lead`
-(bell/FM-ish and square variants), `fx` (risers, impacts, reverse cymbals via `areverse`-equivalent
-buffer reversal). Each voice is a pure function from `(sampleRate, noteParams) -> Float32Array`, so a voice can
-be unit-probed in isolation and the same note list drives both audio and `events.json`.
-
-`tools/synth/engine.mjs` owns the sample-accurate clock: an integer beat accumulator
-(`beatSample(n) = round(n × 44100 × 60 / bpm)`), a bar/section scheduler driven by the song definition,
-per-section gain automation (filter sweeps, ducking for the future-bass pump, half-time feel for the
-drum'n'bass), a stereo mixer with per-voice pan, and a master limiter. Its output is **exactly
-`lengthSamples` frames** — computed from the definition and asserted, never "however long the render ran".
-
-`tools/synth/song-render.mjs` turns a song definition into three outputs: the WAV (in `lyra/assets/.tmp/`,
-deleted after encoding), the `.m4a` (through `lib/ffmpeg.mjs`, with loudness normalisation to about
-−14 LUFS integrated and true peak ≤ −1 dBTP via `loudnorm`/`ebur128`), and `events.json` + `meta.json` from
-the scheduler's own event list — the array that produced the audio, which is why alignment is a fact rather
-than a claim.
-
-`tools/synth/songs/neon-skyline.mjs` is the J-pop song: ~168 BPM, bright guitar-ish stabs (short saw chords
-with a fast decay) and a bell lead, 6/10/10/6/4 bars, 51.43 s.
-
-**Files:** tools/synth/engine.mjs, tools/synth/voices.mjs, tools/synth/song-render.mjs, tools/synth/songs/neon-skyline.mjs, tools/build-assets.mjs, lyra/assets/audio/songs/neon-skyline.m4a
+**Files:** lyra/src/game/judgement.ts, lyra/src/game/lanes.ts, lyra/src/game/song.ts, lyra/src/game/session.ts, lyra/src/game/diagnostics.ts, lyra/src/feedback/cues.ts, lyra/src/render/layout.ts, lyra/src/render/NoteSprite.tsx, lyra/src/render/effects/bursts.ts, lyra/app/game.tsx, lyra/scripts/validate-charts.ts, tools/artgen/palettes.mjs, tools/artgen/atlas.mjs, lyra/assets/img/atlas/note-skins.json
 **Tier:** none
 **Depends-on:** 1
 
-### 3. The other three songs and the menu BGM loop
+### 3. The tests say what v3 means: `chart.test.ts` on v3 fixtures, and every hand-built note and chart moved to ids
 
-Add Bloom Theory (future bass — supersaw chords, heavy sidechain pump, vocal-ish formant chops, ~150 BPM,
-32 bars, 51.20 s), Overclock (drum'n'bass — breakbeat from the noise voices, sub bass, arpeggio, ~174 BPM,
-36 bars, 49.66 s, the one tempo whose `samplesPerBeat` is not an integer), and Pixel Heart (chiptune — square
-and triangle leads, noise drums, ~140 BPM, 28 bars, 48.00 s). Each reuses milestone 2's engine unchanged; a
-song that needs an engine change is a signal the engine was too narrow, and the change is allowed but must
-keep every earlier song byte-identical (checked by `assets:check`).
+Two halves of one claim — "the suite is honest about the format again" — so they land together
+rather than as two consecutive red milestones.
 
-Each song's **BREAK section** is musically distinct and identifiable — drums drop, a filter sweep and a
-sustained pad carry it, then an impact returns to the outro. §3.4 requires a BREAK section per song and phase 4
-will place notes inside it, so `meta.json` carries its exact sample boundaries. Each track also gets a
-**loop-safe tail**: a short fade and a reverb/echo tail trimmed so the end does not click and the last bar
-could splice to the first without a transient — asserted by a seam-continuity check (the amplitude and
-derivative at the final sample against the first).
+*The reader's suite.* Rebuild `goodChartValue()` (`chart.test.ts:106`) as a v3 header
+(`schemaVersion: 3`, a `lanes` opening set, lane ids) with one note of each of the five types plus a
+`laneChange`. Keep the mutation-per-rule idiom (`expectReject` `:136`, `mutated` `:149`, `withNote`
+`:156`) and keep every rejection that survives: non-monotone (`:194`, `:244`), out of the song
+(`:200`), a hold ending past the song (`:250`), a zero hold (`:256`), `durationMs` on the wrong type
+(`:230`, `:261`), an unknown note type (`:276`), an unknown key (`:289`), an unknown header key
+(`:294`), a wrong `schemaVersion` (now "2, expected 3", `:299`), an unknown `songId`/`difficulty`
+(`:309`, `:314`), `level ≤ 0` (`:319`, `:337`), `bpm ≤ 0` (`:324`), empty `notes` (`:329`), a
+non-object (`:333`), and the break wart (`:342`–`:365`) in ids. Replace the slide rules (`:234`,
+`:264`, `:269`) with the `toLane` pair: a `laneChange` without `toLane`, without `durationMs`, with
+`toLane` on a non-laneChange, with `lane === toLane`, with a `durationMs` of 0. Add the `lanes`
+rejections: missing, not an array, empty, one entry, seven entries, all on one side, a duplicate id,
+an id the layout does not draw. Add the acceptance D6 requires: **a note on a lane the header does
+not list parses**. Retarget section 3 (the resolver, `:546`) onto a v3 fixture so `resolveSong`
+coverage survives, add a case that a `laneChange` resolves to `endTimeMs = timeMs + durationMs` with
+both endpoint ids intact (D8), and replace the committed-chart sections (`:396`, `:519`) with a named
+note saying phase 5 is where they return — do not delete the claims silently (leaves-red 2).
 
-`tools/synth/menu-bgm.mjs` renders the short menu BGM loop from §3.3: ~20 s, gentle, tempo-stable, with
-**declared loop points** in `meta.json` (start/end sample) and the same seam check — the loop must be
-sample-exact so phase 5 can restart it without a gap.
+*The fixtures.* Move every suite that hand-builds a `NoteInstance` with a numeric lane or a chart
+value with `rows`/`slideDir`: the note factories in `judgement.test.ts` (`:73`–`:98`),
+`session.test.ts` (`:72`–`:96`) and `GameSurface.test.ts` (`:69`), `sessionStore.test.ts`'s lane
+picker (`:49`), `lanes.test.ts`'s `foldLaneIndex` test (`:331`, deleted with the function) and its
+`notesForLaneHistory` slideDir fixture (`:1011`), `song.test.ts`'s `chartValue()` (`:73`, plus the
+`rows`-setting cases at `:214`, `:308`), `playfield.test.ts`'s slide rotation assertions (`:459`,
+`:493`–`:497`) and its slideDir loop (`:554`), and the per-type tuples in `judgement.test.ts:405`,
+`geometry.test.ts:1081` and `session.test.ts:894`, which become `laneChange` where they spell the
+vocabulary out. `cues.test.ts` and `bursts.test.ts` follow `NOTE_TYPES` automatically — assert it
+rather than assume it. Leave the committed-chart readers alone; they are phase 5's.
 
-Two machine checks stand in for an ear, and are honest about what they can and cannot prove:
-
-- **Onset alignment** — decode each song, detect transients (spectral-flux onset detection in Node over the
-  decoded PCM), and assert that each detected strong onset sits within **±5 ms** of a declared `events.json`
-  onset. This is tight and meaningful. A *global* BPM estimator is not: I measured a naive autocorrelation
-  detector at 0.2–2.6 BPM error (168 → 165.4), which is too loose to gate §3.3's tempo table. Tempo is
-  therefore asserted **by construction** (the clock is integer-sample and the definition states the BPM), and
-  cross-checked by declaring that every bar-downbeat onset lands on its computed sample.
-- **Genre distinctness** — a per-song fingerprint from `ffmpeg` band analysis (`highpass`/`lowpass` splits →
-  energy ratios), transient density, spectral centroid and event density, asserted pairwise-separated above a
-  threshold. This catches "all four songs came out as the same pad with a different tempo", which is the
-  realistic failure. It cannot prove a song sounds like J-pop; that is the listen step in milestone 7.
-
-**Files:** tools/synth/songs/bloom-theory.mjs, tools/synth/songs/overclock.mjs, tools/synth/songs/pixel-heart.mjs, tools/synth/menu-bgm.mjs, tools/synth/engine.mjs, tools/build-assets.mjs
+**Files:** lyra/src/game/chart.test.ts, lyra/src/game/judgement.test.ts, lyra/src/game/session.test.ts, lyra/src/game/sessionStore.test.ts, lyra/src/game/lanes.test.ts, lyra/src/game/song.test.ts, lyra/src/game/geometry.test.ts, lyra/src/game/diagnostics.test.ts, lyra/src/input/GameSurface.test.ts, lyra/src/render/playfield.test.ts, lyra/src/feedback/cues.test.ts, lyra/src/render/effects/bursts.test.ts
 **Tier:** none
 **Depends-on:** 1, 2
 
-### 4. Art canvas core, four jackets, four gameplay backgrounds
+### 4. `tools/charts/authoring.mjs` serialises v3, and one chart round-trips
 
-Stand up the raster half of the pipeline with the two largest, most visible asset groups.
+Bump the expander's `SCHEMA_VERSION` to 3; read a schedule's `lanes` (an array of ids) instead of
+`rows`, and delete the row-timeline ordering/repetition/count block (`:229`–`:260`) with it; resolve
+each note's `lane` id and, on a `laneChange`, its `toLane` and its `durationMs` from
+`endBar`/`endBeat` exactly as a hold's duration is resolved today (`:290`–`:298`); replace
+`rowCountAt`'s lane assertion (`:348`–`:356`, and `rowCountAt` itself at `:193`) with "the id is one
+`LANE_ORDER` draws" — and delete the old "lane the row timeline does not have" refusal, since D6
+makes it legal; replace the `slideDir` pairing (`:300`–`:309`) with the `toLane` pairing; rewrite
+`serialiseChart`'s header block to emit `lanes` in `LANE_ORDER` order (D7) and its note lines to emit
+`toLane`/`durationMs` only where they belong (`:404`, `:421`); update `report`'s `rowsText` (`:450`)
+and the `--self-test` cases, keeping every refusal message it still means and retiring the one it
+does not (the `ok a lane the row timeline does not have is refused` case becomes a same-lane-change
+refusal and an unknown-id refusal). Then prove the round trip where both sides can be loaded: a new
+section in `chart.test.ts` imports `expandSchedule`/`serialiseChart` (the CLI guard at the foot of
+`authoring.mjs` makes that safe), expands an in-memory v3 schedule against synthetic meta and
+events, and asserts `serialise(parse(serialise(expand(s)))) === serialise(expand(s))` — parse,
+re-serialise, byte-identical.
 
-`tools/lib/svg.mjs` builds SVG documents in Node — an element tree serialised to a string, with helpers for
-gradients, radial glows, star/polygon paths, chevrons, noise overlays and masks. `tools/artgen/palettes.mjs`
-defines the neon palette tokens (background near-black, per-song accent pairs, the difficulty colours §3.6's
-notes cite: Easy purple, Normal teal/blue, Hard orange/brown, Expert red/pink) and the four songs' distinct
-schemes so the jackets, backgrounds and gameplay ambience agree. `tools/artgen/render.mjs` is the one place
-that shells out to `rsvg-convert` and then post-processes the PNG through `convert` with
-`-strip -define png:exclude-chunk=date,time -depth 8` — the two flags whose absence I measured producing
-non-identical bytes.
-
-I verified librsvg applies `feGaussianBlur` and `feMerge` (a glow produced soft falloff and a measurably higher
-standard deviation than the same ring unfiltered), plus gradients, masks and text. So glows, bloom and mask
-fades are available; a hand-built blur (repeated semi-transparent strokes) is the fallback if any effect
-misbehaves, and the render step asserts each image is non-blank (mean and standard deviation above a floor) so
-a silently-filterless render cannot ship.
-
-**Four jackets, 1600×1600**, one per song, each built from that song's palette and a motif drawn from its
-genre — the wireframe's own doodle (crescent moon, small star, cloud shape in `04_song_select.json`) is the
-starting motif for one of them so the art reads as the same product. Composed from seeded geometry, not
-noise: every jacket is regenerable and diffable. **Four gameplay backgrounds, 2400×1000** — per §3.6 and
-§3.2's `A_BACKGROUND` annotation ("a less distracting bg image") these are deliberately quiet: dark, low
-contrast, a wide gradient plus faint motif, no high-frequency detail that would compete with notes. They must
-survive the Background Brightness slider at both ends, so their mid-tone is measured and recorded.
-
-**Files:** tools/lib/svg.mjs, tools/artgen/palettes.mjs, tools/artgen/render.mjs, tools/artgen/jackets.mjs, tools/artgen/backgrounds.mjs, tools/build-assets.mjs, lyra/assets/img/jackets/neon-skyline.png, lyra/assets/img/bg/neon-skyline.png
+**Files:** tools/charts/authoring.mjs, lyra/src/game/chart.test.ts
 **Tier:** none
-**Depends-on:** 1, 2, 3
+**Depends-on:** 3
 
-### 5. Menu washes, note-skin atlas, icons and UI textures
+## Tests and verification
 
-Finish the raster set with the pieces phases 3–5 consume directly.
+Run from `lyra/`, after one `npm install` (absent in a fresh worktree; ignored by git).
 
-**Menu washes** (`tools/artgen/washes.mjs`) — wide 1600×1000 soft gradient fields, a few variants, used behind
-the menu cards so §3.6's "menu background washes" is not a flat colour. Low-frequency only, so they compress
-and stay out of the way of text.
+| Step | Command | Bar |
+|---|---|---|
+| Install | `npm install` | completes; `node_modules/` present |
+| Compile the whole tree | `npm run typecheck` | clean — this is the phase's own gate and it covers `**/*.ts` and `**/*.tsx`, tests included |
+| The rewritten reader | `npx tsx --test "src/game/chart.test.ts"` | green, including the round-trip section |
+| The expander's own refusals | `node ../tools/charts/authoring.mjs --self-test` | `✓ every refusal refuses` |
+| The atlas did not move | `npm run assets:check` | byte-identical — **measured at HEAD as 49 steps, 0 mismatches**, and the D4 key rename must leave that number unchanged |
+| The palette still agrees | `npm run palette:check` | green (it reads `tools/artgen/palettes.mjs`, which the atlas rename edits) |
+| The suites this phase claims | `npx tsx --test "src/game/judgement.test.ts" "src/game/lanes.test.ts" "src/game/diagnostics.test.ts" "src/feedback/cues.test.ts" "src/render/playfield.test.ts" "src/render/noteSkin.test.ts"` | green |
+| The validator's self-test | `npx tsx scripts/validate-charts.ts --self-test` | green against the lifted v3 fixture; its lane-id case and its `durationMs`-on-a-tap case are the two that the reader's rewrite reaches |
+| The whole suite | `npm test` | **red, expectedly** — the only failures must be the committed-chart readers named in "leaves red". Record the failing file:test list in the milestone report rather than fixing it |
+| The chart gates | `npm run charts:check`, `npm run charts:expand:check` | **red, expectedly** — 0/16 and a byte diff, both restored by phase 5 |
 
-**Note-skin atlas** (`tools/artgen/atlas.mjs`) — the load-bearing one. Two skins × all five note types from
-the legend in `01_gameplay_screen.json`:
+Not gates this phase: `doc:check` is already red at HEAD for an unrelated tuning-doc verdict cell
+(it refuses "rung: not chosen"), so it must not be used as a signal for this phase either way.
 
-- **Default** — tap: concentric red/white donut; flick: teal ring with inward white arrow; slide: vertical gold
-  chevron chain with a gold star terminal; hold: purple capsule with a white star cap; break: large outlined
-  star with a rainbow inner star.
-- **Primary** — the three-colour alternate §3.5 requires ("visually distinct in play, so the Shop has a
-  visible payoff"): the same five silhouettes rebuilt in a red/yellow/blue primary scheme, distinct in
-  *shape cues as well as hue* so it reads at speed and on a small phone screen.
-
-Rendered into a single PNG with a fixed cell grid (256 px cells at the sheet's design scale) and, crucially,
-a companion `note-skins.json` frame map: skin → note type → `{x, y, w, h, anchorX, anchorY}` plus the hold
-capsule's 9-slice insets (a hold's body must stretch to its duration, so its cap art cannot be one rect). The
-build asserts every frame is in bounds, no two frames overlap, every (skin, note type) pair is present, and no
-cell is blank — the map is what phase 3 draws from, so a wrong rect is a gameplay bug three phases later.
-
-**Icons and UI textures** (`tools/artgen/icons.mjs`) — coin, item/generic shop item, the three stamps
-(CLEAR / Full Combo / All Perfect per §3.2 and the `03_rewards_screen.json` annotations), achievement badges,
-and a small set of UI textures (card grain, neon streak, divider highlight) for §3.6's polish. Sized for the
-places the wireframes name (coin next to `10,123` and `+125`; a stamp area on Results).
-
-**Files:** tools/artgen/washes.mjs, tools/artgen/atlas.mjs, tools/artgen/icons.mjs, tools/build-assets.mjs, lyra/assets/img/atlas/note-skins.png, lyra/assets/img/atlas/note-skins.json
-**Tier:** none
-**Depends-on:** 1, 2, 3, 4
-
-### 6. In-app asset registry and bundle resolution
-
-Make the bytes reachable from code, and prove they resolve inside a real Metro bundle — otherwise the pipeline
-produces files that phase 3 cannot load and nobody finds out until the device.
-
-`lyra/src/assets/registry.ts` holds **static `require()` calls** (Metro only resolves literal paths) for every
-committed asset, behind typed lookups: `SONGS[id] -> { audio, meta, events }`, `JACKETS[songId]`,
-`BACKGROUNDS[songId]`, `WASHES`, `SFX[name]`, `ICONS[name]`, `NOTE_SKIN_ATLAS`. `lyra/src/assets/atlas.ts`
-imports `note-skins.json` and re-exports a typed frame lookup validated at module load (a missing skin or note
-type throws with the offending pair named). `lyra/src/assets/types.ts` holds the shared types including
-`SongId`, `DifficultyId` and the atlas frame shape, so phase 3 imports one vocabulary rather than redefining
-it. Nothing here renders anything; it is a typed index and a set of assertions, deliberately small.
-
-Verification is the bundle, not a screen: `npx expo export --platform ios` must succeed with every asset
-present in the output's asset table, which is the same check phase 1 used to prove route resolution. This
-milestone needs `npm install` (registry) once — the one point in the phase where the network is required, and
-it is required for the *app*, not for asset generation.
-
-**Files:** lyra/src/assets/registry.ts, lyra/src/assets/atlas.ts, lyra/src/assets/types.ts
-**Tier:** none
-**Depends-on:** 5
-
-### 7. Clean-room rebuild, offline guard, review packet, and the documents
-
-Turn the pipeline's promises into evidence, and produce the artifacts the "listen and look" step needs.
-
-**Clean-room rebuild** — delete every declared output (preserving `lyra/assets/audio/spike/`), run
-`npm run assets:build` from scratch, and assert the regenerated tree is byte-identical to what is committed
-(`assets:check` against the committed manifest). This is the check that proves the committed assets are the
-generated assets and not hand-edited: with AAC and PNG both measured byte-deterministic, a mismatch is a real
-finding, not noise.
-
-**Offline guard** — since `unshare -rn` is refused here, two substitutes plus one honest caveat:
-(a) `tools/build-assets.mjs --offline` sets a flag and the build **statically scans** every `tools/**/*.mjs`
-for `fetch`, `http`, `https`, `net`, `dns`, `tls` imports/uses and fails on a hit; (b) the build must complete
-with `lyra/node_modules/` absent and `npm_config_offline=true`, proving it depends on no package and no
-registry. The caveat — a true network-namespace proof needs a fresh clone with Wi-Fi off, one minute of a
-person's time — goes in `asset-pipeline.md` as a numbered instruction, not as a claim the run cannot make.
-
-**Review packet** in `lyra/assets/review/` — the material for "listen to and look at the output":
-per song, a `showwavespic` waveform image, a `showspectrumpic` spectrogram, and the `ebur128` loudness/true-peak
-readings; one `montage` contact sheet of all four jackets, one of the four backgrounds, one of the atlas, one
-of the icons; and a single `review.json` + `review.md` table naming every asset with its duration/dimensions,
-bytes, loudness or dominant hue, and a blank `verdict` cell. `lyra/docs/asset-pipeline.md` documents the tree,
-the determinism contract and its measured basis (the four findings above, with the numbers), the sample-exact
-timing rule, the interchange formats for phases 3 and 4, and the size budget. `lyra/docs/asset-review.md`
-is the listen-and-look record: what to play, what to look at, in what order, with the measurements beside the
-blank verdicts.
-
-The aesthetic verdict is a person's, and this plan says so rather than inferring it. The run's gate for this
-milestone is machine-checkable: the clean-room rebuild matches, the offline guard passes, `review.json` covers
-every manifest entry with nothing missing, no `verdict` cell silently pre-filled, and both documents exist
-with no `TBD` outside the verdict column.
-
-**Files:** tools/build-assets.mjs, lyra/assets/manifest.json, lyra/assets/review/review.json, lyra/assets/review/review.md, lyra/docs/asset-pipeline.md, lyra/docs/asset-review.md
-**Tier:** none
-**Depends-on:** 1, 2, 3, 4, 5, 6
-
-## Verification
-
-This project declares **no check tiers** — there is no `.agent/checks.json` in the worktree — so every
-milestone is `**Tier:** none` and nothing is harness-gated. Verification is the terminal. If tiers should
-exist, `.agent/checks.json` must be created **before** the build turn, and this plan re-issued with an
-`assets:build` and a `typecheck` tier (see open questions).
-
-**Pipeline gate, run at the end of every milestone** (all must pass; a broken pipeline is not carried forward):
-
-```bash
-cd lyra && npm run assets:build          # full regeneration from source, writes the manifest
-cd lyra && npm run assets:check          # re-runs every step, byte-compares against the manifest
-cd lyra && npm run assets:build          # second run: proves idempotence (manifest unchanged)
-node --check ../tools/build-assets.mjs && for f in ../tools/**/*.mjs; do node --check "$f"; done
-```
-
-`assets:check` is the load-bearing one: it re-renders everything into a temp directory and diffs hashes, so a
-step that has quietly become time-, font- or thread-dependent fails here rather than in a phase-4 chart
-mismatch. Every milestone also re-runs the previous milestone's assertions — adding songs must not perturb the
-SFX bytes, and adding art must not perturb audio.
-
-**Per-asset assertions each milestone's steps perform on their own output** (fail the build, never warn):
-
-| Class | Assertion |
-|---|---|
-| Song audio | container duration equals declared `lengthMs` within 1 ms; `ffprobe` sample rate 44100, 2 channels, codec `aac`; integrated loudness inside the target band; true peak ≤ −1 dBTP; every strong detected onset within ±5 ms of a declared event; all five sections present and ordered; BREAK section non-empty |
-| Menu BGM | as above, plus loop points inside the file and a seam-continuity check across them |
-| SFX | duration inside its declared window; mono; peak-normalised; tap ×3 mutually distinct by spectral centroid; break/UI/purchase/stamp all present |
-| Jackets / backgrounds / washes | exact dimensions; 8-bit sRGB; mean and standard deviation above a blank-image floor; byte-identical on re-render |
-| Atlas | every (skin, note type) frame present; all rects in bounds; no overlapping rects; no blank cell; hold capsule has 9-slice insets; JSON parses against `types.ts`'s shape |
-| Icons | every named icon present at its expected size |
-| Manifest | sorted; no timestamps or absolute paths; every declared output exists with a matching hash; total size under budget |
-
-**App-side gate for milestone 6 only:** `cd lyra && npm install && npm run typecheck && npm run deps:check &&
-npx expo export --platform ios --output-dir dist` — the export is what proves every registry `require()`
-resolves and lands in the bundle's asset table.
-
-**Final phase gate (milestone 7):** clean-room rebuild byte-identical to the committed tree; `--offline`
-static scan clean; `review.json` covering every manifest entry; both documents present with no `TBD` outside the
-review verdict column. The human listening/looking is recorded in `asset-review.md` and is the phase's last
-act — it is not something this plan can claim on the run's behalf.
+Extra assertions the phase should carry, because they are cheap and they pin decisions rather than
+implementations: the atlas map's `columns` still equals `NOTE_TYPES.length` and
+`NOTE_TYPES[2] === 'laneChange'` (the column did not move); `HAPTIC_NOTE_TYPES` is still deep-equal to
+`NOTE_TYPES` (`cues.test.ts:162` already does this); and `laneChangeKind` still derives
+`opening`/`closing` for an id pair drawn from `chart.lanes` — a one-test bridge between the format and
+phase 1's model.
 
 ## Risks and edge cases
 
-1. **Determinism is a claim until it is measured, and two common tools default to nondeterministic.** I
-   found two: ImageMagick's `tIME` chunk, and `convert` reading SVG. Both are cheap to fix once known and
-   expensive to discover at milestone 7, when a byte-mismatch looks like a corrupt generator. Mitigation: the
-   flag set is centralised in `tools/artgen/render.mjs` (one place, milestone 4) and `assets:check` runs at
-   every milestone from milestone 1 onward — before any art exists, so the flags are proven on audio first.
-2. **The 174 BPM song is the timing trap.** `samplesPerBeat` is 15,206.896…; per-beat float accumulation
-   drifts enough that phase 4's validator would disagree with the audio by an audible margin near the end.
-   Mitigation: integer sample accumulator, `lengthSamples` declared and truncated to, onsets exported as
-   integer sample indices, and the ±5 ms onset assertion catching any drift immediately.
-3. **AAC priming makes decoded audio longer than the container.** Measured: 752 extra frames, click displaced
-   −0.612 ms. If phase 4 or phase 3 measures alignment by decoding and counting frames, everything reads
-   ~17 ms long and offsets look wrong. Mitigation: the rule is documented in `asset-pipeline.md` (align to
-   container duration and declared sample length), `meta.json` carries `lengthSamples` explicitly, and the
-   number is recorded so it cannot be mistaken for a bug.
-4. **"Four distinct genres" is an aesthetic claim a script cannot make.** The realistic failure is four
-   variations of the same track. Mitigation: per-genre voices and arranging decisions that differ structurally
-   (future bass's ducking, DnB's breakbeat subdivision, chiptune's pulse-lead and noise drums, J-pop's stab
-   rhythm), a measured fingerprint separation, and the listen step in milestone 7 — with the fingerprint
-   *beside* the verdict rather than instead of it. If a song fails the ear test, the fix is a definition change
-   and a rebuild, which the pipeline makes cheap by design.
-5. **Baked text would poison determinism.** The jacket title is the obvious temptation. Measured: font
-   fallback is environment-dependent (a missing family resolved to Noto Sans Regular under system fontconfig;
-   a private `FONTCONFIG_FILE` produced different bytes again). Mitigation: no text in rasters at all — the
-   wireframe draws titles as separate labels — so the art is reproducibly fontless, and the private-fontconfig
-   recipe is documented if a later phase insists.
-6. **"Offline" cannot be proven by a network namespace in this sandbox.** `unshare -rn` failed with
-   `Operation not permitted`. Mitigation: static import scan, a build that completes with `node_modules`
-   absent, and a documented one-minute fresh-clone proof for the person. Stated as a limitation, not hidden.
-7. **The phase-1 spike tone must survive `--clean`.** `lyra/assets/audio/spike/spike-tone.m4a` is referenced by
-   `src/spike/AudioProbe.tsx` and by `docs/device-testing.md` §7; a `--clean` that globs `lyra/assets/audio/**`
-   would delete a committed asset the device record depends on. Mitigation: `--clean` removes only declared
-   outputs, the spike directory is outside every step's declaration, and milestone 1 asserts the file's hash is
-   unchanged after a clean build.
-8. **Size budget creep.** Four 1600×1600 PNGs plus four 2400×1000 backgrounds plus an atlas, washes, icons and
-   four songs could reach 15–20 MB, and these files are committed forever and shipped to a phone over Wi-Fi.
-   Mitigation: measured per-file sizes in the design above, a hard budget asserted in the manifest step, and
-   measured-deterministic fallbacks (`png8` ≈ 270 KB, JPEG q88 ≈ 92 KB) with the choice recorded in the
-   manifest rather than made quietly.
-9. **The atlas frame map is a contract with phase 3.** A wrong rect or a misordered cell is invisible in the
-   pipeline and obvious only in play, several phases later. Mitigation: the atlas ships with a machine-checked
-   frame map (bounds, overlap, completeness, non-blank), a typed in-app lookup that throws on an unknown pair,
-   and 9-slice insets for the stretchable hold capsule.
-10. **Milestone 6 is the only step that needs the network.** `npm install` is required for `expo export`, and
-    the registry is reachable now but is outside the run's control. Mitigation: it is the last-but-one
-    milestone so a failure cannot invalidate the generated assets (which need no packages), and the milestone
-    names it explicitly so the failure is diagnosable.
-11. **The generators are the project's longest-lived scripts** and will be re-run by hand for years. A
-    dependency-free tree (`tools/` with no `package.json`) means they still run on a fresh clone with no
-    `npm install` — verified feasible by phase 1's `.mjs` script style and Node 24's ESM support. Mitigation:
-    keep every generator dependency-free and reachable via `node ../tools/build-assets.mjs`.
-12. **Loudness normalisation can mask a synthesis bug.** If a song is quiet or clipping, `loudnorm` will
-    "fix" it and hide the cause. Mitigation: assert pre-normalisation peak and RMS in a wide but finite band,
-    so a silent or hard-clipped render fails before normalisation, and record both numbers in the review table.
+1. **The largest risk is scope:** ~30 files, and eleven of them are forced by `typecheck` rather than
+   chosen. Milestone 1 is where that shows: after it, `types.ts` and `chart.ts` are v3 and every
+   consumer is still v2, so `typecheck` is red until milestone 2 lands. The plan accepts that window
+   and keeps it to one milestone; the alternative — splitting types from the reader — was tried in
+   the previous draft and produced three consecutive non-compiling states instead of one.
+2. **The atlas bridge (D4) is the one item not in the phase's text.** If the person declines it,
+   `npm test` is red from milestone 1 until phase 4 for a reason that has nothing to do with charts,
+   and `atlas.ts` throws at import in the meantime — including inside `chart.test.ts`, which imports
+   `@/game/chart`, which imports `@/assets/atlas`.
+3. **`durationMs`'s two meanings (D1).** If the narrow reading is wrong — if v3 really does move a
+   hold's length into a laneChange-only field — then the hold loses its duration and §7's "holds
+   re-timed to half a bar to two bars" becomes unimplementable. The plan takes the reading that keeps
+   holds working, and records it rather than burying it.
+4. **`noUnusedLocals`/`noUnusedParameters`.** `expo/tsconfig.base` is extended with `strict: true`
+   and the flags are not restated (`lyra/tsconfig.json` has 11 lines, so the base's defaults
+   apply). Deleting `rowFindings` and the fold lines from `validate-charts.ts` orphans the
+   `checkRowPolicy`/`foldReport`/`describeFold` imports and the `FoldEntry` type; the slide removal
+   orphans `SLIDE_MIN_*` in `tuning.ts`'s only consumer. Whether or not the flags bite, the dead
+   imports must go in the same commit — they are exactly what phase 6 would otherwise have to hunt.
+   `tuning.ts`'s `SLIDE_*` constants stay: they are renamed in phase 3, where their new consumer is
+   written.
+5. **A silent fold where a rejection used to be (D6).** Removing the per-note lane-range rule means a
+   typo'd-but-valid id (`'left'` instead of `'lowerLeft'`) now folds instead of failing. The test that
+   asserts the *acceptance* is what makes this a decision rather than a regression; without it, the
+   loss is invisible.
+6. **Order normalisation (D7).** A schedule that lists its opening set in a non-`LANE_ORDER` order
+   will expand to bytes that differ from the authored text. That is intended, and the round-trip test
+   is what proves it is stable rather than surprising.
+7. **The expander's refusal messages change shape.** `--self-test` names messages, so a
+   rename-and-delete pass must keep the message text it still means and retire the case it does not,
+   or the self-test silently passes on a message that no longer describes the refusal. The
+   `validate-charts.ts` self-test has the same exposure (case 9, `:1013`).
+8. **A `laneChange` with `durationMs` of 0.** The old code refuses a zero-length hold; the same guard
+   belongs on a laneChange, and `lanes.ts`'s note that a zero-duration arc "settles at its head"
+   explains why: it is a gesture with no length. Reject it.
+9. **`parseChart` still does not sort, and that survives v3.** A `laneChange` is one note at one
+   `timeMs`, so a chord is still illegal; nothing about the arc changes that.
+10. **The two `laneChange`-adjacent claims that look like they belong here and do not.** Judging a
+    release is phase 3 (`judgement.ts` keeps its `ClaimRejection` union minus the slide member, and
+    gains nothing); the arc's drawing is phase 4 (the atlas column keeps the slide's pixels). A build
+    turn that adds either has left the phase.
 
-## Open questions that need a decision
+## Open questions
 
-1. **Create `.agent/checks.json` before the build?** The description names tiers for `typecheck`,
-   `charts:check` and `assets:build`. This project declares none, so every milestone here is `**Tier:** none`
-   and leans on the shell commands above. If you want milestone gates, that file must exist **before** the
-   build turn starts and this plan should be re-issued with an `assets:build` tier (and `typecheck` on
-   milestone 6).
-2. **How far should the "listen and look" gate reach?** My recommendation: the run produces the review packet
-   and both documents, and the *aesthetic* verdict is yours between phases — this plan does not claim it. The
-   alternative is to treat "sounds like J-pop / drum'n'bass / chiptune / future bass" as a build-time gate,
-   which no script can honestly decide. If you want a harder gate, the honest form is "you listen and reply
-   before phase 3 starts", which costs one pause.
-3. **Which song gets the wireframe's own jacket doodle?** The crescent-moon-and-cloud motif in
-   `04_song_select.json` is the only art the sketches specify. My recommendation: it becomes **Neon Skyline**'s
-   jacket (the default-selected song in Song Select), so the first jacket a tester sees is recognisably the
-   one from the wireframe. Say if you would rather it stay a neutral placeholder for all four.
-4. **Is a menu BGM loop ~20 s the right length?** §3.3 says only "a short menu BGM loop". 20 s at a gentle
-   tempo is long enough not to feel repetitive across the menus and short enough to stay small. Say if you want
-   it shorter, or want a separate loop per screen.
-5. **Should the review packet's spectrograms and contact sheets be committed?** My recommendation: yes — they
-   are the evidence that the assets were looked at, and they are small (a few hundred KB total). The
-   alternative is to generate them on demand and commit only `review.json`, which keeps the tree leaner but
-   loses the record.
-6. **Do the SFX need to be `.m4a`, or would uncompressed `.wav` be better for tap latency?** I plan `.m4a`
-   for one codec and small size, matching the spike tone; `expo-audio` decodes both. A raw WAV for the tap
-   sounds specifically would remove any decoder latency risk in the most timing-critical sound in the game, at
-   roughly 25× the bytes for a 60 ms file (~5 KB vs ~100 KB total, so trivially affordable). My
-   recommendation: WAV for the three tap sounds and the break cue, `.m4a` for the rest — flag this if you would
-   rather keep one format everywhere.
+1. **`durationMs` on holds (D1).** Confirm the narrow reading — `durationMs` on `hold` *and*
+   `laneChange`, `toLane` on `laneChange` only — rather than the literal reading that removes it from
+   holds. Nothing in §7 works under the literal reading.
+2. **The atlas key rename (D4).** Accept the in-place rename of the third column's *name* (drawing
+   unchanged, PNG byte-identical, `assets:check` still 49/0) as part of this phase, or accept
+   `npm test` red from milestone 1 to phase 4 for a reason outside the phase's subject?
+3. **`ResolveSongInput.rowHistory` (D10).** Keep the v2-shaped argument (plan's choice, preserves
+   `session.ts` and `game.tsx` unchanged), or delete it now and let phase 3 reintroduce a lane-model
+   argument — which changes folding behaviour for every four-lane chart in the interim?
+4. **`chart.test.ts`'s committed-chart sections.** Confirm they are retargeted onto a v3 fixture with a
+   named note saying phase 5 restores them, rather than deleted — the choice is between a green file
+   with slightly less coverage and a red file with the coverage intact.
+5. **Where §4.3's authoring constraints are enforced.** The plan leaves them in
+   `lanes.ts#laneInvariantFindings` and gives `parseChart` only the format (D5). If the intent is that
+   a file the app loads can never contain a side-emptying arc, a model-building check belongs in
+   `chart.ts` instead — which needs a `laneModelOf(chart)` bridge that this phase does not otherwise
+   require.
+6. **`validate-charts.ts`'s self-test fixture.** The plan lifts it to v3 inside milestone 2, because
+   leaving a self-test whose "known-good fixture passes" case throws is worse than no self-test. The
+   alternative is to let it stay v2 and add it to the "leaves red" list for phase 5 to restore — say
+   which you want, because it is the one place this phase rewrites a fixture that phase 5 will
+   rewrite again.
