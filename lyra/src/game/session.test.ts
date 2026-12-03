@@ -1634,10 +1634,10 @@ describe('the diagnostics observations', () => {
  *
  * The session is where the quote's two halves meet: a swipe **claims** a charted change, and a
  * change nobody claimed simply never enters the history — which is the compression. So these tests
- * are about ownership rather than arithmetic: `rows.test.ts` pins the fold, and this pins which
+ * are about ownership rather than arithmetic: `lanes.test.ts` pins the fold, and this pins which
  * samples are allowed to cause it.
  */
-describe('rows — a swipe claims a charted change, a miss leaves the chart folded', () => {
+describe('lane changes — a swipe claims a charted change, a miss leaves the chart folded', () => {
   /** Two rows, then three 10 s in. The quote's own example. */
   const TIMELINE = [
     { timeMs: 0, count: 2 },
@@ -1723,14 +1723,16 @@ describe('rows — a swipe claims a charted change, a miss leaves the chart fold
     assert.equal(state.notes[1].geometry, LANES[1]);
   });
 
-  test('a missed change compresses the new lane’s notes onto the middle lane', () => {
-    // No swipe at all: the player stays in two rows, and the notes that would have used lane 2
-    // fold onto the middle of the two they have — the quote's example, end to end.
+  test('a missed change folds the new lane’s notes onto the open lane on its own side', () => {
+    // No swipe at all: the player stays in two lanes, and the notes that would have used lane 2
+    // fold onto the only open lane on that side — the quote's example, end to end. The fold is
+    // geometric now (`lanes.ts#foldLane`), so the reason is the same-side rule rather than index
+    // arithmetic; with this live set the two happen to agree on lane 0.
     const state = playTo(rowsSession(), 11000);
 
     assert.equal(rowCount(state), 2, 'a missed change is not a failure and does not move the count');
     assert.deepEqual(state.claimedRowChanges, [0]);
-    assert.equal(state.notes[2].geometry, LANES[0], 'the middle of two rows is lane 0');
+    assert.equal(state.notes[2].geometry, LANES[0], 'the open lane on lane 2’s side is lane 0');
     assert.equal(state.notes[3].geometry, LANES[0]);
     // The authored lane is kept, so a judgement can still report what the chart asked for.
     assert.equal(state.notes[2].lane, 2);
@@ -1892,7 +1894,9 @@ describe('rows — a swipe claims a charted change, a miss leaves the chart fold
     assert.equal(state.claimedRowChanges.length, before);
   });
 
-  test('activeLaneIndicesFor reports the lanes the player has, as a prefix', () => {
+  test('activeLaneIndicesFor reports the lanes the player has, in LANE_ORDER order', () => {
+    // A prefix of `LANE_ORDER` only for as long as schema v2's bridge lasts (`laneSetForCount`);
+    // the accessor reports membership, so phase 4's arbitrary sets already work here.
     const state = rowsSession();
     assert.deepEqual(activeLaneIndicesFor(state), [0, 1]);
 

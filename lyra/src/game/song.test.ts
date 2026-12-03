@@ -22,10 +22,9 @@
  * # The row assertion is a fold, not a timeline read
  *
  * `shiftedHistory` is a local in `resolveSong` and is not returned. The observable form of "the
- * rows moved by the same amount as the notes" is a note whose row count *changes* because the
- * change instant moved past it — `rows.ts#compressLane` then folds it onto the middle lane. That
- * is what `the rows move with the notes` below asserts, and it fails if either half is shifted
- * alone.
+ * rows moved by the same amount as the notes" is a note whose live lane set *changes* because the
+ * change instant moved past it — `lanes.ts#foldLane` then folds it onto another lane. That is what
+ * `the rows move with the notes` below asserts, and it fails if either half is shifted alone.
  */
 
 import assert from 'node:assert/strict';
@@ -205,7 +204,8 @@ describe('a positive player offset shifts the whole song', () => {
      * - Hand-shift the notes by 60 and leave the row timeline where it was (the trap, built
      *   directly as a `Chart` value — a note-only shift is not a chart `parseChart` would accept,
      *   which is the point): the same note now sits at 20050 against a boundary still at 20000,
-     *   so it folds onto the middle of four lanes. Different geometry, from the same resolver.
+     *   so lane 5 is no longer live and the note folds onto another lane. Different geometry, from
+     *   the same resolver.
      *
      * So the equality above is a statement about the shift, not a fact that holds for any two
      * charts — the second half proves the assertion has teeth.

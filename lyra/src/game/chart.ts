@@ -16,20 +16,20 @@
  * note's index in the file (`chart: note 37 has lane 6; lanes are 0–5`), which is the
  * number a person editing the JSON counts to.
  *
- * # The lane range is derived, per note, from the row timeline — schema v2
+ * # The lane range is derived, per note, from the live lane set — schema v2
  *
  * Until schema v2 the valid lane indices were `0 … LANE_ORDER.length − 1`: one range for the whole
  * file. Schema v2 makes the number of live lanes a function of time (`rows`), so a note's valid
- * lanes are `0 … rowCountAt(rows, note.timeMs) − 1` — a note at 30 s in a three-row section may
- * only author lanes 0–2.
+ * lanes are the lanes live at `note.timeMs` — a note at 30 s in a three-lane section may only
+ * author lanes 0–2.
  *
  * The failure mode of *not* doing this is silent in one direction and merely annoying in the
- * other, exactly as it was for the six-lane widening. A validator that accepted a lane the row
- * count does not have would resolve that note through `rows.ts#compressLane` onto the middle lane,
- * so a 3-row chart authoring `lane: 4` would play the note — in a lane the author did not name,
- * with no symptom anywhere. A validator that refused a lane the row count *does* have turns a
- * playable note into a load error. Deriving the range per note from the same timeline the resolver
- * reads is the guard for both.
+ * other, exactly as it was for the six-lane widening. A validator that accepted a lane that is not
+ * live would resolve that note through `lanes.ts#foldLane` onto another lane, so a three-lane
+ * chart authoring `lane: 4` would play the note — in a lane the author did not name, with no
+ * symptom anywhere. A validator that refused a lane that *is* live turns a playable note into a
+ * load error. Deriving the set per note from the same history the resolver reads is the guard for
+ * both.
  *
  * `break` notes stay exempt (see the wart below): their lane carries no meaning.
  *
@@ -42,7 +42,7 @@
  *
  * A non-empty timeline must **start at `timeMs: 0`** (otherwise the opening count would be a
  * different rule from every later change), be strictly increasing, and must not repeat a count (a
- * no-op change has no direction to swipe, so it could only ever be missed). `rows.ts#rowCountAt` is
+ * no-op change has no direction to swipe, so it could only ever be missed). `lanes.ts#lanesAt` is
  * the one reader of the timeline; this validator is the one place its input is constrained.
  *
  * # Why the timing comes in as an argument
@@ -94,7 +94,14 @@
  */
 
 import { DIFFICULTY_IDS, NOTE_TYPES, SONG_IDS, type DifficultyId, type NoteType, type SongId } from '@/assets/types';
-import { ROW_COUNT_MAX, ROW_COUNT_MIN, isRowCount, rowCountAt } from '@/game/rows';
+import { LANE_ORDER } from '@/game/geometry';
+import {
+  LANES_PER_SIDE_MIN,
+  isLaneCount,
+  laneSetHistoryOf,
+  lanesAt,
+  type LaneSetChange,
+} from '@/game/lanes';
 import type { Chart, ChartHeader, ChartNote, RowChange, SlideDir } from '@/game/types';
 
 /**
@@ -113,8 +120,14 @@ export const CHART_SCHEMA_VERSION = 2;
 /** `slideDir` is a closed set of two, both meaningful (outward is the default). */
 const SLIDE_DIRS: readonly SlideDir[] = ['outward', 'inward'];
 
-/** `0–${…}`, built once so a rejection message cannot drift from the layout. */
-const WIDEST_LANE_RANGE = `0–${ROW_COUNT_MAX - 1}`;
+/**
+ * `0–${…}`, built once so a rejection message cannot drift from the layout.
+ *
+ * Derived from `LANE_ORDER` rather than from `LANES_PER_SIDE_MAX`: that constant counts lanes on
+ * **one side** of the playfield, while this is an index into the whole layout's order. `− 1`
+ * because the range is inclusive of zero.
+ */
+const WIDEST_LANE_RANGE = `0–${LANE_ORDER.length - 1}`;
 
 /** The keys a header may carry; anything else is a typo the validator must not ignore. */
 const HEADER_KEYS: readonly string[] = [
@@ -252,15 +265,15 @@ function rejectUnknownKeys(
  * - **empty is legal** — it means "the default count, always", which is every phase-3/4 chart
  *   and the whole reason an author can adopt v2 without inventing changes;
  * - **the first change is at `timeMs: 0`** — otherwise the count before the first change would
- *   follow a rule (`rowCountAt` falls back to the first change's count) that no later instant
+ *   follow a rule (`lanesAt` falls back to the first change's set) that no later instant
  *   shares, and the song's opening would be a special case in every reader;
  * - **strictly increasing** — the same rule the notes follow, for the same reason: a timeline
  *   whose order disagrees with its contents is a bug in whatever wrote it, and a sort here would
  *   hide a non-deterministic generator;
  * - **no repeated count** — a change to the count a song is already in has no direction to
  *   swipe up or down to, so it could only ever be missed. It is an authoring error, not a no-op;
- * - **counts inside `ROW_COUNT_MIN … ROW_COUNT_MAX`**, which is `rows.ts`'s own definition of a
- *   row count — one definition, not a second literal here.
+ * - **counts inside `LANES_PER_SIDE_MIN * 2 … LANE_ORDER.length`**, which is `lanes.ts`'s own
+ *   definition of a lane count — one definition, not a second literal here.
  *
  * Times are checked against the song only for the *range* (0 … `lengthMs`); an authored change
  * at exactly `lengthMs` is legal and simply never has a note after it.
@@ -280,8 +293,11 @@ function parseRows(value: unknown, timing: ChartTiming): RowChange[] {
     const timeMs = requireFinite(rawChange, 'timeMs', where);
     const count = requireInteger(rawChange, 'count', where);
 
-    if (!isRowCount(count)) {
-      fail(`${where} has count ${count}; a row count is an integer in ${ROW_COUNT_MIN}–${ROW_COUNT_MAX}`);
+    if (!isLaneCount(count)) {
+      fail(
+        `${where} has count ${count}; a lane count is an integer in ` +
+          `${LANES_PER_SIDE_MIN * 2}–${LANE_ORDER.length}`,
+      );
     }
     if (timeMs < 0 || timeMs > timing.lengthMs) {
       fail(`${where} is at ${timeMs} ms, outside the song's 0–${timing.lengthMs} ms`);
@@ -377,7 +393,7 @@ function parseHeader(value: Record<string, unknown>, timing: ChartTiming): Chart
 /* Notes                                                                      */
 /* -------------------------------------------------------------------------- */
 
-function parseNote(value: unknown, index: number, rows: readonly RowChange[]): ChartNote {
+function parseNote(value: unknown, index: number, liveHistory: readonly LaneSetChange[]): ChartNote {
   const where = `note ${index}`;
   if (!isRecord(value)) fail(`${where} is not an object (${JSON.stringify(value)})`, index);
 
@@ -400,20 +416,25 @@ function parseNote(value: unknown, index: number, rows: readonly RowChange[]): C
    * lane range: the field carries no meaning there and `charts:check` is told to exempt break
    * from lane validity rather than this format inventing a constraint.
    *
-   * For every other type the range is **the row count at this note's own time** (schema v2), not
-   * the layout's width: a note in a three-row section may author lanes 0–2. The range is derived
-   * here from the same `rowCountAt` the resolver folds with, so the validator cannot accept a lane
-   * the run would silently compress.
+   * For every other type the range is **the live lane set at this note's own time** (schema v2),
+   * not the layout's width: a note in a three-lane section may author lanes 0–2. The set is derived
+   * here from the same `lanesAt` the resolver folds with, so the validator cannot accept a lane the
+   * run would silently fold elsewhere.
    */
   const lane = requireInteger(value, 'lane', where, index);
   if (noteType !== 'break') {
-    const live = rowCountAt(rows, timeMs);
-    if (lane < 0 || lane >= live) {
-      const range = live === 1 ? '0' : `0–${live - 1}`;
+    const live = lanesAt(liveHistory, timeMs);
+    // The set is a **prefix** of `LANE_ORDER` only because this phase's bridge makes it one
+    // (`lanes.ts#laneSetForCount`), so `0–${n−1}` is honest today: a schema-v2 lane is a local
+    // index into the live set. Phase 2 lets a chart author an arbitrary set, and this message is
+    // rewritten there to name ids rather than a range.
+    const liveCount = live.length;
+    if (!live.includes(LANE_ORDER[lane])) {
+      const range = liveCount === 1 ? '0' : `0–${liveCount - 1}`;
       fail(
-        `${where} has lane ${lane}; lanes are ${range} at ${timeMs} ms, where ${live} ` +
-          `${live === 1 ? 'row is' : 'rows are'} live` +
-          (live < ROW_COUNT_MAX ? ` (the layout has ${WIDEST_LANE_RANGE})` : ''),
+        `${where} has lane ${lane}; lanes are ${range} at ${timeMs} ms, where ${liveCount} ` +
+          `${liveCount === 1 ? 'row is' : 'rows are'} live` +
+          (liveCount < LANE_ORDER.length ? ` (the layout has ${WIDEST_LANE_RANGE})` : ''),
         index,
       );
     }
@@ -460,7 +481,7 @@ function parseNote(value: unknown, index: number, rows: readonly RowChange[]): C
  * without the offset. A hold that rings past the song would otherwise be judged
  * un-finishable: the body would outlive the music.
  */
-function parseNotes(value: unknown, timing: ChartTiming, rows: readonly RowChange[]): ChartNote[] {
+function parseNotes(value: unknown, timing: ChartTiming, liveHistory: readonly LaneSetChange[]): ChartNote[] {
   if (!Array.isArray(value)) fail(`notes is not an array (${JSON.stringify(value)})`);
   if (value.length === 0) fail('notes is empty; a chart with no notes is not playable');
 
@@ -468,7 +489,7 @@ function parseNotes(value: unknown, timing: ChartTiming, rows: readonly RowChang
   let previousTimeMs: number | undefined;
 
   value.forEach((rawNote, index) => {
-    const note = parseNote(rawNote, index, rows);
+    const note = parseNote(rawNote, index, liveHistory);
 
     if (note.timeMs < 0 || note.timeMs > timing.lengthMs) {
       fail(
@@ -518,10 +539,11 @@ export function parseChart(value: unknown, timing: ChartTiming): Chart {
   rejectUnknownKeys(value, HEADER_KEYS, 'chart header');
 
   const header = parseHeader(value, timing);
-  // The timeline goes to the notes as well as onto the header: a note's valid lane range is a
-  // function of the count at its own instant, and reading the *parsed* timeline is what guarantees
-  // the validator and `rows.ts#rowCountAt` agree about it.
-  const notes = parseNotes(value.notes, timing, header.rows);
+  // The history goes to the notes as well as onto the header: a note's valid lanes are a function
+  // of the live set at its own instant, and reading the *parsed* timeline is what guarantees the
+  // validator and `lanes.ts#lanesAt` agree about it. Converted once here rather than per note.
+  const liveHistory = laneSetHistoryOf(header.rows);
+  const notes = parseNotes(value.notes, timing, liveHistory);
 
   return { ...header, notes };
 }

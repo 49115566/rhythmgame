@@ -13,7 +13,7 @@
  *
  * The single most valuable thing a chart validator can do is **reuse `parseChart`** rather than grow
  * a second spelling of the format. `lyra/src/game/chart.ts` imports `SONG_IDS`/`NOTE_TYPES` as
- * *values* from `@/assets/types` and `rowCountAt` from `@/game/rows`, and `@/…` is a tsconfig
+ * *values* from `@/assets/types` and `lanesAt` from `@/game/lanes`, and `@/…` is a tsconfig
  * `paths` alias that plain Node cannot resolve. `tsx` (already a devDependency, already how
  * `npm test` runs) can, so the CLI runs under it and the four parse-time rules come for free.
  *
@@ -39,7 +39,7 @@
  * # The six rules, and who owns each
  *
  *   1. times increasing and inside the song   `parseChart` (called here, not restated)
- *   2. lanes valid for the note's time        `parseChart` (`rowCountAt` per note, schema v2)
+ *   2. lanes valid for the note's time        `parseChart` (`lanesAt` per note, schema v2)
  *   3. tap/hold onsets on a real transient    `align.mjs#checkOnsets` — exact instant, attack voice
  *   4. no same-lane overlap, holds included   `sameLaneFindings` here
  *   5. density and simultaneity in the band   `budget.mjs#checkBudgets`, measured here
@@ -82,7 +82,7 @@ import { fileURLToPath } from 'node:url';
 import { DIFFICULTY_IDS, SONG_IDS, type DifficultyId, type SongEvents, type SongId, type SongMeta } from '@/assets/types';
 import { ChartValidationError, breakNotesOutsideSection, parseChart, type ChartTiming } from '@/game/chart';
 import { SONG_LEVELS } from '@/game/handoff';
-import { ROW_SWIPE_WINDOW_MS } from '@/game/rows';
+import { ROW_SWIPE_WINDOW_MS } from '@/game/lanes';
 import { chartTimingOf } from '@/game/song';
 import type { Chart, ChartNote, RowChange } from '@/game/types';
 
@@ -1079,7 +1079,7 @@ function runSelfTest(records: SongRecord[]): number {
 
   // The two cross-checks `budget.mjs`'s header and `chart-format.md` §9 assign to this milestone,
   // because both need `tsx`: the restatement's keys are the tier list, in order, and its row-spacing
-  // constant is `rows.ts`'s own claim window.
+  // constant is `lanes.ts`'s own claim window.
   {
     const names = Object.keys(BUDGETS);
     const same = names.length === DIFFICULTY_IDS.length && names.every((name, index) => name === DIFFICULTY_IDS[index]);
@@ -1092,9 +1092,9 @@ function runSelfTest(records: SongRecord[]): number {
   {
     const same = ROW_CHANGE_MIN_SPACING_MS === ROW_SWIPE_WINDOW_MS;
     results.push({
-      name: 'ROW_CHANGE_MIN_SPACING_MS is rows.ts#ROW_SWIPE_WINDOW_MS',
+      name: 'ROW_CHANGE_MIN_SPACING_MS is lanes.ts#ROW_SWIPE_WINDOW_MS',
       ok: same,
-      detail: same ? [] : [`budget.mjs has ${ROW_CHANGE_MIN_SPACING_MS}, rows.ts has ${ROW_SWIPE_WINDOW_MS}`],
+      detail: same ? [] : [`budget.mjs has ${ROW_CHANGE_MIN_SPACING_MS}, lanes.ts has ${ROW_SWIPE_WINDOW_MS}`],
     });
   }
   {
