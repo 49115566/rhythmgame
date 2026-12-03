@@ -319,6 +319,81 @@ describe('advanceTo is idempotent', () => {
     assert.equal(again, started);
   });
 
+  /*
+   * The countdown's exit, forced by an input — the reported "the notes fly by but I cannot hit them
+   * and it does not count them as misses either".
+   *
+   * The transition out of `countdown` lives inside `advanceTo`, which only the route's
+   * `requestAnimationFrame` tick calls. A JS thread starved badly enough to miss that tick leaves
+   * the run in `countdown` while the UI runtime keeps drawing notes, and `input()` used to return
+   * before judging anything at all. The player's tap was silently discarded — not claimed, not
+   * counted, not missed — which is exactly the report.
+   *
+   * A touch carries the instant it happened, and that instant is ground truth about whether play
+   * has begun: at or past `countdownEndMs`, the song is into its first note whether or not React
+   * has applied the transition. So the sample promotes the status from its own instant.
+   */
+  test('a tap at the first note is judged even if the tick never left the countdown', () => {
+    const first = note(0, { timeMs: 1000, lane: 0 });
+    // The pre-roll ends 200 ms before the first note, so a tap at the note's own instant is live.
+    let state = session({ notes: [first], countdownEndMs: 800 });
+    assert.equal(state.status, 'countdown');
+
+    state = input(state, tap(first.target, first.timeMs));
+
+    assert.equal(state.status, 'playing', 'the sample that was live in time must not be discarded');
+    assert.equal(state.judgements[0], 'perfect', 'and it must judge the note it was aimed at');
+  });
+
+  test('a tap inside the pre-roll is still held back, so the countdown keeps its meaning', () => {
+    const first = note(0, { timeMs: 1000, lane: 0 });
+    let state = session({ notes: [first], countdownEndMs: 800 });
+
+    // Before the window closes nothing is judged — the trailing `SONG` beat is not a note.
+    state = input(state, tap(first.target, 400));
+    assert.equal(state.judgements[0], undefined);
+    assert.equal(state.status, 'countdown', 'a pre-roll tap must not start play early');
+  });
+
+  test('promoting the status does not raise song time, so one stale stamp cannot expire the chart', () => {
+    /*
+     * The promotion is about which samples may be judged, not about where the song is. Advancing
+     * `songTimeMs` from an input would let a single stale or bogus touch timestamp jump the session
+     * clock forward and auto-miss every note in between — the exact hazard `interruptions.ts`
+     * exists for, arriving through the input path instead of through a backgrounding.
+     */
+    const first = note(0, { timeMs: 1000, lane: 0 });
+    const second = note(1, { timeMs: 1400, lane: 1 });
+    let state = session({ notes: [first, second], countdownEndMs: 800 });
+
+    // A press far in the future, aimed at nothing: it promotes play but must not move the clock.
+    state = input(state, tap({ x: 0, y: 0 }, 30_000));
+    assert.equal(state.status, 'playing');
+    assert.equal(state.songTimeMs, 0, 'the tick owns song time; an input must not advance it');
+    assert.equal(judgedCount(state), 0, 'nothing expired from the jump');
+  });
+
+  test('an up during the pre-roll is not promoted — there is no hold to release', () => {
+    const first = note(0, { timeMs: 1000, lane: 0 });
+    const state = session({ notes: [first], countdownEndMs: 800 });
+    const released = input(state, up(first.target, 1000));
+    assert.equal(released.status, 'countdown', 'a release cannot open play on its own');
+  });
+
+  test('a paused or finished run is never promoted by an input', () => {
+    const first = note(0, { timeMs: 1000, lane: 0 });
+
+    // Paused: the clock is frozen, so "past the pre-roll" may be true of the wall clock and false
+    // of the song. `input` drops a paused sample whole before this question is ever asked.
+    const paused = pause(session({ notes: [first], countdownEndMs: 800 }));
+    assert.equal(input(paused, tap(first.target, 5000)).status, 'paused');
+
+    // Cleared: nothing may be judged after the run is over.
+    const cleared = playTo(session({ notes: [first] }), 5000);
+    assert.equal(cleared.status, 'cleared');
+    assert.equal(input(cleared, tap(first.target, 5000)).status, 'cleared');
+  });
+
   test('a doubled frame and two single frames reach the same state', () => {
     const oneBigStep = playTo(playTo(session({ notes: FOUR_TAPS }), 0), 2500);
     const twoSteps = playTo(playTo(playTo(session({ notes: FOUR_TAPS }), 0), 1200), 2500);

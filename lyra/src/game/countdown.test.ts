@@ -23,13 +23,16 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import {
+  COUNTDOWN_OVERRUN_MS,
   COUNTDOWN_WORDS,
   STALL_PAUSE_MS,
   countdownLabelFor,
   countdownProgress,
+  countdownProgressAt,
   countdownStepMs,
   countdownWordFor,
   countdownWordIndexAt,
+  isCountdownOverrun,
   isStalled,
   showOutroCard,
 } from '@/game/countdown';
@@ -193,6 +196,72 @@ describe('the countdown reads 3 · 2 · 1 · SONG over the lead-in', () => {
 
   test('the gate clamps a runaway index rather than reading past the words', () => {
     assert.equal(countdownWordFor('countdown', 99), COUNTDOWN_WORDS[COUNTDOWN_WORDS.length - 1]);
+  });
+
+  /*
+   * The second bound: a status that is *itself* stuck must not be able to draw a word.
+   *
+   * This is the reported "the countdown gets stuck on `SONG`". Gating on the status alone could not
+   * stop it, because the status is the thing that is wrong: the run never left `countdown`, so every
+   * status check agrees there is a countdown on screen while `countdownWordIndexAt` clamps to
+   * `SONG`. So the gate also asks whether the pre-roll has overrun its own budget.
+   */
+  test('an overrun pre-roll draws no word even while the status still says countdown', () => {
+    const window = NEON_SKYLINE_COUNTDOWN;
+    const overrun = { status: 'countdown' as const, countdownEndMs: window.endMs };
+
+    // Inside the budget: the word is drawn exactly as before.
+    assert.equal(countdownWordFor('countdown', 3, { ...overrun, elapsedMs: window.endMs }), 'SONG');
+    assert.equal(
+      countdownWordFor('countdown', 3, { ...overrun, elapsedMs: window.endMs + COUNTDOWN_OVERRUN_MS }),
+      'SONG',
+      'the boundary is inclusive — the budget is not exceeded until it is exceeded',
+    );
+
+    // Past it: nothing, whatever the index says.
+    assert.equal(
+      countdownWordFor('countdown', 3, { ...overrun, elapsedMs: window.endMs + COUNTDOWN_OVERRUN_MS + 1 }),
+      null,
+    );
+    assert.equal(countdownWordFor('countdown', 0, { ...overrun, elapsedMs: 1e9 }), null);
+  });
+
+  test('the overrun gate is opt-out, so the status gate still stands alone', () => {
+    // A caller with no wall clock to hand (or one that has not measured it) must not lose the
+    // existing behaviour — that is why the third argument is optional and why `NaN` is "unmeasured".
+    assert.equal(countdownWordFor('countdown', 3), 'SONG');
+    assert.equal(
+      countdownWordFor('countdown', 3, {
+        status: 'countdown',
+        countdownEndMs: NEON_SKYLINE_COUNTDOWN.endMs,
+        elapsedMs: Number.NaN,
+      }),
+      'SONG',
+    );
+  });
+
+  test('the fade and the word come from one formula, so they cannot disagree', () => {
+    // `countdownProgressAt` is the worklet the route's fade uses; `countdownProgress` is the
+    // window-taking spelling. They must be the same function, at every point including the clamps.
+    const window = NEON_SKYLINE_COUNTDOWN;
+    for (const songTimeMs of [
+      -100,
+      0,
+      animationStart(window) - 1,
+      animationStart(window),
+      window.endMs - 1,
+      window.endMs,
+      window.endMs + 5000,
+    ]) {
+      assert.equal(
+        countdownProgressAt(songTimeMs, window.startMs, window.endMs),
+        countdownProgress(songTimeMs, window),
+        `the two spellings disagree at ${songTimeMs}`,
+      );
+    }
+    // And the degenerate window answers 0 rather than dividing by it.
+    assert.equal(countdownProgressAt(0, 500, 500), 0);
+    assert.equal(countdownProgressAt(0, 0, 0), 0);
   });
 
   test('progress is 0 before the animation, 1 at the window’s end, and clamped', () => {

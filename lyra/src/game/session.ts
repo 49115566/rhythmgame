@@ -74,7 +74,7 @@ import { REFERENCE_LAYOUT, type Lane, type LaneIndex, type Point } from './geome
 import {
   appendPointerSample,
   claimNote,
-  isExpired,
+  expiryMsFor,
   isWithinWindow,
   judgementFor,
   type BreakWindow,
@@ -725,10 +725,15 @@ export function input(state: GameplayState, sample: PointerSample, wallClockMs?:
   if (state.status === 'paused') return state;
 
   const trail = appendPointerSample(state.trails[sample.pointerId], sample, GESTURE_TRAIL_MS);
-  const withTrail: GameplayState = {
+  let withTrail: GameplayState = {
     ...state,
     trails: { ...state.trails, [sample.pointerId]: trail },
   };
+
+  // The run may already be live at this sample's own instant even though the reducer has not been
+  // ticked out of the countdown yet — see `pastCountdown`. Without this line the sample below is
+  // discarded, and the note it was aimed at is neither claimed nor missed.
+  withTrail = pastCountdown(withTrail, sample);
 
   if (withTrail.status !== 'playing') return withTrail;
 
@@ -743,13 +748,20 @@ export function input(state: GameplayState, sample: PointerSample, wallClockMs?:
    * This used to build a `Set` of every judgement in the run and filter the whole chart — on the
    * `move` stream of a flick that is ~100 times a second over ~200 notes, with a fresh Set each
    * time. `notesInClaimWindow` bisects the (time-ordered) note list instead, so the cost is the
-   * few notes inside `bad + grace` rather than the length of the song. `claimed` still carries the
-   * one-claim-per-note guarantee for the notes in range; a note outside the window could not have
-   * been claimed anyway, which is why narrowing here cannot change an outcome.
+   * few notes inside `bad + grace` rather than the length of the song.
+   *
+   * The `claimed` set is scoped to that same window rather than to the run, for the same reason:
+   * the old line narrowed the candidate scan and then still materialised a `Set` of every
+   * judgement in the song, per sample, which was the one allocation on this path that grew with
+   * the chart. A note outside the window cannot be claimed at this instant, so windowing this set
+   * cannot change an outcome — and `pendingAmong` has already dropped judged and open-held notes,
+   * which is why this is belt-and-braces rather than the mechanism.
    */
   const inWindow = notesInClaimWindow(withTrail, sample.timeMs);
-  const judged = new Set(Object.keys(withTrail.judgements).map(Number));
-  for (const index of Object.keys(withTrail.openHolds)) judged.add(Number(index));
+  const judged = new Set<number>();
+  for (const note of inWindow) {
+    if (withTrail.judgements[note.index] !== undefined) judged.add(note.index);
+  }
 
   const { claimed } = claimNote(pendingAmong(withTrail, inWindow), sample, trail, {
     windows: withTrail.config.windows,
@@ -799,6 +811,50 @@ export function input(state: GameplayState, sample: PointerSample, wallClockMs?:
   }
 
   return resolveNote(withClaim, claimed, verdict, wallClockMs, sample.timeMs);
+}
+
+/**
+ * The run, if this input's own instant is enough to have started play — else the run unchanged.
+ *
+ * # The bug this closes
+ *
+ * `input()` returned before judging anything unless the status was already `playing`. The
+ * transition out of `countdown` happens inside `advanceTo`, which runs on the route's
+ * `requestAnimationFrame` tick — so a JS thread busy enough to starve that tick leaves the run in
+ * `countdown` while the **UI runtime** keeps drawing notes at sixty frames a second. The player
+ * then taps a note that is visibly on its target, the sample reaches this function, and it is
+ * silently discarded: not claimed, not rejected, not counted. And because `advanceTo` is also what
+ * auto-misses expired notes, nothing is charged as a Miss either. That is the report exactly —
+ * "the notes fly by, but the UI does not allow the user to hit them, and it does not count them as
+ * misses either" — and it was one early `return` that promised it was harmless.
+ *
+ * # Why promoting here is the right fix rather than a patch
+ *
+ * A touch carries the instant it *happened*, and that instant is ground truth about whether play
+ * has started: if it is at or past `countdownEndMs`, the song is into its first note whether or
+ * not React has processed the transition. Judging the sample against the run's own clock would
+ * make the outcome depend on frame pacing — the exact property the chunk-independence test exists
+ * to forbid — so the status is promoted from the sample's instant and nothing else changes.
+ *
+ * `songTimeMs` is deliberately **not** raised here. Promoting it from an input would let one stale
+ * or bogus timestamp jump the session's clock forward and expire every note in between; the tick is
+ * what advances time, and it will next run. All this does is stop the run from refusing to judge a
+ * sample it can see is live.
+ *
+ * Only `countdown` is promoted. A `paused` run was already dropped by `input` (its clock is frozen,
+ * so "past the pre-roll" may be true of the wall clock and false of the song), and a `cleared` or
+ * `failed` run must never accept another judgement.
+ *
+ * An `up` is not promoted: a release is only meaningful for a hold this run opened, and a hold
+ * cannot be open before play began. Leaving it alone also keeps "the first thing the countdown
+ * accepts is a press" true, which is what the regression test pins.
+ */
+function pastCountdown(state: GameplayState, sample: PointerSample): GameplayState {
+  if (state.status !== 'countdown') return state;
+  if (sample.phase === 'up') return state;
+  if (!Number.isFinite(sample.timeMs)) return state;
+  if (!(sample.timeMs >= state.config.countdownEndMs)) return state;
+  return { ...state, status: 'playing' };
 }
 
 /**
@@ -1032,13 +1088,35 @@ export function advanceTo(
    * That turns the common frame — nothing due — into one cheap lookup per note plus a single
    * failed comparison, and allocates nothing at all. The old code walked all ~200 notes twice and
    * `.every()`/`.reduce()`d them again on every frame.
+   *
+   * # The expiry offset is hoisted out of the loop, and derived rather than restated
+   *
+   * `bad + grace` is the same number for every note in a run — the windows are the tier's and the
+   * grace is the run's configuration — so reading it off `next.config` inside the loop was ~200
+   * property-chain walks and an `isExpired` call per frame for a constant. `expiryMsFor(0, …)` is
+   * `0 + bad + grace`, i.e. exactly the offset `isExpired` adds to a note's time, so the hoist
+   * keeps one source of truth for the arithmetic instead of restating it here. The exclusive
+   * comparison (`>`, not `>=`) is `isExpired`'s rule: a note expires strictly *after* its expiry
+   * instant, because that instant is the last one an input could still claim it at.
+   *
+   * # Why there is no cursor
+   *
+   * The plan for this work proposed carrying a "first note not yet resolved" cursor in the state to
+   * skip the judged prefix outright. That is deliberately **not** done: it would add derived state
+   * to a pure reducer whose central guarantee is that the outcome is a function of the time and not
+   * of the chunking, and the prefix it would skip is a few hundred object lookups on a path that
+   * runs once per frame — not on the input path, whose latency the player actually feels. The
+   * scaling allocation on *that* path (the per-sample `judged` set) is fixed in `input()`; this loop
+   * allocates nothing, and the honest engineering call is to leave a correct O(n) frame scan alone
+   * rather than trade a proven invariant for it.
    */
+  const expiryOffsetMs = expiryMsFor(0, next.config.windows, next.config.missGraceMs);
   for (const note of next.notes) {
     if (next.openHolds[note.index] !== undefined) continue;
     if (next.judgements[note.index] !== undefined) continue;
-    if (!isExpired(note, time, next.config.windows, next.config.missGraceMs)) break;
+    if (!(time > note.timeMs + expiryOffsetMs)) break;
     due.push({
-      at: note.timeMs + next.config.windows.bad + next.config.missGraceMs,
+      at: note.timeMs + expiryOffsetMs,
       kind: 'expiry',
       note,
     });

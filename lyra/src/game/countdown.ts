@@ -124,8 +124,27 @@ export function countdownWordIndexAt(songTimeMs: number, startMs: number, endMs:
  * there, and "the card is only up while the run is counting in" is precisely the claim that
  * regressed.
  */
-export function countdownWordFor(status: GameplayStatus, index: number): CountdownWord | null {
+export function countdownWordFor(
+  status: GameplayStatus,
+  index: number,
+  overrun?: CountdownOverrunArgs,
+): CountdownWord | null {
   if (status !== 'countdown') return null;
+  /*
+   * The second, independent bound — and it exists because the first one is not enough.
+   *
+   * `status` is the reducer's opinion, and the reported "the countdown gets stuck on `SONG`" is
+   * precisely a run whose opinion is wrong: it is *still* in `countdown` because the transition has
+   * not been applied, while the clock has long since reached the first note. Gating on the status
+   * alone therefore cannot stop the label: the status is the thing that is stuck.
+   *
+   * So the caller passes how much wall-clock time the run has actually spent counting in, and a
+   * pre-roll that has overrun its own budget draws nothing whatever the status says. This is
+   * belt-and-braces on purpose: the route also recovers the status (see `isCountdownOverrun`), and
+   * a display that can *only* be wrong while a second bug is present is the shape that lets a
+   * second bug hide.
+   */
+  if (overrun !== undefined && isCountdownOverrun(overrun)) return null;
   if (!(index >= 0)) return null;
   return COUNTDOWN_WORDS[Math.min(index, COUNTDOWN_WORDS.length - 1)] ?? null;
 }
@@ -160,13 +179,27 @@ export function countdownLabelFor(songTimeMs: number, window: TimeWindow): Count
  *
  * The route uses it for the card's fade, so the countdown does not simply pop from word
  * to word. Clamped at both ends, and `0` for a window with nothing to count.
+ *
+ * Takes the window as two numbers rather than a `TimeWindow`, for `countdownWordIndexAt`'s
+ * reason: it carries `'worklet'` so the route can compute the fade on the UI runtime from the
+ * **renderer's** `songTime` — the same clock the word is read from. Deriving the fade from
+ * `state.songTimeMs` instead put the word and its opacity on two different timelines whenever the
+ * JS tick and the frame clock disagreed, which is the drift `clockSync.ts` exists to bound.
+ * `countdownProgress` below is the window-taking spelling of the same formula.
  */
-export function countdownProgress(songTimeMs: number, window: TimeWindow): number {
+export function countdownProgressAt(songTimeMs: number, startMs: number, endMs: number): number {
+  'worklet';
+  const window: TimeWindow = { startMs, endMs };
   const span = animationSpanMs(window);
   if (!(span > 0)) return 0;
-  const progress = (songTimeMs - (window.endMs - span)) / span;
+  const progress = (songTimeMs - (endMs - span)) / span;
   if (!(progress > 0)) return 0;
   return progress > 1 ? 1 : progress;
+}
+
+/** `countdownProgressAt` for a window object — one formula, two spellings. */
+export function countdownProgress(songTimeMs: number, window: TimeWindow): number {
+  return countdownProgressAt(songTimeMs, window.startMs, window.endMs);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -263,4 +296,101 @@ export function isStalled({
   if (!Number.isFinite(anchorAgeMs)) return false;
   if (!Number.isFinite(jsGapMs) || jsGapMs < 0) return anchorAgeMs >= stallMs;
   return anchorAgeMs - jsGapMs >= stallMs;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Countdown overrun                                                          */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * `Tuning choice:` how long past a countdown's own end the run may stay in `countdown` before the
+ * route treats the status as stuck, in ms.
+ *
+ * # Why this exists at all
+ *
+ * `countdown` was the one status with **no exit that the run itself could force**. Leaving it
+ * happens only inside `advanceTo`, and `advanceTo` is only called by the route's tick, and the tick
+ * returns early while the clock has no anchor:
+ *
+ * ```
+ * const snapshot = clockStateRef.current;
+ * if (snapshot.anchor === null) return;      // ← never anchors ⇒ no tick ⇒ no transition
+ * ```
+ *
+ * A `play()` that resolves but never produces a status sample lands exactly there, and the run
+ * then sits in `countdown` for the whole song. That is not one symptom but three, because
+ * `input()` also returns before judging while the status is not `playing`: every tap is silently
+ * discarded (nothing is claimed), and expiry never runs either (nothing is missed). The player
+ * sees notes fly past, cannot hit them, and does not even get charged a Miss for them. The `SONG`
+ * label stays up because `countdownWordIndexAt` clamps and the status gate cannot fire on a status
+ * that never changes.
+ *
+ * # Why the number is what it is
+ *
+ * The budget is measured from the run's **own** pre-roll end (not from mount), so a long intro is
+ * free: the window is `[0, firstNoteMs − LEAD_IN_MS]` and the countdown legitimately occupies the
+ * whole of the song's intro. The margin is therefore the *only* part this constant contributes,
+ * and it has to be long enough to cover the slowest honest start — the first status sample
+ * arriving after `play()` resolves, which is one status interval (phase 1 measured ~32.6 ms, and
+ * `expo-audio` was asked for 100) plus a frame or two, plus a loaded device's scheduling slop.
+ *
+ * 2000 ms is roughly twenty requested status intervals: far past any plausible start delay, and
+ * still well short of the first note's arrival on every shipped chart, so a run that is merely
+ * slow is corrected before the player has anything to hit. It is deliberately generous rather than
+ * tight for the reason the plan gives: a false positive is a run that jumps its own countdown, and
+ * a false negative is only the bug this rule exists to catch arriving a second later.
+ */
+export const COUNTDOWN_OVERRUN_MS = 2000;
+
+export type CountdownOverrunArgs = {
+  status: GameplayStatus;
+  /**
+   * How long, in wall-clock ms, the run has spent in `countdown`.
+   *
+   * **Wall clock, not song time** — and that is the whole point. Song time is exactly what is
+   * stuck in the failure this rule catches: the tick that would advance it is the tick that is not
+   * running. The route measures this from `performance.now()` at the moment the status became
+   * `countdown`, so it grows whether or not the clock does.
+   *
+   * It is compared against the run's own pre-roll length rather than a constant, so the budget is
+   * `countdownEndMs + COUNTDOWN_OVERRUN_MS` of elapsed wall time. Pass `0` for "the run began
+   * playing immediately", which is a chart with no intro.
+   */
+  countdownEndMs: number;
+  /** `performance.now()`-domain ms elapsed since the run entered `countdown`. `NaN` before then. */
+  elapsedMs: number;
+  /** Override for the margin, in ms. Defaults to `COUNTDOWN_OVERRUN_MS`. */
+  overrunMs?: number;
+};
+
+/**
+ * Whether a run has been stuck in `countdown` past its own pre-roll.
+ *
+ * A *pure function of four numbers*, matching `isStalled`'s shape, so it can be pinned by a Node
+ * test without a phone — which matters here more than usual, because the failure it guards against
+ * is one no unit test can otherwise reach (`app/game.tsx` imports Skia, and the stuck state is
+ * produced by a missing callback rather than by a wrong value).
+ *
+ * Only a `countdown` run can overrun. A `playing` run has left the pre-roll; a `paused` one is
+ * deliberately stopped and its wall clock is not evidence about anything; and a `cleared` or
+ * `failed` run has no countdown left to correct. Keeping those out is what stops a run that was
+ * paused for a minute mid-countdown from being "recovered" the instant it resumes.
+ *
+ * `isStalled`'s exclusion of `countdown` is **left exactly as it is**: that is a different
+ * question ("has the audio gone quiet while we are playing?"), and teaching it about the pre-roll
+ * would auto-open a pause menu over a song that has not begun.
+ */
+export function isCountdownOverrun({
+  status,
+  countdownEndMs,
+  elapsedMs,
+  overrunMs = COUNTDOWN_OVERRUN_MS,
+}: CountdownOverrunArgs): boolean {
+  if (status !== 'countdown') return false;
+  if (!Number.isFinite(elapsedMs)) return false;
+  // A non-finite pre-roll has no budget to exceed; `song.ts` derives a finite one, so this is
+  // "the caller gave us nothing to measure against" rather than a claim about the run.
+  if (!Number.isFinite(countdownEndMs)) return false;
+  const budget = Math.max(0, countdownEndMs) + Math.max(0, overrunMs);
+  return elapsedMs > budget;
 }

@@ -1093,14 +1093,21 @@ heaviest node moment (a break's burst is the largest ring in the set, `BURST_RIN
 3. **Read two rows, not one.** `frame rate` is the derived figure and `frames` is the raw count the
    worklet accumulated; a frame rate with no count beside it cannot be told from a stale panel. Note
    both, and note the run's position when you read them.
-4. **Play through all three break sections with the overlay open**, and read the `frame rate` row
+4. **Read the `clock sync · picture vs audio` panel on the same visit.** Three rows matter and they
+   are read together: `renderer lead` is the signed gap between what is drawn and what is judged
+   (positive means the notes are drawn *ahead* of the audio — the direction that makes a note look
+   hittable and refuse to be hit), `peak lead` is the worst of it this session, and `correction` with
+   `moves` is what the reconciliation did about it. The reading is in `docs/gameplay-tuning.md` §7.7:
+   a peak well over `CLOCK_SYNC_TOLERANCE_MS` with zero moves is the one combination that means the
+   fix did not engage on this device, and it is the number to record rather than ignore.
+5. **Play through all three break sections with the overlay open**, and read the `frame rate` row
    after the third. This is the heaviest stretch: a break's burst draws the largest ring, and the
    star path is expanding at the same time.
-5. **Pause, and read the panel once more** before quitting. A paused run freezes `songTime`, so the
+6. **Pause, and read the panel once more** before quitting. A paused run freezes `songTime`, so the
    panel is still and the read is unhurried — which is the read most likely to be accurate.
-6. **Repeat steps 1–5 on Overclock / Expert.** Two charts, because one chart's frame rate is a fact
+7. **Repeat steps 1–6 on Overclock / Expert.** Two charts, because one chart's frame rate is a fact
    about one chart.
-7. **Fill §12.4 with what the panel said**, verbatim and unrounded, and note the date.
+8. **Fill §12.4 with what the panel said**, verbatim and unrounded, and note the date.
 
 If the overlay shows a rate that falls below the pass condition through a break section, the first
 thing to establish is whether the run itself stuttered — the `late input` row and the clock table in
@@ -1125,6 +1132,8 @@ the rule §11 states at its close, applied here.
 | `frame rate` mid-run | NOT MEASURED — device session required | NOT MEASURED — device session required |
 | `frame rate` through the third break | NOT MEASURED — device session required | NOT MEASURED — device session required |
 | `frames` counter at that read | NOT MEASURED — device session required | NOT MEASURED — device session required |
+| `peak lead` (clock sync, §12.3 step 4) | NOT MEASURED — device session required | NOT MEASURED — device session required |
+| `correction` / `moves` at that read | NOT MEASURED — device session required | NOT MEASURED — device session required |
 | Overlay open for the read | NOT MEASURED — device session required | NOT MEASURED — device session required |
 
 Three rules for filling it in, each of which still stands for a future session:

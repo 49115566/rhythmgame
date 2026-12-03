@@ -502,6 +502,78 @@ describe('the frame rate', () => {
   });
 });
 
+/*
+ * The clock sync's evidence — the number the flakiness fix is judged by.
+ *
+ * The gap is **signed** and the sign is the finding: a picture drawn ahead of the audio is the
+ * direction that makes a note look hittable while the judge is not yet inside its window, so it is
+ * recorded as a maximum of the signed value rather than of its magnitude. A picture that lags is
+ * late, not unhittable, and reporting that as a peak would make a harmless direction look like the
+ * defect this exists to detect.
+ */
+describe('the clock sync evidence', () => {
+  test('an untouched session reports no lead and no correction', () => {
+    const diagnostics = new SessionDiagnostics();
+    const { sync } = diagnostics.snapshot();
+    assert.ok(Number.isNaN(sync.leadMs), 'nothing measured yet is NaN, not a zero claiming agreement');
+    assert.equal(sync.peakMs, 0);
+    assert.equal(sync.correctionMs, 0);
+    assert.equal(sync.corrections, 0);
+  });
+
+  test('the lead keeps its sign and the peak is the worst positive reading', () => {
+    const diagnostics = new SessionDiagnostics();
+    diagnostics.observeClockSync(40, 0);
+    diagnostics.observeClockSync(12, 4);
+    diagnostics.observeClockSync(-90, 4); // the picture fell behind: not the defect, not a peak
+
+    const { sync } = diagnostics.snapshot();
+    assert.equal(sync.leadMs, -90, 'the last reading is the current one, sign and all');
+    assert.equal(sync.peakMs, 40, 'the peak is the largest positive lead, not the largest magnitude');
+  });
+
+  test('a negative-only history reports a zero peak rather than a negative one', () => {
+    const diagnostics = new SessionDiagnostics();
+    diagnostics.observeClockSync(-30, -2);
+    diagnostics.observeClockSync(-50, -2);
+    assert.equal(diagnostics.snapshot().sync.peakMs, 0, 'a lagging picture never has a positive peak');
+  });
+
+  test('moves count the beats where the correction changed, and only those', () => {
+    const diagnostics = new SessionDiagnostics();
+    diagnostics.observeClockSync(40, 0);
+    diagnostics.observeClockSync(40, 4); // moved
+    diagnostics.observeClockSync(38, 4); // unchanged
+    diagnostics.observeClockSync(36, 8); // moved
+    diagnostics.observeClockSync(36, 8); // unchanged
+
+    const { sync } = diagnostics.snapshot();
+    assert.equal(sync.correctionMs, 8);
+    assert.equal(sync.corrections, 2, 'a held correction is not a move');
+  });
+
+  test('a non-finite reading is refused rather than poisoning the peak', () => {
+    const diagnostics = new SessionDiagnostics();
+    diagnostics.observeClockSync(25, 0);
+    diagnostics.observeClockSync(Number.NaN, Number.NaN);
+
+    const { sync } = diagnostics.snapshot();
+    assert.equal(sync.leadMs, 25, 'the last good reading survives');
+    assert.equal(sync.peakMs, 25);
+    assert.equal(sync.correctionMs, 0);
+  });
+
+  test('the evidence is session-scoped, like the clock’s own', () => {
+    // A restart begins a new run; the picture-vs-audio story belongs to the device session and a
+    // retry must not erase the number that says whether the defect was present.
+    const diagnostics = new SessionDiagnostics();
+    diagnostics.observeClockSync(50, 8);
+    diagnostics.beginRun();
+    assert.equal(diagnostics.snapshot().sync.peakMs, 50);
+    assert.equal(diagnostics.snapshot().sync.correctionMs, 8);
+  });
+});
+
 describe('the haptics chain', () => {
   test('the three links are counted independently, starting at zero', () => {
     // "Haptics are never felt" can fail at three different places and the code cannot tell which,
