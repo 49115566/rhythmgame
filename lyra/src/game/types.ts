@@ -34,7 +34,7 @@
  */
 
 import type { DifficultyId, NoteType, SkinId, SongId } from '@/assets/types';
-import type { Lane, LaneIndex, Point } from './geometry';
+import type { Lane, LaneId, Point } from './geometry';
 
 export type { DifficultyId, NoteType, SkinId, SongId };
 
@@ -64,25 +64,20 @@ export type Judgement = (typeof JUDGEMENTS)[number];
 /* -------------------------------------------------------------------------- */
 
 /**
- * Which way a slide runs relative to the lane's outward direction.
- * `outward` is the default and `inward` is carried by half of the shipped Expert chart's slides.
- */
-export type SlideDir = 'outward' | 'inward';
-
-/**
- * One authored row change: an instant and how many lanes are live from it — **schema v2**.
+ * One **session** row change: an instant and how many lanes are live from it — the player's own
+ * history, in schema v2's shape.
  *
- * The chart's `rows` timeline is the author's *intent*: `lanesAt(rows, t)` is the live lane set
- * the player is asked to have at `t`, and each note's `lane` is a **local** index into the lanes
- * live at that note's own time (`0 … rowCount − 1`). A player who misses the swipe stays at the
- * count they had, and the notes that would have used the new lane fold onto the nearest open lane
- * on the same side — `lanes.ts#foldLane`, which is pure and total, so two players who miss the
- * same slide get the same chart.
+ * This is no longer part of the chart file. Schema v3 replaced `ChartHeader.rows` with
+ * `ChartHeader.lanes`, an opening lane *set*, so nothing authored is a count any more; what
+ * survives here is the shape the **reducer** records a swipe in (`session.ts`), and the
+ * `{ timeMs, count }` timeline `lanes.ts`'s v2 bridge still reads. A player who misses a swipe
+ * stays at the count they had, and the notes that would have used the new lane fold onto the
+ * nearest open lane on the same side — `lanes.ts#foldLane`, which is pure and total, so two
+ * players who miss the same swipe get the same chart.
  *
- * This is a **schema-v2 chart-file shape, and phase 2's format change removes it** — it is not a
- * lane-model type. Until then it has two lives, which is why it is declared here rather than in a
- * lane module: the session records the player's own history in this same shape, and
- * `lanes.ts#lanesAt(rows, t)` reads an authored timeline through the bridge.
+ * Phase 3 retires this with `rowCount`, when the session resolves against the lane model rather
+ * than a count timeline. Until then it is the session's record and nothing else's: a chart file
+ * carrying a `rows` key is a v2 file the reader names as such rather than a shape it accepts.
  */
 export type RowChange = {
   /** Song time the count applies from, ms. */
@@ -104,8 +99,12 @@ export type RowChange = {
  * song that does not exist should fail `typecheck`, and `parseChart` is what
  * fails a *file* that disagrees with its path.
  *
- * `rows` is schema v2's row timeline — see `RowChange`. It is **required and may be empty**:
- * empty means "the default count (every lane), always", which is every phase-3/4 chart.
+ * `lanes` is the chart's **opening lane set**, as ids — schema v3's replacement for v2's row
+ * timeline. It is **required and must name at least one lane per side**: an author states which
+ * lanes their song opens with even when it never changes, and a missing key is then a typo the
+ * format catches rather than a chart that quietly plays all six. The order it is written in is
+ * not constrained; `parseChart` normalises it to `LANE_ORDER` order so every reader sees one
+ * canonical set.
  */
 export type ChartHeader = {
   schemaVersion: number;
@@ -117,37 +116,34 @@ export type ChartHeader = {
   bpm: number;
   /** Author's global timing nudge in ms, added to every note time at load. */
   offsetMs: number;
-  /** Schema v2: how many lanes are live, over time. Empty means the default count throughout. */
-  rows: RowChange[];
+  /** Schema v3: the lanes open at 0 ms, in `LANE_ORDER` order after parse. */
+  lanes: readonly LaneId[];
 };
 
 /**
  * One authored note, exactly as a chart file carries it.
  *
- * `lane` is a **local** lane index, `0–5`: schema v2's row count makes the number of live lanes a
- * function of time, and a note authors `lane` in the space of the lanes live at its own time
- * (`0 … count − 1`). Because `lanes.ts`'s live set is a *prefix* of `LANE_ORDER`, a local index is
- * also the canonical lane index — so `0–3` keeps exactly the meaning it had before the six-lane
- * layout, and a chart with no row changes is unchanged. Two documented warts, both decided by
- * milestone 3 rather than here:
+ * `lane` is a `LaneId` — schema v3 names a lane rather than indexing the lanes live at its time, so
+ * a note's lane means one physical lane whatever the chart's lane set is doing. Two documented
+ * warts, both decided by the format rather than here:
  *
  * - `lane` stays **required** even for `break` notes, which are drawn at
- *   `PLAYFIELD_CENTRE` and ignore it. A rectangular record keeps phase 4's
- *   validator table simple; the validator is told to exempt break from
- *   lane-validity checking.
- * - `durationMs` is present on holds and only on holds; `slideDir` on slides and
- *   only on slides. Both are optional here because one record covers five note
- *   types — `parseChart` is what enforces the pairing.
+ *   `PLAYFIELD_CENTRE` and ignore it. It must still be an id `LANE_ORDER` knows, but it need not
+ *   appear in the header's `lanes`: a rectangular record keeps the validator's table one row per
+ *   field rather than a per-type field matrix, and the validator exempts break from *membership*.
+ * - the two optional fields are each the second half of a pair: `durationMs` on `hold` and on
+ *   `laneChange`, `toLane` on `laneChange` only. They are optional here because one record covers
+ *   five note types — `parseChart` is what enforces the pairing, in both directions.
  */
 export type ChartNote = {
   /** Hit time on the song's timeline, ms. */
   timeMs: number;
-  lane: LaneIndex;
+  lane: LaneId;
   type: NoteType;
-  /** Hold only: how long contact must be sustained, ms. */
+  /** Hold and laneChange: how long the gesture lasts, ms. */
   durationMs?: number;
-  /** Slide only: which way the swipe runs. `outward` is the default. */
-  slideDir?: SlideDir;
+  /** LaneChange only: the lane the gesture arrives at. Never equal to `lane`. */
+  toLane?: LaneId;
 };
 
 /** A parsed, validated chart: its header plus its notes in time order. */
@@ -162,22 +158,28 @@ export type Chart = ChartHeader & { notes: ChartNote[] };
  * draw and judge — the output of `song.ts` and the input to the renderer and the
  * session reducer.
  *
- * `geometry` holds the resolved `Lane` under a **different key from `lane`** on
- * purpose: `note.lane` is the authored index (`0–5`, in the live set at its time), `note.geometry`
- * is the lane it is actually played on — that lane after `lanes.ts#foldLane` folded it into the
- * lanes the player had. Two fields named `lane` with different types would be a trap, and a note
- * whose slide was missed has one of each.
+ * `geometry` holds the resolved `Lane` under a **different key from `lane`** on purpose:
+ * `note.lane` is the lane the **chart authored**, `note.geometry` is the lane the note is actually
+ * played on — that lane after `lanes.ts#foldLane` folded it into the lanes the player had open. A
+ * note whose lane change the player missed has the authored id in one field and the folded lane in
+ * the other, which is exactly the pair a judgement and a diagnostic need; one field could not carry
+ * both.
+ *
+ * `toLane` is the authored **arrival** lane of a `laneChange`, carried here for the same reason
+ * `lane` is: phase 3 judges the release against it and phase 4 draws the arc between the two.
+ * `geometry` remains the single resolved lane — the fold settles the note, it does not draw the arc.
  */
 export type NoteInstance = {
   /** Index into the chart's `notes`, so a judgement can name its note. */
   index: number;
   /** Hit time on the song's timeline, ms, with the chart offset already applied. */
   timeMs: number;
-  /** Hold only: the time contact must be sustained to, ms. */
+  /** Hold and laneChange: the time the gesture ends, ms. */
   endTimeMs?: number;
-  lane: LaneIndex;
+  lane: LaneId;
   type: NoteType;
-  slideDir?: SlideDir;
+  /** LaneChange only: the authored lane the gesture arrives at. */
+  toLane?: LaneId;
   /** The resolved lane: `from` (spawn point), `to` (hit target). */
   geometry: Lane;
   /** `hitTargetCentre(geometry)` — hoisted so the hot path does no geometry. */
