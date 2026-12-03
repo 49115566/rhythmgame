@@ -311,3 +311,36 @@ export function purchaseActionLabel(
   if (item.price === null) return 'SOLD';
   return formatScore(item.price);
 }
+
+/**
+ * The **shelf's** word for an item, given what the profile already owns.
+ *
+ * A second function rather than a fourth case in {@link purchaseActionLabel}, and the split is the
+ * point: the pop-up's button *offers an action*, so an owned item there must say `Equip`; a Shop
+ * card *states a shelf fact*, and once you own the thing there is nothing left on the shelf to buy.
+ * Sharing one string between the two is what made a bought card read `Equip` and stay pressable —
+ * the reported *"buying something doesn't mark it as sold in the shop menu"*.
+ *
+ * The order is the shelf's own, and it is not the button's order:
+ *
+ * 1. an id not in the catalogue, a `soldOut` card, and an owned card all read `SOLD` — in each case
+ *    the card cannot be bought;
+ * 2. an item with no price (`default`, `mascot`) also reads `SOLD`, because there is no shelf entry
+ *    to buy — unreachable on the Shop today, since neither is on a shelf order;
+ * 3. everything else reads its price, formatted the app's one way.
+ *
+ * `purchaseActionLabel` keeps its own answers, so the two are pinned as a pair in
+ * `economy.test.ts`: immediately after buying Pastel, this one says `SOLD` while that one says
+ * `Equip`.
+ */
+export function shopCardLabel(
+  profile: ProfileState,
+  kind: CosmeticKind,
+  id: ItemId,
+): string {
+  const item = cosmeticFor(id);
+  if (item === null || item.soldOut) return 'SOLD';
+  if (owns(profile, kind, id)) return 'SOLD';
+  if (item.price === null) return 'SOLD';
+  return formatScore(item.price);
+}

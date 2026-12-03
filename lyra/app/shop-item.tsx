@@ -23,11 +23,36 @@
  * of the Shop's coin pills re-render from their one read, with the scroll position untouched
  * (phase-6 plan decision 4, risk 8).
  *
- * The pop-up still needs `canvas` and `scale` to call `menuRect`, so it computes its own metrics
+ * The pop-up still needs the stage arithmetic to call `menuRect`, so it computes its own metrics
  * with `computeStageRect(useWindowDimensions(), useSafeAreaInsets())` — the pure function
  * `DesignStage` itself calls (`@/ui/stageMetrics`, no React Native import) — and centres a
  * **stage-sized** `View` inside a full-window scrim. The flexbox does the centring; a second copy
  * of the letterbox offset arithmetic does not.
+ *
+ * # The card is fitted, and the whole drawing with it
+ *
+ * `modal_card` is 20 % × 40 % of the 1600 × 1000 canvas, so kept literally it covers about a third
+ * of a phone's stage and its 18 px flavour text lands at roughly 7 dp — *"the pop-up to purchase
+ * items is too small"*, which is what this screen was reported for. `menuLayout.ts`'s tables stay
+ * wireframe-true (decision 1), so the enlargement is a derivation on top of them, exactly the one
+ * `DesignStage` performs for every page: `modalFitFor` unions `modalCard` and maps it onto ~92 % of
+ * the stage's shorter side with **one uniform scale**, and every one of the seven rects is converted
+ * against the fitted canvas so the card and its contents keep their exact relative geometry.
+ *
+ * Two halves of that matter and are easy to get wrong separately:
+ *
+ * - the rects are `menuRect(key, fittedCanvas, scale)`, drawn inside a wrapper offset by the fit's
+ *   origin — the same two-step `DesignStage` uses, so a `menuRect` call here still means
+ *   `pct → canvas → stage px`;
+ * - the **type** is `FLAVOR_FONT_PX * drawScale`, because a font size is a design px too. Growing
+ *   the card and leaving the fonts on the unfitted `scale` gives a large modal with tiny text.
+ *
+ * `SHELL_KEYS.skinDetail` stays `undefined`: the pop-up is a modal, not a page, and a *page* fit
+ * would fill the screen and hide the Shop it is a modal of. `screenShell.test.ts` pins both.
+ *
+ * Centring the card on the stage rather than at its wireframe x is a second, recorded deviation: the
+ * spec draws it at `x: 31`, off to the left, because it also draws the Shop behind it at wireframe
+ * positions. The real Shop behind it is fitted too, so the modal has to sit over *that*.
  *
  * # The one layout deviation, and it is recorded rather than silent
  *
@@ -194,6 +219,8 @@ import { KIT_CONTROLS } from '@/telemetry/testKit';
 import { noteControl, type RefusalKind } from '@/telemetry/store';
 import { IconButton, MenuCard, PillButton, Toast } from '@/ui/components';
 import { SKIN_DETAIL_LAYOUT, menuRect, type StageBox } from '@/ui/menuLayout';
+import { DESIGN_CANVAS } from '@/design/canvas';
+import { MODAL_SHELL_INSET, modalFitFor } from '@/ui/screenShell';
 import { computeStageRect } from '@/ui/stageMetrics';
 import { colors, fonts, motion, neon, radii } from '@/ui/theme';
 
@@ -250,7 +277,7 @@ export default function ShopItemRoute() {
   const window = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const metrics = computeStageRect(window, insets);
-  const { canvas, scale } = metrics;
+  const { scale } = metrics;
 
   /*
    * The item id, and nothing else, from the route. Everything the screen draws comes from the
@@ -281,17 +308,45 @@ export default function ShopItemRoute() {
   /** The preview swap's one emphasis: 0 at rest, 1 at the peak of the pulse. */
   const emphasis = useSharedValue(0);
 
-  /** Every wireframe rect, converted once per stage size. Children of the card are re-origined. */
+  /**
+   * Every wireframe rect, converted once per stage size. Children of the card are re-origined.
+   *
+   * # The modal fit, and why it is derived here rather than in `DesignStage`
+   *
+   * This route is not a `DesignStage` (see the header), so it performs the same derivation
+   * `DesignStage`'s shelled branch performs — `canvas → fitted canvas → menuRect` — with
+   * `modalFitFor` instead of `fitFor`. The card is the union's only key, because every other rect
+   * is inside it, so `modalCard` is what grows and the six children stay in registration with it
+   * through the one `local()` re-origin.
+   *
+   * `drawScale` is the number `PillButton`'s `scale` prop and the font sizes need: design px →
+   * screen px **in the fitted space**. Passing the unfitted `scale` alongside fitted rects is the
+   * specific bug this constant exists to prevent — a card twice as big holding type at the old
+   * size, which is a modal that looks zoomed out at its own contents.
+   */
+  const { drawScale, fittedCanvas, fit } = useMemo(() => {
+    const shell = { width: metrics.stageWidth / scale, height: metrics.stageHeight / scale };
+    const modalFit = modalFitFor(SKIN_DETAIL_LAYOUT, ['modalCard'], DESIGN_CANVAS, shell, MODAL_SHELL_INSET);
+    return {
+      fit: modalFit,
+      fittedCanvas: {
+        width: DESIGN_CANVAS.width * modalFit.scale,
+        height: DESIGN_CANVAS.height * modalFit.scale,
+      },
+      drawScale: scale * modalFit.scale,
+    };
+  }, [metrics.stageWidth, metrics.stageHeight, scale]);
+
   const boxes = useMemo(() => {
-    const card = menuRect(SKIN_DETAIL_LAYOUT.modalCard, canvas, scale);
-    const flavor = local(menuRect(SKIN_DETAIL_LAYOUT.flavorText, canvas, scale), card);
-    const price = local(menuRect(SKIN_DETAIL_LAYOUT.priceButton, canvas, scale), card);
+    const card = menuRect(SKIN_DETAIL_LAYOUT.modalCard, fittedCanvas, scale);
+    const flavor = local(menuRect(SKIN_DETAIL_LAYOUT.flavorText, fittedCanvas, scale), card);
+    const price = local(menuRect(SKIN_DETAIL_LAYOUT.priceButton, fittedCanvas, scale), card);
 
     return {
       card,
-      close: local(menuRect(SKIN_DETAIL_LAYOUT.closeButton, canvas, scale), card),
-      preview: local(menuRect(SKIN_DETAIL_LAYOUT.previewImage, canvas, scale), card),
-      name: local(menuRect(SKIN_DETAIL_LAYOUT.skinName, canvas, scale), card),
+      close: local(menuRect(SKIN_DETAIL_LAYOUT.closeButton, fittedCanvas, scale), card),
+      preview: local(menuRect(SKIN_DETAIL_LAYOUT.previewImage, fittedCanvas, scale), card),
+      name: local(menuRect(SKIN_DETAIL_LAYOUT.skinName, fittedCanvas, scale), card),
       /*
        * The one departure — see the header. Top and width are the wireframe's; the height runs to
        * `price_button`'s own top edge, which is 5 % of the canvas rather than 3 %, and is what lets
@@ -299,9 +354,9 @@ export default function ShopItemRoute() {
        */
       flavor: { left: flavor.left, top: flavor.top, width: flavor.width, height: price.top - flavor.top },
       price,
-      previewButton: local(menuRect(SKIN_DETAIL_LAYOUT.previewButton, canvas, scale), card),
+      previewButton: local(menuRect(SKIN_DETAIL_LAYOUT.previewButton, fittedCanvas, scale), card),
     } as const;
-  }, [canvas, scale]);
+  }, [fittedCanvas, scale]);
 
   /* ------------------------------------------------------------------------ */
   /* The hero: the Shop's card preview growing into this pop-up's              */
@@ -329,11 +384,43 @@ export default function ShopItemRoute() {
    * explicitly allows) has none of them, and a malformed one must fall back to no hero rather than
    * animate from `NaN`. `useMemo` keyed on the strings keeps the identity stable across re-renders,
    * so the effect below starts exactly one flight and a store notification cannot restart it.
+   *
+   * # The Shop sends **window** px; the hero layer draws in the fitted wrapper's px
+   *
+   * Two translations, both required, and each is a visible bug when it is missing:
+   *
+   * - the stage is centred in the window by `styles.scrim`'s flexbox, so its own top-left is at
+   *   `(window − stage) / 2`. Without this the flight starts off by the letterbox margin;
+   * - the drawing lives inside the fitted wrapper, which is itself offset by `fit.originX * scale`
+   *   (`fit.originY * scale`) inside the stage. Without this the flight starts `fit.scale` times too
+   *   far from the card it is meant to come from — a new error, and one this fit would otherwise
+   *   introduce.
+   *
+   * What is **not** corrected is the Shop's own origin on the other side of the hand-off: that
+   * screen's `DesignStage` fits its two cards onto the *device-aspect* stage, while this route
+   * computes a 16:10 one, so the two stages are different rectangles. The residual is a small,
+   * static offset at the start of the flight and it is recorded in `docs/wireframe-mapping.md`;
+   * correcting it means carrying the Shop's fit through the route params, which is a larger change
+   * than this fix.
    */
-  const heroSource = useMemo(
-    () => parseHeroRect(params.fromX, params.fromY, params.fromW, params.fromH),
-    [params.fromX, params.fromY, params.fromW, params.fromH],
+  const stageOrigin = useMemo(
+    () => ({
+      left: (metrics.windowWidth - metrics.stageWidth) / 2,
+      top: (metrics.windowHeight - metrics.stageHeight) / 2,
+    }),
+    [metrics.windowWidth, metrics.windowHeight, metrics.stageWidth, metrics.stageHeight],
   );
+
+  const heroSource = useMemo(() => {
+    const rect = parseHeroRect(params.fromX, params.fromY, params.fromW, params.fromH);
+    if (rect === null) return null;
+    return {
+      left: rect.left - stageOrigin.left - fit.originX * scale,
+      top: rect.top - stageOrigin.top - fit.originY * scale,
+      width: rect.width,
+      height: rect.height,
+    };
+  }, [params.fromX, params.fromY, params.fromW, params.fromH, stageOrigin, fit, scale]);
 
   /** `0` at the card's rect, `1` at this pop-up's preview. Starts at 1 when there is no hero. */
   const hero = useSharedValue(heroSource === null ? 1 : 0);
@@ -536,65 +623,86 @@ export default function ShopItemRoute() {
 
   const item = cosmeticFor(itemId);
 
+  /*
+   * The stage-sized centring child, and inside it the **fitted** box the card is drawn in.
+   *
+   * Two nested rectangles, the same pair `DesignStage`'s shelled branch builds: the outer one is
+   * the stage (`menuRect`'s px are measured in it), and the inner one is offset by the fit's own
+   * origin and sized to the fitted canvas. The hero layer is inside the inner box so the flight and
+   * the card it lands on share one coordinate space — a hero left in the outer box would start
+   * `fit.scale` times too far from the card it is supposed to come from.
+   */
   return (
     <View style={styles.scrim}>
-      {/* The stage-sized centring child: `menuRect`'s numbers are stage px, so this is their frame. */}
       <View style={{ width: metrics.stageWidth, height: metrics.stageHeight }}>
-        {item === null ? (
-          <RefusalCard
-            message={purchaseMessage({ kind: 'unknown-item', itemId })}
-            boxes={boxes}
-            scale={scale}
-            onClose={close}
-          />
-        ) : (
-          <>
-            <SkinDetailCard
-              item={item}
-              profile={app.profile}
+        <View
+          style={{
+            position: 'absolute',
+            left: fit.originX * scale,
+            top: fit.originY * scale,
+            width: fittedCanvas.width * scale,
+            height: fittedCanvas.height * scale,
+          }}>
+          {item === null ? (
+            <RefusalCard
+              message={purchaseMessage({ kind: 'unknown-item', itemId })}
               boxes={boxes}
-              scale={scale}
-              image={atlasImage}
-              clock={clock}
-              stillClock={stillClock}
-              emphasis={emphasis}
-              showingInPlay={showingInPlay}
-              heroLanded={heroLanded}
+              drawScale={drawScale}
               onClose={close}
-              onBuy={buy}
-              onTogglePreview={togglePreview}
             />
+          ) : (
+            <>
+              <SkinDetailCard
+                item={item}
+                profile={app.profile}
+                boxes={boxes}
+                drawScale={drawScale}
+                image={atlasImage}
+                clock={clock}
+                stillClock={stillClock}
+                emphasis={emphasis}
+                showingInPlay={showingInPlay}
+                heroLanded={heroLanded}
+                onClose={close}
+                onBuy={buy}
+                onTogglePreview={togglePreview}
+              />
 
-            {/*
-             * The hero layer: the same preview, drawn again at the pop-up's own preview rect while
-             * the flight runs. It is mounted *after* the card so it paints above the card's own
-             * preview, which is what makes the hand-off invisible — the two are the same drawing at
-             * the same rect by the time its opacity reaches zero.
-             *
-             * It is a `View` over the stage with the preview's own size and position, scaled and
-             * translated by the worklet, and it clips its own contents so the art never spills
-             * outside the travelling rectangle.
-             */}
-            {heroLanded ? null : (
-              <Animated.View
-                pointerEvents="none"
-                accessibilityElementsHidden
-                importantForAccessibility="no-hide-descendants"
-                style={[styles.hero, heroTarget, heroStyle]}>
-                <HeroPreview
-                  item={item}
-                  image={atlasImage}
-                  clock={clock}
-                  stillClock={stillClock}
-                  box={{ left: 0, top: 0, width: heroTarget.width, height: heroTarget.height }}
-                />
-              </Animated.View>
-            )}
-          </>
-        )}
+              {/*
+               * The hero layer: the same preview, drawn again at the pop-up's own preview rect while
+               * the flight runs. It is mounted *after* the card so it paints above the card's own
+               * preview, which is what makes the hand-off invisible — the two are the same drawing at
+               * the same rect by the time its opacity reaches zero.
+               *
+               * It is a `View` over the fitted box with the preview's own size and position, scaled
+               * and translated by the worklet, and it clips its own contents so the art never spills
+               * outside the travelling rectangle.
+               */}
+              {heroLanded ? null : (
+                <Animated.View
+                  pointerEvents="none"
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                  style={[styles.hero, heroTarget, heroStyle]}>
+                  <HeroPreview
+                    item={item}
+                    image={atlasImage}
+                    clock={clock}
+                    stillClock={stillClock}
+                    box={{ left: 0, top: 0, width: heroTarget.width, height: heroTarget.height }}
+                  />
+                </Animated.View>
+              )}
+            </>
+          )}
+        </View>
 
-        {/* Bottom-centre inside the stage, so it sits above the letterbox rather than over it. */}
-        <Toast message={toast} onDismiss={dismissToast} scale={scale} testID="shop-item-toast" />
+        {/*
+         * Bottom-centre inside the stage, so it sits above the letterbox rather than over it — and
+         * outside the fitted box, because the toast is not part of the drawing the fit measures. Its
+         * type still takes `drawScale`, the scale the card it announces is drawn at.
+         */}
+        <Toast message={toast} onDismiss={dismissToast} scale={drawScale} testID="shop-item-toast" />
       </View>
     </View>
   );
@@ -675,7 +783,7 @@ function SkinDetailCard({
   item,
   profile,
   boxes,
-  scale,
+  drawScale,
   image,
   clock,
   stillClock,
@@ -689,7 +797,12 @@ function SkinDetailCard({
   item: CosmeticItem;
   profile: ProfileState;
   boxes: CardBoxes;
-  scale: number;
+  /**
+   * Design px → screen px **in the fitted space** (`StageMetrics.scale × fit.scale`), not the bare
+   * stage scale. Named for what it is so the two cannot be confused at a call site: the rects in
+   * `boxes` are already fitted, and every design-px number in this component multiplies this.
+   */
+  drawScale: number;
   image: ReturnType<typeof useNoteSkinImage>;
   clock: SharedValue<number>;
   stillClock: SharedValue<number>;
@@ -717,8 +830,8 @@ function SkinDetailCard({
    * would overflow the box it was given on a small stage, which is the trap `PillButton` names.
    * Each therefore also tracks its own rect, and the smaller of the two wins.
    */
-  const nameFont = Math.max(9, Math.min(SKIN_NAME_FONT_PX * scale, boxes.name.height * 0.62));
-  const flavorFont = Math.max(7, Math.min(FLAVOR_FONT_PX * scale, boxes.flavor.height / 2.8));
+  const nameFont = Math.max(9, Math.min(SKIN_NAME_FONT_PX * drawScale, boxes.name.height * 0.62));
+  const flavorFont = Math.max(7, Math.min(FLAVOR_FONT_PX * drawScale, boxes.flavor.height / 2.8));
 
   /** The one short emphasis: the preview dims a touch and swells as the strip arrives. */
   const emphasisStyle = useAnimatedStyle(() => ({
@@ -729,7 +842,7 @@ function SkinDetailCard({
   return (
     <MenuCard
       rect={boxes.card}
-      cornerRadius={radii.modal * scale}
+      cornerRadius={radii.modal * drawScale}
       texture="grain"
       testID="shop-item-card">
       {/* ------------------------------------------------------------------ */}
@@ -778,7 +891,7 @@ function SkinDetailCard({
         variant={forSale ? 'primary' : 'ghost'}
         glyph="coin"
         rect={boxes.price}
-        scale={scale}
+        scale={drawScale}
         hitSlopVertical={8}
         onPress={onBuy}
         testID="shop-item-price"
@@ -816,18 +929,19 @@ function SkinDetailCard({
 function RefusalCard({
   message,
   boxes,
-  scale,
+  drawScale,
   onClose,
 }: {
   message: string;
   boxes: CardBoxes;
-  scale: number;
+  /** Fitted design px → screen px, for the card's radius — see `SkinDetailCard`'s prop. */
+  drawScale: number;
   onClose: () => void;
 }) {
   return (
     <MenuCard
       rect={boxes.card}
-      cornerRadius={radii.modal * scale}
+      cornerRadius={radii.modal * drawScale}
       texture="grain"
       testID="shop-item-refusal">
       <Text style={[styles.refusalTitle, boxes.name, { fontSize: Math.max(9, boxes.name.height * 0.42) }]}>

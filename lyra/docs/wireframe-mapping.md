@@ -44,8 +44,8 @@ they are what make the rows below readable:
 | Start | `/` | `wireframes/06_start_screen.json` | Three: `[LOGO]` drawn as the wordmark, `tap_to_start` doing two jobs, and the diagnostics strip moved to Home. See below. |
 | Home | `/home` | `wireframes/05_home_menu.json` | Four: an invented Profile sheet, the mascot gate read as "off means the right half is bare", the bolt as a drawn path with its own animated highlight, and the diagnostics strip's arrival. See below. |
 | Song Select | `/select` | `wireframes/04_song_select.json` | Nine: the six real chart levels, arrival on row 0, the derived divider, invented chevron and medallion sizes, a wrapping chevron, `WASHES.cards`, the derived clip box, the refusal card, and text swapping on settle. See below. |
-| Shop | `/shop` | `wireframes/07_shop.json` | Five: the borrowed grid gap and derived card rects, SOLD drawn and inert, content taller than one canvas, the shared price label, and the absent SFX shop. See below. |
-| Skin Detail pop-up | `/shop-item` | `wireframes/08_skin_detail_popup.json` | Three: the flavour box's height, the deep-link `SOLD`, and the pop-up's share of the three-modals-two-mechanisms split. See below. |
+| Shop | `/shop` | `wireframes/07_shop.json` | Seven: the borrowed grid gap and derived card rects, SOLD drawn and inert, content taller than one canvas, the shelf's own price label, a bought card marked sold, the invented way back to Home, and the absent SFX shop. See below. |
+| Skin Detail pop-up | `/shop-item` | `wireframes/08_skin_detail_popup.json` | Four: the flavour box's height, the deep-link `SOLD`, the modal fit with its centring, and the pop-up's share of the three-modals-two-mechanisms split. See below. |
 | Customization | `/customization` | `wireframes/10_customization_menu.json` | Five: the third partner card, the added back affordance, locked rect names not trusted for live state, taller scroll content, and no coin pill. See below. |
 | Settings | `/settings` | `wireframes/09_settings.json` | Five invented rects — export save, clear cache, the haptics row and its value box, the delete dialog — and the coordinate-space consequence they force. See below. |
 | Results | `/results` | `wireframes/02_results_screen.json` | Ten: the `Great` row, the Score and Accuracy rows, GRADE drawn once, the derived row pitch, the stamp as a PNG *or* a word, the bubble's failure line, the cover-cropped jacket, the straight divider, the local arrow glyph, and the refusal card. See below. |
@@ -562,7 +562,7 @@ row 2".
 
 ### Shop — `/shop` → `wireframes/07_shop.json`
 
-**What moved.** Five:
+**What moved.** Seven:
 
 1. **The item cards are derived** from their grid box and the catalogue's shelf order, on a gap
    **borrowed** from `10_customization_menu.json#skins_grid` (cards 9.5 % wide on a 2.5 % pitch).
@@ -570,8 +570,11 @@ row 2".
    **Vesper is the exception:** the sketch's second partner card is SOLD, and the build sells it.
 3. **The content is taller than one canvas**, so the two tab jumps and the two scroll glyphs do
    something visible.
-4. **The price line is `purchaseActionLabel`**, the same function the pop-up's button calls.
-5. **There is no SFX shop.**
+4. **The card's price line is `shopCardLabel`**, the shelf's own word — not the pop-up button's.
+5. **A bought card is marked sold and stops opening**, by folding ownership into the same
+   unavailable branch SOLD uses. It keeps its art: no hatch, no slash.
+6. **A house-shaped way back to Home**, one per card — `07_shop.json` draws no exit at all.
+7. **There is no SFX shop.**
 
 **Why.**
 
@@ -588,8 +591,24 @@ row 2".
   and `52…92`), so the `scroll_down_hint` arrow and the two tabs would point at a gesture that
   moves nothing. The content is the wireframe's composition plus exactly the Partner card's top
   edge, so the maximum scroll puts that card at the viewport's top.
-- The shared label: two functions for one price would be two places for `5000`, `SOLD` or
-  `Equip` to be worded differently.
+- The two labels exist separately because a card and a button say different things. A card states
+  a **shelf fact** — `5,000`, or `SOLD` once there is nothing on the shelf to buy, which includes
+  the case where you own it. The pop-up's button offers an **action** — `5,000`, or `Equip` once
+  you own it, because that is what the press does. One shared string made a bought card read
+  `Equip` and stay pressable: the reported *"buying something doesn't mark it as sold in the shop
+  menu"*. `economy.ts#shopCardLabel` and `#purchaseActionLabel` are the two, and `economy.test.ts`
+  pins them as a pair at the instant after a purchase.
+- A bought card keeps its art and gets no hatch, because the hatch means **"never available"** and
+  the art is what the player just paid for. It is a plain `View` either way, so the two causes of
+  "cannot be bought" share one branch and one shape.
+- **The way back to Home is invented, and the sketch is why it had to be.** `07_shop.json`'s
+  `flows` offer `shop → skin_detail_popup` and `shop → customization_menu` and nothing else, and no
+  element is an exit — so the shipped screen had no way out and locked the player in. One control
+  per card (`settings.tsx`'s two-close precedent) because the screen scrolls and a single control
+  would be off-screen half the time. It is a **house glyph that goes to the house**:
+  `router.replace('/home')` always, never a history pop — the bug `select.tsx` and
+  `customization.tsx` both record. The two rects live on the screen rather than in
+  `menuLayout.ts`, for the same decision-1 reason the card rects do.
 - **Vesper is sold, and that is the one place the catalogue overrides the sketch.** Drawn SOLD
   *and* left unowned, `partner_two` was unreachable from both directions: the Shop refused it
   `sold-out` and Customization could only answer `not-owned`. A creature the player can never have,
@@ -620,27 +639,53 @@ rect is only right when the live `contentOffset.y` is subtracted, so `handleScro
 offset to a **ref** rather than to state: a state write per frame would re-render both cards and
 every preview at 60 Hz while a thumb is down.
 
+**Recorded consequence — the hero still starts a little off, and the fit is not why.** The two
+routes measure different stages: this screen's `DesignStage` fits its two cards onto the
+**device-aspect** stage the phone actually has, while the pop-up computes a **16:10** one with
+`computeStageRect`'s default. The flight is corrected for the letterbox margin and for the modal
+fit's origin (`shop-item.tsx`), which removes the two offsets this pass introduced or exposed; what
+remains is the difference between the two stages' rectangles. Fixing it properly means carrying the
+Shop's fit through the route params, so it is recorded rather than half-corrected.
+
 ### Skin Detail pop-up — `/shop-item` → `wireframes/08_skin_detail_popup.json`
 
-**What moved.** Four:
+**What moved.** Five:
 
-1. **The flavour box grows from 3 % to 5 % tall** (`y: 36 → 41`), keeping the spec's top and
+1. **The card is fitted to the stage**, with its type — the reported *"the pop-up to purchase items
+   is too small"*.
+2. **The flavour box grows from 3 % to 5 % tall** (`y: 36 → 41`), keeping the spec's top and
    width exactly.
-2. **A deep link to a sold-out item renders `SOLD`**, and pressing it answers with the
+3. **A deep link to a sold-out item renders `SOLD`**, and pressing it answers with the
    `sold-out` toast rather than being inert.
-3. **The confirm button equips an item the player owns**, rather than attempting a second
+4. **The confirm button equips an item the player owns**, rather than attempting a second
    purchase. This is a bug fix, recorded because it changes the button's *meaning*, not just its
    action: the label has read `Equip` for an owned item since milestone 2, while the press still
    called `purchaseItem` and answered `already-owned`.
-4. **This pop-up is one of three modals built with two different mechanisms** — see below.
+5. **This pop-up is one of three modals built with two different mechanisms** — see below.
 
 **Why.**
 
+- `modal_card` is 20 % × 40 % of the 1600 × 1000 canvas, so kept literally it covers about a third
+  of a phone's stage and its 18 px flavour text lands near 7 dp — small enough to be reported.
+  The enlargement is `screenShell.ts#modalFitFor`, a **derivation on top of** `SKIN_DETAIL_LAYOUT`
+  rather than an edit to it: **decision 1** keeps every table wireframe-true and
+  `menuLayout.test.ts` audits this one in four directions. It is `fitFor` with a larger inset
+  (`MODAL_SHELL_INSET`, 4 % against the page's 2 %), because a modal has to stay visibly *inside*
+  the screen it covers — the dimmed Shop behind it is the point of the `transparentModal`.
+- The card is **centred on the stage rather than kept at the spec's `x: 31`**. The spec draws it
+  off-centre because it also draws the Shop behind it at wireframe positions; the real Shop behind
+  it is fitted too, so the modal has to sit over *that*. The wireframe's own x would put the card
+  beside its own backdrop.
+- Every rect goes through the fitted canvas and every design px through `drawScale` — the same
+  two-step `DesignStage` performs for a page. Growing the card while leaving the fonts on the
+  unfitted scale is the failure that typechecks and looks like a large modal with tiny text, so
+  `skinDetailScreen.test.ts` pins both halves.
 - `flavor_text`'s rect is 14 % × 3 % = **224 × 30 design px**, and the spec asks for 18 px type
   inside it: one line of roughly 24 characters, against catalogue lines of 55–65. Shrinking the
   font to fit would be the silent resize **decision 1** forbids, so the box keeps the spec's top
   and width and grows its height down to `price_button`'s own top edge — modal space the spec
-  draws nothing in.
+  draws nothing in. **The fit does not fix this and does not claim to**: it is uniform, so every
+  text-to-box ratio is exactly what the wireframe states. That is why the height deviation stays.
 - The `SOLD` deep link is `economy.ts#purchaseActionLabel` testing `price === null` before
   ownership; that is milestone 2's decision about an item with no shelf entry, not this screen's
   to change. Pressing answers with the `sold-out` toast, which is true — the alternative, a button
@@ -661,19 +706,32 @@ every preview at 60 Hz while a thumb is down.
 **What is preserved.**
 
 - **Every one of the seven rects** but `flavor_text`'s height is the spec's own, in
-  `SKIN_DETAIL_LAYOUT`, converted through `menuRect` and re-origined into the card.
-  `skinDetailScreen.test.ts` asserts all seven keys are placed.
+  `SKIN_DETAIL_LAYOUT`. What the fit changes is the **canvas** they are converted against, not the
+  numbers: each is still `pct → canvas → stage px` through `menuRect`, then re-origined into the
+  card. `skinDetailScreen.test.ts` asserts all seven keys are placed, and that each is converted
+  against the fitted canvas.
+- **The uniform scale**: the fit is one `scale`, so the card's 16 dp corners stay round, the
+  art's proportions survive, and every ratio the wireframe states is unchanged.
 - **The transparentModal registration**: `presentation`, `animation: 'fade'`, hidden header and
   `gestureEnabled: false` are pinned inside 400 characters of `name="shop-item"`, and the file
   holds exactly **two** `transparentModal`s — the pop-up and `/pause`.
-- **The name and flavour** are catalogue data and the price line is the shared economy function,
-  so the card and the pop-up cannot word a price two ways.
+- **The name and flavour** are catalogue data and the button's label is `purchaseActionLabel`, the
+  pop-up's own function — distinct from the Shop card's `shopCardLabel` by design, so a bought
+  card says `SOLD` while this button still offers `Equip`.
+- **`SHELL_KEYS.skinDetail` stays undefined.** The pop-up is not a page and must not take the page
+  fit; `screenShell.test.ts` pins both the absence and the modal fit's arithmetic.
 
 **Recorded consequence — the hero starts from a rect only the Shop can measure.** Milestone 12's
 hand-off passes the pressed card's preview rect as `fromX`/`fromY`/`fromW`/`fromH`. A deep link has
 none of them, and a malformed one parses to `NaN`; either way `parseHeroRect` returns `null` and
 the pop-up simply renders, with no flight. The alternative — animating from a garbage rect —
 would send the preview to an undefined place, which looks like a crash rather than a transition.
+
+**Recorded consequence — the fit made the hero's coordinate spaces explicit.** The flight now
+subtracts the stage's own centring offset in the window and the fitted wrapper's origin, which the
+old code did neither of; without both it would start `fit.scale` times too far from the card. A
+residual offset remains because the Shop fits onto the device-aspect stage while this route
+computes 16:10 — see the note at the end of the Shop section.
 
 ### Customization — `/customization` → `wireframes/10_customization_menu.json`
 
@@ -1197,8 +1255,13 @@ the rect, which is a bigger deviation than this report asked for. `screenShell.t
 asserts the handling, so a later change that starts drawing the hint inside the card fails there with
 the reason attached rather than silently.
 
-**Recorded consequence — the Skin Detail pop-up keeps its modal rect.** It is deliberately the one
-menu table with no shell: a modal that filled the screen would hide the screen it is a modal *of*.
+**Recorded consequence — the Skin Detail pop-up is the one menu table with no *page* shell.** It
+asks for `modalFitFor` instead, so its card grows to a legible size while the dimmed Shop stays
+visible at the edges: a page fit would fill the screen and hide the screen the modal is a modal
+*of*. The distinction is the point, not an omission — `SHELL_KEYS.skinDetail` stays `undefined`
+and `screenShell.test.ts` asserts both halves, so "the pop-up is not in this table" reads as a
+decision rather than as a forgotten row. The pop-up's own section records the fit, its centring and
+the residual hero offset it made explicit.
 
 ---
 

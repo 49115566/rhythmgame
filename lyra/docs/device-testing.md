@@ -1563,18 +1563,33 @@ fresh state from §13.2 is what makes them reachable.
 4. **Press the price button a second time.** The label has changed (`purchaseActionLabel`) and pressing it
    equips the item — the bug-fix pass made the `Equip` label do what it says, writing `profile.equipped`
    through `equipItem`. If the label still reads `Equip` and nothing changes, that fix has regressed.
-5. **Insufficient coins.** The balance is now 5,123 (10,123 − 5,000) and `Pip` costs 10,000. Open `Pip` and
+5. **The pop-up is big enough to read.** Open any for-sale item and read its name, flavour and price
+   at arm's length. The card fills most of the screen's short side and the type is the spec's 26 px and
+   18 px **scaled with the card**, not the small card with small type this build used to draw. The
+   dimmed Shop must still be visible at the edges — if the modal fills the screen, the fit has been
+   applied as a *page* fit instead of a modal one.
+6. **Insufficient coins.** The balance is now 5,123 (10,123 − 5,000) and `Pip` costs 10,000. Open `Pip` and
    press buy. The refusal is `insufficient`, and the copy is **exactly** what the build produces rather
    than a paraphrase: "Not enough coins: need 10,000 · you have 5,123." Record the numbers you actually
    see — if the coffee earlier in the walk cost coins, yours will differ, and the shape of the sentence is
    the assertion, not the figures.
-6. **The pop-up's back path** returns to `/shop` (`router.replace`, so a failed deep link with no item also
+7. **Close the pop-up and read the card you just bought.** Back on `/shop`, the card for `pastel` reads
+   **`SOLD`** where it read its price, and **pressing it does nothing** — it is a plain `View` with no
+   handler, the same shape the sold-out card has. Its art is **not** hatched or slashed: the hatch means
+   "never available", and this one is the thing you just paid for. A bought partner's preview keeps
+   idling for the same reason.
+8. **Get out of the Shop.** Each card carries a house glyph in its top-right corner. Press the one on
+   the card you are looking at: it goes to `/home`. Press it again from the other card: also `/home`.
+   Neither should behave like a back button, and neither should leave you on the Shop — the screen
+   used to have no exit at all.
+9. **The pop-up's back path** returns to `/shop` (`router.replace`, so a failed deep link with no item also
    lands on the shop rather than a blank).
 
 **Pass condition.** The sold-out card is drawn hatched and crossed and does not open; a purchase chimes,
 deducts and toasts; pressing `Equip` actually equips and the change is visible in Customization; the
-10,000 partner is refused `insufficient` with the message quoting both numbers; the pop-up always returns
-to `/shop`.
+10,000 partner is refused `insufficient` with the message quoting both numbers; the pop-up is legible at
+arm's length with the Shop still dimmed behind it; a bought card reads `SOLD` without a hatch and does
+not open; both house controls reach `/home`; the pop-up always returns to `/shop`.
 
 **If it fails.** A refusal with no toast is `purchaseMessage`'s switch; a sold-out card that opens is the
 `View`-not-`Pressable` rule in `app/shop.tsx`'s header. Phase 9's milestone 7 confirmed no code was needed
