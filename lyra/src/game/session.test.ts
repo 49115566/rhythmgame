@@ -227,6 +227,71 @@ describe('the transition table', () => {
   });
 });
 
+/*
+ * The windowed scan, and the early break in `advanceTo`, must change **cost** and not outcome.
+ *
+ * Both are narrowing passes over a chart that is time-ordered (`chart.ts` refuses a chart whose
+ * times are not strictly increasing). The risk they carry is silent: a scan that stops too early,
+ * or a window that is too tight, drops a legal claim or lets an expired note sit unjudged — and
+ * neither shows up as a crash, only as a run that scores strangely.
+ */
+describe('narrowing the scans changes no outcome', () => {
+  /** A chart long enough that windowing is a real narrow, spaced like a dense tier. */
+  const DENSE = Array.from({ length: 200 }, (_, index) => note(index, { timeMs: 1000 + index * 90 }));
+
+  test('every note in a long chart is claimable at its own instant', () => {
+    let state = playTo(session({ notes: DENSE }), 0);
+    assert.equal(state.status, 'playing');
+
+    // Walk the first stretch in order, tapping each note at its own time. With a 90 ms spacing
+    // and a `bad + grace` of 280 ms several notes sit inside one window, so this also exercises
+    // nearest-first within the narrowed list.
+    for (const target of DENSE.slice(0, 25)) {
+      state = playTo(state, target.timeMs);
+      state = input(state, tap(target.target, target.timeMs));
+      assert.equal(state.judgements[target.index], 'perfect', `note ${target.index} claimed at its own instant`);
+    }
+
+    assert.equal(judgedCount(state), 25);
+  });
+
+  test('a partly judged chart still auto-misses every note it reaches', () => {
+    // Note 0 is tapped; notes 1..3 are never touched and are well past their windows.
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+    state = input(state, tap(FOUR_TAPS[0].target, FOUR_TAPS[0].timeMs));
+    assert.equal(state.judgements[0], 'perfect');
+
+    state = playTo(state, 4000);
+    assert.deepEqual(
+      [0, 1, 2, 3].map(index => state.judgements[index]),
+      ['perfect', 'miss', 'miss', 'miss'],
+      'the early break must not stop at the judged note and leave the rest pending',
+    );
+    assert.equal(state.status, 'cleared');
+  });
+
+  test('a hold’s tail resolves even with later notes still pending', () => {
+    /*
+     * The tail pass is separate from the expiry pass precisely because a hold's tail is due at its
+     * `endTimeMs`, which can be far past its head — and past several later notes. The expiry scan
+     * stops at the first unexpired note, so a tail reachable only through that scan would be lost.
+     */
+    const hold = note(0, { type: 'hold', lane: 0, timeMs: 1000, durationMs: 1200 });
+    const later = [note(1, { timeMs: 1400 }), note(2, { timeMs: 1800 })];
+    let state = playTo(session({ notes: [hold, ...later] }), 0);
+
+    state = input(state, down(hold.target, hold.timeMs));
+    state = playTo(state, 1400);
+    assert.equal(state.judgements[0], undefined, 'the hold is still open at 1400');
+
+    // 2200 is the tail. Notes 1 and 2 are expired by now; the hold must resolve as well.
+    state = playTo(state, 2300);
+    assert.equal(state.judgements[0], 'perfect', 'contact kept to the tail keeps the head’s tier');
+    assert.equal(state.judgements[1], 'miss');
+    assert.equal(state.judgements[2], 'miss');
+  });
+});
+
 describe('advanceTo is idempotent', () => {
   test('a repeated song time returns the identical state, so a doubled frame cannot double-judge', () => {
     let state = playTo(session({ notes: FOUR_TAPS }), 0);

@@ -625,11 +625,74 @@ function clear(state: GameplayState, wallClockMs: number | undefined): GameplayS
 /* Input                                                                      */
 /* -------------------------------------------------------------------------- */
 
-/** Notes that can still be claimed: not judged, and not currently held open. */
-function pendingNotes(state: GameplayState): NoteInstance[] {
-  return state.notes.filter(
+/**
+ * The claimable subset of an already-narrowed note list: not judged, and not currently held open.
+ *
+ * Takes the list rather than reading `state.notes` so the input path can filter the few notes
+ * inside its claim window (`notesInClaimWindow`) without spreading the whole state to pretend they
+ * are the whole chart — that spread was itself a per-pointer-sample allocation on the path this
+ * work exists to shorten.
+ */
+function pendingAmong(state: GameplayState, notes: readonly NoteInstance[]): NoteInstance[] {
+  return notes.filter(
     note => state.judgements[note.index] === undefined && state.openHolds[note.index] === undefined,
   );
+}
+
+/**
+ * The notes whose claim window could contain `inputTimeMs` — the input path's windowed scan.
+ *
+ * `input()` used to build a `Set` from every judgement in the run and filter the **whole chart**
+ * on every pointer sample. A flick's `move` stream arrives at ~100 Hz, so on Neon Skyline Expert
+ * that was ~200 notes visited and a 200-entry `Set` allocated a hundred times a second — on the
+ * one path whose latency the player actually feels. This returns the handful of notes that could
+ * possibly be claimed instead, so the work is bounded by the window rather than by the song.
+ *
+ * # Why a binary search is sound here
+ *
+ * `state.notes` is in strictly increasing `timeMs` order: `chart.ts` refuses a chart that is not,
+ * and the row fold (`rows.ts#notesForRowHistory`) re-lanes a note without reordering or
+ * renumbering it. So both edges can be found by bisection, and the result is exactly "every note
+ * whose hit time is within `bad + grace` of the sample".
+ *
+ * # The span is deliberately the widest one in play
+ *
+ * `claimNote` defaults its grace to `MISS_GRACE_MS` while expiry uses `config.missGraceMs`, and a
+ * caller may one day set them apart. Taking the larger keeps this a **superset** of what
+ * `claimNote` would accept, so windowing can narrow the work but can never change a claim —
+ * which is the only property that matters here.
+ */
+function notesInClaimWindow(state: GameplayState, inputTimeMs: number): readonly NoteInstance[] {
+  const notes = state.notes;
+  if (notes.length === 0 || !Number.isFinite(inputTimeMs)) return notes;
+
+  const span = state.config.windows.bad + Math.max(MISS_GRACE_MS, state.config.missGraceMs);
+  const from = inputTimeMs - span;
+  const to = inputTimeMs + span;
+
+  /** First index whose `timeMs` is `>= bound`. */
+  const lowerBound = (bound: number): number => {
+    let lo = 0;
+    let hi = notes.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (notes[mid].timeMs < bound) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+
+  const start = lowerBound(from);
+  // `to + 1` would be wrong for fractional times; bisect the inclusive upper edge instead.
+  let lo = start;
+  let hi = notes.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (notes[mid].timeMs <= to) lo = mid + 1;
+    else hi = mid;
+  }
+
+  return start === 0 && lo === notes.length ? notes : notes.slice(start, lo);
 }
 
 /**
@@ -674,10 +737,21 @@ export function input(state: GameplayState, sample: PointerSample, wallClockMs?:
   // Already holding something: this pointer's job is to keep contact, not to judge.
   if (withTrail.holdPointers[sample.pointerId] !== undefined) return withTrail;
 
+  /*
+   * Only the notes that could possibly be claimed at this instant are offered to `claimNote`.
+   *
+   * This used to build a `Set` of every judgement in the run and filter the whole chart — on the
+   * `move` stream of a flick that is ~100 times a second over ~200 notes, with a fresh Set each
+   * time. `notesInClaimWindow` bisects the (time-ordered) note list instead, so the cost is the
+   * few notes inside `bad + grace` rather than the length of the song. `claimed` still carries the
+   * one-claim-per-note guarantee for the notes in range; a note outside the window could not have
+   * been claimed anyway, which is why narrowing here cannot change an outcome.
+   */
+  const inWindow = notesInClaimWindow(withTrail, sample.timeMs);
   const judged = new Set(Object.keys(withTrail.judgements).map(Number));
   for (const index of Object.keys(withTrail.openHolds)) judged.add(Number(index));
 
-  const { claimed } = claimNote(pendingNotes(withTrail), sample, trail, {
+  const { claimed } = claimNote(pendingAmong(withTrail, inWindow), sample, trail, {
     windows: withTrail.config.windows,
     breakSection: withTrail.config.breakSection,
     claimed: judged,
@@ -781,7 +855,7 @@ function rowSwipe(state: GameplayState, sample: PointerSample): GameplayState {
  *
  * # How "already Missed" is detected, and why it is not `claimNote`'s rejection list
  *
- * `pendingNotes` filters judged notes out, so a note the clock auto-missed never reaches
+ * `pendingAmong` filters judged notes out, so a note the clock auto-missed never reaches
  * `claimNote` and can never produce an `already-claimed` rejection. The only way to see
  * it is to ask the state directly: **for each note already judged `miss`, could this
  * input's own instant have claimed it if it had arrived on time?** If yes, the input was
@@ -803,13 +877,13 @@ function lateInputArrivals(state: GameplayState, sample: PointerSample): number 
   const { windows } = state.config;
 
   /*
-   * All three tests a claim needs, in `claimNote`'s own order and with its own rules: the
-   * instant is inside the window (plus the grace), the finger is inside the touch radius,
-   * and — for a break — the song is inside the break section. Without the radius test any
-   * press anywhere on the screen shortly after a miss would be counted as a late input to
-   * it, and the number would grow with how much the player's hands wandered.
+   * Scanned over the claim window rather than the whole chart, for the same reason `input()`
+   * windows its claim: an input far from every note in time cannot be a late arrival to one, and
+   * this runs on every press. The window is `bad + grace` around the sample, which is exactly
+   * `isWithinWindow`'s test below — so the narrowing is a subset of the same predicate and the
+   * count cannot change.
    */
-  for (const note of state.notes) {
+  for (const note of notesInClaimWindow(state, sample.timeMs)) {
     if (state.judgements[note.index] !== 'miss') continue;
     if (!isWithinWindow(note.timeMs, sample.timeMs, windows, state.config.missGraceMs)) continue;
     if (pointDistance(sample.point, note.target) > hitRadiusPxFor(note.type)) continue;
@@ -931,21 +1005,43 @@ export function advanceTo(
     | { at: number; kind: 'expiry'; note: NoteInstance };
 
   const due: Due[] = [];
+
+  /*
+   * Open holds first — at most as many as there are fingers, and usually zero.
+   *
+   * They cannot be found by the expiry scan below: a hold's tail is due at its `endTimeMs`, which
+   * can be well past its head's time, so it is not reachable by walking forward until a note stops
+   * being expired. The scan is over `notes` rather than over `Object.keys(openHolds)` on purpose —
+   * that would index `notes` by note index and silently assume the indices are dense from zero,
+   * which nothing in this module promises. It is O(n), but it is **skipped entirely** on the
+   * common frame, because a run has no open holds unless a finger is down.
+   */
+  if (Object.keys(next.openHolds).length > 0) {
+    for (const note of next.notes) {
+      if (next.openHolds[note.index] === undefined) continue;
+      if (note.endTimeMs === undefined) continue;
+      if (time >= note.endTimeMs) due.push({ at: note.endTimeMs, kind: 'tail', note });
+    }
+  }
+
+  /*
+   * Expiries, with an **early break** rather than a whole-chart scan.
+   *
+   * `isExpired` is monotone in the note's time, and note times increase with index, so the first
+   * note that has *not* expired ends the search: every later note is even further in the future.
+   * That turns the common frame — nothing due — into one cheap lookup per note plus a single
+   * failed comparison, and allocates nothing at all. The old code walked all ~200 notes twice and
+   * `.every()`/`.reduce()`d them again on every frame.
+   */
   for (const note of next.notes) {
-    const open = next.openHolds[note.index];
-    if (open && note.endTimeMs !== undefined && time >= note.endTimeMs) {
-      due.push({ at: note.endTimeMs, kind: 'tail', note });
-      continue;
-    }
-    if (open) continue;
+    if (next.openHolds[note.index] !== undefined) continue;
     if (next.judgements[note.index] !== undefined) continue;
-    if (isExpired(note, time, next.config.windows, next.config.missGraceMs)) {
-      due.push({
-        at: note.timeMs + next.config.windows.bad + next.config.missGraceMs,
-        kind: 'expiry',
-        note,
-      });
-    }
+    if (!isExpired(note, time, next.config.windows, next.config.missGraceMs)) break;
+    due.push({
+      at: note.timeMs + next.config.windows.bad + next.config.missGraceMs,
+      kind: 'expiry',
+      note,
+    });
   }
 
   due.sort((a, b) => a.at - b.at || a.note.index - b.note.index);
