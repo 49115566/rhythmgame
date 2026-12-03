@@ -73,6 +73,8 @@ import { applyHealth, initialHealth } from './health';
 import {
   LANE_ORDER,
   REFERENCE_LAYOUT,
+  hitTargetCentre,
+  laneById,
   type Lane,
   type LaneId,
   type LaneIndex,
@@ -84,6 +86,7 @@ import {
   expiryMsFor,
   isWithinWindow,
   judgementFor,
+  laneChangeRelease,
   type BreakWindow,
   type PointerSample,
   type PointerTrail,
@@ -112,6 +115,7 @@ import {
   laneModelFrom,
   laneSetOf,
   laneStatesAt,
+  markPerformed,
   refoldChange,
   resolveSpawnLanes,
   type LaneChangeSpec,
@@ -128,22 +132,38 @@ export type GameplayStatus = 'countdown' | 'playing' | 'cleared' | 'failed' | 'p
 /**
  * One judged note's timing, recorded for the diagnostics overlay — phase 3, milestone 8.
  *
- * `deltaMs = inputTimeMs − note.timeMs`, so it is **signed**: negative is early, positive
- * is late. The sign is the whole point. A distribution of `|Δ|` says how wide the scatter
- * is; the *mean* of the signed values says which way the player is biased, and those are
- * different findings with different fixes (phase-3 plan decision 2: a systematic sign is
- * output latency — the Offset setting — while a wide spread is jitter).
+ * Negative is early, positive is late, and the sign is the whole point. A distribution of `|Δ|`
+ * says how wide the scatter is; the *mean* of the signed values says which way the player is
+ * biased, and those are different findings with different fixes (phase-3 plan decision 2: a
+ * systematic sign is output latency — the Offset setting — while a wide spread is jitter).
  *
- * A note the clock auto-missed contributes nothing here: there was no input, so inventing
- * a delta for it would drag the mean toward "early" by exactly the amount the player
- * never played. That is why `resolveNote` takes the input's instant as an optional
- * argument and why this is `undefined` after an auto-miss.
+ * # The anchor is per type, because the instant a note is judged at is per type
+ *
+ * `deltaMs = inputTimeMs − anchorMs`, where the anchor is the instant the judgement is *about*:
+ *
+ * - a **tap** — its head, `note.timeMs` (the note's only instant);
+ * - a **hold** — its head's press instant, even though the verdict lands at the tail: the tail is
+ *   a time, not an input, and scoring a hold at its tail would make every hold read uniformly
+ *   early (see `releaseAt`);
+ * - a **lane change** — its **authored end**, `note.endTimeMs`, because that is the instant the
+ *   release is graded against (`judgement.ts#laneChangeRelease`) and therefore the only anchor
+ *   whose sign means "released early / late".
+ *
+ * A caller that wants "how is the player timed" must not mix an arc's release delta with a tap's
+ * head delta as though they were the same measurement — they are the same *unit*, and that is all
+ * the overlay needs to plot them side by side. This is why the field is `deltaMs` and not
+ * `headDeltaMs`: what it is measured from is recorded here, once, per type.
+ *
+ * A note the clock auto-missed contributes nothing here: there was no input, so inventing a delta
+ * for it would drag the mean toward "early" by exactly the amount the player never played. That is
+ * why `resolveNote` takes the input's instant as an option and why this is `undefined` after an
+ * auto-miss.
  */
 export type JudgedTiming = {
   readonly noteIndex: number;
   readonly type: NoteType;
   readonly judgement: Judgement;
-  /** Signed: `inputTimeMs − note.timeMs`. Negative is early. */
+  /** Signed: `inputTimeMs − anchorMs` (tap head, hold press, arc authored end). Negative is early. */
   readonly deltaMs: number;
 };
 
@@ -211,6 +231,30 @@ export type OpenHold = {
 };
 
 /**
+ * A lane change whose head has been claimed and whose release is still to come.
+ *
+ * Contrast `OpenHold`, which carries a `headJudgement`: **an arc's press earns no judgement**
+ * (§5), so there is no head tier to keep. The press only opens the note — it is the release that
+ * `judgement.ts#laneChangeRelease` grades, against the note's authored end, and nothing before it
+ * scores anything.
+ *
+ * `pointerId` is the whole of the ownership rule: only the finger that pressed the head may
+ * release it, and a finger with an open arc claims nothing else on the way across (the same rule
+ * `holdPointers` imposes on a held finger, and load-bearing here because a drag from one target to
+ * another crosses the targets of whatever else is landing along the way).
+ *
+ * `pressTimeMs` is recorded rather than judged: it is what lets the diagnostics and a later
+ * milestone tell "released after a real drag" from "pressed and lifted in one spot" without
+ * re-deriving the trail, and it is the honest record of when the gesture began.
+ */
+export type OpenLaneChange = {
+  /** The pointer that pressed the head. Only that pointer's release can judge the arc. */
+  pointerId: number;
+  /** When the press landed, song ms. Carries no verdict — see the type's comment. */
+  pressTimeMs: number;
+};
+
+/**
  * One run, immutably.
  *
  * `judgements` is keyed by `NoteInstance.index` rather than held as an array: a note is
@@ -231,6 +275,22 @@ export type GameplayState = {
   readonly health: number;
   /** Holds open at this instant, by note index. */
   readonly openHolds: Readonly<Record<number, OpenHold>>;
+  /**
+   * Lane changes pressed and not yet released, by note index — the arc's open gesture.
+   *
+   * Keyed by note index like `openHolds`, not by pointer: the arc belongs to the note, and the
+   * pointer that may judge it is recorded inside. A claimed `laneChange` opens here instead of
+   * resolving, and three things close it:
+   *
+   * - an `up` from the pointer that owns it — judged by `releasePointer` against the authored end;
+   * - `pause` — settled as a Miss, because a pause is not a release (§4.5);
+   * - `fail` — dropped with the open holds, because the run is over and there is no release left.
+   *
+   * **Such an arc is never auto-missed while it is open** (D8): a lane change is judged at its
+   * authored end, up to two bars after its head, so `advanceTo`'s expiry scan skips a note with an
+   * open arc and anchors the expiry of the rest on each note's own type.
+   */
+  readonly openLaneChanges: Readonly<Record<number, OpenLaneChange>>;
   /** Pointer identity: `pointerId` → the note index it is holding. */
   readonly holdPointers: Readonly<Record<number, number>>;
   /**
@@ -380,6 +440,7 @@ export function start(init: SessionInit): GameplayState {
     maxCombo: 0,
     health: initialHealth(),
     openHolds: {},
+    openLaneChanges: {},
     holdPointers: {},
     claimedPointers: {},
     trails: {},
@@ -422,8 +483,7 @@ function plannedArcs(notes: readonly NoteInstance[]): PlannedArc[] {
 }
 
 /**
- * Resolve the authored notes against the lane model — the session's one call into `lanes.ts`, and
- * the seam milestone 3's re-resolve goes through.
+ * Resolve the authored notes against the lane model — a fresh run's one pass through `lanes.ts`.
  *
  * Two folds, in D5's order:
  *
@@ -440,7 +500,8 @@ function plannedArcs(notes: readonly NoteInstance[]): PlannedArc[] {
  *
  * Cost: `resolveSpawnLanes` calls `routableLanesAt` per note and `refoldChange` derives the model per
  * arc, so one resolution is O(notes × arcs²). That is fine once per run (1–4 arcs, ~200 notes) and
- * it is not a per-frame path.
+ * it is not a per-frame path; `reResolveFrom` below is the one that runs mid-run, and it pays this
+ * cost at most a handful of times (see its comment).
  */
 function resolveNotes(
   config: SessionConfig,
@@ -460,18 +521,99 @@ function resolveNotes(
     config.centre,
   );
 
-  if (arcs.length === 0) return resolved;
-
-  const endLanes = new Map<number, LaneId>();
-  for (const arc of arcs) {
-    endLanes.set(arc.index, refoldChange(arc.spec, model, config.lanes).spec.toLane);
-  }
+  const endLanes = endLanesFor(config, model, arcs);
 
   return resolved.map(note => {
     const endLane = endLanes.get(note.index);
     // The index is the arc's own, so this cannot miss; a note that names no arc keeps its `toLane`.
     return endLane === undefined ? note : { ...note, toLane: endLane };
   });
+}
+
+/**
+ * Each planned arc's **effective end lane**, by note index — §4.6's refold of every arc in the model.
+ *
+ * Factored out of `resolveNotes` because both resolvers need it and only one of them resolves every
+ * note: a re-resolve must write the *current* end lane onto the arcs it re-resolves, and neither
+ * resolver may see an end lane computed from a model of a different vintage.
+ */
+function endLanesFor(
+  config: SessionConfig,
+  model: LaneModel,
+  arcs: readonly PlannedArc[],
+): Map<number, LaneId> {
+  const endLanes = new Map<number, LaneId>();
+  for (const arc of arcs) {
+    endLanes.set(arc.index, refoldChange(arc.spec, model, config.lanes).spec.toLane);
+  }
+  return endLanes;
+}
+
+/**
+ * Re-resolve the notes that have **not yet spawned**, and pin every note that has — D7.
+ *
+ * A note's lane is decided at its spawn instant (§4.4): `note.timeMs − travelMs`. Once that instant
+ * is past, the note is in flight, drawn on a lane, and — if it has already been judged — judged
+ * against that lane's target. So a settlement that arrives later must not move it. That is the whole
+ * of D6's "a late-but-in-window release needs no retroactive repair": `lanes.ts` accumulates
+ * `performed ∧ settledMs <= t`, so recording `performed` late makes the lane have been open or
+ * closed *since its authored end* with no mutation of history — and pinning is what keeps the notes
+ * that spawned in the gap consistent with the picture the player saw.
+ *
+ * # The predicate is the run's clock, not the sample's
+ *
+ * `spawned = note.timeMs − travelMs <= state.songTimeMs`. A touch can carry a timestamp ahead of the
+ * last frame the reducer saw (the JS thread delivers samples between ticks), and asking the *sample*
+ * would re-resolve a note that the last drawn frame had already put in flight — a note that jumped
+ * lanes under a finger that never moved. The settle-crossing frame in `advanceTo` then does the rest,
+ * which is the only other place a note's routing can change.
+ *
+ * # Cost
+ *
+ * One `resolveSpawnLanes` over the not-yet-spawned suffix plus one `refoldChange` per arc, called
+ * only when a `performed` flag actually changed (on a release, and on the frame that crosses a
+ * performed arc's settle). That is a handful of times a run, not a frame. Allocating the suffix is
+ * the same array the resolver returns, so the copy-through is one `map`.
+ */
+function reResolveFrom(state: GameplayState): GameplayState {
+  const config = state.config;
+  const arcs = plannedArcs(config.notes);
+  // No arc can have flipped, so no routing can have changed: nothing to recompute.
+  if (arcs.length === 0) return state;
+
+  /*
+   * The already-spawned prefix is copied through **by reference** — the note objects are immutable
+   * and already resolved, so re-resolving them would be the bug this function exists to prevent.
+   * Only the tail is handed to the resolver. The boundary is found by bisection over the
+   * time-ordered note list (`chart.ts` guarantees the order and a resolve never reorders), so the
+   * cost is the suffix rather than the song.
+   */
+  const travelMs = config.travelMs;
+  const notes = state.notes;
+  let lo = 0;
+  let hi = notes.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (notes[mid].timeMs - travelMs <= state.songTimeMs) lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo === notes.length) return state;
+
+  const resolved = resolveSpawnLanes(
+    state.laneModel,
+    notes.slice(lo) as readonly RelaneableNote[],
+    travelMs,
+    config.lanes,
+    config.centre,
+  );
+  const endLanes = endLanesFor(config, state.laneModel, arcs);
+
+  const tail = resolved.map(note => {
+    const endLane = endLanes.get(note.index);
+    return endLane === undefined ? note : { ...note, toLane: endLane };
+  });
+
+  return { ...state, notes: [...notes.slice(0, lo), ...tail] };
 }
 
 /** A zeroed tally, walked from `JUDGEMENTS` so a tier cannot be missed. */
@@ -520,6 +662,17 @@ export function restart(state: GameplayState): GameplayState {
  * its floor fails. In that case `failed` stands and this returns it rather than a paused
  * run — a failure is not something a pause can undo.
  *
+ * # An open lane change is settled as a Miss, because a pause is not a release
+ *
+ * The same argument, one step harder. An arc's *only* judgement is its release (§4.5), so there is
+ * no head tier to keep: the pause is the end of the gesture and the gesture earned nothing. So it
+ * is resolved as a Miss — `performed` never flips, the lane never settles, and the notes already
+ * routed without it are exactly what `lanes.ts` says a missed arc leaves behind (it adds and
+ * removes nothing). No `inputTimeMs` is passed either, unlike the hold's press anchor: a hold at
+ * least had a real press at a real instant, while an arc's press is deliberately unjudged, and a
+ * delta invented at the pause instant would put a number in the timing histogram that no
+ * measurement produced.
+ *
  * **`claimedPointers` is cleared with them**, for the same physical reason: a pause ends the
  * contact that carried it. Keeping the record across a pause would let a resumed finger inherit
  * "this press is already spent on a note" from before the menu.
@@ -533,6 +686,14 @@ export function pause(state: GameplayState): GameplayState {
     if (hold === undefined) continue;
     settled = releaseAt(settled, note, hold, settled.songTimeMs);
   }
+
+  for (const note of settled.notes) {
+    if (settled.openLaneChanges[note.index] === undefined) continue;
+    const openLaneChanges = { ...settled.openLaneChanges };
+    delete openLaneChanges[note.index];
+    // No `inputTimeMs`: nothing the player did produced this verdict — see the comment above.
+    settled = resolveNote({ ...settled, openLaneChanges }, note, 'miss', undefined);
+  }
   if (settled.status === 'failed') return settled;
 
   return { ...settled, status: 'paused', claimedPointers: {} };
@@ -540,7 +701,7 @@ export function pause(state: GameplayState): GameplayState {
 
 /**
  * Resolve one open hold as released at `releaseTimeMs` — the early-release rule, factored
- * out so `releaseHold` and `pause` cannot spell the three cases differently.
+ * out so `releasePointer` and `pause` cannot spell the three cases differently.
  */
 function releaseAt(
   state: GameplayState,
@@ -577,7 +738,7 @@ function releaseAt(
     note,
     verdict,
     undefined,
-    hold.pressTimeMs,
+    { inputTimeMs: hold.pressTimeMs },
   );
 }
 
@@ -607,6 +768,22 @@ export function downgrade(judgement: Judgement): Judgement {
 }
 
 /**
+ * How a judgement was produced, for the diagnostics delta: the input's instant, and the instant it
+ * is measured against.
+ *
+ * Both optional, and both meaningful only together. `anchorMs` defaults to `note.timeMs`, which is
+ * the tap's anchor and the honest fallback for a type that has only one instant; a hold passes its
+ * press as `inputTimeMs` against the same default (its head *is* `timeMs`), and a lane change passes
+ * the release against `endTimeMs`. An auto-miss passes nothing.
+ */
+type JudgementInput = {
+  /** When the input that earned this judgement happened, song ms. */
+  readonly inputTimeMs?: number;
+  /** What that instant is measured against — `note.timeMs` when omitted. */
+  readonly anchorMs?: number;
+};
+
+/**
  * Record one note's final judgement and apply every consequence.
  *
  * The single place that touches score, combo, health and the counts, so no path can
@@ -624,7 +801,7 @@ function resolveNote(
   note: NoteInstance,
   judgement: Judgement,
   wallClockMs: number | undefined,
-  inputTimeMs?: number,
+  input?: JudgementInput,
 ): GameplayState {
   const comboBefore = state.combo;
   const scored = noteScore(judgement, comboBefore, note.type === 'break');
@@ -635,12 +812,18 @@ function resolveNote(
   /*
    * The diagnostics delta, and only when an input caused this judgement.
    *
-   * `inputTimeMs` is the *press* for a hold at either of its three endpoints: the tail's
-   * resolve instant is a time, not an input, so scoring a hold at its tail would make
-   * every hold read uniformly early. An auto-miss passes nothing, and `undefined` is the
-   * honest answer — a delta invented for a note nobody played would bias the mean toward
-   * "early" by exactly the amount the player never played.
+   * The anchor is per type and the caller supplies it: a tap is measured against its head, a hold
+   * against its head's press (the tail's resolve instant is a time, not an input, so scoring a hold
+   * at its tail would make every hold read uniformly early), and a lane change against its
+   * **authored end**, which is the instant `laneChangeRelease` grades the release by. The default is
+   * the note's own `timeMs`, because that is right for a tap and for a hold, and a caller that
+   * forgets the anchor gets the note's head rather than a silently different number.
+   *
+   * An auto-miss passes nothing, and `undefined` is the honest answer — a delta invented for a note
+   * nobody played would bias the mean toward "early" by exactly the amount the player never played.
    */
+  const inputTimeMs = input?.inputTimeMs;
+  const anchorMs = input?.anchorMs ?? note.timeMs;
   const timing: JudgedTiming | undefined =
     inputTimeMs === undefined || !Number.isFinite(inputTimeMs)
       ? undefined
@@ -648,7 +831,7 @@ function resolveNote(
           noteIndex: note.index,
           type: note.type,
           judgement,
-          deltaMs: inputTimeMs - note.timeMs,
+          deltaMs: inputTimeMs - anchorMs,
         };
 
   const next: GameplayState = {
@@ -685,8 +868,9 @@ function resolveNote(
  * Health is not applied again — the bar is already at its floor, and re-applying `−8` per note
  * would be a lie about how far below zero it went.
  *
- * The open holds are dropped rather than resolved: the run is over, its pointer set is gone, and a
- * hold that was being sustained when the bar emptied has no tail left to judge.
+ * The open holds and the open lane changes are dropped rather than resolved: the run is over, its
+ * pointer set is gone, and a hold that was being sustained — or an arc whose release never came —
+ * has no tail left to judge.
  */
 function fail(state: GameplayState, wallClockMs: number | undefined): GameplayState {
   if (state.status === 'failed') return state;
@@ -696,6 +880,7 @@ function fail(state: GameplayState, wallClockMs: number | undefined): GameplaySt
     status: 'failed',
     combo: 0,
     openHolds: {},
+    openLaneChanges: {},
     holdPointers: {},
     claimedPointers: {},
     finishedAtMs: wallClockMs,
@@ -718,16 +903,25 @@ function clear(state: GameplayState, wallClockMs: number | undefined): GameplayS
 /* -------------------------------------------------------------------------- */
 
 /**
- * The claimable subset of an already-narrowed note list: not judged, and not currently held open.
+ * The claimable subset of an already-narrowed note list: not judged, and not currently open.
  *
  * Takes the list rather than reading `state.notes` so the input path can filter the few notes
  * inside its claim window (`notesInClaimWindow`) without spreading the whole state to pretend they
  * are the whole chart — that spread was itself a per-pointer-sample allocation on the path this
  * work exists to shorten.
+ *
+ * **Open lane changes are dropped as well as open holds**, and that is not symmetrical bookkeeping:
+ * `openLaneChanges` is keyed by note index, so without this a *second* finger pressing the same arc's
+ * head would overwrite the first finger's entry and silently steal the gesture — the first finger's
+ * release would then find nothing to judge. A hold cannot be stolen this way (its pointer is checked
+ * before the claim), and an arc must not be either.
  */
 function pendingAmong(state: GameplayState, notes: readonly NoteInstance[]): NoteInstance[] {
   return notes.filter(
-    note => state.judgements[note.index] === undefined && state.openHolds[note.index] === undefined,
+    note =>
+      state.judgements[note.index] === undefined &&
+      state.openHolds[note.index] === undefined &&
+      state.openLaneChanges[note.index] === undefined,
   );
 }
 
@@ -790,9 +984,11 @@ function notesInClaimWindow(state: GameplayState, inputTimeMs: number): readonly
 /**
  * One pointer sample, reduced.
  *
- * - `down` / `move` try to claim a note. A claimed hold opens rather than judging, so
- *   its verdict can be decided at its tail.
- * - `up` resolves a hold this pointer owns — the early-release rule.
+ * - `down` / `move` try to claim a note. A claimed hold or lane change **opens** rather than
+ *   judging, so its verdict can be decided later — at its tail for a hold, at its release for an
+ *   arc, because the press itself earns nothing on either.
+ * - `up` resolves whatever this pointer owns: a hold by the early-release rule, and an arc by
+ *   `laneChangeRelease`, on the same release if a finger somehow owns both.
  *
  * A sample in any status other than `playing` is ignored (the input layer keeps
  * collecting trails during the countdown so the first flick has history, but nothing
@@ -805,6 +1001,11 @@ function notesInClaimWindow(state: GameplayState, inputTimeMs: number): readonly
  * 6): one finger cannot both hold a note and flick another, and letting its `move`
  * samples claim would make the second note depend on where the held finger drifted.
  * The other finger is unaffected, which is what the two-pointer test pins.
+ *
+ * **A pointer with an open lane change claims nothing else either**, and that rule is
+ * load-bearing rather than a symmetry: an arc is a drag from one target to another, so its path
+ * crosses the targets of whatever else is landing on the way. Without the rule, dragging through
+ * a tap's target would tap it as a side effect of a gesture the player was already making.
  *
  * `wallClockMs` is injected for the same reason `advanceTo`'s is: a run can fail on an
  * input (a Miss that empties the bar), and the result's `finishedAtMs` must then be
@@ -829,10 +1030,12 @@ export function input(state: GameplayState, sample: PointerSample, wallClockMs?:
 
   if (withTrail.status !== 'playing') return withTrail;
 
-  if (sample.phase === 'up') return releaseHold(withTrail, sample, wallClockMs);
+  if (sample.phase === 'up') return releasePointer(withTrail, sample, wallClockMs);
 
-  // Already holding something: this pointer's job is to keep contact, not to judge.
+  // Already holding something or tracing an arc: this pointer's job is to finish that gesture,
+  // not to start or judge another.
   if (withTrail.holdPointers[sample.pointerId] !== undefined) return withTrail;
+  if (openArcFor(withTrail, sample.pointerId) !== undefined) return withTrail;
 
   /*
    * Only the notes that could possibly be claimed at this instant are offered to `claimNote`.
@@ -892,7 +1095,32 @@ export function input(state: GameplayState, sample: PointerSample, wallClockMs?:
     return { ...withClaim, openHolds, holdPointers };
   }
 
-  return resolveNote(withClaim, claimed, verdict, wallClockMs, sample.timeMs);
+  /*
+   * A lane change opens on **any** successful claim, including one inside the grace but past the
+   * head's Bad window — deliberately unlike the hold branch above.
+   *
+   * The hold needs a non-miss head because its head *is* half its judgement: a press 200 ms late is
+   * already a Miss with nothing left to sustain. An arc's press carries no verdict at all; the only
+   * judgement is the release, graded against the authored end. So a long arc pressed 200 ms late can
+   * still be released dead on its end and performed, and refusing to open it here would throw that
+   * away. `judgementFor`'s `verdict` above is therefore computed for a hold's benefit only and must
+   * not gate an arc.
+   *
+   * A `laneChange` with no `endTimeMs` cannot be judged as an arc at all — `plannedArcs` skipped it,
+   * so it names no change and `laneChangeRelease` would throw — and falls through to the tap path
+   * below, which is the honest reading of a note that names no arc.
+   */
+  if (claimed.type === 'laneChange' && claimed.endTimeMs !== undefined) {
+    return {
+      ...withClaim,
+      openLaneChanges: {
+        ...withClaim.openLaneChanges,
+        [claimed.index]: { pointerId: sample.pointerId, pressTimeMs: sample.timeMs },
+      },
+    };
+  }
+
+  return resolveNote(withClaim, claimed, verdict, wallClockMs, { inputTimeMs: sample.timeMs });
 }
 
 /**
@@ -1004,52 +1232,185 @@ function pointDistance(a: Point, b: Point): number {
 }
 
 /**
- * Release a pointer, resolving any hold it owns.
+ * The note index of the arc `pointerId` is currently tracing, or `undefined` when it is free.
  *
- * The three cases are phase-3 plan decision 3's, in order: the release is at or past
- * the tail's tolerance (the tier stands), the release came after a real sustain (one
- * tier down), or the pointer never really held the note (a Miss). `releaseAt` owns the
- * rule, so the release and the pause-time settlement cannot disagree.
+ * A scan of `openLaneChanges` rather than a mirror `laneChangePointers` record, kept short because
+ * it must not allocate on the per-sample path: `for…in` over the open arcs, bounded by the number
+ * of fingers down, and no `Object.values` array. A second record would also be a second thing to
+ * keep in step with `openLaneChanges` — the drift this deliberately does not risk.
  *
- * A release also drops the pointer's trail: the next press on the same id is a new
- * gesture, and a stale trail would let it inherit the previous one's speed.
+ * It answers exactly one question — "has this pointer already spent its press on an arc?" — which
+ * is the busy check `input` applies before offering anything to `claimNote`.
  */
-function releaseHold(
+function openArcFor(state: GameplayState, pointerId: number): number | undefined {
+  const arcs = state.openLaneChanges;
+  for (const key in arcs) {
+    if (arcs[Number(key)].pointerId === pointerId) return Number(key);
+  }
+  return undefined;
+}
+
+/**
+ * The hit target of the lane an arc **effectively ends on** — the point a release must land near.
+ *
+ * `note.toLane` on a resolved note is already the refolded end lane (D5), so this is a lookup and
+ * never a refold: the arc's playable end was decided when the note was resolved, and the release is
+ * judged against the lane the player was shown. A lane id outside the run's own table falls back to
+ * the reference layout's geometry, which is unreachable for a validated chart and keeps a
+ * hand-built fixture from throwing.
+ */
+function endTargetFor(state: GameplayState, note: NoteInstance): Point | undefined {
+  const endLane = note.toLane;
+  if (endLane === undefined) return undefined;
+  const lane = state.config.lanes.find(candidate => candidate.id === endLane);
+  return hitTargetCentre(lane ?? laneById(endLane));
+}
+
+/**
+ * Release a pointer: resolve the hold it owns **and** the arc it is tracing, on one `up`.
+ *
+ * A finger is one gesture, but the reducer has two things it can be doing, and a release must end
+ * whichever it finds — both if a caller somehow arranged that, since neither resolves the other.
+ *
+ * The hold's three cases are phase-3 plan decision 3's, in order: the release is at or past the
+ * tail's tolerance (the tier stands), the release came after a real sustain (one tier down), or the
+ * pointer never really held the note (a Miss). `releaseAt` owns that rule, so the release and the
+ * pause-time settlement cannot disagree.
+ *
+ * The arc is `judgement.ts#laneChangeRelease`'s: tier from the release delta against the **authored
+ * end**, `performed` from tier plus the end ring plus real travel. Its verdict is recorded through
+ * `resolveNote` with `anchorMs: note.endTimeMs` — the release-against-end delta the diagnostics
+ * overlay expects — and when it performed, the lane model is marked and the unspawned notes are
+ * re-resolved (D6/D7). A release that performed nothing changes no routing at all, which is
+ * `lanes.ts`'s claim that a missed arc reverts by adding and removing nothing.
+ *
+ * **The trail is read before it is dropped.** The release sample is appended by `input` before it
+ * dispatches here, so the trail's last sample is the release itself and the whole point of keeping
+ * it is what `measureMotion` reads out of it. A release also drops the trail after that: the next
+ * press on the same id is a new gesture, and a stale trail would let it inherit the previous one's
+ * speed.
+ */
+function releasePointer(
   state: GameplayState,
   sample: PointerSample,
   wallClockMs?: number,
 ): GameplayState {
-  const noteIndex = state.holdPointers[sample.pointerId];
+  // Read what the gesture earned before the evidence is thrown away.
+  const trail = state.trails[sample.pointerId];
+
   const trails = { ...state.trails };
   delete trails[sample.pointerId];
   // The press is over, so the pointer's "already spent on a note" mark goes with it: the next
-  // press on the same id is a fresh gesture and may claim a row change.
+  // press on the same id is a fresh gesture and may claim a note.
   const claimedPointers = { ...state.claimedPointers };
   delete claimedPointers[sample.pointerId];
 
-  const withoutTrail: GameplayState = { ...state, trails, claimedPointers };
-  if (noteIndex === undefined) return withoutTrail;
+  let next: GameplayState = { ...state, trails, claimedPointers };
 
-  const hold = withoutTrail.openHolds[noteIndex];
-  if (!hold) return withoutTrail;
-
-  const note = withoutTrail.notes.find(candidate => candidate.index === noteIndex);
-  if (!note || note.endTimeMs === undefined) {
-    // Unreachable for a hold resolved against `song.ts`, which guarantees `endTimeMs`.
-    return withoutTrail;
+  /*
+   * The hold first, because it is the branch that can end the run: a Miss that empties the bar sets
+   * `failed`, and the arc loop below then sees a finished run. A release can fail the run, and
+   * `finishedAtMs` must be the caller's frame time — `releaseAt` is shared with `pause`, which has
+   * no frame.
+   */
+  const noteIndex = next.holdPointers[sample.pointerId];
+  if (noteIndex !== undefined) {
+    const hold = next.openHolds[noteIndex];
+    const holdNote = next.notes.find(candidate => candidate.index === noteIndex);
+    if (hold && holdNote && holdNote.endTimeMs !== undefined) {
+      next = releaseAt(next, holdNote, hold, sample.timeMs);
+      if (next.status === 'failed' && next.finishedAtMs === undefined) {
+        next = { ...next, finishedAtMs: wallClockMs };
+      }
+    }
   }
 
-  const resolved = releaseAt(withoutTrail, note, hold, sample.timeMs);
-  // A release can fail the run (a Miss that empties the bar), and `finishedAtMs` must be
-  // the caller's frame time — `releaseAt` is shared with `pause`, which has no frame.
-  return resolved.status === 'failed' && resolved.finishedAtMs === undefined
-    ? { ...resolved, finishedAtMs: wallClockMs }
-    : resolved;
+  const arcIndex = openArcFor(next, sample.pointerId);
+  if (arcIndex === undefined) return next;
+
+  const arc = next.openLaneChanges[arcIndex];
+  const note = next.notes.find(candidate => candidate.index === arcIndex);
+  const openLaneChanges = { ...next.openLaneChanges };
+  delete openLaneChanges[arcIndex];
+
+  // Unreachable from `input` (an arc only opens with an `endTimeMs`, and a resolved note at that
+  // index is the one it opened on), and dropping the gesture is the honest answer if it happens.
+  const endTarget = note === undefined ? undefined : endTargetFor(next, note);
+  if (!arc || !note || note.endTimeMs === undefined || endTarget === undefined) {
+    return { ...next, openLaneChanges };
+  }
+
+  const release = laneChangeRelease(note, sample, trail, endTarget, { windows: next.config.windows });
+
+  next = resolveNote({ ...next, openLaneChanges }, note, release.judgement, wallClockMs, {
+    inputTimeMs: sample.timeMs,
+    anchorMs: note.endTimeMs,
+  });
+  if (next.status === 'failed' && next.finishedAtMs === undefined) {
+    next = { ...next, finishedAtMs: wallClockMs };
+  }
+
+  if (!release.performed) return next;
+
+  /*
+   * The arc moved the lane. `markPerformed` records it **on the model**, and `reResolveFrom` folds
+   * the notes that have not spawned yet onto the new set (D6: the lane settled at its authored end,
+   * so already-spawned notes keep the lane they were drawn on — see `reResolveFrom`).
+   *
+   * The change index is the arc's position in `plannedArcs`, which is its position in
+   * `laneModel.changes` by construction: `start` builds the one from the other, in chart order, with
+   * no filtering between them.
+   */
+  const arcs = plannedArcs(next.config.notes);
+  const changeIndex = arcs.findIndex(candidate => candidate.index === arcIndex);
+  if (changeIndex === -1) return next;
+
+  return reResolveFrom({ ...next, laneModel: markPerformed(next.laneModel, changeIndex) });
 }
 
 /* -------------------------------------------------------------------------- */
 /* Time                                                                       */
 /* -------------------------------------------------------------------------- */
+
+/**
+ * The instant a note is judged at, for expiry — D8's per-type anchor.
+ *
+ * A lane change is judged at its **authored end** (`judgement.ts#laneChangeRelease` grades the
+ * release against it), so its expiry has to be anchored there too: anchoring it on `timeMs` would
+ * auto-miss every arc while the player was still tracing it, up to two bars early. Every other type
+ * is judged at its head, so `timeMs` is right for them — a hold's head is what the tail's tolerance
+ * and its release rule are both measured from.
+ */
+function expiryAnchorMs(note: NoteInstance): number {
+  return note.type === 'laneChange' && note.endTimeMs !== undefined ? note.endTimeMs : note.timeMs;
+}
+
+/**
+ * Re-resolve the unspawned notes if this frame crossed a **performed** arc's authored settle — D7's
+ * second trigger.
+ *
+ * `performed` can become true after the instant it applies to (a release inside the Bad window can
+ * land after the authored end), and `lanes.ts` then makes the lane have been open or closed *since
+ * the authored end* with no mutation of history. What that leaves behind is the notes that spawned
+ * in the gap: they were routed against the pre-settlement set and must keep it, while notes that
+ * have not spawned must fold onto the new one. `reResolveFrom` is exactly that split, so this
+ * function's whole job is deciding whether to call it.
+ *
+ * The test is over the model's changes — 1–4 of them — and never over the chart: `plannedArcs`
+ * (an O(notes) scan) runs only when a trigger fires, which is at most once per performed arc per
+ * run. A repeated frame that has already crossed the settle does not fire again, because the
+ * comparison is against the *previous* song time.
+ */
+function reResolveSettledArcs(state: GameplayState, previousSongTimeMs: number): GameplayState {
+  for (const change of state.laneModel.changes) {
+    if (!change.performed) continue;
+    const settledMs = change.spec.timeMs + change.spec.durationMs;
+    if (settledMs > previousSongTimeMs && settledMs <= state.songTimeMs) {
+      return reResolveFrom(state);
+    }
+  }
+  return state;
+}
 
 /**
  * Advance the run to `songTimeMs`.
@@ -1147,17 +1508,37 @@ export function advanceTo(
    * scaling allocation on *that* path (the per-sample `judged` set) is fixed in `input()`; this loop
    * allocates nothing, and the honest engineering call is to leave a correct O(n) frame scan alone
    * rather than trade a proven invariant for it.
+   *
+   * # The anchor is per type, and the early break stays on the conservative bound (D8)
+   *
+   * A lane change is judged at its **authored end**, up to two bars after its head, so anchoring its
+   * expiry on `timeMs` would auto-miss every arc while the player is still tracing it. Its expiry is
+   * therefore `endTimeMs + offset`; every other type keeps `timeMs + offset` (a hold's head is what
+   * is judged at its head, so `timeMs` is right for it).
+   *
+   * The **break** stays where it was — on `timeMs + offset`, the conservative bound — and that is
+   * what keeps it sound. For any later note `timeMs' >= timeMs`, so its real expiry is either
+   * `timeMs' + offset >= timeMs + offset` or `endTimeMs' + offset >= timeMs' + offset >= timeMs +
+   * offset`. So if this note has not expired by the conservative bound, no later note has either,
+   * and stopping is correct. Anchoring the break on each note's real expiry instead would be the
+   * bug this paragraph exists to prevent: a live long arc ahead of an ordinary note would stop the
+   * scan before the ordinary note, and its Miss would never happen — silently, because the card
+   * still adds up.
+   *
+   * An **open arc is skipped**, and skipped without breaking: it is not expired by definition while
+   * its gesture is in progress, and the notes after it must still be scanned.
    */
   const expiryOffsetMs = expiryMsFor(0, next.config.windows, next.config.missGraceMs);
   for (const note of next.notes) {
-    if (next.openHolds[note.index] !== undefined) continue;
-    if (next.judgements[note.index] !== undefined) continue;
     if (!(time > note.timeMs + expiryOffsetMs)) break;
-    due.push({
-      at: note.timeMs + expiryOffsetMs,
-      kind: 'expiry',
-      note,
-    });
+    if (next.judgements[note.index] !== undefined) continue;
+    if (next.openHolds[note.index] !== undefined) continue;
+    // An arc being traced is not auto-missed (D8); the loop continues rather than breaking, because
+    // the conservative bound above is what the break reads.
+    if (next.openLaneChanges[note.index] !== undefined) continue;
+
+    const anchorMs = expiryAnchorMs(note);
+    due.push({ at: anchorMs + expiryOffsetMs, kind: 'expiry', note });
   }
 
   due.sort((a, b) => a.at - b.at || a.note.index - b.note.index);
@@ -1173,20 +1554,41 @@ export function advanceTo(
       delete holdPointers[open.pointerId];
       // The pointer is still down at the tail: contact was kept, so the head's tier
       // stands. "Contact maintained" is exactly "no release was seen". The diagnostics
-      // delta is the head's press for the reason `releaseHold` gives.
+      // delta is the head's press for the reason `releasePointer` gives.
       next = resolveNote(
         { ...next, openHolds, holdPointers },
         event.note,
         open.headJudgement,
         wallClockMs,
-        open.pressTimeMs,
+        { inputTimeMs: open.pressTimeMs },
       );
       continue;
     }
 
     if (next.judgements[event.note.index] !== undefined) continue;
+    /*
+     * The real expiry, not just the conservative bound the scan broke on. An arc's anchor is its
+     * authored end, so its window can still be open at a `time` that has passed `timeMs + offset` —
+     * the scan visits it (the break is conservative), and this line is what says "not yet".
+     * `isExpired`'s rule is exclusive, so `at < time` and not `at <= time`.
+     */
+    if (!(time > event.at)) continue;
     next = resolveNote(next, event.note, 'miss', wallClockMs);
   }
+
+  if (next.status !== 'playing') return next;
+
+  /*
+   * D7's second trigger: **a frame that crossed a performed arc's authored settle**.
+   *
+   * A late-but-in-window release flips `performed` at the release; `lanes.ts` then makes the lane
+   * have been open or closed since the arc's authored end, so the notes that spawned *before* the
+   * authored end were routed against the old set. `reResolveFrom` pins those (they had spawned) and
+   * folds only the ones that had not, which is exactly the set this frame just brought into the
+   * world. Every other frame fires this at most once over one or two arcs; the loop is over
+   * `laneModel.changes` (1–4), never over the chart.
+   */
+  next = reResolveSettledArcs(next, state.songTimeMs);
 
   if (next.status !== 'playing') return next;
 

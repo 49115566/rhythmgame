@@ -368,6 +368,36 @@ export function laneModelFrom(opening: LaneSet, changes: readonly LaneChangeSpec
 }
 
 /**
+ * The same model with one change marked performed — **the one write the session makes to it**.
+ *
+ * D3's claim is that the model is the chart plus one boolean per arc, and this is the only place
+ * that boolean is set: a release that performed the arc. Three properties, each deliberate:
+ *
+ * - **Immutable** — a new model, so the previous state (and its consumer, the frame that already
+ *   drew it) is untouched.
+ * - **Idempotent** — an already-performed change returns the *identical* model, so a replayed
+ *   release or a re-entrant path cannot allocate a second copy or re-open a settled lane.
+ * - **Silent on a bad index** — an index outside `changes` returns the model unchanged rather than
+ *   throwing. A caller reaches this only from a planned arc it found in the same model, so the
+ *   branch is unreachable; a reducer should not throw where a run can simply keep playing.
+ *
+ * The *spec* is copied through untouched, which is what keeps the determinism claim true: a
+ * performed set produces the same model as any other run with the same performed set, and the
+ * refolded endpoints live on the resolved notes rather than here (see `laneModelFrom`).
+ */
+export function markPerformed(model: LaneModel, changeIndex: number): LaneModel {
+  const change = model.changes[changeIndex];
+  if (change === undefined || change.performed) return model;
+
+  return {
+    ...model,
+    changes: model.changes.map((candidate, index) =>
+      index === changeIndex ? { ...candidate, performed: true } : candidate,
+    ),
+  };
+}
+
+/**
  * The kind a change has against a given open set — the truth table of §4.1, as four rejections.
  *
  * | `lane` | `toLane` | result |
