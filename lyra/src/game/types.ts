@@ -35,11 +35,6 @@
 
 import type { DifficultyId, NoteType, SkinId, SongId } from '@/assets/types';
 import type { Lane, LaneIndex, Point } from './geometry';
-// A **type-only** import, and deliberately circular: `rows.ts` imports this module's note
-// vocabulary as types and this module imports `RowChange` as a type, so both edges are erased at
-// compile time and no runtime cycle exists. Declaring the shape twice instead would be two things
-// to keep in step — the mistake this file's header warns about.
-import type { RowChange } from './rows';
 
 export type { DifficultyId, NoteType, SkinId, SongId };
 
@@ -84,11 +79,17 @@ export type SlideDir = 'outward' | 'inward';
  * on the same side — `lanes.ts#foldLane`, which is pure and total, so two players who miss the
  * same slide get the same chart.
  *
- * **Declared in `rows.ts` and re-exported here** rather than declared twice: the session records
- * the player's own history as this same shape, and two spellings would be two things to keep in
- * step.
+ * This is a **schema-v2 chart-file shape, and phase 2's format change removes it** — it is not a
+ * lane-model type. Until then it has two lives, which is why it is declared here rather than in a
+ * lane module: the session records the player's own history in this same shape, and
+ * `lanes.ts#lanesAt(rows, t)` reads an authored timeline through the bridge.
  */
-export type { RowChange } from './rows';
+export type RowChange = {
+  /** Song time the count applies from, ms. */
+  timeMs: number;
+  /** Lanes live from `timeMs` on: schema v2's `2 … 6`, one of `LANE_SET_SIZES`. */
+  count: number;
+};
 
 /**
  * A chart's header — the metadata phase 4's authoring tools write and the
