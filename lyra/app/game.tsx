@@ -175,7 +175,12 @@ import { useLocalSearchParams, router, useIsFocused, type ErrorBoundaryProps } f
 import { Canvas, Group } from '@shopify/react-native-skia';
 import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
 import { useKeepAwake } from 'expo-keep-awake';
-import { useAnimatedReaction, runOnJS, type SharedValue } from 'react-native-reanimated';
+import Animated, {
+  useAnimatedReaction,
+  useAnimatedStyle,
+  runOnJS,
+  type SharedValue,
+} from 'react-native-reanimated';
 
 import { BACKGROUNDS, TAP_VARIATIONS } from '@/assets/registry';
 import { DIFFICULTY_IDS, SONG_IDS, type DifficultyId, type SkinId, type SongId } from '@/assets/types';
@@ -186,7 +191,14 @@ import { RENDER_BACKEND } from '@/config/renderBackend';
 // place here (the `fireCue` helper below), so the five call sites cannot disagree about it.
 import { hapticCueForNote, healthCriticalCrossed, shouldFireHaptic, type HapticCue } from '@/feedback/cues';
 import { fireHaptic } from '@/feedback/haptics';
-import { countdownProgress, countdownWordFor, countdownWordIndexAt, isStalled, showOutroCard } from '@/game/countdown';
+import {
+  countdownProgressAt,
+  countdownWordFor,
+  countdownWordIndexAt,
+  isCountdownOverrun,
+  isStalled,
+  showOutroCard,
+} from '@/game/countdown';
 import { beatMsFor, SessionDiagnostics, type JudgedTimingSample } from '@/game/diagnostics';
 import { gameplayLayout, type GameplayLayout } from '@/game/geometry';
 import { formatScore } from '@/game/handoff';
@@ -199,7 +211,7 @@ import { advanceTo, endSession, input, pause, resume, rowCount, start, type Game
 import { beginRun, clearRun, pending, publish, recordResult, recordReward, subscribe, take } from '@/game/sessionStore';
 import { NOTE_SPEED_DEFAULT, judgementWindowsFor, travelMsFor } from '@/game/tuning';
 import type { Judgement, NoteInstance } from '@/game/types';
-import { useSongClock, type ClockIngestObservation } from '@/game/useSongClock';
+import { useSongClock, type ClockIngestObservation, type ClockSyncObservation } from '@/game/useSongClock';
 import { GameSurface, PLAYFIELD_HINT } from '@/input/GameSurface';
 import { DevOverlay } from '@/render/DevOverlay';
 import { EffectsLayer, useBreakStar, useBursts } from '@/render/effects/EffectsLayer';
@@ -569,7 +581,21 @@ function GameSession({
     [diagnostics],
   );
 
-  const clock = useSongClock(song.songId, { onIngest });
+  /*
+   * The reconciliation's evidence, on the same out-of-band door `onIngest` uses.
+   *
+   * `useSongClock` is the only place the two readers — the picture's shared value and the judge's
+   * read — are held at one instant, so it is the only place the gap between them can be measured.
+   * Feeding the accumulator from inside the hook rather than measuring again in the route means the
+   * overlay prints the number the correction was actually computed from, not a second reading that
+   * could disagree with it.
+   */
+  const onSync = useCallback(
+    (observation: ClockSyncObservation) => diagnostics.observeClockSync(observation.leadMs, observation.correctionMs),
+    [diagnostics],
+  );
+
+  const clock = useSongClock(song.songId, { onIngest, onSync });
 
   /*
    * The song the *run* was built from, frozen at mount.
@@ -1869,8 +1895,106 @@ function GameSession({
     [countdownStartMs, countdownEndMs],
   );
 
-  const countdownWord = countdownWordFor(state.status, countdownIndex);
-  const countdownFade = 1 - countdownProgress(state.songTimeMs, song.countdownWindow) * 0.35;
+  /*
+   * The card's fade, from the **same** clock as its word — the third defect this block fixes.
+   *
+   * It used to be `countdownProgress(state.songTimeMs, …)`, read during render from the judge's
+   * clock while the word came from the renderer's. Those are two independent timelines that can
+   * differ by tens of milliseconds (`clockSync.ts` bounds the difference; it does not remove it),
+   * so the card's opacity and its text were computed from different instants — invisible in a
+   * still, a shimmer on a device under load. `countdownProgressAt` is a worklet, so this reads the
+   * shared value on the UI runtime and never goes through the JS tick at all, exactly as the word's
+   * reaction does.
+   */
+  const countdownFadeStyle = useAnimatedStyle(
+    () => ({
+      opacity: 1 - countdownProgressAt(clock.songTime.value, countdownStartMs, countdownEndMs) * 0.35,
+    }),
+    [clock.songTime, countdownStartMs, countdownEndMs],
+  );
+
+  /*
+   * The pre-roll's overrun — the run that never leaves `countdown`.
+   *
+   * `countdown` was the one status with no exit the run could force: leaving it happens only inside
+   * `advanceTo`, which only the route's tick calls, and the tick returns early when the clock has
+   * no anchor. A `play()` that resolves but never produces a status sample lands exactly there, and
+   * the consequences are the whole report — `input()` used to discard every tap, expiry never ran
+   * (so nothing was charged as a Miss), and the clamped `SONG` stayed up for the whole song.
+   *
+   * `countdown.ts#isCountdownOverrun` decides; this only acts on it, and the two branches are the
+   * two distinct failures:
+   *
+   * - **The clock has an anchor.** The reducer is merely behind (a starved tick, a long block):
+   *   advance it once, which is precisely what a normal tick does and carries no new semantics.
+   * - **The clock has no anchor.** This is the playback failure. `seekTo`/`play()` resolved and
+   *   then the platform never reported a position, so there is no song time to advance to at all;
+   *   the in-screen `AUDIO DID NOT START` notice is the honest card, and it already exists.
+   *
+   * The wall clock is what makes this measurable: song time is *what is stuck* in this failure, so
+   * the elapsed time is read from `performance.now()` and held in a ref, set when the run enters
+   * `countdown`. A restart remounts this component, so the ref cannot carry across runs.
+   */
+  const countdownEnteredAtRef = useRef<number | null>(null);
+  if (state.status === 'countdown' && countdownEnteredAtRef.current === null) {
+    countdownEnteredAtRef.current = performance.now();
+  }
+
+  /**
+   * How long the run has been counting in, in wall-clock ms — or `NaN` before it ever did.
+   *
+   * One reading, used by both the recovery below and the label's gate, so the two cannot disagree
+   * about whether the pre-roll has overrun.
+   */
+  const countdownElapsedMs =
+    countdownEnteredAtRef.current === null ? Number.NaN : performance.now() - countdownEnteredAtRef.current;
+
+  const countdownOverrun = isCountdownOverrun({
+    status: state.status,
+    countdownEndMs,
+    elapsedMs: countdownElapsedMs,
+  });
+
+  /**
+   * One recovery per run: a status that stays stuck after a recovery must not re-fire the effect on
+   * every render it causes. Cleared by the component remounting, which is what ends a run.
+   */
+  const countdownRecoveredRef = useRef(false);
+  useEffect(() => {
+    if (!countdownOverrun || countdownRecoveredRef.current || playbackFailed) return;
+    countdownRecoveredRef.current = true;
+
+    /*
+     * The clock is read through refs rather than the closure, for the reason the tick's own comment
+     * gives: `useSongClock` returns a fresh object every render, so a `[clock]` dependency would
+     * re-run this effect on all ~60 renders a second — the exact cost that comment exists to avoid.
+     * `clockStateRef` and `readSongTimeRef` are already kept current for the tick.
+     */
+    if (clockStateRef.current.anchor === null) {
+      console.warn('[lyra] the pre-roll overran with no clock anchor; playback never reported a position');
+      pauseReasonRef.current = 'playback-failed';
+      setPlaybackFailed(true);
+      return;
+    }
+
+    // The clock can answer, so the reducer is what fell behind. One ordinary tick, at the clock's
+    // own position — the same call the animation frame makes, so this adds no state semantics.
+    const nowMs = readSongTimeRef.current();
+    setState(previous => advanceTo(previous, nowMs, Date.now()));
+  }, [countdownOverrun, playbackFailed]);
+
+  /*
+   * A stuck pre-roll draws **no** label, whatever the status says — the second, independent bound.
+   *
+   * Gating on the status alone cannot stop a `SONG` that is stuck, because the stuck thing *is* the
+   * status. Passing the overrun in means a run whose transition never landed shows no word rather
+   * than a 96 pt `SONG` over the playfield's centre, which is also where a break is judged.
+   */
+  const countdownWord = countdownWordFor(state.status, countdownIndex, {
+    status: state.status,
+    countdownEndMs,
+    elapsedMs: countdownElapsedMs,
+  });
   const outro = showOutroCard(state.status, state.songTimeMs, song.outroWindow);
 
   const hud: HudState = {
@@ -2019,9 +2143,9 @@ function GameSession({
       {/* The countdown, over the pre-roll. `pointerEvents="none"` so it never eats a touch. */}
       {countdownWord === null ? null : (
         <View style={styles.centre} pointerEvents="none">
-          <Text style={[styles.countdown, { opacity: countdownFade }]} testID="countdown">
+          <Animated.Text style={[styles.countdown, countdownFadeStyle]} testID="countdown">
             {countdownWord}
-          </Text>
+          </Animated.Text>
         </View>
       )}
 

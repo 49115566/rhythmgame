@@ -270,6 +270,31 @@ export type DiagnosticsSnapshot = {
     /** Frames counted while the overlay was open. */
     readonly count: number;
   };
+  /**
+   * The clock sync's evidence — the number the flakiness fix is judged by.
+   *
+   * Two readers of one clock (`useSongClock`'s header): the picture is drawn from the UI runtime's
+   * frame timestamps, judgement reads `performance.now()`. They legitimately differ by up to a
+   * frame, but a **persistent** lead cannot be given back (the renderer's position is monotone), so
+   * a renderer that runs ahead makes a note look hittable while the judge, reading audio time, is
+   * not yet inside the window — the reported "the notes fly by but I cannot hit them", with the
+   * Miss (if any) landing after the note has visually gone.
+   *
+   * `peakMs` is the honest answer to "did this device have the defect"; `correctionMs` is what
+   * `clockSync.ts` did about it. A high peak with a high correction means the fix worked; a high
+   * peak with a zero correction means the hold time or the tolerance needs revisiting on that
+   * device, and the two numbers are printed separately so those cannot be confused.
+   */
+  readonly sync: {
+    /** The last measured gap, signed: positive means the picture leads the audio. */
+    readonly leadMs: number;
+    /** The largest positive lead seen this session, ms. `0` means the picture never ran ahead. */
+    readonly peakMs: number;
+    /** The correction currently applied to the picture, ms. */
+    readonly correctionMs: number;
+    /** How many times the correction has moved — `0` means the reconciliation never had to act. */
+    readonly corrections: number;
+  };
   readonly calibration: CalibrationSnapshot;
   /** One row per gesture, in `GESTURE_KEYS` order. */
   readonly gestures: readonly TypeBreakdown[];
@@ -366,6 +391,21 @@ export class SessionDiagnostics {
   private hapticsFired = 0;
   private hapticsGated = 0;
   private hapticsFailed = 0;
+
+  /*
+   * The clock sync's evidence — session-scoped like the clock's own.
+   *
+   * `rendererLeadMs` is the **signed** gap between the picture and the judge: positive means the
+   * notes are drawn ahead of the audio, which is the direction that makes a note look hittable and
+   * refuse to be hit. It is the number the reconciliation exists to shrink, and it is reported
+   * beside the correction rather than instead of it, so a tester can tell "measured nothing" from
+   * "measured a lot and fixed it".
+   */
+  private rendererLeadMs = Number.NaN;
+  private peakRendererLeadMs = 0;
+  private clockCorrectionMs = 0;
+  private clockSyncCorrections = 0;
+
   private calibration: {
     grid: CalibrationGrid;
     deltas: number[];
@@ -480,6 +520,30 @@ export class SessionDiagnostics {
     if (Number.isFinite(frames) && frames >= 0) this.frameCount = frames;
   }
 
+  /**
+   * One reading of the clock-sync evidence, from the route's reconciliation beat.
+   *
+   * `leadMs` is `rendererMs − judgeMs`: **signed**, and positive is the direction that hurts. It is
+   * recorded rather than derived here because only the route holds both readers at one instant, and
+   * this accumulator must not import either of them (see the file header's "it observes").
+   *
+   * The peak is a maximum, not a magnitude: a picture that *lags* the audio is late, not
+   * unhittable, and reporting it as a peak would make a harmless direction look like the defect.
+   * `corrections` counts the ticks where the correction actually moved, which distinguishes "the
+   * gap never occurred" from "the gap occurred and was closed" — the two readings a tester needs to
+   * tell apart and which a single number cannot.
+   */
+  observeClockSync(leadMs: number, correctionMs: number): void {
+    if (Number.isFinite(leadMs)) {
+      this.rendererLeadMs = leadMs;
+      if (leadMs > this.peakRendererLeadMs) this.peakRendererLeadMs = leadMs;
+    }
+    if (Number.isFinite(correctionMs)) {
+      if (correctionMs !== this.clockCorrectionMs) this.clockSyncCorrections += 1;
+      this.clockCorrectionMs = correctionMs;
+    }
+  }
+
   /* ---- Gesture verdicts ---------------------------------------------------- */
 
   setGestureVerdict(type: NoteType, verdict: GestureVerdict): void {
@@ -592,6 +656,12 @@ export class SessionDiagnostics {
         lateMisses: this.lateMisses,
       },
       frames: { fps: this.frameRate, count: this.frameCount },
+      sync: {
+        leadMs: this.rendererLeadMs,
+        peakMs: this.peakRendererLeadMs,
+        correctionMs: this.clockCorrectionMs,
+        corrections: this.clockSyncCorrections,
+      },
       calibration: this.calibrationSnapshot(nowSongMs),
       gestures: byType,
       haptics: { fired: this.hapticsFired, gated: this.hapticsGated, failed: this.hapticsFailed },
@@ -691,7 +761,7 @@ export function formatDiagnosticsReport(
   snapshot: DiagnosticsSnapshot,
   context: DiagnosticsContext,
 ): string {
-  const { clock, judgement, frames, calibration, gestures } = snapshot;
+  const { clock, judgement, frames, sync, calibration, gestures } = snapshot;
   const recorded = gestures.filter(row => row.verdict !== 'not-run').length;
   const criterion = criterionVerdict(snapshot);
 
@@ -719,6 +789,7 @@ export function formatDiagnosticsReport(
     `judged notes: ${judgement.judged} · mean signed delta ${signed(judgement.meanDeltaMs)}`,
     `delta scatter |ms|: p50 ${ms(judgement.scatter.p50)} · p95 ${ms(judgement.scatter.p95)} · max ${ms(judgement.scatter.max)}`,
     `late inputs (note already missed): ${judgement.lateMisses}`,
+    `clock sync: renderer lead ${signed(sync.leadMs)} · peak ${signed(sync.peakMs)} · correction ${signed(sync.correctionMs)} · moves ${sync.corrections}`,
     `frames: ${Number.isFinite(frames.fps) ? `${frames.fps.toFixed(1)} fps` : '—'} over ${frames.count} frames (overlay open)`,
     ...calibrationLines,
     '',

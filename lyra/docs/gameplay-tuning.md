@@ -932,7 +932,45 @@ absence, never an invented score.
 | `TOUCH_TIMESTAMP_OFFSET_MS` | `src/input/GameSurface.tsx` | 0 | measurement (§5) | unchanged — one tap sample (−17.48 ms, §3.6) is not a measurement |
 | Offset setting | not built yet (phase 5/6 settings store) | — | measurement (§5) | unchanged — no measurement exists to apply (§5) |
 | `STALL_PAUSE_MS` | `src/game/countdown.ts` | 1000 | design (see the file) | unchanged — not exercised (Route B not run, §8) |
+| `COUNTDOWN_OVERRUN_MS` | `src/game/countdown.ts` | 2000 | design (see the file) | new — added by the flakiness fix, below |
+| `CLOCK_SYNC_TOLERANCE_MS` | `src/game/clockSync.ts` | 34 | design (see the file) | new — added by the flakiness fix, below |
+| `CLOCK_SYNC_HOLD_MS` | `src/game/clockSync.ts` | 500 | design (see the file) | new — added by the flakiness fix, below |
+| `CLOCK_SYNC_STEP_MS` | `src/game/clockSync.ts` | 4 | design (see the file) | new — added by the flakiness fix, below |
 | `UPDATE_INTERVAL_MS` | `src/game/useSongClock.ts` | 100 | phase-1 measurement, now also the hook's default | unchanged — the compare run that would justify 33 ms has not been made; see below |
+
+**The three `clockSync` constants are the flakiness fix's numbers, and they are judged by a device
+reading rather than by this session.** The defect they address is §3.6's open question arriving as a
+symptom: the picture is drawn from the UI runtime's frame timestamps and judgement reads
+`performance.now()`, and because the renderer's position is monotone it can never give back a lead it
+acquires. A persistent lead makes a note look hittable while the judge is still outside its window —
+"the notes fly by, but the UI does not allow the user to hit them", with the Miss (if any) landing
+after the note has visually gone. `CLOCK_SYNC_TOLERANCE_MS` is the band that is invisible (two frames,
+and **under** Expert's ±35 ms Perfect window, so a lead the player could feel is always outside it);
+`CLOCK_SYNC_HOLD_MS` is how long an excess must persist before it is acted on, so a single noisy
+comparison moves nothing; `CLOCK_SYNC_STEP_MS` is how fast it converges, so the picture slows rather
+than snapping back — a rewind would be visible where a 1.6 % slowdown is not.
+
+**How a device session accepts or rejects them.** The overlay's `clock sync · picture vs audio` panel
+and the report's `clock sync:` line print `peak lead`, `correction` and `moves`, and the reading is:
+
+- **peak lead under 34 ms with zero moves** — the two readers agreed on this device and the
+  reconciliation never had to act. The constants are unexercised and the defect was not present;
+  nothing here is a measurement.
+- **peak lead well over 34 ms with a non-zero `correction` and `moves` growing** — the defect was
+  present and the fix closed it. The number to record is the peak and the settled correction.
+- **peak lead well over 34 ms with zero moves** — the defect was present and the fix did **not**
+  engage. That is the one reading that means these constants need revisiting: either the hold time
+  is too long for this device's excursion shape or the tolerance is too wide for its domain offset.
+  Do not move them on the strength of a guess; record the peak and open it as its own question.
+
+`COUNTDOWN_OVERRUN_MS` is a different kind of number and is **not** tuned by feel. `countdown` was the
+one status with no exit the run could force — leaving it happens only inside `advanceTo`, which only
+the route's tick calls, and the tick returns early while the clock has no anchor — so a `play()` that
+resolved without ever reporting a position left the run counting in for the whole song, discarding
+every tap and auto-missing nothing. The budget is measured from the run's own pre-roll end (so a long
+intro is free) plus 2000 ms, which is roughly twenty requested status intervals: far past any honest
+start delay, still well before the first note on every shipped chart. A false positive jumps a slow
+start's own countdown; a false negative is the stuck screen arriving a second later.
 
 **`UPDATE_INTERVAL_MS` is the one value this phase could have moved, and it did not move because the
 measurement that would move it does not exist.** Milestone 6 made the constant the *default* of

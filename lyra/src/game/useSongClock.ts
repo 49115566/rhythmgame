@@ -87,6 +87,13 @@ import { useFrameCallback, useSharedValue, type SharedValue } from 'react-native
 import { SONGS } from '@/assets/registry';
 import type { SongId } from '@/assets/types';
 import { AudioAnchorClock, type AudioAnchorClockState, type ClockRejectionKind } from '@/game/clock';
+import {
+  CLOCK_SYNC_INTERVAL_MS,
+  EMPTY_CLOCK_SYNC,
+  applyClockCorrection,
+  nextClockSync,
+  type ClockSyncState,
+} from '@/game/clockSync';
 
 /**
  * Requested status cadence, in ms — the phase-1 measurement, not the package default.
@@ -139,6 +146,23 @@ export type ClockIngestObservation = {
   readonly rejection: ClockRejectionKind | null;
 };
 
+/**
+ * One reconciliation beat, as the sync decided it.
+ *
+ * Deliberately **structural** rather than an import of `clockSync.ts#ClockSyncState`: the overlay
+ * prints these three numbers, and a caller that wanted to log them should not have to know the
+ * module's field names. The state's own `excessMs` is renamed `leadMs` here because that is the
+ * reading — and because the sign is the finding, not an internal detail.
+ */
+export type ClockSyncObservation = {
+  /** The measured gap, signed: positive means the picture leads the audio, ms. */
+  readonly leadMs: number;
+  /** The correction now being applied to the picture, ms. */
+  readonly correctionMs: number;
+  /** How long the current excess has been held, ms — `0` when the readers agree. */
+  readonly heldMs: number;
+};
+
 export type UseSongClockOptions = {
   /**
    * Called once per status update, on the JS thread, **before** the sample is ingested
@@ -146,6 +170,18 @@ export type UseSongClockOptions = {
    * expensive callback perturbs the stream it is measuring.
    */
   readonly onIngest?: (observation: ClockIngestObservation) => void;
+  /**
+   * Called once per reconciliation beat, with what the sync measured and what it decided.
+   *
+   * The same out-of-band door `onIngest` is, for the same reason: the diagnostics overlay needs the
+   * gap between the two readers, and this hook is the only place both are held at one instant. An
+   * observer rather than a second measurement in the route, so the number the overlay prints is the
+   * number the correction was computed from — two readings of one quantity that could disagree is
+   * exactly the kind of "measurement" this repository refuses.
+   *
+   * Must be cheap: it runs four times a second on the JS thread.
+   */
+  readonly onSync?: (observation: ClockSyncObservation) => void;
   /**
    * The status cadence to request from `expo-audio`, in ms. Defaults to
    * `UPDATE_INTERVAL_MS` (100), which is unchanged.
@@ -236,6 +272,16 @@ export type SongClock = {
    * window the pause rule describes.
    */
   readonly awaitFreshAnchor: () => void;
+  /**
+   * How far the renderer is currently being brought back toward the judge, in ms — the live value
+   * `clockSync.ts` decided, for the diagnostics overlay.
+   *
+   * **Read-only for a caller.** It is written by the reconciliation effect inside this hook and
+   * read by the frame worklet; nothing outside should assign to it, or the picture and the decision
+   * would have two owners. Zero on an undisturbed run, so the diagnostics number doubles as
+   * "did the fix do anything on this device".
+   */
+  readonly clockCorrectionMs: SharedValue<number>;
 };
 
 /**
@@ -289,6 +335,20 @@ export function useSongClock(songId: SongId, options: UseSongClockOptions = {}):
   const anchorReceivedAtMs = useSharedValue(Number.NaN);
   const rate = useSharedValue(1);
   const songTime = useSharedValue(0);
+
+  /**
+   * How far the renderer is being brought back toward the judge, in ms — written from JS, read by
+   * the frame worklet.
+   *
+   * The two readers of this clock legitimately sample the same anchor at different instants, and
+   * `songTime` is monotone, so a forward error can never be given back: one bad frame or one
+   * accepted outlier in the fitted anchor leaves the picture permanently ahead of the audio, which
+   * is what makes a note look hittable and refuse to be hit. `clockSync.ts` decides the correction
+   * (bounded, hysteretic, so it cannot chase noise); this value is where the route publishes it and
+   * the worklet reads it. Zero until the route measures a gap worth closing, so an undisturbed run
+   * is bit-for-bit the picture it was.
+   */
+  const clockCorrectionMs = useSharedValue(0);
 
   /**
    * The re-acquisition gate, in `performance.now()`'s domain.
@@ -461,7 +521,21 @@ export function useSongClock(songId: SongId, options: UseSongClockOptions = {}):
 
     // clock.ts#timeAt: anchor.audioMs + (now − anchor.receivedAtMs) × rate
     const computed = audio + (frame.timestamp - receivedAt) * rate.value;
-    if (computed > songTime.value) songTime.value = computed;
+
+    /*
+     * The reconciliation, and it is the last thing that happens for a reason.
+     *
+     * `computed` is this clock's own projection and is what judgement's sibling reader is
+     * calibrated against; the correction is a **display-only** adjustment toward the judge, decided
+     * by `clockSync.ts` on the JS side from a measured gap. `applyClockCorrection` carries the same
+     * monotone clamp the line below always had, so a correction can slow the picture down but can
+     * never rewind a note — which is what makes it safe to apply to a value Skia has already drawn.
+     *
+     * With no measured gap the correction is 0 and this is the identical expression as before, so
+     * an undisturbed run draws exactly the picture it always did.
+     */
+    const corrected = applyClockCorrection(computed, songTime.value, clockCorrectionMs.value);
+    if (corrected > songTime.value) songTime.value = corrected;
   }, true);
 
   /*
@@ -504,6 +578,66 @@ export function useSongClock(songId: SongId, options: UseSongClockOptions = {}):
   }, [anchorGateMs]);
 
   /*
+   * The reconciliation: measure the gap between the two readers, and publish a bounded correction.
+   *
+   * # Why it has to live here
+   *
+   * This hook is the only place that holds both readers — the renderer's shared value and the
+   * judge's `readSongTimeMs` — so it is the only place the gap between them can be measured at all.
+   * `clockSync.ts` owns the decision (and is Node-testable because of it); this effect owns the
+   * cadence and the shared value, which is the same split `countdown.ts` and the route already use.
+   *
+   * # Why a timer rather than the frame loop
+   *
+   * The point of the worklet is that it never waits on the JS thread, so the measurement cannot ride
+   * on a frame callback without defeating itself. A quarter-second timer is the cadence
+   * `countdown.ts#STALL_PAUSE_MS` and the diagnostics overlay already use, and it is the right one:
+   * the correction is deliberately slow, so a smoother stream of measurements would buy nothing.
+   *
+   * `elapsedMs` is the real wall-clock interval, not the timer's period — a blocked JS thread makes
+   * the beat late, and charging the hold time for the beat it missed would let a stall manufacture
+   * a persistence that never happened.
+   *
+   * A pause stops the measurement rather than feeding it: while paused the renderer is gated and
+   * its value is frozen by design, so a gap measured then is not evidence about anything.
+   */
+  const syncStateRef = useRef<ClockSyncState>(EMPTY_CLOCK_SYNC);
+  /*
+   * The observer is held in a ref for the reason `onIngestRef` is: a fresh callback every render
+   * would tear down and rebuild the reconciliation interval, which also restarts its `previous`
+   * instant and would make a hold time unmeasurable.
+   */
+  const onSyncRef = useRef(options.onSync);
+  onSyncRef.current = options.onSync;
+
+  useEffect(() => {
+    let previous = performance.now();
+    const handle = setInterval(() => {
+      const now = performance.now();
+      const elapsedMs = now - previous;
+      previous = now;
+
+      if (!status.playing) return;
+      const rendererMs = songTime.value;
+      const judgeMs = Math.max(0, clock.timeAt(now));
+      const next = nextClockSync(syncStateRef.current, { rendererMs, judgeMs, elapsedMs });
+
+      // The observer sees every beat, not only the ones that moved the correction: "the gap never
+      // occurred" and "the gap occurred and was closed" are different readings, and an observer
+      // fed only on change could not tell the first from the third.
+      onSyncRef.current?.({ leadMs: next.excessMs, correctionMs: next.correctionMs, heldMs: next.heldMs });
+
+      if (next === syncStateRef.current) return;
+
+      syncStateRef.current = next;
+      // Written from JS *into* the value the worklet reads, which is the same direction
+      // `awaitFreshAnchor` uses and for the same reason: the worklet cannot be asked to read it.
+      clockCorrectionMs.value = next.correctionMs;
+    }, CLOCK_SYNC_INTERVAL_MS);
+    return () => clearInterval(handle);
+  }, [clock, clockCorrectionMs, songTime, status.playing]);
+
+  /*
    * A render-time snapshot. `performance.now()` here is deliberate: `degraded` and
    * `anchorAgeMs` are *ages*, and an age computed from a remembered instant would report a
    * clock that looks younger than it is.
@@ -515,5 +649,14 @@ export function useSongClock(songId: SongId, options: UseSongClockOptions = {}):
    */
   const clockState = clock.state(performance.now());
 
-  return { player, songTime, readSongTimeMs, readSongTimeAt, status, clockState, awaitFreshAnchor };
+  return {
+    player,
+    songTime,
+    readSongTimeMs,
+    readSongTimeAt,
+    status,
+    clockState,
+    awaitFreshAnchor,
+    clockCorrectionMs,
+  };
 }

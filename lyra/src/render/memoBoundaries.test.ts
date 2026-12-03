@@ -127,4 +127,49 @@ describe('the render memo boundaries hold', () => {
       'an object literal prop would be a new identity on every render and defeat the memo',
     );
   });
+
+  /*
+   * The note cull, which existed for four milestones without being called.
+   *
+   * `layout.ts#isNoteVisible` was written and tested in milestone 5 and then never used: every note
+   * in the chart — 199 on Neon Skyline Expert — was drawn at opacity 0 rather than skipped, and each
+   * one rebuilt a `transform` array and four transform objects on every frame. That is the one
+   * render cost in this file that scales with *chart length* rather than with what is on screen, and
+   * it is invisible to every other check: the function is correct, the sprite is correct, and the
+   * only symptom is a UI thread doing sixty frames a second of work for a picture nobody can see.
+   *
+   * A unit test cannot catch it, because the defect is "nothing calls this" — so the assertion is
+   * on the call, and it is made against live code with comments stripped.
+   */
+  test('NoteSprite actually consults the cull, and returns nothing when it fires', () => {
+    const live = liveCodeOf('./NoteSprite.tsx');
+
+    assert.match(
+      live,
+      /isNoteVisible\(progress\)/,
+      'NoteSprite must call `isNoteVisible`. Without it every note in the chart is drawn at opacity ' +
+        '0 — a full scene-graph entry and a fresh transform array per frame per note — which is the ' +
+        'per-frame cost that scales with chart length rather than with what is on screen.',
+    );
+
+    // The cull has to be *in front of* the allocation, not merely present: an early return after
+    // the transform is built would allocate exactly as before and save nothing. The search starts
+    // *after* the cull, because `HIDDEN_NOTE`'s own (shared, allocation-free) transform is declared
+    // above the component and would otherwise be the first match.
+    const cull = live.indexOf('isNoteVisible(progress)');
+    assert.ok(cull !== -1, 'the cull call was not found');
+    const allocation = live.indexOf('transform: [', cull);
+    assert.ok(allocation !== -1, 'the visible branch’s transform array was not found after the cull');
+    assert.ok(
+      cull < allocation,
+      'the cull must be checked before the transform array is built — a check after it saves no work',
+    );
+
+    // And it must return the shared value rather than a fresh literal, or the cull still allocates.
+    assert.match(
+      live,
+      /return HIDDEN_NOTE;/,
+      'an off-screen note must return the shared `HIDDEN_NOTE`, not a fresh object per frame',
+    );
+  });
 });

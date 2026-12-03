@@ -72,6 +72,7 @@ import {
   type DiagnosticsSnapshot,
   type SessionDiagnostics,
 } from '@/game/diagnostics';
+import { CLOCK_SYNC_TOLERANCE_MS } from '@/game/clockSync';
 import type { StageMetrics } from '@/ui/stageMetrics';
 import { colors, fonts, type as typography } from '@/ui/theme';
 
@@ -334,6 +335,37 @@ export function DevOverlay({
               <Row label="frame rate" value={fps(frameInfo.fps)} />
               <Row label="frames" value={String(frameInfo.count)} />
               <Text style={styles.hint}>frame rate is with this panel open, not the game’s rate.</Text>
+            </Panel>
+
+            {/*
+             * The clock sync — the flakiness fix's own evidence.
+             *
+             * Two rows and not one, because they answer different questions. `renderer lead` is what
+             * the device did: a positive number means the picture was drawn ahead of the audio, and
+             * that is the direction that makes a note look hittable while the judge is not yet
+             * inside its window — the reported "the notes fly by but I cannot hit them". `peak` is
+             * the worst of it this session, which is the number that says whether the defect was
+             * present at all. `correction` is what the reconciliation did about it, so a high peak
+             * with a zero correction reads as "the fix never engaged here" rather than as a fix
+             * that failed.
+             */}
+            <Panel title="clock sync · picture vs audio">
+              <Row
+                label="renderer lead"
+                value={signed(snapshot.sync.leadMs)}
+                tone={snapshot.sync.leadMs > CLOCK_SYNC_TOLERANCE_MS ? 'warn' : 'normal'}
+              />
+              <Row
+                label="peak lead"
+                value={signed(snapshot.sync.peakMs)}
+                tone={snapshot.sync.peakMs > CLOCK_SYNC_TOLERANCE_MS ? 'warn' : 'normal'}
+              />
+              <Row label="correction" value={signed(snapshot.sync.correctionMs)} />
+              <Row label="moves" value={String(snapshot.sync.corrections)} />
+              <Text style={styles.hint}>
+                positive lead = notes drawn ahead of the audio. Under {CLOCK_SYNC_TOLERANCE_MS} ms is
+                invisible; a peak well over it with zero moves means the reconciliation never engaged.
+              </Text>
             </Panel>
 
             {/*

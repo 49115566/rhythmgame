@@ -74,6 +74,7 @@ import {
   alphaAt,
   holdBodyGeometry,
   holdPieceScale,
+  isNoteVisible,
   noteScaleAt,
   songTimeToProgress,
   spriteRotationRad,
@@ -83,6 +84,28 @@ import {
 
 /** Design px per source px at the hit target, for one atlas cell. */
 export const NOTE_SOURCE_SCALE = NOTE_CELL_DESIGN_PX / ATLAS_MAP.cellSize;
+
+/**
+ * The value an **off-screen** note's derived value returns, shared by every such note.
+ *
+ * Two things make this worth a module constant rather than a fresh object per frame:
+ *
+ * 1. **It allocates nothing**, which is the point — the cull exists so the notes nobody can see
+ *    stop costing the UI runtime anything, and a literal here would still be a fresh object (and a
+ *    fresh `transform` array inside it) sixty times a second per invisible note.
+ * 2. **It carries the same keys the visible value does**, so `select(live, 'transform')` and
+ *    `select(live, 'opacity')` bind the same scene-graph shape either way. That is what makes this a
+ *    value-level cull rather than a conditional mount: no hook order moves, and Skia's node tree is
+ *    structurally identical from the first frame to the last.
+ *
+ * The transform is a single `translateX: 0` — the sprite is drawn at the anchor with zero opacity,
+ * so it is invisible wherever it lands, and a zero translate cannot take it off-canvas into a
+ * non-finite coordinate that would be worse than the cost it saves.
+ */
+const HIDDEN_NOTE: { transform: { translateX: number }[]; opacity: number } = {
+  transform: [{ translateX: 0 }],
+  opacity: 0,
+};
 
 /**
  * Load the atlas sheet once, for the whole scene.
@@ -152,9 +175,28 @@ export function NoteSprite({ note, image, songTime, travelMs, skin }: NoteSprite
   const noteTimeMs = note.timeMs;
 
   const live = useDerivedValue(() => {
-    // `songTimeToProgress`, `noteScaleAt` and `alphaAt` are the worklets in `./layout`: the
-    // formula has one home and the renderer calls it rather than restating it.
+    // `songTimeToProgress`, `isNoteVisible`, `noteScaleAt` and `alphaAt` are the worklets in
+    // `./layout`: the formula has one home and the renderer calls it rather than restating it.
     const progress = songTimeToProgress(noteTimeMs, songTime.value, travelMs);
+
+    /*
+     * The cull, and the whole point is that it stops **before** building the frame's value.
+     *
+     * `isNoteVisible` has existed in `layout.ts` and been tested since milestone 5, but nothing
+     * called it: every one of the chart's notes — 199 on Neon Skyline Expert — was drawn at
+     * opacity 0 rather than skipped, and each one allocated a fresh `transform` array plus four
+     * transform objects on **every frame**. At 60 Hz that is roughly a thousand short-lived objects
+     * a second from the notes nobody can see, which is exactly the garbage the UI runtime collects
+     * while it is also trying to pace the notes that *are* visible. Under a dense section that is
+     * the irregular frame pacing that reads as notes flying glitchily.
+     *
+     * Returning the shared `HIDDEN_NOTE` value instead makes an off-screen note allocate nothing
+     * at all — the compare is two numbers and the object is reused for the run's life. Skia binds
+     * the same `select` keys either way, so the scene graph's shape does not change and the hook
+     * order is untouched: this is a value-level cull, not a conditional mount, which is what keeps
+     * it safe to do inside a worklet.
+     */
+    if (!isNoteVisible(progress)) return HIDDEN_NOTE;
 
     return {
       // `notePositionAt` is not a worklet and is one line; this is its spelling on the UI
