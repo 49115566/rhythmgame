@@ -477,10 +477,17 @@ export function useSongClock(songId: SongId, options: UseSongClockOptions = {}):
    * touch's native timestamp into `performance.now()`'s domain and asks for the song
    * position *there*; judging at handler entry instead would charge every touch the
    * JS thread's latency, which is exactly the error decision 2's conversion removes.
+   *
+   * **`sampleAt`, not `timeAt`** — and this is load-bearing rather than a detail. A touch's
+   * instant is by construction *older* than the tick's most recent `timeAt` call, which
+   * raises the monotone high-water mark; asking `timeAt` about an instant in the past
+   * therefore returns the newest frame's position and silently throws the touch-instant
+   * correction away. The whole input path is built on that correction, so it asks the
+   * model the question the clamp made unanswerable. See `clock.ts`'s header.
    */
   const readSongTimeAt = useCallback(
     (performanceMs: number) =>
-      Math.max(0, clock.timeAt(Number.isFinite(performanceMs) ? performanceMs : performance.now())),
+      Math.max(0, clock.sampleAt(Number.isFinite(performanceMs) ? performanceMs : performance.now())),
     [clock],
   );
 
