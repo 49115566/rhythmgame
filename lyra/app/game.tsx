@@ -1262,14 +1262,36 @@ function GameSession({
    * position recovered by the re-anchor below. The clock's 250 ms re-acquisition window is
    * what covers the gap, and the pause rule in the file header is what keeps it from being
    * charged to the picture.
+   *
+   * # It also measures its own lateness, which is the overload fix
+   *
+   * `setInterval` cannot fire while the JS thread is blocked, so the delay between two
+   * heartbeats is exactly how long this process was not running. That number is subtracted from
+   * the anchor's age in `isStalled`, because an age produced *by* the JS block is not evidence
+   * about the audio — without it, a 1 s stall on a busy thread auto-paused a perfectly good run,
+   * which is the watchdog punishing the player for the overload. `jsGapRef` is written here and
+   * read in the render below, so the heartbeat that refreshes the age also supplies the
+   * correction for it.
    */
   const [, setWatchdog] = useState(0);
+  const jsGapRef = useRef(0);
   useEffect(() => {
-    const handle = setInterval(() => setWatchdog(previous => previous + 1), STALL_WATCHDOG_MS);
+    let previous = performance.now();
+    const handle = setInterval(() => {
+      const now = performance.now();
+      // How late this beat was, beyond its own period: the JS thread's block, if any.
+      jsGapRef.current = Math.max(0, now - previous - STALL_WATCHDOG_MS);
+      previous = now;
+      setWatchdog(previous => previous + 1);
+    }, STALL_WATCHDOG_MS);
     return () => clearInterval(handle);
   }, []);
 
-  const stalled = isStalled({ anchorAgeMs: clock.clockState.anchorAgeMs, status: state.status });
+  const stalled = isStalled({
+    anchorAgeMs: clock.clockState.anchorAgeMs,
+    status: state.status,
+    jsGapMs: jsGapRef.current,
+  });
 
   /**
    * A touch, reduced.

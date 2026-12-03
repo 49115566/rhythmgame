@@ -277,4 +277,48 @@ describe('a stall is read from the anchor’s age, not from song time', () => {
     assert.equal(isStalled({ anchorAgeMs: 50, status: 'playing', stallMs: 40 }), true);
     assert.equal(isStalled({ anchorAgeMs: 30, status: 'playing', stallMs: 40 }), false);
   });
+
+  /*
+   * The watchdog must not punish the thread it measures.
+   *
+   * `anchorAgeMs` is a `performance.now()` measurement taken on the JS thread, and the status
+   * samples that refresh the anchor are delivered on that same thread. A blocked JS thread
+   * therefore stops the samples *and* stops the 4 Hz watchdog, and the first render afterwards
+   * sees a huge age — so the old rule fired on the block itself and auto-paused a perfectly good
+   * run, which is the game punishing the player for the overload it was already suffering.
+   */
+  test('an age the JS thread’s own gap explains is not a stall', () => {
+    // A 900 ms block on the JS thread: the anchor is 900 ms stale, and the heartbeat was 900 ms
+    // late. Nothing here is evidence that the *audio* stopped.
+    assert.equal(isStalled({ anchorAgeMs: 900, status: 'playing', jsGapMs: 900 }), false);
+    assert.equal(isStalled({ anchorAgeMs: 1200, status: 'playing', jsGapMs: 1150 }), false);
+  });
+
+  test('a real audio stall is still caught while the thread is healthy', () => {
+    // A watchdog beat that arrived on time, against an anchor that has gone quiet: the audio is
+    // genuinely stalled and nothing explains the age but the stream itself.
+    assert.equal(isStalled({ anchorAgeMs: 1000, status: 'playing', jsGapMs: 0 }), true);
+    // A small jitter-sized gap is within the threshold's own slack — 1000 − 20 is still short of
+    // 1 s, so this one is *not* a stall, and the next beat a quarter-second later will be.
+    assert.equal(isStalled({ anchorAgeMs: 1000, status: 'playing', jsGapMs: 20 }), false);
+    assert.equal(isStalled({ anchorAgeMs: 1250, status: 'playing', jsGapMs: 20 }), true);
+  });
+
+  test('the two conditions add up: age minus gap is what is judged', () => {
+    // 1500 ms of age, 900 of which is this process being blocked: 600 ms unexplained, under 1 s.
+    assert.equal(isStalled({ anchorAgeMs: 1500, status: 'playing', jsGapMs: 900 }), false);
+    // The same block plus a genuine 1 s of audio silence: the unexplained part is over the line.
+    assert.equal(isStalled({ anchorAgeMs: 2900, status: 'playing', jsGapMs: 900 }), true);
+  });
+
+  test('a negative or non-finite gap falls back to the plain age rule', () => {
+    // A caller that has not measured the gap must get the old behaviour, not a silent exemption.
+    assert.equal(isStalled({ anchorAgeMs: 5000, status: 'playing', jsGapMs: -100 }), true);
+    assert.equal(isStalled({ anchorAgeMs: 5000, status: 'playing', jsGapMs: Number.NaN }), true);
+  });
+
+  test('the gap cannot make a non-playing or unanchored run a stall', () => {
+    assert.equal(isStalled({ anchorAgeMs: 5000, status: 'paused', jsGapMs: 0 }), false);
+    assert.equal(isStalled({ anchorAgeMs: Number.NaN, status: 'playing', jsGapMs: 0 }), false);
+  });
 });

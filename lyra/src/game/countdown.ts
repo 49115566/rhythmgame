@@ -220,6 +220,23 @@ export type StallArgs = {
   status: GameplayStatus;
   /** Override for the threshold, in ms. Defaults to `STALL_PAUSE_MS`. */
   stallMs?: number;
+  /**
+   * How long the watchdog itself was late, in ms — the JS-thread gap since its previous tick.
+   *
+   * # Why the age alone cannot answer this question
+   *
+   * `anchorAgeMs` is measured with `performance.now()` **on the JS thread**, and the status
+   * samples that refresh the anchor are delivered on that same thread. So a blocked JS thread
+   * stops the samples *and* stops the watchdog, and the first render after it sees a huge age.
+   * The rule then cannot tell "the audio stream went quiet" from "this process was not running",
+   * and the old version treated both as a stall — pausing a perfectly good run, mid-song, as a
+   * direct punishment for the overload the player was already suffering.
+   *
+   * So the age is compared against the part of it the JS gap **does not** explain: the stall must
+   * still be visible in `anchorAgeMs − jsGapMs`. A real audio stall during a healthy JS thread has
+   * a small gap and is caught exactly as before; a 1 s block on the JS thread is not a stall.
+   */
+  jsGapMs?: number;
 };
 
 /**
@@ -231,9 +248,19 @@ export type StallArgs = {
  * — `anchorAgeMs` is `NaN` — is also not a stall by this rule: that is "playback never
  * started", a different symptom with its own notice in the route, and conflating the two
  * would auto-open a pause menu over a song that has not begun.
+ *
+ * The JS gap is subtracted for the reason `StallArgs#jsGapMs` gives: an age that exists only
+ * because this process was not running is not evidence about the audio. `jsGapMs` defaults to
+ * 0, so a caller that does not measure it gets the plain age rule.
  */
-export function isStalled({ anchorAgeMs, status, stallMs = STALL_PAUSE_MS }: StallArgs): boolean {
+export function isStalled({
+  anchorAgeMs,
+  status,
+  stallMs = STALL_PAUSE_MS,
+  jsGapMs = 0,
+}: StallArgs): boolean {
   if (status !== 'playing') return false;
   if (!Number.isFinite(anchorAgeMs)) return false;
-  return anchorAgeMs >= stallMs;
+  if (!Number.isFinite(jsGapMs) || jsGapMs < 0) return anchorAgeMs >= stallMs;
+  return anchorAgeMs - jsGapMs >= stallMs;
 }
