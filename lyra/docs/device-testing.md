@@ -1513,7 +1513,13 @@ the walk and record it before continuing.
    phase 9 milestone 5's, and a silent stamp is this step's finding.
 5. **Mascot-or-jacket.** With Mascot on in Settings the slot draws the equipped partner; with it off it
    draws the song's jacket. A pose only the mascot has, so Pip or Vesper draw idle in the same slot — that
-   is the honest rendering, not a broken pose.
+   is the honest rendering, not a broken pose. **And read the hand, not just the character:** a mascot in
+   this slot is a `thumbs-up`, so the raised hand must read as *a fist with a thumb up* — a chunky mass
+   with knuckle bumps, a short fat thumb off the top-left of it, and a clear outline separating the two —
+   and never as a lone long digit standing out of a ball. That reading was the whole bug: at this size the
+   hand is about 13 dp, and the earlier drawing was the middle-finger pictogram. If it misreads, say so in
+   those words and note whether the outline is visible at all; `scripts/hand-contact-sheet.mjs` renders
+   the same two gestures at this scale on a desktop for comparison.
 6. Read the speech bubble. A failed run says so there as well as on the stamp.
 7. **The arrow** goes to `/rewards` by `replace`; the Song Select shortcut replaces too. Both must clear the
    run behind them, so the back gesture cannot re-enter a finished run.
@@ -1723,7 +1729,7 @@ still read.
 | Screen | What it is | What to confirm |
 | --- | --- | --- |
 | `/dev/clock` | The audio clock's live readout over a real track | It opens, prints a monotonic clock, and the numbers move while a song plays |
-| `/dev/characters` | The character and pet art at play | It opens, and the mascot, pet and partner all draw |
+| `/dev/characters` | The character and pet art at play, with a pose toggle | It opens; the mascot, pet and partner all draw; and toggling to `thumbs-up` draws a fist with a thumb up rather than a lone digit out of a ball |
 | `/spike` | The phase 1 harness index | It opens with its four rows and the orientation panel |
 | `/spike/render` | The Skia probe, with its `svg` toggle | It draws, and the toggle switches backend without a red line |
 | `/spike/haptics` | The six-button haptics probe | It opens; pressing a button reports Low Power Mode honestly |
