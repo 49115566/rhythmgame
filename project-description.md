@@ -1,406 +1,450 @@
-# Project Description — High-Fidelity Rhythm Game Demo ("Lyra")
+# Run description — Gameplay improvements: holds that must be held, and lanes that a note opens or closes
 
-## 1. Goal
+**Status:** proposed. This file replaces the previous root `project-description.md` (the 26 KB phase-1
+build description) rather than sitting beside it. That document is archived in git history at commit
+`3f6d1fa` ("Stop notes flying by unhittable: countdown exit, clock reconciliation, and the cull nobody
+called"); the section numbers it defined (`§3.2`, `§3.3`, `§3.4`, `§5.1`, …) are still cited by
+`lyra/docs/*.md`, by `lyra/scripts/validate-charts.ts` and by several code comments. **Those citations are
+left as they are and are now dangling** — this run does not retarget them. That is a known, accepted break
+recorded here so a reader who follows a `§3.4` and lands in the wrong place knows why.
 
-Build the **high-fidelity interactive prototype** promised by the course proposal and presentation, as a
-real app that runs on an actual iPhone: playable rhythm gameplay with real music, haptics and animated
-visuals, wrapped in all ten screens from the low-fidelity wireframes, fully interactive with real state.
+So this document is **run-scoped**: it describes what changes in this run, against the app as it stands at
+`3f6d1fa`. It is not a description of the whole app.
 
-The repository today contains only design documentation — a proposal, a slide deck, wireframe notes, and
-ten machine-readable wireframe specs. Nothing is built yet. This run turns those specs into a demo that
-Ava and Craig can hand to usability-test participants for the Nov 5 milestone, and that looks and feels
-like a shipping product rather than a wireframe.
+---
 
-The proposal frames the demo's purpose (`Everett_Truitt_UIUXProjectProposal.md`), and the presentation
-states the fidelity target (`Mobile_Rhythm_Game_UIUX_Presentation.md`):
+## 1. Where the app stands
 
-> High-Fidelity Wireframes — Will simulate real gameplay. Will contain basic menu navigation. *Not an actual wireframe.*
+Lyra is a spreading-notes rhythm game in Expo/React Native + Skia, playable in Expo Go on an iPhone. Six
+radial lanes (four corner targets plus the playfield's left and right edge midpoints), 16 hand-authored
+charts across four songs × four difficulties, a validator that gates them against generated audio, and a
+per-difficulty budget table. That build is complete through phase 9; every headless gate passes today
+(`typecheck`, `test` at 1902 tests, `charts:check` 16/16, `charts:expand:check`, `assets:check`,
+`palette:check`, `telemetry:check`, `deps:check`, `bundle:check`) except `doc:check`, which is red for one
+pre-existing, unrelated reason (§9 below).
 
-The demo is a **UI/UX artifact**, not a finished game: the priority is that the menus, flows and feedback
-are real and testable, with gameplay solid enough that testers respond to it honestly.
+Two gameplay elements are not yet rhythm-game elements, which is this run's subject:
 
-## 2. Working title
+- **A hold is a one-beat press.** All 63 holds in the 16 charts are 200–858 ms — exactly one beat — so the
+  body art is always roughly the same size and holding is not a skill. The tail never arises.
+- **Lanes change by a free-standing swipe.** `rows.ts` keeps a *count* of live lanes over time, and the
+  player changes that count by swiping up or down anywhere on the surface (`ROW_SWIPE_*`,
+  `classifyRowSwipe`, `pendingRowChange`). The change is something the player does *in the abstract*: it has
+  no target, no timing, no judgement, and no visual saying how much longer it expects.
 
-The demo ships as **Lyra** (a lyre; also a constellation — it matches the cloud-logo shape on the Start
-screen and the moon-with-star doodle on the jacket placeholder). It appears on the Start screen logo
-lockup, the Home menu heading, and the app config. This is a placeholder, easy to change later by editing
-one constant — flagged because the wireframe only says `[LOGO]`.
+The separate gold chevron `slide` note (46 of them, along-lane sweep) is retired in the same pass, so that
+the gold note **is** the lane change — see §4.2.
 
-## 3. What is being built
+## 2. Goal
 
-A single **Expo (React Native) + Skia** application in a new top-level `lyra/` directory, plus a
-script-driven asset pipeline.
+Make those two elements behave like their rhythm-game counterparts.
 
-### 3.1 The ten screens, plus the pieces the sketches imply
+1. **A hold expects a hold of a certain length, and its body says how much is left.** Hold durations are
+   re-authored to between half a bar and two bars (typically about one bar), their judgement stays exactly
+   as it is today (one judgement per hold, at the head), and the body gains a progress fill so a player can
+   see how much longer to hold. The existing tiering — early release drops one tier, near-instant release is
+   a Miss — now actually bites, because a two-bar hold has two bars in which to be dropped.
+2. **The up/down lane change becomes a gold note the chart authors, on a curve the player traces.** It is
+   the *only* way a lane opens or closes. It starts on one lane's target, ends on another's, stays on one
+   side of the centre, and the lane's state changes when the note's authored end arrives — if the player
+   performed it. What the player traces, what the chart names, what a miss costs, and the routing that keeps
+   two players who miss the same note playing the same chart are all specified below.
 
-Every screen is implemented at production fidelity, in landscape, driven by the `bounds_pct` values in the
-corresponding wireframe JSON. Real navigation and real state everywhere — no dead buttons, no
-`[placeholder]` text, no "coming soon".
+Everything the game-flow document specifies **outside** those two mechanics is out of scope for this run
+(§10). In particular the build keeps its five judgement tiers, its existing scoring weights, its binary
+break judgement, and its existing HUD/health/grade systems.
 
-| # | Screen | Source spec | Notable real behaviour |
-|---|---|---|---|
-| 1 | Gameplay | `wireframes/01_gameplay_screen.json` | Playable; Spreading Notes lanes; live score/combo/judgement; health bar; pause |
-| 2 | Results | `wireframes/02_results_screen.json` | Real per-song stats, grade SS–F, FC/AP stamp, mascot or jacket |
-| 3 | Rewards | `wireframes/03_rewards_screen.json` | Level XP bar animates, coins credited, daily missions reflect real progress |
-| 4 | Song Select | `wireframes/04_song_select.json` | DJ-disk carousel of 4 songs, difficulty medallions 1–16+, jacket preview |
-| 5 | Home menu | `wireframes/05_home_menu.json` | Five working destinations; animated mascot + pet |
-| 6 | Start screen | `wireframes/06_start_screen.json` | Tap-to-start, logo animation, hamburger → Settings |
-| 7 | Shop | `wireframes/07_shop.json` | Skins and Partner sections, live coin balance, purchasable, sold-out states |
-| 8 | Skin detail pop-up | `wireframes/08_skin_detail_popup.json` | Modal over Shop with preview, flavour text, price, purchase, preview animation |
-| 9 | Settings | `wireframes/09_settings.json` | Every row functional (see §3.5); multi-step Delete-account confirmation |
-| 10 | Customization | `wireframes/10_customization_menu.json` | Equip owned skins/partners; unowned items greyed and crossed out; `to Shop` |
+## 3. The lane model, as it will stand
 
-Additional UI the documentation requires but does not draw:
+### 3.1 Lanes are named, not counted
 
-- **Pause menu** — the pause button "opens pause menu" per the flows in `01_gameplay_screen.json`; needs
-  Resume / Restart / Quit-to-Song-Select / settings shortcuts.
-- **Delete-account confirmation** — "prompt MULTIPLE TIMES to make sure": three sequential confirmations,
-  ending in a data wipe back to first-launch state.
-- **Survey screens** — SUS and SEQ, see §3.7.
-- **Toast/error states** — insufficient coins, item already owned, and similar.
+The six lanes keep their ids from `geometry.ts`:
 
-### 3.2 Gameplay (the core)
+| Lane id | Side | Anchor |
+|---|---|---|
+| `upperLeft` | left | playfield top-left corner |
+| `lowerLeft` | left | playfield bottom-left corner |
+| `left` | left | playfield left edge midpoint |
+| `upperRight` | right | playfield top-right corner |
+| `lowerRight` | right | playfield bottom-right corner |
+| `right` | right | playfield right edge midpoint |
 
-**Spreading Notes** as specified in the presentation: six lanes radiate outward from a central vanishing
-point (the playfield diamond in `01_gameplay_screen.json`, vanishing point at 50%/48%), and notes travel
-**outward** along the lanes toward fixed hit targets near the playfield's edges — the four corners, plus the
-playfield's left and right edge midpoints. This is the differentiator of the
-whole project — the presentation cites Peng & Lane's finding that Spreading Notes beat Falling Notes on
-both responsiveness and gameplay experience — so it must feel deliberate, not like falling notes with a
-tilt applied.
+Every side keeps **one to three live lanes at all times**. A lane is in one of three states:
 
-The sketch draws four lanes, one per playfield corner. The build ships **six**: the four corners, and two
-more along the playfield's horizontal axis aimed at its left and right edge midpoints. Left and right, not
-up and down — no lane aims at a top or bottom edge midpoint, so every target sits on the horizon line the
-thumbs rest on and none sits in the HUD's band. The two added lanes are appended to the lane order so a
-chart's `lane: 0–3` keeps meaning the corner lanes it always meant; `lyra/docs/wireframe-mapping.md`
-records the deviation.
+- **open** — has a target, accepts notes;
+- **closed** — no target, no routing (this is what "compressed away" used to be);
+- **in flux** — closed *to new spawns* while a lane-change note that settles it is on screen, but still
+  drawn and hittable if notes already in flight are heading for it (§4.4).
 
-Five note types, all playable (from the note-design legend in `01_gameplay_screen.json`):
+### 3.2 A chart names the lanes live at 0 ms
 
-| Note | Visual | Interaction | Judgement input |
-|---|---|---|---|
-| **Tap** | Concentric red/white donut ring | Tap the ring as it reaches the target | Touch within target radius |
-| **Hold** | Purple capsule with white star cap | Press and hold for the note's duration | Press + maintained contact |
-| **Flick** | Teal ring with white inward arrow | Swipe toward screen centre | Touch + fast inward movement |
-| **Slide** | Vertical chain of gold chevrons ending in a gold star | Sweep along the chain direction | Touch + sustained directional movement |
-| **Break** | Large outlined star at screen centre, rainbow star inside | Special note; triggers the BREAK animation — "faint white star appears, center star expands to fill the outer rim" | Tap at centre in the break window |
+The `rows` timeline is **gone** from the chart format. In its place the header carries the opening lane set:
 
-Supporting systems:
-
-- **Judgement windows** — Perfect / Great / Good / Bad / Miss (the wireframe names Perfect, Good, Bad,
-  Miss; Great is added so judgement feedback is not coarse). Millisecond tiers, tuned per difficulty.
-- **Scoring** — combo multiplier, break bonus, accuracy percentage.
-- **Health bar** — bottom-centre, as drawn; drops on Miss/Bad, rises on hits; depletion ends the song
-  early and routes to Results (a flow the spec explicitly names).
-- **Grade** — SS, S, A, B, C, D, F on the Results card, computed from accuracy.
-- **Stamp** — CLEAR / Full Combo / All Perfect, per the annotation.
-- **Note speed setting** honoured live in gameplay, in 0.1 steps (default 11.0).
-- **Offset setting** shifts audio-vs-visual alignment, in 0.1 steps.
-- **Countdown** before the first note, and a short "song clear" outro before Results.
-
-### 3.3 Audio — four original songs, generated in-repo
-
-Four fully original tracks, each in a distinct style, generated by a **deterministic script** committed to
-the repo (a Node synth writing WAV, then `ffmpeg` to `.m4a`; `ffmpeg` is available on this machine). No
-downloaded or sampled music — this keeps the demo free of licensing risk for coursework submission.
-
-| Song | Genre | Tempo | Levels (Easy/Normal/Hard/Expert) |
-|---|---|---|---|
-| "Neon Skyline" | J-pop, bright, guitar-ish stabs + bell lead | ~168 BPM | 3 / 7 / 11 / 15 |
-| "Bloom Theory" | Future bass, supersaw chords, vocal-ish chops | ~150 BPM | 2 / 6 / 10 / 13+ |
-| "Overclock" | Drum'n'bass, breakbeat, sub bass, arp | ~174 BPM | 4 / 8 / 12 / 16 |
-| "Pixel Heart" | Chiptune, square/triangle leads, noise drums | ~140 BPM | 1 / 5 / 9 / 12+ |
-
-Per song: **45–60 seconds**, arranged as intro → A → B → the **BREAK section** → outro, with a clean
-loop-safe tail. Each is authored at a known sample-level length so charts and audio agree exactly. Stems
-stay simple and readable (kick, snare/hat, bass, chord pad, lead, FX) so the same note data can drive both
-audio and onset checking.
-
-Also generated: **tap sound** (three variations, panned per lane), **break charge** cue, **UI tick**,
-**purchase chime**, **stamp hit**, plus a short **menu BGM loop**.
-
-### 3.4 Charts — 16 hand-authored data files, validated against the audio
-
-Four songs × four difficulties = **16 charts**, each hand-authored as data (JSON), not algorithmically
-dumped. Each chart records: song id, difficulty id, level on the 1–16+ scale (honouring the `+` variant),
-BPM, offset, and a note list of `{timeMs, lane, type, durationMs?, slideDir?}`.
-
-A **validator script** (`npm run charts:check`) enforces, per chart:
-
-1. Times are monotonically increasing and inside the audio's real duration.
-2. Lanes are 0–5 and valid for the note type (Flicks and Slides only on lanes the geometry supports).
-3. Each tap/hold onset falls within a tolerance window of a real transient in the generated audio.
-4. No two notes in the same lane overlap; hold durations do not collide with the next note.
-5. Density and max simultaneous-note count stay within a per-difficulty budget, so Easy is genuinely easy
-   and Expert genuinely hard.
-6. Every song contains at least one BREAK section and its notes sit inside it.
-
-Chart authoring is written against the drum/lead events the synth script already knows about, so alignment
-is checkable rather than asserted. The validator's report is part of "done".
-
-### 3.5 Menus, state and economy
-
-Real client-side state, persisted across app restarts (`AsyncStorage`), initialised to look like the
-sketches (`Owned: 10,123` coins, `LV 21`, one mission checked):
-
-- **Player profile** — level, XP, coins, per-song best score/grade/accuracy, play count.
-- **Shop economy** — three skins (Default owned; Pastel 5000, Tropical 5000, Primary SOLD) and two partners
-  (one purchasable, one SOLD) as drawn. Buying deducts coins and flips ownership; sold-out items are
-  non-interactive. Insufficient funds shows a real error toast.
-- **Customization** — equipping a skin changes note visuals in gameplay immediately; equipping a partner
-  changes the mascot on Home and Results. Unowned items are greyed, hatched and crossed out.
-- **Note skins** — at minimum the Default skin (as drawn in the legend) plus one alternate (Primary,
-  three-colour) that is visually distinct in play, so the Shop has a visible payoff.
-- **Daily missions** — three missions derived from real events (e.g. "clear 2 songs", "hit 1000 notes",
-  "earn 500 coins"), progress tracked, checkboxes tick, completion awards coins which the Rewards screen
-  reflects ("also reflects coins earned from missions").
-- **Settings rows, all functional** — Note Speed ±0.1, Offset ±0.1, Background Brightness ±10, Tap Sounds
-  on/off, Mascot on/off, BGM Volume slider (0–100, default 75), SFX Volume slider (0–100, default 73),
-  Delete account (three-step confirm, wipes storage). Mascot off swaps the Results illustration for the
-  song jacket, exactly as annotated.
-- **Start screen hamburger → Settings**, including the annotated "transfer account + clear cache" entries —
-  implemented honestly as *export save data* / *clear local cache*, since there is no backend.
-
-### 3.6 Art and visual direction
-
-Fully rendered **neon / anime**, not pencil — the presentation says the high-fidelity version is "not an
-actual wireframe". The wireframe *layouts and proportions* are kept; the *surface* is production art.
-
-- **Vector characters, drawn in code.** The mascot and the pet creature are built from Skia paths (or
-  `react-native-svg` paths if Skia is unavailable — see §5.1), with idle bob, hair/skirt sway, blink, and a
-  thumbs-up pose for Results. Partner #2 is a second vector creature. This is the main character-art lift
-  and gets dedicated time.
-- **Raster generated by script** (`npm run assets:build`, Node + ImageMagick/skia-canvas on this machine):
-  four song jackets (1600×1600), four gameplay background stills, menu background washes, a note-skin
-  sprite atlas, coin/item icons, achievement and UI textures. Deterministic, regenerable, committed.
-- **Gameplay presentation** — lane glow following the beat, particles on hit, judgement pop animation,
-  combo counter punch, health-bar shake on damage, break-star supernova expansion, background brightness
-  obeying the Settings slider, subtle audio-reactive pulse, per-song palette ambience.
-- **Menu polish** — the DJ-disk carousel physically rotates and snaps; jacket art cross-fades; pill buttons
-  have press depth and a light sweep; every screen transition is animated (shared-element where it reads
-  well); the neon lightning-bolt divider on Home is animated.
-- **Haptics** (`expo-haptics`) — light impact per tap hit, selection tick on flick, medium impact on break,
-  success notification on Full Combo, warning on health-critical. A master haptics toggle is added to
-  Settings (not in the sketch, but a tester will want it).
-
-### 3.7 Telemetry and surveys
-
-The proposal's Nov 5 milestone needs task completion time, UI error rate, SUS and SEQ. All of it is local
-and exportable — no backend, no accounts, no network.
-
-- **Event log** — every screen view, navigation action, button tap, mis-tap, setting change and gameplay
-  judgement is appended to a local log with a monotonic timestamp and the current screen. Survives app
-  restarts, capped by size.
-- **SUS** — the standard 10-item, 5-point questionnaire, reachable from Settings, scored by the standard
-  formula, stored with a timestamp.
-- **SEQ** — a 7-point single-case question ("Overall, how easy was that task?") shown after each of four
-  prompted tasks. A **Test Kit** panel in Settings lists the four tasks (e.g. 1: start a song and play it
-  through; 2: change the note speed to a specific value; 3: buy a skin and equip it; 4: find your score
-  from the last play). The researcher taps *Start task*; reaching the task's target screen auto-presents
-  the SEQ and records elapsed time, so task completion time and UI error rate fall out of the log.
-- **Export** — one button writes a single JSON session file (events, task timings, SUS, SEQ, gameplay
-  results, device/app metadata) and opens the iOS share sheet via `expo-sharing` + `expo-file-system`, so
-  it can be AirDropped or mailed off the phone. Format documented in `lyra/docs/telemetry-schema.md`.
-
-### 3.8 Layout and orientation
-
-The specs are a 1600×1000 (16:10) landscape canvas; an iPhone in landscape is ~19.5:9. The app uses a
-**fixed 16:10 design stage scaled to fit**, with background art extended to fill the extra width and UI
-kept inside the stage. This preserves every `bounds_pct` relationship from the wireframes instead of
-distorting them. Orientation is locked to landscape (`expo-screen-orientation`), status bar hidden, and
-safe-area insets respected for the notch/Dynamic Island.
-
-## 4. Why this shape
-
-- **The demo exists to be usability-tested.** That is why telemetry and surveys are in scope, why every
-  menu button must do something real, and why Delete-account friction and mission progress are implemented
-  rather than drawn.
-- **Spreading Notes is the project's thesis.** The presentation's argument rests on it, so gameplay must be
-  genuinely playable by a first-time tester on a real phone, not a canned animation.
-- **Original assets avoid licensing and showcase the team's own design.** All audio and art are generated
-  from committed scripts, so the submission is self-contained and every asset is defensibly original.
-- **"Highly polished for a wireframe/demo"** means the surface must exceed the artifact's own low
-  expectations: real audio, real haptics, real animation, no scaffolding visible to a tester.
-
-## 5. Technical approach and known risks
-
-### 5.1 Stack
-
-**Expo SDK 52+ (React Native), TypeScript, run in Expo Go on the iPhone over the LAN.**
-Skia (`@shopify/react-native-skia`) for the playfield, notes, characters and effects;
-`react-native-reanimated` for UI-thread animation; `expo-haptics`; `expo-audio` for playback;
-`react-native-gesture-handler`; `zustand` (or React context) for state; `AsyncStorage` for persistence.
-
-I agree with React Native here, with one caveat worth stating up front: RN is not a game engine, and this
-demo does not need one. The render load is a few dozen vector notes on a fixed playfield plus menu
-animation — well within Skia's ability. What RN genuinely makes hard is **sample-accurate audio timing**,
-which is the risk the plan spends its first milestone on, not the visuals.
-
-Risks and their mitigations, in build order:
-
-1. **Skia availability in Expo Go.** Expo Go ships a fixed native module set; I will verify Skia renders in
-   the installed Expo Go build on the device as **Phase 1**, before any feature work. If it does not, the
-   fallback is `react-native-svg` + Reanimated for all vector rendering (visually similar, lower particle
-   ceiling), decided at that point rather than in week three.
-2. **Audio/visual clock drift.** Notes are positioned from a smoothed clock derived from the audio
-   player's reported position, rendered on the UI thread; judgement compares input timestamps against the
-   same clock. If `expo-audio` reporting proves too coarse, fallback order is (a) interpolate between
-   position samples, (b) a native-precision metronome from a short looping buffer, (c) evaluate the
-   `expo-av` route. This is the single biggest technical risk, and why gameplay lands early.
-3. **LAN connectivity.** Phone and Linux box on the same Wi-Fi; `npx expo start` then scan. `--tunnel`
-   documented as a fallback for a locked-down network.
-4. **iOS audio rules.** Audio only starts after a user gesture (the Tap-to-start tap primes the audio
-   session); silent-switch behaviour and playback mode configured explicitly so music plays with the
-   ringer switch off.
-5. **Haptics in Expo Go on iOS** work, but not with Low Power Mode on and are subtly different per device —
-   the haptic map is tuned on the actual phone, and haptics are always additive (never the only feedback
-   for a hit).
-
-### 5.2 Repository layout
-
-New code lives under `lyra/`; existing documentation is **input only and must not be modified**:
-
-```
-lyra/
-  app/                 Expo Router routes: index (start), home, select, game, results,
-                       rewards, shop, customization, settings, survey, pause
-  src/game/            engine: clock, spawn, judgement, scoring, health, chart loading
-  src/render/          Skia scenes: playfield, notes, effects, characters, backgrounds
-  src/ui/              shared neon components: pill buttons, cards, tabs, sliders, modal
-  src/state/           store, persistence, economy, missions, profile
-  src/telemetry/       event log, task timer, export
-  assets/              generated audio, jackets, backgrounds, icons
-  charts/              16 chart JSON files
-  docs/                telemetry-schema.md, chart-format.md, device-testing.md
-tools/
-  synth/               audio generation script -> assets/audio
-  artgen/              jacket/background/texture generation -> assets/img
-  validate-charts/     chart validator against generated audio
+```jsonc
+{
+  "schemaVersion": 3,
+  "songId": "neon-skyline",
+  "difficulty": "expert",
+  "level": 15,
+  "levelSuffix": "+",
+  "bpm": 168,
+  "offsetMs": 0,
+  "lanes": ["upperLeft", "lowerLeft", "upperRight", "lowerRight"],   // live at timeMs 0
+  "notes": [ … ]
+}
 ```
 
-The wireframe JSON files stay exactly as they are and act as the layout contract; a short
-`lyra/docs/wireframe-mapping.md` records which screen implements which spec file and where the
-implementation deviates, and why.
+`lanes` is required, non-empty, of length 2–6, at least one per side, and every entry must be a `LaneId`.
+After that, **the live set changes only when a `laneChange` note settles** (§4). There is no timeline, no
+count, and no second source of truth to disagree with the notes.
+
+### 3.3 Folding: what happens to a note on a closed lane
+
+A note whose authored lane is not open when the note spawns is folded onto a live lane. The rule, chosen to
+match the radial layout rather than an index order:
+
+> **Fold to the nearest open lane on the same side, measured as geometric distance between hit targets
+> (`hitTargetCentre`); if that side has no open lane, to the nearest open lane on the other side.**
+
+The cross-side branch is a total-function fallback and is **unreachable for a validated chart**, because
+§4.3 forbids any lane change that would leave a side empty. It exists so the function is total, and it is
+asserted as unreachable rather than exercised as policy.
+
+Folding is pure, total and idempotent, as `compressLane` is today, and it stays the only fold in the
+codebase. Two players who miss the same lane-change notes hold byte-identical lane histories and therefore
+play byte-identical charts — the consistency requirement the game-flow document makes explicit.
+
+## 4. The lane-change note
+
+### 4.1 What the chart authors
+
+`type: "laneChange"` is a sixth-vocabulary note — the vocabulary becomes **tap, hold, flick, break,
+laneChange**. It carries:
+
+| Field | Meaning |
+|---|---|
+| `timeMs` | the **press** instant — the head, on the start lane's target |
+| `lane` | the **start** lane id |
+| `toLane` | the **end** lane id |
+| `durationMs` | head-to-release length, **half a bar to two bars, chosen per note** |
+
+Both endpoints are authored. Both must be on the **same side**, and `lane !== toLane`.
+
+The note's *kind* is derived from the lane state at its head, not authored as a flag:
+
+- **opening** — `lane` is open and `toLane` is closed at the head: the player traces from the live lane to a
+  lane that does not exist yet, and that lane opens at the release.
+- **closing** — both `lane` and `toLane` are open at the head: the player traces from the lane that will
+  disappear to a lane that survives, and `lane` closes at the release.
+
+### 4.2 The gesture
+
+The player **presses the start lane's target, drags along the arc, and releases on the end lane's target**.
+
+- The press must land inside the start target's ring, within the note's head window (the ring the renderer
+  draws is the radius that claims it, as for every other type).
+- The drag must show **real travel**, using the retired slide's measured thresholds, renamed:
+  `LANE_CHANGE_MIN_SPEED_PX_PER_S = 250`, `LANE_CHANGE_MIN_DURATION_MS = 60`,
+  `LANE_CHANGE_MAX_BACKTRACK_PX = 6`. Chasing the drawn curve within a tolerance is *not* required —
+  endpoints plus real travel is the rule.
+- The release must land inside the end target's ring.
+
+The retired gold chevron `slide` note is **removed from the vocabulary entirely**, along with `slideDir`.
+Gold is now only the lane change. The free-standing vertical swipe (`ROW_SWIPE_*`, `classifyRowSwipe`,
+`pendingRowChange`, `ROW_SWIPE_WINDOW_MS`) is **deleted**: a gesture with no note, no window and no
+judgement has no business surviving the change.
+
+### 4.3 What keeps a side from emptying
+
+Three authoring constraints, enforced by the validator:
+
+1. Both endpoints of a `laneChange` are on the same side; **no arc crosses the centre**.
+2. A **closing** arc's `lane` must not be the last open lane on its side — so a side needs at least two open
+   lanes for a closing arc to exist there.
+3. A **closing** arc never ends on a closed lane (its `toLane` is open by the derivation in §4.1).
+
+Together these keep **at least one open lane on each side, and at most three** (three is a side's physical
+maximum), which is the "one to three lanes on each side" the game-flow document requires.
+
+### 4.4 When the lane actually changes, and what is in flight
+
+- The lane changes at the **authored end** (`timeMs + durationMs`), never at the player's actual release
+  instant. Releasing 80 ms early inside the Bad window still settles the chart at the authored instant.
+- From the moment the arc **spawns** (`timeMs − travelMs`) the lane it settles is treated as **closed** for
+  routing: no new note is routed onto a lane in flux. For an opening arc that is simply "the lane is not
+  open yet"; for a closing arc it means traffic stops arriving at a lane that is about to disappear.
+- Notes **already in flight keep the lane they were drawn on** and stay hittable there. Their target stays
+  drawn until the last of them lands; then the lane's target disappears.
+- On a **successful** settlement the lane becomes permanently open (opening arc) or permanently closed
+  (closing arc). On a **missed** settlement the lane reverts to the state it had before the arc, and notes
+  that have not yet spawned fold onto what is live then.
+
+### 4.5 What a miss costs
+
+A lane change that is never performed — no press, or a release outside the arc's **Bad** window, or a press
+with no real travel — is a **Miss**, and the lane **does not change**. A Miss on a lane change costs exactly
+what a Miss on a tap costs today: the same judgement count, combo break and health deduction.
+
+A lane change that *is* performed but sloppily **is graded and still moves the lane**. Only a release inside
+the Bad window moves it; within that, the tier comes from the release delta against the authored end.
+
+### 4.6 When an arc's own endpoints no longer hold
+
+A missed earlier arc can leave a later arc's authored endpoints impossible. The note is then refolded, and
+its kind re-derived:
+
+- **closing** arc: fold both endpoints into the nearest open lanes on their side (unless that side has only
+  one open lane — then the kind flips, below).
+- **opening** arc: fold the *start* endpoint into the nearest open lane on that side, and the *end* endpoint
+  into the nearest *closed* lane on that side (unless that side has no closed lane — then the kind flips).
+- **If the failure condition for either kind occurs, the note's kind flips**: a closing arc that cannot
+  close becomes an opening arc, and an opening arc on a full side becomes a closing arc. One or the other
+  always works, because a side has between one and three lanes.
+
+## 5. Judgement and scoring
+
+| Note | Judged on | Change from today |
+|---|---|---|
+| `tap` | press delta | none |
+| `flick` | press + velocity | none |
+| `hold` | **one** judgement at the head; early release drops one tier; release before `HOLD_MIN_SUSTAIN_MS` (120 ms) is a Miss | **none** — the tail matters because holds are now up to two bars long, not because the rule changed |
+| `break` | binary | none |
+| `laneChange` | **release delta** against the authored end; a full timing tier, counted like a tap in accuracy, combo and health | new |
+
+A lane change's press earns no judgement; it opens the note. A release inside the Bad window grades (Bad, or
+better) and still moves the lane. Outside it, a Miss (§4.5).
+
+## 6. What the player sees
+
+- **Hold body progress fill.** A hold's body already grows with its duration (the 9-slice). It gains a fill
+  drawn over the body that advances with song time, so the remaining hold is visible, and the fill reaches
+  the tail exactly when the note is satisfied.
+- **The lane-change arc.** A drawn arc between the two targets, in gold, plus the lane-change marker sprite
+  at the head:
+
+  - the curve is a **quadratic Bézier** whose control point sits at the chord midpoint, displaced
+    perpendicular to the chord toward the playfield centre by **0.25 × the chord length** — one fixed rule,
+    derived from the two targets, no authored curvature;
+  - a **progress fill along the arc**, the same treatment as a hold's body, so the remaining length of the
+    gesture is visible;
+  - **the ghost endpoint**: while the arc is on screen, its destination target and a faint ray to it are
+    drawn — for an opening arc that is the only thing telling the player where the new lane will be. The
+    target becomes solid at the release.
+- **Art.** `note-skins.json` keeps five columns per skin, in the order tap, flick, **laneChange**, hold,
+  break: the retired slide column is **replaced in place** by the lane-change marker, so no atlas geometry
+  moves. `tools/artgen/palettes.mjs#NOTE_TYPES` and its four skins' columns change together, and
+  `assets:check` re-derives the committed sheet.
+- **Feedback.** The lane change takes the slide's feedback slot: the slide's light impact on a hit, the
+  existing Miss cue on a miss. `cues.ts#HAPTIC_NOTE_TYPES` and the diagnostics per-type table follow the
+  rename.
+- Any HUD or debug readout of the row count now reads the live-lane set.
+
+## 7. The 16 charts, re-authored
+
+All four difficulties of all four songs are re-authored as schedules
+(`tools/charts/schedules/<song>.<difficulty>.mjs`) and re-expanded. This is a real re-authoring, not a
+mechanical rewrite:
+
+- Header `lanes` replaces `rows`; each note's `lane` becomes a lane id; each `laneChange` names `toLane`.
+- **Lane-change counts per tier:** Easy **1**, Normal **2**, Hard **3**, Expert **4**, with consecutive
+  lane changes at least **4 bars** apart. The opening set is the four corner lanes on every tier, so Easy's
+  and Normal's one and two changes are the first time those tiers ask anything of the mechanic. Whether each
+  change opens or closes is the author's call per song, inside the constraints of §4.3.
+- **Holds** are re-timed to half a bar to two bars, typically about one bar. Hold *count* may fall to stay
+  inside the tier's hold-share ceiling; longer holds also push the next same-lane note later, because the
+  same-lane gap is measured from a hold's end.
+- **Notes may be re-spaced, added and removed freely** inside each tier's bands; note counts are not
+  preserved. The 46 retired slides free slots, and the arcs need their own room.
+- `slide` notes are removed everywhere; taps, flicks and breaks stay.
+
+## 8. Tooling and validator
+
+- **Format and expander.** `chart.ts#parseChart` becomes schema v3: `lanes`, lane-id `lane`, `toLane` and
+  `durationMs` on `laneChange` only, no `rows`, no `slideDir`, no `slide`. `tools/charts/authoring.mjs`
+  resolves the same `(bar, beatInBar)` → event → `round(sample / 44.1)` grid rule as today and serialises
+  schema v3, so `charts:expand:check`'s byte-compare keeps working.
+- **Budget policy.** `budget.mjs#ROW_POLICY` becomes `LANE_POLICY`: Easy 1 / Normal 2 / Hard 3 / Expert 4
+  lane changes, minimum spacing 4 bars, at least one open lane per side throughout, no arc crossing the
+  centre.
+- **Type mix.** `slideFlickShareMax` becomes two numbers per tier: a **per-tier band on the lane-change
+  share** and a **demanding-gesture ceiling** covering flicks + lane changes together, so re-authoring
+  cannot quietly replace retired slides with taps, or with nothing.
+- **Hold concurrency.** `maxConcurrent` per tier is **re-derived from the new charts and recorded**: the
+  measurement goes into `lyra/docs/chart-format.md` §5.1 beside the band, as a correction if it moves.
+- **Fold reporting.** `fold.mjs` moves from folding at a row count to folding at each lane set a player can
+  be stuck in, and reports per chart: worst same-lane gap after folding, and how many notes land inside a
+  ringing hold. `charts:check` prints it for every chart that moves its lanes.
+- Everything else in the validator (onset alignment, break section, header hygiene, the audio cross-check)
+  is unchanged.
+
+## 9. Documentation
+
+- `lyra/docs/chart-format.md` — schema v3 field by field, the five note types, the lane model, `LANE_POLICY`,
+  the re-derived concurrency measurement, the fold report.
+- `lyra/docs/gameplay-tuning.md` — §4's per-gesture table becomes tap, hold, flick, break, laneChange (the
+  `rowswipe` gesture folds into `laneChange`; the six become five), and §7's tunables rename the slide
+  constants to the lane-change ones. `lyra/scripts/check-tuning-doc.mjs`'s `GESTURES` list changes in the
+  same commit, or it fails on a table it can no longer match.
+- `lyra/docs/wireframe-mapping.md` — the up/down deviation now describes a note in the chart rather than an
+  abstract swipe, and its open question "a down slide is unspecified" is answered by authored closing arcs.
+- `lyra/docs/asset-pipeline.md` — the atlas's third column is the lane-change marker.
+- `lyra/docs/device-testing.md` — a **new section with the written on-device checklist** (§11).
+- `lyra/src/ui/deviceQa.test.ts` asserts that document names `flick` and `slide`; it is updated to the new
+  vocabulary in the same commit.
+- Root `project-description.md` — this file.
+
+`npm run doc:check` stays red on its one **pre-existing** finding (`§9`: the phase-4 rung is "not chosen" —
+a tuning decision nobody made, unrelated to this run). The bar for this run is that `doc:check` reports
+**nothing new**.
+
+## 10. Out of scope
+
+The game-flow document specifies a good deal more than this run builds. Explicitly **not** in this run:
+
+- The four-tier judgement scheme (Perfect ±41.7 ms, Good to ±85 ms, Bad to ±125 ms, Miss) — the build keeps
+  its five per-difficulty tiers.
+- The 100 % / 50 % combo scoring weights, and "Bad and Miss do not add to the score" — scoring is unchanged.
+- Any change to the break note's binary judgement, the health bar, grades, stamps, or the HUD.
+- Coins, the shop, mascot outfits, tap sounds, skins, difficulty-tier naming, song content — untouched.
+- Repairing the dangling `§` citations (§ preamble), and the `doc:check` rung finding.
+- On-device verification: there is no device in this environment, so the checklist is *written*, not run.
+
+## 11. How we will know it is finished
+
+**Every headless gate passes, from `lyra/`:**
+
+| Command | Bar |
+|---|---|
+| `npm run typecheck` | clean — no `slide`, `slideDir`, `rows`, `rowCount`, `ROW_SWIPE_*` left anywhere |
+| `npm test` | green, including new tests for the lane model, the fold, the kind derivation, the refold on a miss, the arc gesture and the hold fill |
+| `npm run charts:check` | **16/16** charts pass every rule; the report shows per-tier lane-change counts and spacing; the fold report is printed for every chart that moves lanes |
+| `npm run charts:expand:check` | byte-identical: every committed chart re-derives from its schedule |
+| `npm run assets:check` | the regenerated atlas matches, third column drawing the lane-change marker on all four skins |
+| `npm run palette:check`, `telemetry:check`, `deps:check`, `bundle:check` | pass, as today |
+| `npm run doc:check` | the one pre-existing `§9` rung finding, and **no new finding** |
+
+**The mechanics are checkable in the data and in tests:**
+
+- Every one of the 16 charts has its tier's mandated lane-change count at ≥ 4-bar spacing, no arc crosses the
+  centre, and no arc would leave a side empty.
+- Every hold's duration is between half a bar and two bars.
+- A simulated missed arc leaves a chart whose resolved notes are byte-identical to the same chart played with
+  the same miss by a second run, and whose every note sits on a live lane at its spawn.
+- A lane-change arc released inside the Bad window settles the lane at its authored end; released outside,
+  the lane does not move and the note counts as a Miss.
+
+**The on-device checklist is written** into `lyra/docs/device-testing.md`, naming what a person with a phone
+must confirm — the hold fill visible and reaching the tail, the arc readable against the lane targets, the
+ghost endpoint saying where the new lane will be, the lane opening and closing at the right beat, the fold
+behaviour when an arc is deliberately missed, haptics on both hit and miss, and no frame drops from the extra
+arc drawing. Every item is recorded as **NOT-RUN**, in the vocabulary that document already uses for a
+session nobody ran.
+
+**No check tiers are declared** in this repository, so nothing wires these into the harness. If you want them
+wired, create `.agent/checks.json` with tiers for `typecheck`, `test`, `charts:check`, `charts:expand:check`
+and `assets:check` before the build starts.
+
+## 12. Decisions taken in this run's intake, for the record
+
+These were settled during intake and are recorded here because they are choices, not arithmetic:
+
+- The lane-change arc is a **quadratic Bézier with a 0.25-chord perpendicular bow toward the playfield
+  centre** — one rule, derived from the two targets, nothing authored.
+- Both endpoints are authored; the kind is **derived** from lane state rather than carried as a flag.
+- The lane settles at the **authored end**, not at the player's release.
+- The lane in flux is closed **from the arc's spawn**, and in-flight notes keep the lane they were drawn on.
+- A missed arc **costs a tap Miss** and moves nothing; a sloppy one is **graded and still moves the lane**.
+- The atlas keeps five columns, with the third **replaced in place** by the lane-change marker.
+- Charts may change their note counts freely inside the bands.
+- The on-device checklist lives in `lyra/docs/device-testing.md`.
+- The previous `project-description.md` is replaced outright and left to git history, and the citations into
+  it are deliberately not repaired.
 
 ## Phases
 
-### 1. Device spike
+Seven phases, in dependency order. Each ends with the gates it touches green; a phase that leaves one red is
+not done. Nothing in a later phase is a precondition for an earlier one.
 
-Stand up the Expo + TypeScript app in `lyra/`, run it in Expo Go on the iPhone over the LAN, and confirm
-the four things that could invalidate the whole plan: Skia renders, haptics fire, audio plays with the
-ringer switch off, and landscape orientation locks. Decide the SVG-vs-Skia fallback here and record it in
-`lyra/docs/device-testing.md`. Nothing else is built until this is green on the real phone.
+### 1. The live-lane model
 
-### 2. Asset pipeline
+A new `lyra/src/game/lanes.ts` replaces `rows.ts` outright — replacement, not a wrapper. It owns: the lane
+set as named ids with the three states of §3.1; the per-side geometric fold of §3.3; the in-flux window and
+its spawn-time resolution; the refold-and-flip of §4.6; and the per-side invariant checks of §4.3 as
+assertions the validator can call. `rows.ts`, `ROW_COUNT_*`, `middleLaneOf`, `compressLane`,
+`activeLaneIndices` and `notesForRowHistory` are deleted; anything that imported them moves to the new
+module.
 
-Build and run the deterministic generators: `tools/synth` producing the four songs (intro → A → B →
-BREAK → outro, 45–60s each, at the tempos and lengths in §3.3) plus tap, break, UI, purchase and stamp
-SFX and the menu BGM loop; `tools/artgen` producing four jackets, four gameplay backgrounds, menu washes,
-the note-skin atlas and icons. Wire `npm run assets:build` so everything regenerates from scratch offline.
-Listen to and look at the output before moving on.
+*Exit bar:* `lanes.ts` is pure and Node-loadable; new unit tests cover the fold (both branches, idempotence,
+totality), the three states, the kind derivation, the refold on each miss case, and the two-players-same-miss
+determinism claim. `typecheck` green.
 
-### 3. Gameplay core
+### 2. Format v3
 
-Implement the Spreading Notes engine: smoothed audio-derived clock, lane geometry from the wireframe
-vanishing point, all five note types with their gesture handling, judgement windows, scoring, combo,
-health bar, pause menu, countdown and song-clear outro. One placeholder chart on one song, playable on the
-phone, tuned until it feels right. This is where the audio-clock risk is retired.
+`src/assets/types.ts` and `src/game/types.ts`: `NOTE_TYPES` becomes tap, flick, laneChange, hold, break;
+`SlideDir` goes; `ChartHeader.rows` becomes `ChartHeader.lanes`; `ChartNote` gains `toLane` and loses
+`slideDir`. `chart.ts#parseChart` becomes the schema-v3 reader — lane ids, `toLane` and `durationMs` present
+only on `laneChange`, `lanes` 2–6 with at least one per side, no duplicate ids. `tools/charts/authoring.mjs`
+serialises v3 so the byte-compare against schedules keeps working.
 
-### 4. Phase 3 Polish
+*Exit bar:* `chart.test.ts` rewritten against v3 fixtures including every rejection case; the expander
+round-trips one chart; `typecheck` green.
 
-Resolves failing phase 3 exit gate Makes gameplay space span phone width rather than be square Makes notes larger for visibility Makes hitbox match in size Makes gameplay look better without doing phase 8 work (e.g. making cooler looking lanes and diamond
+### 3. The engine: judging and settling a lane change
 
-### 5. Charts
+`judgement.ts` gains the lane-change path: press inside the start ring, measured travel by the three renamed
+thresholds of §4.2, release inside the end ring, and a tier from the **release** delta against the authored
+end. `session.ts` replaces `rowHistory`/`claimedRowChanges` with a lane history, pins in-flight notes to the
+lane they were drawn on, applies settlements at the authored instant, reverts on a miss, and re-resolves only
+notes that have not yet spawned. `pendingRowChange`/`classifyRowSwipe` handling is removed from the input
+path.
 
-Hand-author all 16 charts against the generated audio, then get `npm run charts:check` fully passing, with
-its report covering note counts, density, same-lane overlap and onset alignment. Play every chart to
-confirm the difficulty curve — Easy clearable by a first-time tester, Expert demanding.
+*Exit bar:* new `session.test.ts` and `judgement.test.ts` cases for: settle-at-authored-end on an early
+Bad-window release; no-settle outside the Bad window plus a Miss; press-with-no-travel failing; in-flight
+pinning; the ghost target's lifetime; a missed opening arc folding unspawned notes. `npm test` green.
 
-### 6. Menu screens
+### 4. Rendering and art
 
-Build Start, Home, Song Select, Shop, Skin Detail pop-up, Customization and Settings to the wireframe
-`bounds_pct` layouts at neon production fidelity, with the vector mascot and pet, the DJ-disk carousel,
-animated transitions, and every annotated interaction working — including functional settings rows, the
-purchase flow with real coin deduction, equipping cosmetics, and the three-step Delete-account confirmation.
+The hold's progress fill on the body. The lane-change arc: the quadratic Bézier of §6 with its progress fill,
+the head marker, and the ghost endpoint (target plus faint ray) that solidifies at the release. The atlas's
+third column becomes the lane-change marker in place, in `tools/artgen/atlas.mjs` and
+`tools/artgen/palettes.mjs`, for all four skins. `layout.ts`'s rotation/offset table and `Playfield.tsx`
+follow the rename; `cues.ts` gives the lane change the slide's feedback slot.
 
-### 7. Results, rewards and economy
+*Exit bar:* `assets:check` regenerates and matches; the playfield and rotation tests are rewritten for the
+new vocabulary; the hold-fill geometry has a unit test; `typecheck` and `npm test` green.
 
-Complete the post-song loop: Results with real judgement counts, grade SS–F, CLEAR/FC/AP stamp and the
-mascot-or-jacket swap honouring the Mascot setting; Rewards with animated XP bar, coins credited, and daily
-missions advancing from real play; persistence of profile, coins, purchases and equipped cosmetics across
-restarts.
+### 5. Re-author the sixteen charts
 
-### 8. Surveys and telemetry
+All 16 schedules rewritten to v3 (§7): header `lanes`, lane-id notes, `laneChange` arcs at the tier's count
+and spacing, holds at half a bar to two bars, notes re-spaced freely inside the bands. Then
+`npm run charts:expand` to regenerate every chart JSON. The retired slides' slots are redistributed, not
+merely deleted.
 
-Add the local event log, the four-task Test Kit with automatic timing and SEQ presentation, the SUS
-questionnaire in Settings, and single-file JSON export through the iOS share sheet. Document the schema in
-`lyra/docs/telemetry-schema.md` and run one complete session end to end.
+*Exit bar:* `charts:check` reports **16/16 passing**, with the per-tier lane-change count and spacing table
+and the new fold report; `charts:expand:check` byte-identical. `budget.mjs` carries `LANE_POLICY`, the split
+type-mix numbers, and the re-derived `maxConcurrent` measurement with its provenance recorded in
+`chart-format.md` §5.1.
 
-### 9. Polish and device QA
+### 6. The vocabulary sweep
 
-Particles, hit effects, break supernova, combo punch, sound design, haptic tuning, accessibility labels,
-performance on-device, and edge cases (interruptions, backgrounding, insufficient coins, sold-out items).
-Then a full manual playthrough of every flow on the iPhone, written up as the run instructions in
-`lyra/docs/device-testing.md`.
+Every remaining reference to the retired concepts, across `lyra/src`, `lyra/scripts`, `tools/` and
+`lyra/assets/img/atlas/note-skins.json`: `slide`, `slideDir`, `rows`, `rowCount`, `ROW_*`, `rowswipe`,
+`slideFlickShareMax`. Includes `check-tuning-doc.mjs#GESTURES`, `deviceQa.test.ts`'s flick-and-slide
+assertion, `diagnostics.ts`'s per-type table, and the docs listed in §9 — `chart-format.md`,
+`gameplay-tuning.md`, `wireframe-mapping.md`, `asset-pipeline.md`.
 
-Audio, art and charts are **not** a trailing "assets" task: phase 2 and phase 4 are named, budgeted
-milestones, and the pipeline is scripted so regeneration is cheap.
+*Exit bar:* a repo-wide search for each retired token returns only prose that explains the retirement;
+`palette:check`, `telemetry:check`, `deps:check`, `bundle:check` green; `doc:check` reports its one
+pre-existing finding and nothing new.
 
-## 6. Out of scope (explicitly)
+### 7. Verification and the written record
 
-- No backend, accounts, cloud save, or real "transfer account".
-- No online leaderboards, no social features, no monetisation.
-- No story mode, no characters beyond one mascot, one pet and two partners.
-- No iOS App Store build, TestFlight, or EAS cloud build — Expo Go over LAN is the distribution method.
-  An installable build would be a separate run.
-- No Android-specific tuning; it should run there, but the iPhone is the target.
-- No changes to the three existing design documents or `wireframes/`.
+Run every gate in §11 from a clean tree and paste the reports where the existing documents keep them: the
+`charts:check` report into `chart-format.md`, the tunable table into `gameplay-tuning.md`. Write the new
+on-device checklist section into `lyra/docs/device-testing.md`, every item marked **NOT-RUN** with the reason
+stated. Record in `chart-format.md` whatever the re-authoring measured that contradicts what this description
+predicted — the concurrency numbers especially — as a correction rather than as a quiet edit.
 
-## 7. How we will know it is done
-
-**Runs on the phone:** launched in Expo Go on the iPhone over Wi-Fi, landscape, no red box, no visible
-placeholder text anywhere.
-
-**A full loop is playable:** Start → Home → Song Select (any of 4 songs, any of 4 difficulties) → Gameplay →
-Results → Rewards → back to Song Select or Home, with audio, haptics and animated visuals, and the
-score/grade actually computed from the notes hit.
-
-**All ten screens plus pause, delete-confirmation and surveys are reachable and functional:** every button
-in the wireframes does what its annotation says, and settings changes have visible or audible effect.
-
-**All 16 charts exist and validate:** `npm run charts:check` passes with a report showing note counts,
-density and onset alignment per chart; every song has a BREAK section; Easy is clearable by a first-time
-tester.
-
-**Assets are original and reproducible:** `npm run assets:build` regenerates all audio and raster art from
-scratch into `lyra/assets/` with no network access, and the four songs sound like four different genres at
-the specified tempos and lengths.
-
-**State persists and the economy works:** coins, purchases, equipped cosmetics, note speed and volumes
-survive an app restart; buying a skin and equipping it visibly changes gameplay.
-
-**Testing kit works:** a session can be run end to end and exported as one JSON file through the iOS share
-sheet, containing the event log, task timings, SUS score and SEQ responses.
-
-**Verification commands** (all runnable locally):
-
-```bash
-cd lyra && npm run typecheck      # TypeScript clean
-cd lyra && npm run charts:check   # 16 charts valid against audio
-cd lyra && npm run assets:build   # regenerates audio + raster art deterministically
-cd lyra && npm run lint           # if an eslint config is added
-```
-
-This repository declares **no check tiers**, so automated check runs are unavailable to this project. If
-you want the run's verification wired into the harness, create `.agent/checks.json` with tiers for
-`typecheck`, `charts:check` and `assets:build` before the build starts — otherwise verification is the
-commands above plus the on-device checklist in `lyra/docs/device-testing.md`.
-
-## 8. Open items for review
-
-- The title **Lyra** (placeholder).
-- The four song names, genres and difficulty levels in §3.3.
-- The five judgement tiers (Perfect/Great/Good/Bad/Miss) versus the sketch's four.
-- Adding a **haptics on/off** setting not present in the sketch.
-- The exact four Test Kit tasks in §3.7, since the proposal names the metrics but not the tasks.
+*Exit bar:* the §11 table reproduced with its real output; the checklist section present and honest about
+not having run; `git status` showing no generated file that `assets:check` or `charts:expand:check` would
+re-derive differently.
