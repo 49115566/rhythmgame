@@ -77,11 +77,11 @@ export type SlideDir = 'outward' | 'inward';
 /**
  * One authored row change: an instant and how many lanes are live from it — **schema v2**.
  *
- * The chart's `rows` timeline is the author's *intent*: `rowCountAt(rows, t)` is how many rows
- * the player is asked to have at `t`, and each note's `lane` is a **local** index into the rows
- * live at that note's own time (`0 … rowCountAt(rows, timeMs) − 1`). A player who misses the
- * swipe stays at the count they had, and the notes that would have used the new lane fold onto
- * the middle one — `rows.ts#compressLane`, which is pure and total, so two players who miss the
+ * The chart's `rows` timeline is the author's *intent*: `lanesAt(rows, t)` is the live lane set
+ * the player is asked to have at `t`, and each note's `lane` is a **local** index into the lanes
+ * live at that note's own time (`0 … rowCount − 1`). A player who misses the swipe stays at the
+ * count they had, and the notes that would have used the new lane fold onto the nearest open lane
+ * on the same side — `lanes.ts#foldLane`, which is pure and total, so two players who miss the
  * same slide get the same chart.
  *
  * **Declared in `rows.ts` and re-exported here** rather than declared twice: the session records
@@ -123,12 +123,12 @@ export type ChartHeader = {
 /**
  * One authored note, exactly as a chart file carries it.
  *
- * `lane` is a **local** row index, `0–5`: schema v2's row count makes the number of live lanes a
- * function of time, and a note authors `lane` in the space of the count at its own time
- * (`0 … rowCountAt(chart.rows, timeMs) − 1`). Because `rows.ts`'s live set is a *prefix* of
- * `LANE_ORDER`, a local index is also the canonical lane index — so `0–3` keeps exactly the
- * meaning it had before the six-lane layout, and a chart with no row changes is unchanged. Two
- * documented warts, both decided by milestone 3 rather than here:
+ * `lane` is a **local** lane index, `0–5`: schema v2's row count makes the number of live lanes a
+ * function of time, and a note authors `lane` in the space of the lanes live at its own time
+ * (`0 … count − 1`). Because `lanes.ts`'s live set is a *prefix* of `LANE_ORDER`, a local index is
+ * also the canonical lane index — so `0–3` keeps exactly the meaning it had before the six-lane
+ * layout, and a chart with no row changes is unchanged. Two documented warts, both decided by
+ * milestone 3 rather than here:
  *
  * - `lane` stays **required** even for `break` notes, which are drawn at
  *   `PLAYFIELD_CENTRE` and ignore it. A rectangular record keeps phase 4's
@@ -162,9 +162,9 @@ export type Chart = ChartHeader & { notes: ChartNote[] };
  * session reducer.
  *
  * `geometry` holds the resolved `Lane` under a **different key from `lane`** on
- * purpose: `note.lane` is the authored index (`0–5`, in the row count at its time), `note.geometry`
- * is the lane it is actually played on — that lane after `rows.ts#compressLane` folded it into the
- * rows the player had. Two fields named `lane` with different types would be a trap, and a note
+ * purpose: `note.lane` is the authored index (`0–5`, in the live set at its time), `note.geometry`
+ * is the lane it is actually played on — that lane after `lanes.ts#foldLane` folded it into the
+ * lanes the player had. Two fields named `lane` with different types would be a trap, and a note
  * whose slide was missed has one of each.
  */
 export type NoteInstance = {

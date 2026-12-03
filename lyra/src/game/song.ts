@@ -56,24 +56,24 @@
  * note silently outside the song. But the message names **both** offsets rather than only
  * the chart's, so a player setting is never reported as an authoring bug.
  *
- * # Rows: resolving against a history, not against a count
+ * # Lanes: resolving against a history, not against a count
  *
  * Schema v2 makes the number of live lanes a function of time, and a player who misses an
- * up/down slide keeps the count they had (`rows.ts`). So a note's lane is not a property of the
+ * up/down slide keeps the count they had. So a note's lane is not a property of the
  * chart alone: it depends on **which row changes the player actually claimed**.
  *
  * `resolveSong` therefore resolves every note against a `rowHistory`, defaulting to the chart's
  * own timeline — i.e. "every change claimed", which is the un-compressed chart and the right
  * default for a caller that is not a run (a test, a validator, a preview). `session.ts` passes
- * the player's real history and re-resolves through the same `notesForRowHistory` whenever a
- * swipe lands, so there is **one** fold in the codebase and the chart a player gets is a pure
- * function of the changes they claimed.
+ * the player's real history and re-resolves through the same `lanes.ts#notesForLaneHistory`
+ * whenever a swipe lands, so there is **one** fold in the codebase and the chart a player gets is
+ * a pure function of the changes they claimed.
  */
 
 import type { SongMeta } from '@/assets/types';
 import { REFERENCE_LAYOUT, type GameplayLayout } from '@/game/geometry';
-import { notesForRowHistory, type RelaneableNote, type RowChange } from '@/game/rows';
-import type { Chart, DifficultyId, NoteInstance, SongId } from '@/game/types';
+import { laneSetHistoryOf, notesForLaneHistory, type RelaneableNote } from '@/game/lanes';
+import type { Chart, DifficultyId, NoteInstance, RowChange, SongId } from '@/game/types';
 
 /**
  * How far before the first note the countdown starts, in ms.
@@ -159,8 +159,8 @@ export type ResolveSongInput = {
    * meaning what it always did for a caller that is not a run, and what makes the compressed
    * chart a *choice about the player* rather than about the chart.
    *
-   * `session.ts` passes the real history and re-resolves through `rows.ts#notesForRowHistory` on
-   * every successful swipe, so the fold has one implementation and two callers.
+   * `session.ts` passes the real history and re-resolves through `lanes.ts#notesForLaneHistory`
+   * on every successful swipe, so the fold has one implementation and two callers.
    *
    * It is a history and not a count on purpose: a row count is a property of *time*, and a note
    * authored at 30 s must fold against the rows live at 30 s, not against the rows live now.
@@ -240,8 +240,8 @@ export function resolveSong({
 
   /*
    * First pass: time, type and duration. No lane geometry yet, because a note's lane depends on
-   * the row count at *its own* instant and the history is applied in one place — `rows.ts`'s
-   * `notesForRowHistory` — rather than re-derived here.
+   * the live lane set at *its own* instant and the history is applied in one place —
+   * `lanes.ts`'s `notesForLaneHistory` — rather than re-derived here.
    */
   const timed: RelaneableNote[] = chart.notes.map((note, index) => {
     const timeMs = note.timeMs + offsetMs;
@@ -298,7 +298,12 @@ export function resolveSong({
     count: change.count,
   }));
 
-  const notes: NoteInstance[] = notesForRowHistory(timed, shiftedHistory, layout.lanes, layout.centre);
+  const notes: NoteInstance[] = notesForLaneHistory(
+    timed,
+    laneSetHistoryOf(shiftedHistory),
+    layout.lanes,
+    layout.centre,
+  );
 
   // `parseChart` rejects an empty chart, so a resolved song always has a first note. The
   // guard is here so a hand-built chart cannot produce a `-Infinity` countdown window.
