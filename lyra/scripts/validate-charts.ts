@@ -81,10 +81,11 @@ import { fileURLToPath } from 'node:url';
 
 import { DIFFICULTY_IDS, SONG_IDS, type DifficultyId, type SongEvents, type SongId, type SongMeta } from '@/assets/types';
 import { ChartValidationError, breakNotesOutsideSection, parseChart, type ChartTiming } from '@/game/chart';
+import { LANE_ORDER, type LaneId } from '@/game/geometry';
 import { SONG_LEVELS } from '@/game/handoff';
 import { ROW_SWIPE_WINDOW_MS } from '@/game/lanes';
 import { chartTimingOf } from '@/game/song';
-import type { Chart, ChartNote, RowChange } from '@/game/types';
+import type { Chart, ChartNote } from '@/game/types';
 
 import { describe } from '../../tools/lib/assert.mjs';
 import {
@@ -111,20 +112,6 @@ export type EventInstant = {
   hasStrong: boolean;
 };
 
-/**
- * One row of `fold.mjs#foldReport`'s measurement.
- *
- * Declared here for the same reason as `EventInstant`: the module is JavaScript, so it has no type
- * export to import. `fold.mjs`'s own JSDoc declares the same five fields; a drift is a
- * `typecheck` error at `describeFold`'s call site.
- */
-export type FoldEntry = {
-  cap: number;
-  worstGapMs: number;
-  worst: string | null;
-  holdOverlaps: number;
-  sameInstant: number;
-};
 import {
   BUDGETS,
   DIFFICULTIES,
@@ -135,7 +122,6 @@ import {
   checkBudgets,
   checkRowPolicy,
 } from '../../tools/validate-charts/budget.mjs';
-import { describeFold, foldReport } from '../../tools/validate-charts/fold.mjs';
 
 /* -------------------------------------------------------------------------- */
 /* Where things are                                                           */
@@ -286,8 +272,9 @@ export function summarise(notes: readonly ChartNote[]): ChartSummary {
   }
 
   // Same-lane pairs, in lane order then time order so the report cannot depend on a Map's insertion
-  // order — the stability `fold.mjs` also solves deliberately.
-  const byLane = new Map<number, ChartNote[]>();
+  // order — the stability `fold.mjs` also solves deliberately. `LANE_ORDER` order, not alphabetical:
+  // the report is read down the page, so its lanes should run in the order the layout draws them.
+  const byLane = new Map<LaneId, ChartNote[]>();
   for (const note of notes) {
     if (note.type === 'break') continue;
     const inLane = byLane.get(note.lane);
@@ -296,7 +283,7 @@ export function summarise(notes: readonly ChartNote[]): ChartSummary {
   }
   let minSameLaneGapMs: number | null = null;
   let sameLanePairs = 0;
-  for (const lane of [...byLane.keys()].sort((a, b) => a - b)) {
+  for (const lane of [...byLane.keys()].sort((a, b) => LANE_ORDER.indexOf(a) - LANE_ORDER.indexOf(b))) {
     const inLane = byLane.get(lane) as ChartNote[];
     for (let index_ = 1; index_ < inLane.length; index_ += 1) {
       const previous = inLane[index_ - 1];
@@ -319,7 +306,11 @@ export function summarise(notes: readonly ChartNote[]): ChartSummary {
     maxConcurrent,
     holdShare: (counts.hold ?? 0) / total,
     tapShare: (counts.tap ?? 0) / total,
-    slideFlickShare: ((counts.slide ?? 0) + (counts.flick ?? 0)) / total,
+    // The field keeps its v2 name and `budget.mjs`'s key is phase 5's to rename; the *measurement*
+    // is the demanding gestures, and in v3 that is `laneChange` (which took the slide's column and
+    // its tier meaning) plus the flick. Reading `counts.slide` here would now always be 0 and would
+    // silently exempt every lane change from the band that exists to bound it.
+    slideFlickShare: ((counts.laneChange ?? 0) + (counts.flick ?? 0)) / total,
     breakCount: counts.break ?? 0,
     firstNoteMs,
     sameLanePairs,
@@ -347,7 +338,7 @@ export function sameLaneFindings(notes: readonly ChartNote[], difficulty: Diffic
   const floorMs = BUDGETS[difficulty].minSameLaneGapMs;
   const findings: string[] = [];
 
-  const byLane = new Map<number, { note: ChartNote; index: number }[]>();
+  const byLane = new Map<LaneId, { note: ChartNote; index: number }[]>();
   notes.forEach((note, index) => {
     if (note.type === 'break') return;
     const inLane = byLane.get(note.lane);
@@ -355,7 +346,7 @@ export function sameLaneFindings(notes: readonly ChartNote[], difficulty: Diffic
     else inLane.push({ note, index });
   });
 
-  for (const lane of [...byLane.keys()].sort((a, b) => a - b)) {
+  for (const lane of [...byLane.keys()].sort((a, b) => LANE_ORDER.indexOf(a) - LANE_ORDER.indexOf(b))) {
     const inLane = byLane.get(lane) as { note: ChartNote; index: number }[];
     for (let k = 1; k < inLane.length; k += 1) {
       const previous = inLane[k - 1];
@@ -437,16 +428,17 @@ export function breakFindings(chart: Chart, timing: ChartTiming): string[] {
   return findings;
 }
 
-/**
- * The row-count policy: `checkRowPolicy`'s verdict, with the format's own rules left to `parseChart`.
+/*
+ * `rowFindings` used to live here: `checkRowPolicy`'s verdict over `chart.rows`, plus the fold print
+ * `fold.mjs` produced from the same timeline. Schema v3 removed `ChartHeader.rows`, so there is
+ * nothing left to measure that way, and this is the one place phase 2 deliberately goes **red**
+ * (leaves-red 4) rather than inventing a v3 stopgap. Phase 5 restores the measurement as
+ * `LANE_POLICY` and the new fold report.
  *
- * A finding here therefore means "legal chart, wrong policy" — the two are deliberately separate
- * claims, and `budget.mjs`'s header says which is which.
+ * `checkRowPolicy` itself is **not** orphaned and is still imported: `--self-test` drives the
+ * row-spacing rule with it, and `budget.mjs` survives to phase 5, so deleting the rule and its only
+ * driver together would have been the drift this note exists to prevent.
  */
-export function rowFindings(chart: Chart): string[] {
-  const rows = chart.rows.map((change: RowChange) => ({ timeMs: change.timeMs, count: change.count }));
-  return checkRowPolicy({ difficulty: chart.difficulty, rows }) as string[];
-}
 
 /**
  * Header hygiene — decisions 7 and 8 of the phase plan, plus §3.3's level as a checked fact.
@@ -493,15 +485,18 @@ export function headerFindings(chart: Chart): string[] {
 /* One chart, end to end                                                      */
 /* -------------------------------------------------------------------------- */
 
-/** What the report prints beyond the findings, all derived once. */
+/**
+ * What the report prints beyond the findings, all derived once.
+ *
+ * There is no `rows` label and no fold block any more: both printed schema v2's row timeline, which
+ * v3's header does not carry (leaves-red 4). Phase 5's `LANE_POLICY` adds the lanes column that
+ * replaces them — it belongs with the policy that gives it a meaning, not here.
+ */
 export type ChartReport = {
   chart: Chart;
   summary: ChartSummary;
   onsets: ReturnType<typeof onsetReport>;
-  rowsLabel: string;
   levelLabel: string;
-  /** What a missed row change costs, for a chart whose timeline moves; empty otherwise. */
-  foldLines: string[];
 };
 
 /** Everything a chart's verdict depends on besides the chart itself. */
@@ -553,23 +548,9 @@ export function validateChartValue(
     ...sameLaneFindings(chart.notes, chart.difficulty),
     ...budgetFindings(summary, chart.difficulty),
     ...breakFindings(chart, context.timing),
-    ...rowFindings(chart),
     ...headerFindings(chart),
     ...(checkOnsets(chart.notes, context.index, context.eventsLabel) as string[]),
   );
-
-  const counts = chart.rows.map((change: RowChange) => change.count);
-  const rowsLabel =
-    chart.rows.length === 0
-      ? '?'
-      : Math.min(...counts) === Math.max(...counts)
-        ? String(counts[0])
-        : `${Math.min(...counts)}-${Math.max(...counts)}`;
-
-  const foldLines =
-    chart.rows.length > 1
-      ? (foldReport(chart.notes, chart.rows) as FoldEntry[]).map(entry => describeFold(entry) as string)
-      : [];
 
   return {
     findings,
@@ -577,9 +558,7 @@ export function validateChartValue(
       chart,
       summary,
       onsets,
-      rowsLabel,
       levelLabel: `${chart.level}${chart.levelSuffix ?? ''}`,
-      foldLines,
     },
   };
 }
@@ -607,7 +586,6 @@ export function reportLine(songId: string, difficulty: string, report: ChartRepo
     songId.padEnd(14),
     difficulty.padEnd(9),
     `L${report.levelLabel}`.padEnd(5),
-    `rows ${report.rowsLabel}`.padEnd(10),
     `${summary.noteCount} notes`,
     `${summary.notesPerSecond.toFixed(2)}/s`,
     `peak ${summary.peakIn2s}/2s`,
@@ -810,17 +788,33 @@ async function audioSection(
 /* -------------------------------------------------------------------------- */
 
 /**
+ * The four corner lanes, in `LANE_ORDER` order — the fixture's opening set and its note lanes.
+ *
+ * The four lanes the Easy policy pins (`budget.mjs`), so the fixture is an Easy-shaped chart by
+ * construction rather than by luck; the same set v2 expressed as `count: 4` before `LANE_ORDER`'s
+ * first four entries *were* the corners.
+ */
+const FIXTURE_LANES = ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight'] as const;
+
+/**
  * The known-good fixture, built from **the committed `neon-skyline.events.json`**.
  *
  * It has to be built from real events, because rule 3's first half is exact: no invented timestamp
  * on any of the four songs satisfies "this instant is one the synth wrote". So the fixture selects
  * real attack instants from section A onward, at least 500 ms apart, and spreads them over the four
- * corner lanes the Easy policy pins — giving an Easy-shaped chart that sits inside every band of
- * Neon Skyline Easy by measurement rather than by hope:
+ * corner lanes — giving an Easy-shaped chart that sits inside every band of Neon Skyline Easy by
+ * measurement rather than by hope:
  *
  *   83 notes over 42.3 s = 1.96 notes/s (band 1.5–2.6), peak 5 in 2 s (≤ 7),
  *   smallest same-lane gap 2142 ms (≥ 380), 3 breaks inside the BREAK window (2–3),
- *   first note 8571 ms, `rows` constant at 4, `level: 3`.
+ *   first note 8571 ms, `lanes` = the four corners, `level: 3`.
+ *
+ * **Schema v3 as of phase 2 milestone 2.** The value carries `schemaVersion: 3` and a `lanes` header
+ * instead of `rows`, and every note names a `LaneId`. Nothing else about it moved: the same taps at
+ * the same instants on the same four (now named) lanes, so every band above is unchanged. Phase 5
+ * re-authors the committed charts and will touch this again, but a self-test whose "known-good
+ * fixture passes" case throws is worse than no self-test — that is why the fixture moves here rather
+ * than with the charts.
  *
  * `--self-test` asserts it passes **first**, before any mutation: otherwise "every mutation is
  * refused" would read as a working gate while a green run was impossible — the reason
@@ -856,18 +850,21 @@ function fixtureChart(record: SongRecord, spacingMs: number): Record<string, unk
   const breaks = [0, 1, 2].map(index => availableForBreaks[Math.floor((index * availableForBreaks.length) / 3)]);
 
   const notes: Record<string, unknown>[] = [
-    ...taps.map((timeMs, index) => ({ timeMs, lane: index % 4, type: 'tap' })),
-    ...breaks.map(timeMs => ({ timeMs, lane: 0, type: 'break' })),
+    ...taps.map((timeMs, index) => ({ timeMs, lane: FIXTURE_LANES[index % FIXTURE_LANES.length], type: 'tap' })),
+    // A break's lane is required by the format and carries no meaning (`types.ts#ChartNote`). One
+    // corner is named, which keeps the fixture's lanes inside its own header — `parseChart` checks
+    // that every authored lane is an id the layout draws, for breaks too.
+    ...breaks.map(timeMs => ({ timeMs, lane: 'upperLeft', type: 'break' })),
   ].sort((a, b) => (a.timeMs as number) - (b.timeMs as number));
 
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     songId: 'neon-skyline',
     difficulty: 'easy',
     level: 3,
     bpm: record.meta.schema.bpm,
     offsetMs: 0,
-    rows: [{ timeMs: 0, count: 4 }],
+    lanes: [...FIXTURE_LANES],
     notes,
   };
 }
@@ -898,7 +895,7 @@ function runSelfTest(records: SongRecord[]): number {
     eventsLabel: 'neon-skyline.events.json',
   };
 
-  const baselineNotes = baseline.notes as { timeMs: number; lane: number; type: string; durationMs?: number }[];
+  const baselineNotes = baseline.notes as { timeMs: number; lane: string; type: string; durationMs?: number }[];
   const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
   // Two consecutive taps, used by the same-lane and hold-body cases: a hold whose body ends 379 ms
@@ -915,11 +912,13 @@ function runSelfTest(records: SongRecord[]): number {
 
   // 1. Same-lane pair 1 ms inside the tier's floor.
   {
-    const value = clone(baseline) as { notes: { timeMs: number; lane: number; type: string; durationMs?: number }[] };
+    const value = clone(baseline) as { notes: { timeMs: number; lane: string; type: string; durationMs?: number }[] };
     const head = value.notes[pairStart];
     const next = value.notes[pairEnd];
-    head.lane = 0;
-    next.lane = 0;
+    // One id, not one index: neighbouring taps in the fixture already share a lane, so this is
+    // stating which lane rather than forcing a collision.
+    head.lane = 'upperLeft';
+    next.lane = 'upperLeft';
     head.type = 'hold';
     head.durationMs = pairGapMs - (BUDGETS.easy.minSameLaneGapMs - 1);
     cases.push({ name: 'a same-lane pair 1 ms inside the tier gap is refused', value, expect: 'needs 380 ms' });
@@ -927,11 +926,11 @@ function runSelfTest(records: SongRecord[]): number {
 
   // 2. A hold whose body collides with the next note in its lane.
   {
-    const value = clone(baseline) as { notes: { timeMs: number; lane: number; type: string; durationMs?: number }[] };
+    const value = clone(baseline) as { notes: { timeMs: number; lane: string; type: string; durationMs?: number }[] };
     const head = value.notes[pairStart];
     const next = value.notes[pairEnd];
-    head.lane = 0;
-    next.lane = 0;
+    head.lane = 'upperLeft';
+    next.lane = 'upperLeft';
     head.type = 'hold';
     head.durationMs = pairGapMs + 1;
     cases.push({ name: 'a hold body colliding with the next note in its lane is refused', value, expect: 'ring into the next note' });
@@ -979,7 +978,7 @@ function runSelfTest(records: SongRecord[]): number {
   //    and appended, which keeps file order valid and leaves the break-section rule as the only
   //    thing broken.
   {
-    const value = clone(baseline) as { notes: { timeMs: number; lane: number; type: string }[] };
+    const value = clone(baseline) as { notes: { timeMs: number; lane: string; type: string }[] };
     const section = record.timing.breakSection as { startMs: number; endMs: number };
     const lastTapMs = Math.max(...value.notes.filter(note => note.type === 'tap').map(note => note.timeMs));
     const outside = [...record.index.values()]
@@ -990,7 +989,7 @@ function runSelfTest(records: SongRecord[]): number {
 
     const lastBreak = value.notes.map(note => note.type).lastIndexOf('break');
     value.notes.splice(lastBreak, 1);
-    value.notes.push({ timeMs: outside, lane: 0, type: 'break' });
+    value.notes.push({ timeMs: outside, lane: 'upperLeft', type: 'break' });
     cases.push({ name: 'a break outside the BREAK section is refused', value, expect: 'outside the song\'s BREAK section' });
   }
 
@@ -1008,11 +1007,14 @@ function runSelfTest(records: SongRecord[]): number {
     cases.push({ name: 'a nonzero offsetMs is refused', value, expect: 'offsetMs is 12' });
   }
 
-  // 9. A lane equal to the row count at its own time — `parseChart`'s rule 2, schema v2.
+  // 9. A note on a lane id the layout does not draw — `parseChart`'s lane rule in v3, and the one
+  //    lane-shaped refusal v3 keeps (D5/D6). v2's "a lane equal to the row count at its time" has no
+  //    v3 analogue: ids are names, membership in the header's `lanes` is not required, and a note on
+  //    a closed lane is folded rather than refused. So this case moves to the rule that does exist.
   {
-    const value = clone(baseline) as { notes: { lane: number }[] };
-    value.notes[1].lane = 4;
-    cases.push({ name: 'a lane equal to the row count at its time is refused', value, expect: 'lanes are 0–3' });
+    const value = clone(baseline) as { notes: { lane: string }[] };
+    value.notes[1].lane = 'upLeft';
+    cases.push({ name: 'a note on a lane id the layout does not draw is refused', value, expect: 'expected one of' });
   }
 
   // 10. A wrong level against §3.3's table.
@@ -1022,19 +1024,25 @@ function runSelfTest(records: SongRecord[]): number {
     cases.push({ name: 'a level that disagrees with §3.3 is refused', value, expect: 'SONG_LEVELS' });
   }
 
-  // 11. A second row change on a tier that ships a constant timeline.
+  // 11. A `lanes` header with every lane on one side — the rule v3 *adds* in place of v2's
+  //     row-timeline policy. A chart that opens with no lane on a side has no target there to aim
+  //     at, so `parseChart` refuses the header rather than letting the fold discover it.
   {
-    const value = clone(baseline) as { rows: { timeMs: number; count: number }[] };
-    value.rows.push({ timeMs: 9000, count: 5 });
-    cases.push({ name: 'a moving timeline on Easy is refused', value, expect: 'constant timeline' });
+    const value = clone(baseline) as { lanes: string[] };
+    value.lanes = ['upperLeft', 'lowerLeft', 'left'];
+    cases.push({ name: 'a lanes header with every lane on one side is refused', value, expect: 'has no lane on' });
   }
 
-  // 12. `durationMs` on a tap — `parseChart`'s "only a hold has a duration" half, proving the
-  //     parse-time rules reach the same findings list the other rules write into.
+  // 12. `durationMs` on a tap — `parseChart`'s "only a hold or a laneChange has a duration" half,
+  //     proving the parse-time rules reach the same findings list the other rules write into.
   {
     const value = clone(baseline) as { notes: { durationMs?: number }[] };
     value.notes[0].durationMs = 100;
-    cases.push({ name: 'a tap carrying a durationMs is refused', value, expect: 'only a hold has a duration' });
+    cases.push({
+      name: 'a tap carrying a durationMs is refused',
+      value,
+      expect: 'only a hold or a laneChange has a duration',
+    });
   }
 
   const results: { name: string; ok: boolean; detail: string[] }[] = [];
@@ -1141,7 +1149,6 @@ function printReport(
   for (const { pair, report, findings } of rows) {
     const verdict = findings.length === 0 ? '✓' : '✗';
     console.log(`${reportLine(pair.songId, pair.difficulty, report)}  ${verdict}`);
-    for (const line of report.foldLines) console.log(`  · fold ${line}`);
     for (const finding of findings) console.log(`  - ${finding}`);
   }
 

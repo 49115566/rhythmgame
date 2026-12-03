@@ -49,9 +49,6 @@ import {
   FLICK_MIN_SPEED_PX_PER_S,
   GESTURE_SAMPLE_WINDOW_MS,
   MISS_GRACE_MS,
-  SLIDE_MAX_BACKTRACK_PX,
-  SLIDE_MIN_DURATION_MS,
-  SLIDE_MIN_SPEED_PX_PER_S,
   hitRadiusPxFor,
   type JudgementWindows,
 } from './tuning';
@@ -134,7 +131,7 @@ export function isExpired(
 /* Pointer samples                                                            */
 /* -------------------------------------------------------------------------- */
 
-/** Which edge of a touch this sample is. A flick or slide needs a `move`. */
+/** Which edge of a touch this sample is. A flick needs a `move`. */
 export type PointerPhase = 'down' | 'move' | 'up';
 
 /** One sample of one pointer, in design px on the 1600×1000 canvas. */
@@ -157,9 +154,9 @@ export type PointerTrail = {
  * Add a sample to a trail, dropping samples older than the retention window.
  *
  * The retention window is a tuning value (`GESTURE_TRAIL_MS`) because it has to
- * outlast both `SLIDE_MIN_DURATION_MS` and `GESTURE_SAMPLE_WINDOW_MS`: a trail that
- * forgot too quickly could not prove a sweep was sustained, and a speed measured over
- * a window with one sample would be noise.
+ * outlast `GESTURE_SAMPLE_WINDOW_MS`: a speed measured over a window with one sample
+ * would be noise. Phase 3's lane-change release needs the longer of the two, and the
+ * setting already covers it.
  */
 export function appendPointerSample(
   trail: PointerTrail | undefined,
@@ -190,22 +187,15 @@ function sampleAt(trail: PointerTrail, latest: PointerSample, windowMs: number):
 /** Which way a note's accepted movement runs, as a unit vector. */
 function acceptanceAxis(note: NoteInstance): Point {
   const outward = laneUnitOutward(note.geometry);
-  // Two types take their direction from the note rather than from the lane, and they take it
-  // in opposite senses:
+  // A **flick** is swept *inward*, toward the playfield's centre — back along the lane, i.e.
+  // `−laneUnitOutward`. That is the gesture the blue note's arrow points at
+  // (`tools/artgen/atlas.mjs`, turned onto the lane by `render/layout.ts`), so the rule and the
+  // art say the same thing.
   //
-  // - a **flick** is swept *inward*, toward the playfield's centre — back along the lane, i.e.
-  //   `−laneUnitOutward`. That is the gesture the blue note's arrow points at
-  //   (`tools/artgen/atlas.mjs`, turned onto the lane by `render/layout.ts`), so the rule and
-  //   the art say the same thing;
-  // - an **inward slide** is authored by the chart format (`slideDir: 'inward'`) and also runs
-  //   against the lane's outward axis. The shipped Neon Skyline Expert chart carries four, so
-  //   this branch is exercised by the flawed-run test in `session.test.ts`.
-  //
-  // A `slideDir: 'outward'` slide — the default — keeps the lane's own outward direction.
+  // It is the only type that turns its direction against the lane. Schema v3's `laneChange` has
+  // an axis of its own — from `lane` to `toLane` — and that axis is phase 3's, taken together
+  // with the release it exists to judge.
   if (note.type === 'flick') return { x: -outward.x, y: -outward.y };
-  if (note.type === 'slide' && note.slideDir === 'inward') {
-    return { x: -outward.x, y: -outward.y };
-  }
   return outward;
 }
 
@@ -233,11 +223,10 @@ type MotionAssessment = {
 /**
  * Measure a pointer's movement along an axis.
  *
- * Everything a flick or a slide needs, computed once: a flick asks only for
- * `forwardSpeed`, a slide asks for `forwardSpeed`, `netForward`, `maxBacktrack` and
- * `durationMs` together. Measuring on the note's own axis (`laneUnitOutward`, or its
- * negation for an inward slide) is what makes the four diagonal lanes behave
- * identically.
+ * Everything a gesture needs, computed once: the flick reads only `forwardSpeed` today, and
+ * phase 3's lane-change release reads `forwardSpeed`, `netForward`, `maxBacktrack` and
+ * `durationMs` together. Measuring on the note's own axis (`−laneUnitOutward` for a flick) is
+ * what makes the four diagonal lanes behave identically.
  */
 export function measureMotion(trail: PointerTrail, axis: Point, windowMs: number): MotionAssessment {
   const samples = trail.samples;
@@ -284,7 +273,6 @@ export type ClaimRejection =
   | 'already-claimed'
   | 'needs-press'
   | 'needs-sustained-motion'
-  | 'needs-sustained-slide'
   | 'break-outside-section';
 
 export type ClaimResult =
@@ -326,12 +314,18 @@ export type ClaimOptions = {
  * through the target. `flick` needs a `move` whose **inward** component — along
  * `−laneUnitOutward`, back down the lane toward the centre — exceeds
  * `FLICK_MIN_SPEED_PX_PER_S`; an outward swipe is the rejection, because it is the wrong way.
- * `slide` needs sustained movement along the note's axis: fast enough, long enough, and not
- * made of backtracking jitter. `break` needs the section gate, which is checked separately
- * because it depends on song time rather than on the pointer.
+ * `break` needs the section gate, which is checked separately because it depends on song time
+ * rather than on the pointer.
  *
- * A missing trail is a rejection for the three motion types rather than a pass, so a
- * caller that forgot to record one cannot accidentally accept every flick.
+ * **`laneChange` is judged like a `tap` for now — claimed on its head, by window and radius.**
+ * That is deliberately the *whole* of the note rather than the note itself: schema v3 gives a lane
+ * change a `toLane` and a `durationMs`, so a complete judgement has to accept the release as well,
+ * and that is phase 3's (`judgement.ts` gains nothing here — phase 2's plan, risk 10). Claiming the
+ * head is the smallest honest rule in the meantime: it scores the note once, on time, exactly like
+ * the tap it looks like from the finger's point of view at the instant it lands.
+ *
+ * A missing trail is a rejection for a flick rather than a pass, so a caller that forgot to record
+ * one cannot accidentally accept every flick.
  */
 function typeRuleRejection(
   note: NoteInstance,
@@ -339,7 +333,7 @@ function typeRuleRejection(
   trail: PointerTrail | undefined,
   options: ClaimOptions,
 ): ClaimRejection | undefined {
-  if (note.type === 'tap' || note.type === 'break') return undefined;
+  if (note.type !== 'flick' && note.type !== 'hold') return undefined;
 
   if (note.type === 'hold') {
     return sample.phase === 'down' ? undefined : 'needs-press';
@@ -350,16 +344,7 @@ function typeRuleRejection(
   const windowMs = options.sampleWindowMs ?? GESTURE_SAMPLE_WINDOW_MS;
   const motion = measureMotion(trail, axis, windowMs);
 
-  if (note.type === 'flick') {
-    return motion.forwardSpeed >= FLICK_MIN_SPEED_PX_PER_S ? undefined : 'needs-sustained-motion';
-  }
-
-  // slide: sustained, fast enough, and not jitter.
-  const sustained = motion.durationMs >= SLIDE_MIN_DURATION_MS;
-  const fastEnough = motion.forwardSpeed >= SLIDE_MIN_SPEED_PX_PER_S;
-  const advances = motion.netForward > 0;
-  const notJitter = motion.maxBacktrack <= SLIDE_MAX_BACKTRACK_PX;
-  return sustained && fastEnough && advances && notJitter ? undefined : 'needs-sustained-slide';
+  return motion.forwardSpeed >= FLICK_MIN_SPEED_PX_PER_S ? undefined : 'needs-sustained-motion';
 }
 
 /**
@@ -378,7 +363,7 @@ function typeRuleRejection(
  *    break.
  * 4. **break section** — a break touch before or after the song's break section is
  *    rejected even at dead centre.
- * 5. **type rule** — press / inward flick / sustained slide.
+ * 5. **type rule** — press / inward flick.
  *
  * Survivors are sorted by `|Δ|` ascending and the first is claimed, so a claimed note
  * is always the nearest survivor rather than the nearest note that then failed its

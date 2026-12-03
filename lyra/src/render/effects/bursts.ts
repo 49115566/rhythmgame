@@ -177,7 +177,7 @@ export const BURST_COLOUR: Readonly<Record<HitJudgement, string>> = {
  * type is a `typecheck` failure here: `Record<NoteType, number>` is satisfied only by all five.
  */
 export const BURST_PEAK_RADIUS_PX: Readonly<Record<NoteType, number>> = (() => {
-  const types: Record<NoteType, number> = { tap: 0, flick: 0, slide: 0, hold: 0, break: 0 };
+  const types: Record<NoteType, number> = { tap: 0, flick: 0, laneChange: 0, hold: 0, break: 0 };
   for (const type of Object.keys(types) as NoteType[]) {
     types[type] = hitRadiusPxFor(type) * BURST_RING_FRACTION;
   }

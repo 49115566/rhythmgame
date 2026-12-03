@@ -65,10 +65,6 @@
 import type { NoteType } from '@/assets/types';
 import { DESIGN_CANVAS } from '@/design/canvas';
 import { laneLength, notePositionAt, type Lane, type Point, type Rect } from '@/game/geometry';
-// `SlideDir` lives in `@/game/types`, not `@/assets/types` — it is the chart's vocabulary
-// (which way a slide runs) rather than the art pipeline's, and `types.ts` says so. A
-// type-only import, so this file stays importable by `node --test`.
-import type { SlideDir } from '@/game/types';
 
 /* -------------------------------------------------------------------------- */
 /* Notes on screen                                                            */
@@ -246,8 +242,9 @@ export function alphaAt(progress: number): number {
  *   the direction, and adding a half turn on top of it would cancel the art exactly
  *   (`playfield.test.ts` asserts the arrow lands on `−laneUnitOutward`, so the pair cannot
  *   drift);
- * - the **slide** chevron chain marching `−y` (screen up, `direction: -Math.PI / 2`, star
- *   at the top), so it needs a quarter turn to point along the lane;
+ * - the third column — schema v3's **`laneChange`**, drawn for now as the slide's chevron chain
+ *   marching `−y` (screen up, `direction: -Math.PI / 2`, star at the top), so it needs a quarter
+ *   turn to point along the lane. Phase 4 replaces the drawing with the arc, and 90° goes with it;
  * - **tap**, **hold** and **break**: symmetric, or (for a hold) a capsule whose star head
  *   is at `+x`, so no offset.
  *
@@ -260,21 +257,23 @@ export function alphaAt(progress: number): number {
  * cross-reference, because milestone 5 is the only milestone that draws sprites.
  */
 export function spriteRotationOffsetDeg(type: NoteType): number {
-  return type === 'slide' ? 90 : 0;
+  return type === 'laneChange' ? 90 : 0;
 }
 
 /**
  * The rotation a note's art needs, in **degrees**, for a lane whose direction is
  * `laneAngleDeg`.
  *
- * Two facts compose here, and both are easy to get wrong silently:
+ * One fact composes here, and it is easy to get wrong silently: **art orientation.** The third
+ * column's chevrons point `−y` in the source, so they need `+90°` on top of the lane angle.
+ * Verified rather than guessed: rotating `−y` by `θ` gives `(sin θ, −cos θ)`, and
+ * `θ = laneAngle + 90°` gives exactly `(cos laneAngle, sin laneAngle)` — the lane's outward unit
+ * vector.
  *
- * 1. **Art orientation.** A slide's chevrons point `−y` in the source, so they need
- *    `+90°` on top of the lane angle. Verified rather than guessed: rotating `−y` by
- *    `θ` gives `(sin θ, −cos θ)`, and `θ = laneAngle + 90°` gives exactly
- *    `(cos laneAngle, sin laneAngle)` — the lane's outward unit vector.
- * 2. **`slideDir: 'inward'`.** An inward slide runs against the lane's outward axis, so
- *    its art is mirrored by a further `180°`.
+ * There used to be a second fact: schema v2's `slideDir: 'inward'` mirrored the art by a further
+ * `180°`. v3 has no such field — a lane change is an arc from `lane` to `toLane`, and the angle
+ * that describes it is phase 4's to derive from the two endpoints. So the mirror is gone rather
+ * than moved, and this function's job is again exactly the type's art offset plus the lane angle.
  *
  * The flick's half turn is a fact of the art, not of this function: its arrow is drawn
  * pointing `−x` (inward), so the lane angle alone already aims it back down the lane and
@@ -285,15 +284,14 @@ export function spriteRotationOffsetDeg(type: NoteType): number {
  * at the last moment is how a `π/180` gets forgotten; `spriteRotationRad` is the one
  * conversion, and it is named so it cannot be missed.
  */
-export function spriteRotationDeg(type: NoteType, laneAngleDeg: number, slideDir?: SlideDir): number {
-  const mirror = type === 'slide' && slideDir === 'inward' ? 180 : 0;
-  return laneAngleDeg + spriteRotationOffsetDeg(type) + mirror;
+export function spriteRotationDeg(type: NoteType, laneAngleDeg: number): number {
+  return laneAngleDeg + spriteRotationOffsetDeg(type);
 }
 
 /** Radians, for Skia — whose `transform={[{ rotate }]}` passes the value straight to
  * `Math.sin`/`Math.cos`, so degrees would silently rotate by a fraction of a turn. */
-export function spriteRotationRad(type: NoteType, laneAngleDeg: number, slideDir?: SlideDir): number {
-  return (spriteRotationDeg(type, laneAngleDeg, slideDir) * Math.PI) / 180;
+export function spriteRotationRad(type: NoteType, laneAngleDeg: number): number {
+  return (spriteRotationDeg(type, laneAngleDeg) * Math.PI) / 180;
 }
 
 /* -------------------------------------------------------------------------- */

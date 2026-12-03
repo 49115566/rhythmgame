@@ -69,11 +69,10 @@ import {
   laneById,
   type Lane,
   type LaneId,
-  type LaneIndex,
   type Point,
 } from './geometry';
 import { measureMotion, type PointerTrail } from './judgement';
-import type { NoteInstance, NoteType, SlideDir } from './types';
+import type { NoteInstance, NoteType } from './types';
 
 /* -------------------------------------------------------------------------- */
 /* Sides and lane sets (D2)                                                   */
@@ -261,21 +260,6 @@ export function foldLane(authored: LaneId, live: LaneSet, lanes: readonly Lane[]
   if (anywhere !== null) return anywhere;
 
   return LANE_ORDER[0];
-}
-
-/**
- * `foldLane` for a v2 chart's numeric `lane` — the `LANE_ORDER` bridge.
- *
- * Schema v2 authors `lane` as an index into `LANE_ORDER` (`types.ts#ChartNote.lane`), and this
- * module reasons in ids because a lane's *name* is what carries its side. One conversion function,
- * used by every v2 caller, so "index 2" cannot mean two things in two places.
- *
- * The `?? LANE_ORDER[0]` guard mirrors `rows.ts`'s index guards: `LaneIndex` is exactly `0–5`, so
- * it is unreachable for a validated chart, and a hand-built record with a bad index folds to the
- * first lane instead of resolving onto `undefined`.
- */
-export function foldLaneIndex(authored: LaneIndex, live: LaneSet, lanes: readonly Lane[]): LaneId {
-  return foldLane(LANE_ORDER[authored] ?? LANE_ORDER[0], live, lanes);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -842,14 +826,18 @@ export function assertLaneInvariants(model: LaneModel, lanes: readonly Lane[]): 
 /* -------------------------------------------------------------------------- */
 
 /*
- * Everything below until the fenced swipe exists to read a **schema v2 chart** with this module, so
- * that `rows.ts` can be deleted without the charts being re-authored first. Each piece names its
- * deleter:
+ * Everything below until the fenced swipe exists to read a **chart file** with this module, so that
+ * `rows.ts` could be deleted before the charts were re-authored. Phase 2 has now happened, and it
+ * deleted exactly one function from here — the rest corrected this fence rather than following it
+ * (D2), because the count-shaped pieces are still what two live callers use:
  *
- * - `LaneCountChange`, `laneSetForCount`, `laneSetHistoryOf` and `lanesAt` — **phase 2**, when the
- *   chart file carries `lanes: LaneId[]` at 0 ms and there is no count to map (`D4`);
+ * - `LaneCountChange`, `laneSetForCount`, `laneSetHistoryOf` and `lanesAt` **stay**: `song.ts` and
+ *   `session.ts` still take their lane history as counts, and a schema v3 chart's `lanes` is seeded
+ *   into that shape (`song.ts`) rather than replacing it. The earlier guess that phase 2 would
+ *   delete them was wrong in this direction — retiring them is phase 3's session rewiring;
+ * - `foldLaneIndex` **went**, because v3 authors a lane id and there is no index left to bridge;
  * - `RelaneableNote` and `notesForLaneHistory` — **phase 3**, when the session resolves against the
- *   lane model instead of a history (`D6`/`D7`).
+ *   lane model instead of a history (`D6`/`D7`). Their `lane` is a `LaneId` as of phase 2.
  *
  * `LaneCountChange` is a **structural** `{ timeMs, count }` and deliberately not an import of
  * `rows.ts#RowChange`: this module never imports `rows.ts`, at value or type level, which is what
@@ -927,10 +915,18 @@ export type RelaneableNote = {
   readonly index: number;
   readonly timeMs: number;
   readonly endTimeMs?: number;
-  /** The **authored** lane, in the local space of the chart's set at this note's time. */
-  readonly lane: LaneIndex;
+  /** The **authored** lane — an id, so it means one physical lane whatever the live set is doing. */
+  readonly lane: LaneId;
   readonly type: NoteType;
-  readonly slideDir?: SlideDir;
+  /**
+   * The authored **arrival** lane of a `laneChange`, copied through the fold.
+   *
+   * Not read by anything this phase, and it has to be here anyway: `session.start` rebuilds every
+   * note through `notesForLaneHistory`, so a `toLane` that `song.ts` set on `NoteInstance` and the
+   * fold dropped would be missing from the run — the only place phase 3 needs both endpoints. Copying
+   * it is what makes D8's promise true of the note a player is actually judged against.
+   */
+  readonly toLane?: LaneId;
 };
 
 /**
@@ -944,7 +940,8 @@ export type RelaneableNote = {
  *
  * Every note keeps its authored `lane` (so a judgement can report what the chart asked for) and
  * gains the folded geometry and target. A `break` note is aimed at `centre` and never travels a
- * lane — that is the format's documented wart (`rows.ts:286`), preserved here rather than fixed:
+ * lane — that is the format's documented wart (`types.ts#ChartNote`), preserved here rather than
+ * fixed:
  * fixing it would move every break star off the rim, which is an art change (`breakStar.ts:242`).
  *
  * Pure, total and **idempotent**: the input already being a `NoteInstance[]` is fine, because every
@@ -957,7 +954,7 @@ export function notesForLaneHistory(
   centre: Point,
 ): NoteInstance[] {
   return notes.map(note => {
-    const id = foldLaneIndex(note.lane, lanesAt(history, note.timeMs), lanes);
+    const id = foldLane(note.lane, lanesAt(history, note.timeMs), lanes);
     const lane = lanes.find(candidate => candidate.id === id);
 
     /*
@@ -979,7 +976,7 @@ export function notesForLaneHistory(
     };
 
     if (note.endTimeMs !== undefined) resolved.endTimeMs = note.endTimeMs;
-    if (note.slideDir !== undefined) resolved.slideDir = note.slideDir;
+    if (note.toLane !== undefined) resolved.toLane = note.toLane;
 
     return resolved;
   });
@@ -1016,7 +1013,7 @@ export function resolveSpawnLanes(
 ): NoteInstance[] {
   return notes.map(note => {
     const routable = routableLanesAt(model, note.timeMs - travelMs, travelMs);
-    const id = foldLaneIndex(note.lane, routable, lanes);
+    const id = foldLane(note.lane, routable, lanes);
     const lane = lanes.find(candidate => candidate.id === id);
     const geometry = lane ?? lanes[0];
 
@@ -1030,7 +1027,7 @@ export function resolveSpawnLanes(
     };
 
     if (note.endTimeMs !== undefined) resolved.endTimeMs = note.endTimeMs;
-    if (note.slideDir !== undefined) resolved.slideDir = note.slideDir;
+    if (note.toLane !== undefined) resolved.toLane = note.toLane;
 
     return resolved;
   });

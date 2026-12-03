@@ -169,6 +169,10 @@ export type SessionConfig = {
    * Empty means the chart asks for no row changes, which is every pre-v2 chart and keeps
    * `start({notes, …})` behaving exactly as it did: the live lane set is `LANE_ORDER` throughout,
    * so every note's authored lane is already open and the fold is the identity.
+   *
+   * Schema v3 has no per-time entries, so the app seeds this with **one** entry: the chart's opening
+   * lane set at the resolved offset (`app/game.tsx`). `start` then opens in it exactly as it always
+   * opened in a timeline's first count, so the one-entry form is not a special case here.
    */
   rowTimeline: readonly RowChange[];
   /**
@@ -278,6 +282,11 @@ export type GameplayState = {
    * otherwise only ever appended to by `rowSwipe`. Never rewritten: a claim is final, so the
    * history is a function of which changes were made and of nothing else — which is what makes two
    * players who miss the same slide hold identical notes.
+   *
+   * Still a **count** timeline in a lane-id format, and deliberately: phase 2's milestone is that
+   * this record, `rowTimeline` and `foldNotes` compile untouched. Phase 3 replaces the count with the
+   * lane model's own history when the session resolves against `lanes.ts`'s model rather than a
+   * history.
    */
   readonly rowHistory: readonly RowChange[];
   /** Indices into `config.rowTimeline` already claimed. Index 0 is seeded at `start`. */
@@ -384,9 +393,10 @@ export function start(init: SessionInit): GameplayState {
  * the resolver never rewrites `lane`.
  *
  * The history is a **count** timeline and is mapped through `laneSetHistoryOf` here rather than
- * stored as a lane-set timeline: a schema-v2 chart file carries counts, the session records what
- * the chart asked for, and the bridge is what turns one into the other. Phase 2 re-authors the
- * file shape and this conversion goes with it.
+ * stored as a lane-set timeline: a schema-v2 chart file carried counts, the session records what
+ * the chart asked for, and the bridge is what turns one into the other. Phase 2 re-authored the
+ * file shape but not this record — the session's own history is still counts, and phase 3 replaces
+ * both the record and this conversion with the lane model.
  *
  * The fold is **geometric** now, not index arithmetic: a note whose authored lane is closed folds
  * to the nearest open lane **on the same side** (`lanes.ts#foldLane`), which for a prefix set can

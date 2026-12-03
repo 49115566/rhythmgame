@@ -10,8 +10,8 @@
       "outputs": [
         {
           "path": "img/atlas/note-skins.json",
-          "bytes": 5392,
-          "sha256": "67c7dec58ff3560413049368c10e7f5b7a8eba3c44b9b9f954878bd0917bab60",
+          "bytes": 5412,
+          "sha256": "71cc6b999c8fee879b9072aa287c87bf2f6d810e00c5bea2614ad5f8d8cb5f32",
           "kind": "atlas-map",
           "meta": {
             "schemaVersion": 1,
