@@ -1080,9 +1080,39 @@ still the phase-3 stand-in. **Both sentences are now false.** `pose.ts` has carr
 `CharacterPose = 'idle' | 'thumbs-up'` since phase 6's milestone 4, and phase 7's milestone 4 draws
 it: `app/results.tsx` mounts `Mascot pose="thumbs-up"` in the `mascot` rect, but **only when the
 equipped partner is the mascot**. The two partners have no pose, and `CharacterProps` deliberately
-omits the prop rather than let two components silently ignore it — so passing it to every partner
+omits the prop rather than let two partners silently ignore it — so passing it to every partner
 would be a lie in the type. Equipping Pip or Vesper therefore draws that partner idle in the same
 slot, which is the honest rendering of a pose only one character has.
+
+### The thumbs-up pose now draws a thumbs-up (polish pass)
+
+The paragraph above was true about the *prop* and wrong about the *picture*. Both hands were a bare
+`Circle` with straight `strokeWidth` digits on it, and at the size the sketch's own slot gives them
+they said the wrong thing: a smooth-edged ball with one long thin digit standing straight up out of
+it is the middle-finger pictogram, not a thumbs-up, and the idle hand's two equal sticks, splayed
+80.5° out of a ball with no third digit and no thumb, are a peace sign. A 34 px fist is 10 dp at
+Results' `0.294`, and at that size the arrangement of digits *is* the whole gesture — there is no
+detail left to redeem it.
+
+The raised hand now lives in `src/render/characters/hand.ts` and is drawn as two different **masses**
+rather than one ball with a different stroke on it:
+
+- **`thumbs-up`** — a rounded-square fist with three knuckle cusps on the edge away from the head, and
+  a short, fat, tapered thumb (0.45 fist-widths long) coming off one end with a valley cut into the
+  silhouette beside it. Each part carries the same 4 px outline pass the head and skirt get, so the
+  thumb is separated from the fist by 1.2 dp of line at Results.
+- **`idle`** — one fused mitten whose three fingers all point the same way, separated by shallow
+  notches rather than extruded as separate sticks, plus an opposing thumb. One direction cannot read
+  as a V-sign at any size.
+
+`hand.test.ts` pins what makes those shapes readable, as properties rather than coordinates: no
+fingers more than 35° apart, three knuckles, every digit 15°–45° off the forearm, the thumb's
+proportions, an outline of at least 1 dp at Results, and no ink inside the head or hair at any point
+in the wave and sway (the face is painted *after* the arm, so ink that enters it is deleted rather
+than overlapped). It cannot assert "this looks like a thumbs-up" — that is a person's judgement at
+real size, which is what `scripts/hand-contact-sheet.mjs` renders for and what §13.10 step 5 of
+`device-testing.md` asks for on the phone.
+
 
 ### The HUD composition is named, not taken
 

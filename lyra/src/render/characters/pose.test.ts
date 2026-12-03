@@ -931,16 +931,20 @@ describe('reachability', () => {
     return readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8');
   }
 
-  test('pose.ts and palette.ts import no renderer, no store and no registry', () => {
+  test('pose.ts, palette.ts and hand.ts import no renderer, no store and no registry', () => {
     /*
-     * The reason these two modules exist is that `node --test` can import them, and the reason
+     * The reason these modules exist is that `node --test` can import them, and the reason
      * `layout.ts` has the same guard is that a single `import { Platform } from
      * 'react-native'` would make the file unloadable — silently, as a test that never runs.
      * `@/state` and `@/ui` are named because decision 7 says the characters are pure with
      * respect to the store and must not reach a screen; `@/assets/registry` because its
      * `require()` of an `.m4a` throws in Node.
+     *
+     * `./hand.ts` is the hand's geometry, added when the raised hands were redrawn. It is the
+     * same contract as `palette.ts`: the shapes a test has to measure live in a file Node can
+     * load, and `hand.test.ts` is what measures them.
      */
-    const files = ['./pose.ts', './palette.ts'] as const;
+    const files = ['./pose.ts', './palette.ts', './hand.ts'] as const;
 
     let scanned = 0;
     for (const relative of files) {
@@ -954,6 +958,10 @@ describe('reachability', () => {
        * which is a stronger form of the same promise and is asserted as such rather than
        * excused from the scan. The `imports.length > 0` guard `layout.ts`'s test uses would
        * otherwise fire on a file that is more reachable than the guard is checking for.
+       *
+       * `hand.ts` is the second such case, deliberately: its arithmetic is geometry, not motion,
+       * so it does not need `pose.ts`'s `degToRad`, and importing nothing keeps it loadable by
+       * bare `node` as well as by `tsx`.
        */
       if (relative === './pose.ts') {
         assert.ok(
@@ -961,8 +969,12 @@ describe('reachability', () => {
           `${relative}: the import scan found nothing — the pattern is wrong, not the file`,
         );
       }
-      if (relative === './palette.ts') {
-        assert.deepEqual(imports, [], `${relative} imports something; it is a literal and two helpers`);
+      if (relative === './palette.ts' || relative === './hand.ts') {
+        assert.deepEqual(
+          imports,
+          [],
+          `${relative} imports something; it is geometry over literals and has to stay loadable by node`,
+        );
       }
       scanned += imports.length;
 
