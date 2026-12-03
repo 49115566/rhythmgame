@@ -11,6 +11,9 @@
  *    claim per note ever.
  * 3. **`isExpired`** — auto-miss. A note nobody claimed becomes a `miss` once its
  *    window is past by `MISS_GRACE_MS`.
+ * 4. **`laneChangeRelease`** — the arc's second half. A lane change is a press *and* a
+ *    release (§4.2), and only the release earns a judgement: `claimNote` opens the note on
+ *    the press, and this function grades the release against the note's **authored end**.
  *
  * # The grace, and why the input is allowed to arrive late
  *
@@ -48,6 +51,9 @@ import { laneUnitOutward, type Point } from './geometry';
 import {
   FLICK_MIN_SPEED_PX_PER_S,
   GESTURE_SAMPLE_WINDOW_MS,
+  LANE_CHANGE_MAX_BACKTRACK_PX,
+  LANE_CHANGE_MIN_DURATION_MS,
+  LANE_CHANGE_MIN_SPEED_PX_PER_S,
   MISS_GRACE_MS,
   hitRadiusPxFor,
   type JudgementWindows,
@@ -192,11 +198,32 @@ function acceptanceAxis(note: NoteInstance): Point {
   // (`tools/artgen/atlas.mjs`, turned onto the lane by `render/layout.ts`), so the rule and the
   // art say the same thing.
   //
-  // It is the only type that turns its direction against the lane. Schema v3's `laneChange` has
-  // an axis of its own — from `lane` to `toLane` — and that axis is phase 3's, taken together
-  // with the release it exists to judge.
+  // It is the only type that turns its direction against the lane. A `laneChange` has an axis of
+  // its own — `chordAxis`, below — which is why it does not appear here: that axis needs the *end*
+  // target, and the end target is an argument rather than a property of the resolved note.
   if (note.type === 'flick') return { x: -outward.x, y: -outward.y };
   return outward;
+}
+
+/**
+ * The **chord** axis of a lane change: the unit vector from the start lane's hit target to the
+ * end lane's.
+ *
+ * This is the one gesture axis in the codebase that is neither a lane's outward direction nor a
+ * flick's inward one, and it cannot live inside `acceptanceAxis`: that function takes only the
+ * note, while the end lane's target depends on the run — on the refold of `toLane` into the lanes
+ * the player actually has open (§4.6) — so the caller passes it in. `judgement.ts` therefore stays
+ * free of `lanes.ts`, which is the whole point of the parameter (phase-3 plan, D1).
+ *
+ * A degenerate chord — start and end targets at the same point — returns `{ 0, 0 }` rather than a
+ * `NaN` unit vector: a zero axis leaves every `measureMotion` field at 0, and 0 fails the speed
+ * threshold, which is the honest answer. (`laneChangeKind` refuses `lane === toLane`, so a
+ * validated chart cannot reach this; a hand-built fixture can, and `judgement.test.ts` pins it.)
+ */
+function chordAxis(startTarget: Point, endTarget: Point): Point {
+  const length = distance(startTarget, endTarget);
+  if (length === 0) return { x: 0, y: 0 };
+  return { x: (endTarget.x - startTarget.x) / length, y: (endTarget.y - startTarget.y) / length };
 }
 
 function dot(a: Point, b: Point): number {
@@ -310,19 +337,20 @@ export type ClaimOptions = {
 /**
  * Whether a pointer sample satisfies a note's **type** rule.
  *
- * `tap` has none. `hold` needs a `down` — a press, not a move that happens to pass
- * through the target. `flick` needs a `move` whose **inward** component — along
- * `−laneUnitOutward`, back down the lane toward the centre — exceeds
+ * `tap` has none. `hold` and `laneChange` need a `down` — a press, not a move that
+ * happens to pass through the target. `flick` needs a `move` whose **inward** component —
+ * along `−laneUnitOutward`, back down the lane toward the centre — exceeds
  * `FLICK_MIN_SPEED_PX_PER_S`; an outward swipe is the rejection, because it is the wrong way.
  * `break` needs the section gate, which is checked separately because it depends on song time
  * rather than on the pointer.
  *
- * **`laneChange` is judged like a `tap` for now — claimed on its head, by window and radius.**
- * That is deliberately the *whole* of the note rather than the note itself: schema v3 gives a lane
- * change a `toLane` and a `durationMs`, so a complete judgement has to accept the release as well,
- * and that is phase 3's (`judgement.ts` gains nothing here — phase 2's plan, risk 10). Claiming the
- * head is the smallest honest rule in the meantime: it scores the note once, on time, exactly like
- * the tap it looks like from the finger's point of view at the instant it lands.
+ * **A `laneChange`'s press opens the note and earns no judgement (§5).** It is claimed on its
+ * head — by the head window and the start target's radius, exactly like any other note — and the
+ * complete judgement is `laneChangeRelease` below, which grades the *release* against the
+ * authored end. So the press rule is the hold's: only a `down` may open an arc, because a `move`
+ * that happens to cross the start target must not start one. Until milestone 3 wires
+ * `laneChangeRelease` into the reducer, a claimed arc simply has no verdict yet; nothing here
+ * scores it.
  *
  * A missing trail is a rejection for a flick rather than a pass, so a caller that forgot to record
  * one cannot accidentally accept every flick.
@@ -333,9 +361,9 @@ function typeRuleRejection(
   trail: PointerTrail | undefined,
   options: ClaimOptions,
 ): ClaimRejection | undefined {
-  if (note.type !== 'flick' && note.type !== 'hold') return undefined;
+  if (note.type !== 'flick' && note.type !== 'hold' && note.type !== 'laneChange') return undefined;
 
-  if (note.type === 'hold') {
+  if (note.type === 'hold' || note.type === 'laneChange') {
     return sample.phase === 'down' ? undefined : 'needs-press';
   }
 
@@ -346,6 +374,128 @@ function typeRuleRejection(
 
   return motion.forwardSpeed >= FLICK_MIN_SPEED_PX_PER_S ? undefined : 'needs-sustained-motion';
 }
+
+/* -------------------------------------------------------------------------- */
+/* The lane change's release                                                  */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Why a lane change's release failed to perform the arc — the shape the diagnostics overlay
+ * counts.
+ *
+ * Three members rather than one, because they are three different problems for the player and for
+ * the tuning pass, and the overlay already tells a flick's rejections apart for the same reason:
+ *
+ * - `outside-window` — the release arrived more than the Bad window from the authored end. The
+ *   arc's *timing* is wrong; no amount of travel would have saved it.
+ * - `end-ring-missed` — on time, but the finger let go away from the end lane's target. The aim is
+ *   wrong, or the ring is too small.
+ * - `no-travel` — on time, on the end ring, but the finger never really went anywhere: a press and
+ *   a release in one spot, a drag too slow or too brief to be a sweep, or one that slid the wrong
+ *   way along the chord.
+ */
+export type LaneChangeRejection = 'no-travel' | 'end-ring-missed' | 'outside-window';
+
+/**
+ * What a lane change's release did: the verdict, whether the arc was performed, and — when it was
+ * not — which of the three tests said so.
+ */
+export type LaneChangeRelease = {
+  /**
+   * The verdict to record. `miss` when `performed` is false, and the release's timing tier when it
+   * is true, so `performed ⇔ judgement !== 'miss'` holds by construction.
+   */
+  judgement: Judgement;
+  /**
+   * Whether the arc moves the lane. This — not the judgement — is what milestone 3 flips on the
+   * lane model: §4.4's settlement is `performed`, and a performed arc of any tier still moves it.
+   */
+  performed: boolean;
+  /** Which test failed first, present exactly when `performed` is false. */
+  rejection?: LaneChangeRejection;
+};
+
+/** What `laneChangeRelease` needs to know about the run, rather than about the note. */
+export type LaneChangeReleaseOptions = {
+  windows: JudgementWindows;
+  /** Speed-window override, for tests. Defaults to `GESTURE_SAMPLE_WINDOW_MS`. */
+  sampleWindowMs?: number;
+};
+
+/**
+ * Judge a lane change's **release** — the second half of the gesture, and the only half that earns
+ * a judgement (§5: the press opens the note and scores nothing).
+ *
+ * The three tests, in the description's order (§4.2, §4.5), and deliberately in this order of
+ * **precedence**, so the overlay's three counters move independently of one another:
+ *
+ * 1. **Tier** — `judgementFor(note.endTimeMs, release.timeMs, windows)`: the release delta against
+ *    the *authored end*, never against the head. A release 80 ms early is `great`/`bad` by that
+ *    delta even though it is most of a bar from the head, and the lane still settles at the
+ *    authored instant (§4.4). Past the Bad window the tier is `miss` and the arc is not performed;
+ *    this test comes first because it is the cheapest and the most fundamental — an arc released
+ *    half a second off is mistimed no matter how well it was dragged.
+ * 2. **End ring** — the release point within `hitRadiusPxFor('laneChange')` of `endTarget`. The
+ *    **release sample's** point is used rather than the trail's last sample, so retention can never
+ *    perturb this test.
+ * 3. **Travel** — the retired slide's measured rule, on the arc's own chord axis (§4.2: "endpoints
+ *    plus real travel is the rule"; chasing the drawn curve is not required). A missing trail is a
+ *    failure rather than a pass, so a caller that forgot to record samples cannot accept every arc.
+ *    The four conditions are `durationMs >= LANE_CHANGE_MIN_DURATION_MS`, `forwardSpeed >=
+ *    LANE_CHANGE_MIN_SPEED_PX_PER_S`, `netForward > 0` (the drag went *toward* the end lane, not
+ *    away from it) and `maxBacktrack <= LANE_CHANGE_MAX_BACKTRACK_PX` (a shaky drag is fine, a
+ *    jitter in place is not).
+ *
+ * Note what the travel test inherits from the retired slide and must not "improve" here: the speed
+ * is measured over the last `sampleWindowMs`, so a player who traces the arc and then pauses before
+ * releasing shows no speed at the release; and `GESTURE_TRAIL_MS` bounds how much evidence
+ * `durationMs` and `maxBacktrack` can ever see. Both are the tuning pass's (milestone 9), and the
+ * three thresholds were sized against that retention window.
+ *
+ * `release` is assumed to **already be in `trail`**: the reducer appends every sample before it
+ * dispatches on the phase, so the trail's last sample is the release itself.
+ *
+ * `endTarget` is a parameter rather than something derived here, because the end lane is the result
+ * of §4.6's refold and therefore depends on the run — `judgement.ts` must not import `lanes.ts`
+ * (phase-3 plan, D1). A note with no `endTimeMs` cannot be judged at all, and throws rather than
+ * being silently graded against its head.
+ */
+export function laneChangeRelease(
+  note: NoteInstance,
+  release: PointerSample,
+  trail: PointerTrail | undefined,
+  endTarget: Point,
+  options: LaneChangeReleaseOptions,
+): LaneChangeRelease {
+  const endTimeMs = note.endTimeMs;
+  if (endTimeMs === undefined) {
+    throw new Error(`[judgement] lane change ${note.index} has no endTimeMs, so it cannot be judged`);
+  }
+
+  const tier = judgementFor(endTimeMs, release.timeMs, options.windows);
+  if (tier === 'miss') return { judgement: 'miss', performed: false, rejection: 'outside-window' };
+
+  if (distance(release.point, endTarget) > hitRadiusPxFor('laneChange')) {
+    return { judgement: 'miss', performed: false, rejection: 'end-ring-missed' };
+  }
+
+  const windowMs = options.sampleWindowMs ?? GESTURE_SAMPLE_WINDOW_MS;
+  const motion = trail ? measureMotion(trail, chordAxis(note.target, endTarget), windowMs) : undefined;
+  const travelled =
+    motion !== undefined &&
+    motion.durationMs >= LANE_CHANGE_MIN_DURATION_MS &&
+    motion.forwardSpeed >= LANE_CHANGE_MIN_SPEED_PX_PER_S &&
+    motion.netForward > 0 &&
+    motion.maxBacktrack <= LANE_CHANGE_MAX_BACKTRACK_PX;
+
+  if (!travelled) return { judgement: 'miss', performed: false, rejection: 'no-travel' };
+
+  return { judgement: tier, performed: true };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Claiming                                                                   */
+/* -------------------------------------------------------------------------- */
 
 /**
  * Which pending note this pointer sample claims — nearest-first, at most one.
