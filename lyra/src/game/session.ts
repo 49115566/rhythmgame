@@ -74,6 +74,7 @@ import {
   LANE_ORDER,
   REFERENCE_LAYOUT,
   type Lane,
+  type LaneId,
   type LaneIndex,
   type Point,
 } from './geometry';
@@ -97,25 +98,28 @@ import {
   type JudgementCounts,
 } from './scoring';
 import {
-  GESTURE_SAMPLE_WINDOW_MS,
   GESTURE_TRAIL_MS,
   HOLD_MIN_SUSTAIN_MS,
   HOLD_TAIL_TOLERANCE_MS,
   MISS_GRACE_MS,
+  NOTE_SPEED_DEFAULT,
   hitRadiusPxFor,
   judgementWindowsFor,
+  travelMsFor,
   type JudgementWindows,
 } from './tuning';
 import {
-  classifyRowSwipe,
-  laneSetHistoryOf,
-  lanesAt,
-  notesForLaneHistory,
-  pendingRowChange,
+  laneModelFrom,
+  laneSetOf,
+  laneStatesAt,
+  refoldChange,
+  resolveSpawnLanes,
+  type LaneChangeSpec,
+  type LaneModel,
   type LaneSet,
   type RelaneableNote,
 } from './lanes';
-import type { DifficultyId, GameplayResult, Judgement, NoteInstance, NoteType, RowChange, SongId } from './types';
+import type { DifficultyId, GameplayResult, Judgement, NoteInstance, NoteType, SongId } from './types';
 import { JUDGEMENTS } from './types';
 
 /** The run's in-flight status — the milestone's "outcome", plus the paused state. */
@@ -148,10 +152,10 @@ export type SessionConfig = {
   songId: SongId;
   difficulty: DifficultyId;
   /**
-   * Every note, in chart order, **as authored** — folded against the player's row history into
+   * Every note, in chart order, **as authored** — resolved against the lane model into
    * `GameplayState.notes`, which is what the run actually draws and judges.
    *
-   * `index` is the key every judgement is filed under, and folding never adds, removes or
+   * `index` is the key every judgement is filed under, and resolving never adds, removes or
    * renumbers a note, so this list and `state.notes` are always the same length and order.
    */
   notes: readonly NoteInstance[];
@@ -164,17 +168,27 @@ export type SessionConfig = {
   /** How long past a note's window the session waits before auto-missing it. */
   missGraceMs: number;
   /**
-   * The chart's row timeline — schema v2, with the chart's `offsetMs` already applied.
+   * The lanes the chart opens in — schema v3's header field, and the lane model's `opening` (D2).
    *
-   * Empty means the chart asks for no row changes, which is every pre-v2 chart and keeps
-   * `start({notes, …})` behaving exactly as it did: the live lane set is `LANE_ORDER` throughout,
-   * so every note's authored lane is already open and the fold is the identity.
+   * Defaults to every lane, which is what an empty v2 history meant (`lanesAt`'s empty branch) and
+   * what every pre-v3 fixture relies on: every lane live from the start, so every note's authored
+   * lane is open and the fold is the identity.
    *
-   * Schema v3 has no per-time entries, so the app seeds this with **one** entry: the chart's opening
-   * lane set at the resolved offset (`app/game.tsx`). `start` then opens in it exactly as it always
-   * opened in a timeline's first count, so the one-entry form is not a special case here.
+   * This is the set at **0 ms of the run**, not the set at the song's offset: the model is applied
+   * before the first settle, so a chart's own `offsetMs` reaches the notes (through `song.ts`) and
+   * never the lane state.
    */
-  rowTimeline: readonly RowChange[];
+  openingLanes: LaneSet;
+  /**
+   * How long a note is on screen, ms — `song.travelMs` from the app, `travelMsFor(NOTE_SPEED_DEFAULT)`
+   * by default.
+   *
+   * It is configuration rather than an import because it is what makes the in-flux window
+   * (`timeMs − travelMs`) and therefore the spawn instant computable at all (D2). The default
+   * matches what the app passes at the default Note Speed, so a fixture and a real run fold
+   * identically; at any other Note Speed the two legitimately differ.
+   */
+  travelMs: number;
   /**
    * The lane table a fold indexes into — `layout.lanes`, defaulted to the reference layout's.
    *
@@ -223,14 +237,10 @@ export type GameplayState = {
    * Pointer identity: `pointerId` → the note index it **claimed during this press**, judged or
    * held alike.
    *
-   * This is what keeps one pointer to one gesture. `holdPointers` covers only the type that stays
-   * open; a tap, slide or flick resolves on the sample that claimed it and would otherwise leave
-   * nothing behind — so the *next* `move` from that same finger would be offered to the row-swipe
-   * recogniser and could turn a note gesture into a row change mid-sweep. Claim order says a note
-   * wins over a row change, and this is the half of that rule that survives the claim itself.
-   *
-   * Cleared when the pointer lifts (with its trail), and on pause, so a fresh press is a fresh
-   * gesture.
+   * This is what keeps one pointer to one gesture: a tap or a flick resolves on the sample that
+   * claimed it and would otherwise leave nothing behind, so a caller (or a later milestone's arc
+   * ownership) can still ask "has this press already been spent?". Cleared when the pointer lifts
+   * (with its trail), and on pause, so a fresh press is a fresh gesture.
    */
   readonly claimedPointers: Readonly<Record<number, number>>;
   /** Each pointer's recent path, by pointer id. */
@@ -271,33 +281,26 @@ export type GameplayState = {
    */
   readonly lateInputCount: number;
   /**
-   * The row changes this player has claimed, as a timeline — schema v2.
+   * The run's lane model: the chart's opening set, plus every arc it planned and whether the player
+   * performed it — **the history is the model, not a timeline** (D3).
    *
-   * The chart's `rowTimeline` is what the song *asks* for; this is what the player actually
-   * reached. A missed slide leaves this shorter than the chart, which is the entire mechanism
-   * behind the documented compression: `notes` below is folded through this history, so a missed
-   * change folds the would-be new lane's notes onto the nearest open lane instead of failing.
+   * The `performed` flags *are* the record of what the player did, so there is no second timeline to
+   * disagree with them. That is what makes "two players who miss the same arc hold byte-identical
+   * notes" true by construction: the model is a pure function of the chart plus one boolean per arc,
+   * and every note's lane is a function of the model (see `lanes.ts`'s two resolvers).
    *
-   * Seeded in `start` with the timeline's opening count (the run begins *in* that count), and
-   * otherwise only ever appended to by `rowSwipe`. Never rewritten: a claim is final, so the
-   * history is a function of which changes were made and of nothing else — which is what makes two
-   * players who miss the same slide hold identical notes.
-   *
-   * Still a **count** timeline in a lane-id format, and deliberately: phase 2's milestone is that
-   * this record, `rowTimeline` and `foldNotes` compile untouched. Phase 3 replaces the count with the
-   * lane model's own history when the session resolves against `lanes.ts`'s model rather than a
-   * history.
+   * The specs inside it stay **authored** for the whole run. A refold is applied per resolution and
+   * written onto the resolved note, never back into this field — a repaired spec written here would
+   * be repaired again against a changed actual set on the next resolution (see `laneModelFrom`).
    */
-  readonly rowHistory: readonly RowChange[];
-  /** Indices into `config.rowTimeline` already claimed. Index 0 is seeded at `start`. */
-  readonly claimedRowChanges: readonly number[];
+  readonly laneModel: LaneModel;
   /**
-   * The notes this run actually plays: `config.notes` folded through `rowHistory`.
+   * The notes this run actually plays: `config.notes` resolved against `laneModel`.
    *
-   * Same length and order as `config.notes` — folding re-lanes a note but never adds, drops or
-   * renumbers one — so `judgements`' keys, `noteCount` and the Results invariant are all
-   * untouched. This is what the judge, the renderer and every derivation read; `config.notes` is
-   * only ever the authored source a re-fold starts from.
+   * Same length and order as `config.notes` — resolving re-lanes a note but never adds, drops or
+   * renumbers one — so `judgements`' keys, `noteCount` and the Results invariant are all untouched.
+   * This is what the judge, the renderer and every derivation read; `config.notes` is only ever the
+   * authored source a re-folder starts from.
    */
   readonly notes: readonly NoteInstance[];
 };
@@ -315,13 +318,17 @@ export type SessionInit = {
   /** Defaults to `judgementWindowsFor(difficulty)` — the tier's table. */
   windows?: JudgementWindows;
   /**
-   * The chart's row timeline, with its `offsetMs` already applied — schema v2.
+   * The lanes the chart opens in — schema v3's header set, `chart.lanes` as the app passes it.
    *
-   * Defaults to empty, which means "no row changes, every lane": a caller that predates v2 (every
-   * test fixture, every hand-built chart) then behaves exactly as it did, because every lane is
-   * live from the start and the fold never moves a note.
+   * Defaults to **every lane**, which is what a caller that predates v3 (every test fixture, every
+   * hand-built chart) behaved like: every lane live from the start, so the fold never moves a note.
+   * An empty array is normalised to every lane as well, by `laneModelFrom`'s `LaneSet` argument — a
+   * set with no lane cannot be a live state, and answering "all six" is the same fallback
+   * `lanesAt`'s empty branch took.
    */
-  rowTimeline?: readonly RowChange[];
+  openingLanes?: LaneSet;
+  /** How long a note is on screen, ms. Defaults to `travelMsFor(NOTE_SPEED_DEFAULT)`. */
+  travelMs?: number;
   /** The lane table a fold indexes into. Defaults to the reference layout's six lanes. */
   lanes?: readonly Lane[];
   /** The playfield centre, a folded break note's target. Defaults to the reference layout's. */
@@ -336,7 +343,6 @@ export type SessionInit = {
  * section, and taking exactly those keeps the dependency arrow one-way.
  */
 export function start(init: SessionInit): GameplayState {
-  const rowTimeline = init.rowTimeline ?? [];
   const config: SessionConfig = {
     songId: init.songId,
     difficulty: init.difficulty,
@@ -345,22 +351,23 @@ export function start(init: SessionInit): GameplayState {
     breakSection: init.breakSection,
     countdownEndMs: init.countdownEndMs ?? 0,
     missGraceMs: init.missGraceMs ?? MISS_GRACE_MS,
-    rowTimeline,
+    openingLanes: laneSetOf(init.openingLanes ?? LANE_ORDER),
+    travelMs: init.travelMs ?? travelMsFor(NOTE_SPEED_DEFAULT),
     lanes: init.lanes ?? REFERENCE_LAYOUT.lanes,
     centre: init.centre ?? REFERENCE_LAYOUT.centre,
   };
 
   /*
-   * The run opens **in** the timeline's first count, so change 0 is claimed rather than swiped: a
-   * player does not slide to reach the count the song starts in, and treating it as pending would
-   * make the song's first instant a gesture. A chart with no timeline opens in the whole layout,
-   * which is therefore the identity fold.
+   * The model is the chart: the header's opening set, and one planned change per authored
+   * `laneChange`, every one of them not yet performed (D3, D4). Nothing here reads the clock or the
+   * player — a run's lane state is a function of the chart plus the booleans, which is what makes
+   * the determinism claim hold rather than being argued for.
    */
-  const opening: RowChange[] =
-    rowTimeline.length === 0
-      ? [{ timeMs: 0, count: LANE_ORDER.length }]
-      : [{ timeMs: rowTimeline[0].timeMs, count: rowTimeline[0].count }];
-  const claimedRowChanges = rowTimeline.length === 0 ? [] : [0];
+  const arcs = plannedArcs(config.notes);
+  const laneModel = laneModelFrom(
+    config.openingLanes,
+    arcs.map(arc => arc.spec),
+  );
 
   return {
     config,
@@ -378,38 +385,93 @@ export function start(init: SessionInit): GameplayState {
     trails: {},
     finishedAtMs: undefined,
     lateInputCount: 0,
-    rowHistory: opening,
-    claimedRowChanges,
-    notes: foldNotes(config, opening),
+    laneModel,
+    notes: resolveNotes(config, laneModel, arcs),
   };
 }
 
+/** One authored arc, and where it sits in `config.notes` — the key a refold is written back under. */
+type PlannedArc = {
+  readonly index: number;
+  readonly spec: LaneChangeSpec;
+};
+
 /**
- * Fold the authored notes through a row history — the session's one call into `lanes.ts`.
+ * The chart's lane changes, as specs, in chart order — D4's discovery pass.
  *
- * `config.notes` is already a `NoteInstance[]`, which `RelaneableNote` is a structural subset of;
- * the cast is that subset rather than a conversion, and every field the fold reads (`lane`,
- * `timeMs`, `index`, `type`) is the authored one, because `start` stores the *resolved* notes and
- * the resolver never rewrites `lane`.
+ * `durationMs` comes from the **resolved** note (`endTimeMs − timeMs`), so a chart offset has already
+ * shifted the head and the settle instant by the time the model is built, and the model never
+ * re-derives that shift.
  *
- * The history is a **count** timeline and is mapped through `laneSetHistoryOf` here rather than
- * stored as a lane-set timeline: a schema-v2 chart file carried counts, the session records what
- * the chart asked for, and the bridge is what turns one into the other. Phase 2 re-authored the
- * file shape but not this record — the session's own history is still counts, and phase 3 replaces
- * both the record and this conversion with the lane model.
- *
- * The fold is **geometric** now, not index arithmetic: a note whose authored lane is closed folds
- * to the nearest open lane **on the same side** (`lanes.ts#foldLane`), which for a prefix set can
- * differ from the old "middle lane" rule. That is §3.3's rule and the point of this phase, so it is
- * a deliberate behaviour change rather than a refactor to be preserved.
+ * A `laneChange` missing `endTimeMs` or `toLane` is skipped rather than throwing: `parseChart`
+ * enforces the pair in both directions, so this is unreachable for a parsed chart, and a hand-built
+ * fixture that leaves one out gets that note resolved by the spawn fold alone — which is the honest
+ * reading of a note that names no arc, not a crash in a reducer.
  */
-function foldNotes(config: SessionConfig, history: readonly RowChange[]): NoteInstance[] {
-  return notesForLaneHistory(
+function plannedArcs(notes: readonly NoteInstance[]): PlannedArc[] {
+  const arcs: PlannedArc[] = [];
+  for (const note of notes) {
+    if (note.type !== 'laneChange') continue;
+    if (note.endTimeMs === undefined || note.toLane === undefined) continue;
+    arcs.push({
+      index: note.index,
+      spec: { lane: note.lane, toLane: note.toLane, timeMs: note.timeMs, durationMs: note.endTimeMs - note.timeMs },
+    });
+  }
+  return arcs;
+}
+
+/**
+ * Resolve the authored notes against the lane model — the session's one call into `lanes.ts`, and
+ * the seam milestone 3's re-resolve goes through.
+ *
+ * Two folds, in D5's order:
+ *
+ * 1. **every note's head** through `resolveSpawnLanes`, which folds at **spawn − travel** (§4.4);
+ * 2. **each arc's tail** through `refoldChange`, whose refolded `toLane` is written onto the resolved
+ *    note at that arc's index (§4.6 including the kind flip).
+ *
+ * So a resolved `NoteInstance` carries the effective **start** lane in `geometry` and the effective
+ * **end** lane in `toLane`; the authored pair stays on `config.notes`. The end lane is looked up by
+ * note index rather than re-derived from a resolved note, because the spec being refolded must be
+ * the authored one — see `laneModelFrom` for why the model's copy is never written back.
+ *
+ * `config.centre` is passed so a `break` note still aims at the middle of the playfield.
+ *
+ * Cost: `resolveSpawnLanes` calls `routableLanesAt` per note and `refoldChange` derives the model per
+ * arc, so one resolution is O(notes × arcs²). That is fine once per run (1–4 arcs, ~200 notes) and
+ * it is not a per-frame path.
+ */
+function resolveNotes(
+  config: SessionConfig,
+  model: LaneModel,
+  arcs: readonly PlannedArc[],
+): NoteInstance[] {
+  /*
+   * `config.notes` is already a `NoteInstance[]`, which `RelaneableNote` is a structural subset of;
+   * the cast is that subset rather than a conversion. Every field the fold reads (`lane`, `timeMs`,
+   * `index`, `type`) is the authored one, because the resolver never rewrites `lane`.
+   */
+  const resolved = resolveSpawnLanes(
+    model,
     config.notes as readonly RelaneableNote[],
-    laneSetHistoryOf(history),
+    config.travelMs,
     config.lanes,
     config.centre,
   );
+
+  if (arcs.length === 0) return resolved;
+
+  const endLanes = new Map<number, LaneId>();
+  for (const arc of arcs) {
+    endLanes.set(arc.index, refoldChange(arc.spec, model, config.lanes).spec.toLane);
+  }
+
+  return resolved.map(note => {
+    const endLane = endLanes.get(note.index);
+    // The index is the arc's own, so this cannot miss; a note that names no arc keeps its `toLane`.
+    return endLane === undefined ? note : { ...note, toLane: endLane };
+  });
 }
 
 /** A zeroed tally, walked from `JUDGEMENTS` so a tier cannot be missed. */
@@ -429,7 +491,8 @@ export function restart(state: GameplayState): GameplayState {
     countdownEndMs: state.config.countdownEndMs,
     missGraceMs: state.config.missGraceMs,
     windows: state.config.windows,
-    rowTimeline: state.config.rowTimeline,
+    openingLanes: state.config.openingLanes,
+    travelMs: state.config.travelMs,
     lanes: state.config.lanes,
     centre: state.config.centre,
   });
@@ -459,8 +522,7 @@ export function restart(state: GameplayState): GameplayState {
  *
  * **`claimedPointers` is cleared with them**, for the same physical reason: a pause ends the
  * contact that carried it. Keeping the record across a pause would let a resumed finger inherit
- * "this press is already spent on a note" from before the menu, and the row swipe it means would be
- * silently ignored until it lifted.
+ * "this press is already spent on a note" from before the menu.
  */
 export function pause(state: GameplayState): GameplayState {
   if (state.status !== 'playing' && state.status !== 'countdown') return state;
@@ -681,7 +743,7 @@ function pendingAmong(state: GameplayState, notes: readonly NoteInstance[]): Not
  * # Why a binary search is sound here
  *
  * `state.notes` is in strictly increasing `timeMs` order: `chart.ts` refuses a chart that is not,
- * and the row fold (`lanes.ts#notesForLaneHistory`) re-lanes a note without reordering or
+ * and resolving (`lanes.ts#resolveSpawnLanes`) re-lanes a note without reordering or
  * renumbering it. So both edges can be found by bisection, and the result is exactly "every note
  * whose hit time is within `bad + grace` of the sample".
  *
@@ -801,25 +863,15 @@ export function input(state: GameplayState, sample: PointerSample, wallClockMs?:
   const lateInput = withTrail.lateInputCount + lateInputArrivals(withTrail, sample);
   if (!claimed) {
     /*
-     * Nothing to judge, so the sample is offered to the **row swipe** recogniser — schema v2.
+     * Nothing to judge. The sample's only other effect is the late-input tally above, so the state
+     * is returned with that and nothing else.
      *
-     * Claim order is deliberate and load-bearing: a sample that could hit a note always hits it,
-     * and only a sample that hit nothing can change the row count. Without that ordering a slide
-     * up a lane would read as a row change, because the two gestures share the vertical axis more
-     * than either would like.
-     *
-     * `move` only. A `down` has no trail to measure yet, and an `up` has already been handled as a
-     * hold release above; the recogniser also refuses anything that is not dominated by vertical
-     * travel, so a diagonal lane slide that missed its note does not become a row change either.
-     *
-     * **And not from a pointer that has already claimed a note this press.** A tap or a flick
-     * resolves on the sample that claimed it, so without this guard the finger's *later* `move`
-     * samples — still part of that same note gesture — would be offered to the recogniser and could
-     * turn a note gesture into a row change mid-sweep. One pointer, one gesture.
+     * It used to be offered to the **row swipe** recogniser here, which is why claim order was
+     * load-bearing: a sample that could hit a note had to hit it, or a slide up a lane would read as
+     * a row change. §4.2 deletes the free-standing swipe, so there is no second gesture for a spare
+     * sample to be — a pointer that claims nothing has done nothing.
      */
-    const withCount = { ...withTrail, lateInputCount: lateInput };
-    if (withTrail.claimedPointers[sample.pointerId] !== undefined) return withCount;
-    return sample.phase === 'move' ? rowSwipe(withCount, sample) : withCount;
+    return { ...withTrail, lateInputCount: lateInput };
   }
 
   // Remember that this pointer's press was spent on a note, whatever the note type. Cleared on
@@ -885,50 +937,6 @@ function pastCountdown(state: GameplayState, sample: PointerSample): GameplaySta
   if (!Number.isFinite(sample.timeMs)) return state;
   if (!(sample.timeMs >= state.config.countdownEndMs)) return state;
   return { ...state, status: 'playing' };
-}
-
-/**
- * Claim a charted row change with a swipe — schema v2's one new action.
- *
- * Called from `input` **only** for a `move` sample that claimed no note, so a gesture that could
- * have hit a note always hits it. Three things have to agree before anything changes:
- *
- * 1. the pointer's trail is a row swipe, in a direction (`classifyRowSwipe`);
- * 2. some charted change is unclaimed and its window contains this instant (`pendingRowChange`);
- * 3. the swipe's direction is the one that change asks for.
- *
- * When all three hold, the claim is recorded and the run's notes are re-folded through the new
- * history. When any fails, the state is returned **unchanged** — not a copy — so a stream of move
- * samples that are not row swipes costs no allocation and cannot churn the renderer.
- *
- * # Why a wrong-direction swipe does nothing
- *
- * A down swipe during an up change is not "a row change in the wrong direction": there is nothing
- * to claim there, and treating it as a claim would let a player skip the mechanic. The change
- * stays pending until its window closes, at which point the player simply never made it — which is
- * the miss the compression covers.
- */
-function rowSwipe(state: GameplayState, sample: PointerSample): GameplayState {
-  const direction = classifyRowSwipe(state.trails[sample.pointerId], GESTURE_SAMPLE_WINDOW_MS);
-  if (direction === null) return state;
-
-  const pending = pendingRowChange(state.config.rowTimeline, state.claimedRowChanges, sample.timeMs);
-  if (pending === null || pending.direction !== direction) return state;
-
-  /*
-   * The history entry records the change's **authored instant**, never the swipe's. Two players
-   * who make the same change then hold identical histories however far apart their fingers landed,
-   * which is what makes "the same slide, the same chart" true rather than approximately true.
-   */
-  const rowHistory = [...state.rowHistory, { timeMs: pending.change.timeMs, count: pending.change.count }];
-  const claimedRowChanges = [...state.claimedRowChanges, pending.index];
-
-  return {
-    ...state,
-    rowHistory,
-    claimedRowChanges,
-    notes: foldNotes(state.config, rowHistory),
-  };
 }
 
 /**
@@ -1209,41 +1217,48 @@ export function pendingCount(state: GameplayState): number {
 }
 
 /**
- * The lanes the player currently has — the single conversion from the recorded **count** history
- * to a live lane set, so `rowCount` and `activeLaneIndicesFor` cannot disagree about it.
+ * The lanes the player currently has — **drawn**, which is open *or* in flux (§3.1).
  *
- * `state.rowHistory` is a schema-v2 count timeline (what the chart asked for, as claims arrive), so
- * it goes through `laneSetHistoryOf` at this one site. One small array per call over a timeline of
- * one to three entries; if that ever shows up on the frame path, the fix is a derived field on the
- * state rather than a second conversion here.
+ * One `laneStatesAt` call per derive, never one per lane: the states are a `LANE_ORDER`-keyed map,
+ * so reading all six out of one derivation is the whole reason it returns a record rather than a
+ * set. `rowCount` and `activeLaneIndicesFor` both read this, so they cannot disagree about which
+ * lanes the player has.
+ *
+ * In flux counts as drawn on purpose: an arc's lane is still drawn and still hittable while the
+ * gesture that settles it is on screen — it is only closed *to new spawns*. The routable set is the
+ * open lanes alone (`routableLanesAt`), and that is the fold's business, not the picture's.
  */
 function liveLanesOf(state: GameplayState): LaneSet {
-  return lanesAt(laneSetHistoryOf(state.rowHistory), state.songTimeMs);
+  const states = laneStatesAt(state.laneModel, state.songTimeMs, state.config.travelMs);
+  return laneSetOf(LANE_ORDER.filter(id => states[id] !== 'closed'));
 }
 
 /**
- * How many rows the player currently has — schema v2.
+ * How many lanes the player's playfield currently draws — open **or** in flux.
  *
- * Read from the **player's history**, not the chart's timeline: the two differ exactly when a
- * change was missed, and the difference is the whole feature. The renderer draws this many lanes;
- * the chart asked for `lanesAt(state.config.rowTimeline, t)`.
+ * Unlike the count timeline this replaces, this is not read from a recorded history: it is derived
+ * from the lane model at the run's own instant, so it moves at an arc's **spawn** and at its
+ * authored **settle**, not at a swipe. A missed arc therefore changes nothing (it never settles),
+ * which is `lanes.ts`'s claim that a missed arc reverts by adding and removing nothing.
  *
- * **Sound only while every live set is a prefix of `LANE_ORDER`**, which is exactly what
- * `lanes.ts#laneSetForCount` makes true for schema v2. `Playfield` slices `layout.lanes` by this
- * number and the renderer assumes lane `i` is the same physical lane at every count; a live set
- * that skips a lane would make this count a lie. Phase 4 replaces this with the live set itself.
+ * **The number is not a prefix.** With arbitrary lane sets reachable, `Playfield`'s
+ * `layout.lanes.slice(0, rowCount)` can draw the wrong lanes — `upperLeft` where `left` now is. That
+ * is a picture bug and phase 4's (it replaces this count with the set); `judgement` tests touches
+ * against `state.notes[i].target`, so no judgement reads this. `activeLaneIndicesFor` is the accessor
+ * that already reports membership honestly.
  */
 export function rowCount(state: GameplayState): number {
   return liveLanesOf(state).length;
 }
 
 /**
- * The canonical lane indices the player currently has, in `LANE_ORDER` order.
+ * The canonical lane indices the player currently draws, in `LANE_ORDER` order — membership, not a
+ * prefix.
  *
- * The live set's membership, mapped back to indices — a prefix of the layout while schema v2 lasts,
- * so lane `i` means the same physical lane at every count. The renderer maps this to `config.lanes`
- * and drops the rails and targets of every lane outside it, which is what makes a row change
- * *visible*: the two extra rails appearing is the picture of the swipe landing.
+ * Derived from the same drawn set `rowCount` counts, so the two always describe the same lanes. The
+ * renderer maps this to `config.lanes` and drops the rails and targets of every lane outside it,
+ * which is what makes a lane change *visible*: a rail appearing at spawn and vanishing at settle is
+ * the picture of a lane change landing.
  */
 export function activeLaneIndicesFor(state: GameplayState): readonly LaneIndex[] {
   const live = liveLanesOf(state);

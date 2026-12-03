@@ -220,9 +220,15 @@ export const Playfield = memo(function Playfield({
    *
    * A prefix rather than a re-derived layout, because `layout` is built once per canvas width and
    * the lane geometry must not depend on the count: lane 0 is the same rail at two rows as at six,
-   * so a row change adds a rail without moving the ones already there. `slice` is also what keeps
-   * the drawn set and `session.activeLaneIndicesFor` in agreement — both are the same prefix of
-   * the same order, which is the property `rows.ts` documents.
+   * so a change adds a rail without moving the ones already there.
+   *
+   * **The prefix is a lie once lane sets are not prefixes**, and phase 3's lane model makes such
+   * sets reachable: an arc closing `upperLeft` while opening `left` gives a count of four, and this
+   * slice then draws `upperLeft` where `left` now is. It is a picture bug, not a judgement bug —
+   * the judge tests touches against `state.notes[i].target` — and `session.activeLaneIndicesFor`
+   * already reports the drawn set as membership rather than as a prefix. Replacing this prop with
+   * that set is phase 4's; recorded here rather than half-fixed, so the prop's meaning stays one
+   * thing until the drawing that needs it lands.
    */
   const liveLanes = layout.lanes.slice(0, Math.max(0, Math.min(rowCount, layout.lanes.length)));
 

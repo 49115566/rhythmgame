@@ -39,11 +39,11 @@
  *
  * There are **two** resolution functions here and they fold at different instants, deliberately:
  *
- * - `notesForLaneHistory` folds at **the note's own instant** against a recorded lane-set history.
- *   It is the v2 bridge and the only one a caller with a history has, because v2 has no arcs.
  * - `resolveSpawnLanes` folds at **spawn − travel** against the model's routable set, which is
- *   §4.4's rule. It is pure, tested and **unwired**: `session.ts` does not know `travelMs` today
- *   (the app computes it) and wiring it is phase 3's.
+ *   §4.4's rule — and it is the one `session.ts` resolves a run with.
+ * - `notesForLaneHistory` folds at **the note's own instant** against a recorded lane-set history.
+ *   It is the v2 bridge: `song.ts` resolves a chart against its opening set before any run exists,
+ *   and v2 has no arcs, so a caller with a history has no other resolver.
  *
  * A caller that picks the wrong one gets a note that is drawn in one place and judged in another,
  * so each names the other.
@@ -55,7 +55,8 @@
  * - **values** from `./geometry` only — `LANE_ORDER`, `hitTargetCentre`, `laneById`,
  *   `REFERENCE_LAYOUT`;
  * - **types** from `./geometry` and `./types`;
- * - `measureMotion`/`PointerTrail` from `./judgement`, for the fenced interim swipe only.
+ * - nothing else, value or type: the interim swipe's `measureMotion`/`PointerTrail` import from
+ *   `./judgement` went with the swipe.
  *
  * Nothing here imports `./rows`, `./tuning`, React, React Native, the asset registry or the
  * renderer. `travelMs` is always an argument and never an import, which is what keeps
@@ -71,7 +72,6 @@ import {
   type LaneId,
   type Point,
 } from './geometry';
-import { measureMotion, type PointerTrail } from './judgement';
 import type { NoteInstance, NoteType } from './types';
 
 /* -------------------------------------------------------------------------- */
@@ -326,6 +326,46 @@ export type LaneModel = {
   /** Every planned change, in chart order. */
   readonly changes: readonly PlannedLaneChange[];
 };
+
+/**
+ * Build the model a run plays: the header's opening set and the chart's arcs, in chart order.
+ *
+ * # Chart order in, chart order out (D4)
+ *
+ * `changes` is written in exactly the order the chart lists its `laneChange` notes — which is
+ * `timeMs` order, because `chart.ts` refuses a chart that is not strictly increasing — because the
+ * derivation in `deriveChanges` is a single ordered sweep and an out-of-order list would make an
+ * arc's kind depend on where it happened to sit in the array.
+ *
+ * # It does not validate §4.3
+ *
+ * `laneInvariantFindings`/`assertLaneInvariants` are the validator's, over a parsed chart. A model
+ * built here from a hand-built fixture must still run, for the same reason `foldLane` and
+ * `refoldChange` answer rather than throw: a caller that skipped `parseChart` gets the model it
+ * asked for, and checks it with the findings function if it wants to know.
+ *
+ * # The spec stays authored, forever
+ *
+ * `performed: false` is D3's opening state and not a default to be filled in later: the model is
+ * **the chart plus one boolean per arc**, which is what makes "two players who miss the same arc
+ * hold byte-identical notes" true by construction.
+ *
+ * A caller that needs an arc's playable endpoints calls `refoldChange` **per resolution** and
+ * applies the result to the notes it resolved — it must not write the refolded spec back into this
+ * model. A model carrying repaired specs would refold a repair against a changed actual set on the
+ * next resolution, and an opening→closing flip could ping-pong. This is the one place this module
+ * departs from `deriveChanges`' sentence "a caller that refolds writes the refolded spec back into
+ * the model": the caller writes it onto the resolved note instead (D5).
+ *
+ * `opening` is normalised through `laneSetOf`, because the determinism claim is asserted as
+ * `JSON.stringify` equality and that needs `LANE_ORDER` order rather than the header's.
+ */
+export function laneModelFrom(opening: LaneSet, changes: readonly LaneChangeSpec[]): LaneModel {
+  return {
+    opening: laneSetOf(opening),
+    changes: changes.map(spec => ({ spec, performed: false })),
+  };
+}
 
 /**
  * The kind a change has against a given open set — the truth table of §4.1, as four rejections.
@@ -822,26 +862,30 @@ export function assertLaneInvariants(model: LaneModel, lanes: readonly Lane[]): 
 }
 
 /* -------------------------------------------------------------------------- */
-/* The v2 bridge — phase 2 deletes this section                               */
+/* The v2 bridge — phase 6 retires this section (D11)                         */
 /* -------------------------------------------------------------------------- */
 
 /*
- * Everything below until the fenced swipe exists to read a **chart file** with this module, so that
- * `rows.ts` could be deleted before the charts were re-authored. Phase 2 has now happened, and it
- * deleted exactly one function from here — the rest corrected this fence rather than following it
- * (D2), because the count-shaped pieces are still what two live callers use:
+ * Everything from here to `resolveSpawnLanes` exists to read a **chart file** with this module, so
+ * that `rows.ts` could be deleted before the charts were re-authored. Phase 2 deleted exactly one
+ * function from here (`foldLaneIndex`, because v3 authors a lane id and there is no index left to
+ * bridge) and phase 3's milestone 2 deleted the fenced swipe that used to follow — but the
+ * count-shaped pieces below **stay**, because they have a live caller that is not the reducer:
  *
- * - `LaneCountChange`, `laneSetForCount`, `laneSetHistoryOf` and `lanesAt` **stay**: `song.ts` and
- *   `session.ts` still take their lane history as counts, and a schema v3 chart's `lanes` is seeded
- *   into that shape (`song.ts`) rather than replacing it. The earlier guess that phase 2 would
- *   delete them was wrong in this direction — retiring them is phase 3's session rewiring;
- * - `foldLaneIndex` **went**, because v3 authors a lane id and there is no index left to bridge;
- * - `RelaneableNote` and `notesForLaneHistory` — **phase 3**, when the session resolves against the
- *   lane model instead of a history (`D6`/`D7`). Their `lane` is a `LaneId` as of phase 2.
+ * - `LaneCountChange`, `laneSetForCount`, `laneSetHistoryOf` and `lanesAt` are what `song.ts` reads
+ *   a schema-v3 header through, and `resolveSong` still accepts an optional count-shaped
+ *   `rowHistory` argument (`D11`). The session no longer records a count timeline — `session.ts`
+ *   resolves against the lane model in `laneModelFrom`/`laneStatesAt` — so nothing but `song.ts`
+ *   and its tests uses this half now;
+ * - `RelaneableNote` and `notesForLaneHistory` are the bridge's resolver, kept for that same
+ *   `song.ts` path. Their `lane` is a `LaneId` as of phase 2.
+ *
+ * Retiring them is **phase 6's vocabulary sweep, not this phase's** (`D11`): `resolveSong` is the
+ * second caller, and a chart has to be resolvable before a run exists.
  *
  * `LaneCountChange` is a **structural** `{ timeMs, count }` and deliberately not an import of
  * `rows.ts#RowChange`: this module never imports `rows.ts`, at value or type level, which is what
- * makes milestone 3's deletion a file deletion rather than a rewrite.
+ * makes any later deletion a file deletion rather than a rewrite.
  */
 
 /** One v2 row change: an instant and how many lanes are live from it. Structurally `RowChange`. */
@@ -905,11 +949,11 @@ export function lanesAt(history: readonly LaneSetChange[], timeMs: number): Lane
 }
 
 /**
- * What `notesForLaneHistory` needs from a note: its identity, its time, and its **authored** lane.
+ * What a resolver here needs from a note: its identity, its time, and its **authored** lanes.
  *
- * `NoteInstance` is assignable to this, which is what lets the session re-lane its own note list
- * without a conversion step. The field list is the same as `rows.ts#RelaneableNote`'s, on purpose:
- * this is the same resolver's input, and phase 3 changes the resolver rather than the note.
+ * `NoteInstance` is assignable to this, which is what lets a caller re-lane its own note list
+ * without a conversion step — the session's `resolveNotes` does exactly that against the same type,
+ * so both resolvers in this module take one input shape.
  */
 export type RelaneableNote = {
   readonly index: number;
@@ -984,7 +1028,7 @@ export function notesForLaneHistory(
 
 /**
  * Resolve a note list against the **lane model**, folding each note at its **spawn instant** —
- * §4.4's rule, pure and **unwired**.
+ * §4.4's rule. This is the resolver `session.ts` runs a chart through.
  *
  * ```
  * lane(note) = fold(note.lane, routableLanesAt(model, note.timeMs − travelMs, travelMs))
@@ -993,16 +1037,18 @@ export function notesForLaneHistory(
  * Spawn, not play, because §4.4 says the lane a note is routed onto is decided when it appears: a
  * note that spawns while its lane is in flux goes elsewhere, and a note already in flight keeps the
  * lane it was drawn on. That is the opposite instant from `notesForLaneHistory`, which folds when
- * the note is *played* — the seam phase 3 crosses, and the reason both functions name each other.
+ * the note is *played* — which is why both functions name each other.
  *
- * Unwired on purpose: `session.ts` does not know `travelMs` today (the app computes it when it
- * builds the note list), so wiring this is phase 3's. `travelMs` is an argument and never an import
- * of `tuning.ts`, which is what keeps this module Node-loadable.
+ * `travelMs` is an argument and never an import of `tuning.ts`, which is what keeps this module
+ * Node-loadable; the session supplies its own configuration's value.
  *
- * `centre` is optional so the four-argument call phase 2/3 is written against stays valid. When it
- * is given, a `break` note is aimed at it exactly as `notesForLaneHistory` does — the format's wart,
- * kept rather than fixed (`D7`). Without it a break note gets its lane's target, which is why the
- * session should pass it.
+ * It resolves the **head** of every note and nothing more. A `laneChange`'s effective *end* lane is
+ * §4.6's refold (`refoldChange`), which depends on the run's actual state and so cannot be answered
+ * here — the caller applies it per resolution and writes the result onto `toLane`.
+ *
+ * `centre` is optional so a four-argument call stays valid. When it is given, a `break` note is
+ * aimed at it exactly as `notesForLaneHistory` does — the format's wart, kept rather than fixed
+ * (`D7`). Without it a break note gets its lane's target, which is why the session passes it.
  */
 export function resolveSpawnLanes(
   model: LaneModel,
@@ -1031,188 +1077,6 @@ export function resolveSpawnLanes(
 
     return resolved;
   });
-}
-
-/* -------------------------------------------------------------------------- */
-/* FENCED: the interim v2 row swipe — PHASE 3 DELETES THIS SECTION            */
-/* -------------------------------------------------------------------------- */
-
-/*
- * Moved verbatim from `rows.ts`, comments included, with one type rename: `RowChange` becomes
- * `LaneCountChange` above, which is the same shape declared in this module so that nothing here
- * imports `rows.ts`. It is fenced rather than moved into `session.ts` for a reason the plan records:
- * `scripts/validate-charts.ts` imports `ROW_SWIPE_WINDOW_MS` to cross-check the authoring tool's
- * `ROW_CHANGE_MIN_SPACING_MS`, and taking it from the reducer would drag `tuning.ts` and the whole
- * session graph into the validator.
- *
- * `project-description.md` §4.2 deletes this mechanic outright: "The free-standing vertical swipe
- * (`ROW_SWIPE_*`, `classifyRowSwipe`, `pendingRowChange`, `ROW_SWIPE_WINDOW_MS`) is **deleted**: a
- * gesture with no note, no window and no judgement has no business surviving the change." That is
- * phase 3's edit. Until then it lives here, next to the lane model it will be replaced by, and
- * `lanes.test.ts` reproduces `rows.test.ts`'s gesture assertions so the move is provably
- * behaviour-preserving.
- */
-
-/**
- * `Tuning choice:` how early the player may swipe to claim a charted row change, in ms — the
- * window runs `[change.timeMs − ROW_SWIPE_WINDOW_MS, change.timeMs]`.
- *
- * # Why the window *leads* the change rather than following it
- *
- * The change takes effect at its authored instant: from `change.timeMs` on, notes fold against the
- * new count. So a claim made **before** that instant is the only one that cannot rewrite history.
- * A claim made *after* it would append a history entry at the authored instant and therefore
- * re-lane notes the player had already seen and possibly already been judged on — a note would
- * jump lanes mid-flight, and a judgement already filed against the folded target would sit under a
- * different lane than the one drawn. Leading the window removes that class of bug by construction.
- *
- * It is also the honest shape of the mechanic: a row change is a movement you *anticipate* from the
- * music, not one you react to a frame after it has gone by. 700 ms is a shade under two beats at
- * 168 BPM (714 ms), so it is a bar-level cue rather than a twitch.
- */
-export const ROW_SWIPE_WINDOW_MS = 700;
-
-/**
- * `Tuning choice:` how fast a row swipe must run **vertically**, in design px per second, and how
- * far it must travel.
- *
- * Under the flick threshold (900 px/s), because a row swipe is a sweep rather than a snap, and
- * 140 px is more than a thumb's wobble at a target it just pressed. Both are measured on the
- * vertical axis only, and both must pass: a slow long drag and a fast twitch are equally not a
- * row swipe.
- */
-export const ROW_SWIPE_MIN_SPEED_PX_PER_S = 700;
-export const ROW_SWIPE_MIN_DISTANCE_PX = 140;
-
-/**
- * `Tuning choice:` how much the vertical travel must dominate the horizontal for a swipe to be a
- * row change at all, as a ratio.
- *
- * This is the guard against stealing a **note** gesture. The four corner lanes run diagonally and
- * the two edge lanes run horizontally, so a slide or flick travels at up to 45° from vertical;
- * `2.0` means the vertical travel must be at least twice the horizontal, which no lane direction
- * except a near-vertical one can satisfy. Claiming a note is tried *first* regardless
- * (`session.input`), so this is the second line of defence rather than the first.
- */
-export const ROW_SWIPE_AXIS_RATIO = 2;
-
-/** Which way a row swipe goes: `up` adds rows, `down` removes them. */
-export type RowSwipeDirection = 'up' | 'down';
-
-/** The direction that grows the row count from `from` to `to`, or `null` for no change. */
-export function directionFor(from: number, to: number): RowSwipeDirection | null {
-  if (to > from) return 'up';
-  if (to < from) return 'down';
-  return null;
-}
-
-/**
- * The chart change a swipe at `timeMs` would claim, or `null`.
- *
- * # Why the window is the gate, and why claiming is by index
- *
- * A row change is something the player *does*, so the only way "missed the slide" can mean
- * anything is if there is a bounded interval in which a swipe counts. That interval is
- * `[change.timeMs − ROW_SWIPE_WINDOW_MS, change.timeMs]` — it **leads** the change and closes on
- * it, so a claim is always made before the count takes effect. See `ROW_SWIPE_WINDOW_MS` for why a
- * trailing window would let a late claim re-lane notes the player had already played.
- *
- * # Why each claim adopts the change's own count
- *
- * A claim sets the player's count to `change.count` — not "one row from where they are". That is
- * the reading that keeps the quote's promise exactly: a player who *makes* the slide is in the
- * count the chart asked for, and a player who misses it stays where they were. It also means a
- * perfect run's row history **equals the chart's timeline**, so the notes a flawless player gets
- * are the authored chart, by construction rather than by a coincidence of arithmetic.
- *
- * # Determinism, which is the point of the whole feature
- *
- * The history entry a claim appends records the change's **authored instant**, not the instant the
- * finger landed. Two players who claim the same set of changes therefore hold identical histories
- * even if they swiped a few frames apart — and because the fold is a pure function of the history,
- * they hold identical note arrays. That is the quote's "two players who miss the same up slide
- * should have the same chart", stated as a property of the data.
- */
-export type PendingRowChange = {
-  /** Index into the chart timeline — the key a claim is recorded under. */
-  readonly index: number;
-  readonly change: LaneCountChange;
-  readonly direction: RowSwipeDirection;
-};
-
-/** The direction a change names: one row up, or one row down. */
-export function directionOfChange(timeline: readonly LaneCountChange[], index: number): RowSwipeDirection {
-  const previous = timeline[index - 1];
-  // A first change has no predecessor to move away from; `chart.ts` opens the timeline at the
-  // player's starting count, so it is seeded rather than claimed and this answer is never acted on.
-  if (previous === undefined) return 'up';
-  return timeline[index].count > previous.count ? 'up' : 'down';
-}
-
-/**
- * The earliest unclaimed change whose window contains `timeMs`, or `null`.
- *
- * Index 0 is always considered claimed by the caller (the run opens *in* that count), which is
- * why `claimed` normally contains `0` — this function does not special-case it, so a caller that
- * wants to model "nothing claimed" can pass `[]` and get the opening change back.
- *
- * Several changes can be claimable at once when a chart steps a row less than a window apart; the
- * **earliest** unclaimed one wins, which is the one nearest to what the player was asked to do
- * first, and the choice is a total order rather than a lookup order.
- */
-export function pendingRowChange(
-  timeline: readonly LaneCountChange[],
-  claimed: readonly number[],
-  timeMs: number,
-): PendingRowChange | null {
-  if (timeline.length === 0) return null;
-
-  for (const [index, change] of timeline.entries()) {
-    if (claimed.includes(index)) continue;
-    // The window **leads** the change and closes on it: `[change − window, change]`.
-    if (timeMs > change.timeMs) continue;
-    if (timeMs < change.timeMs - ROW_SWIPE_WINDOW_MS) continue;
-    return { index, change, direction: directionOfChange(timeline, index) };
-  }
-  return null;
-}
-
-/**
- * Whether a pointer's trail is a row swipe, and which way — the recogniser, pure.
- *
- * Deliberately the *same* measurement `judgement.ts` uses for a flick (`measureMotion`), applied
- * to the vertical axis instead of a lane's outward axis. Reusing it rather than writing a second
- * speed measure is what keeps "fast enough" meaning one thing across both gesture families.
- *
- * Returns `null` for a missing or one-sample trail, a sweep not dominated by the vertical, a
- * sweep too slow, and a sweep too short — so a press that wobbles cannot change the row count.
- *
- * `sampleWindowMs` is an argument rather than an import because `tuning.ts` owns that value and
- * `session.ts` passes it, exactly as `claimNote` takes its own window.
- */
-export function classifyRowSwipe(
-  trail: PointerTrail | undefined,
-  sampleWindowMs: number,
-): RowSwipeDirection | null {
-  if (!trail || trail.samples.length < 2) return null;
-
-  const vertical: Point = { x: 0, y: 1 };
-  const motion = measureMotion(trail, vertical, sampleWindowMs);
-
-  if (Math.abs(motion.forwardSpeed) < ROW_SWIPE_MIN_SPEED_PX_PER_S) return null;
-  if (Math.abs(motion.netForward) < ROW_SWIPE_MIN_DISTANCE_PX) return null;
-
-  // The whole trail's horizontal travel, so a diagonal sweep is refused even when the *windowed*
-  // vertical speed happens to be high.
-  const samples = trail.samples;
-  const first = samples[0];
-  const latest = samples[samples.length - 1];
-  if (Math.abs(latest.point.y - first.point.y) < ROW_SWIPE_AXIS_RATIO * Math.abs(latest.point.x - first.point.x)) {
-    return null;
-  }
-
-  // Design-px y grows downward, so a swipe **up** the screen is a negative forward displacement.
-  return motion.netForward < 0 ? 'up' : 'down';
 }
 
 /* -------------------------------------------------------------------------- */

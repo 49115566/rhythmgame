@@ -14,8 +14,8 @@
  * 4. **Two players who miss the same changes hold byte-identical notes**, asserted as
  *    `JSON.stringify` equality over resolved arrays (the quote's actual requirement).
  *
- * Nothing here imports `@/game/rows`: this module is a leaf, and the interim swipe's tests are
- * reproduced locally so the move out of `rows.ts` is provably behaviour-preserving.
+ * Nothing here imports `@/game/rows`: this module is a leaf. The interim swipe's tests went with the
+ * swipe itself (phase 3's §4.2 deletion), so this file now pins only the lane model.
  */
 
 import assert from 'node:assert/strict';
@@ -36,15 +36,12 @@ import {
   LANES_PER_SIDE_MIN,
   LANE_SET_SIZES,
   LANE_SIDES,
-  ROW_SWIPE_WINDOW_MS,
   assertLaneInvariants,
-  classifyRowSwipe,
-  directionFor,
-  directionOfChange,
   foldLane,
   isLaneCount,
   laneChangeKind,
   laneInvariantFindings,
+  laneModelFrom,
   laneSetForCount,
   laneSetHistoryOf,
   laneSetOf,
@@ -53,7 +50,6 @@ import {
   lanesAt,
   nearestOn,
   notesForLaneHistory,
-  pendingRowChange,
   refoldChange,
   resolveSpawnLanes,
   routableLanesAt,
@@ -66,7 +62,6 @@ import {
   type PlannedLaneChange,
   type RelaneableNote,
 } from '@/game/lanes';
-import type { PointerSample, PointerTrail } from '@/game/judgement';
 
 /* -------------------------------------------------------------------------- */
 /* Helpers                                                                    */
@@ -403,6 +398,96 @@ describe('laneChangeKind — derived from the state at the head (§4.1)', () => 
       'a left→right arc is rejected even though both endpoints are open',
     );
     assert.equal(laneChangeKind(spec('left', 'lowerRight'), set('left', 'lowerRight')), null);
+  });
+});
+
+describe('laneModelFrom — the model is the chart, plus one boolean per arc (D3, D4)', () => {
+  const spec = (lane: LaneId, toLane: LaneId, timeMs: number, durationMs: number) => ({
+    lane,
+    toLane,
+    timeMs,
+    durationMs,
+  });
+
+  test('the opening set is normalised and every change is planned as not yet performed', () => {
+    // Written in an order no reader should depend on, because the determinism claim is asserted as
+    // `JSON.stringify` equality and that needs `LANE_ORDER` order to mean anything.
+    const model = laneModelFrom(
+      ['left', 'upperLeft', 'upperLeft'] as LaneId[],
+      [spec('upperLeft', 'lowerLeft', 10000, 2000), spec('upperLeft', 'left', 14000, 2000)],
+    );
+
+    assert.deepEqual(model.opening, set('upperLeft', 'left'));
+    assert.deepEqual(
+      model.changes.map(change => change.spec.toLane),
+      ['lowerLeft', 'left'],
+      'chart order in, chart order out',
+    );
+    assert.deepEqual(
+      model.changes.map(change => change.performed),
+      [false, false],
+      'a run opens with nothing performed — D3’s opening state, not a default to fill in',
+    );
+  });
+
+  test('a chart with no arcs plans nothing', () => {
+    const model = laneModelFrom([...LANE_ORDER], []);
+    assert.deepEqual(model.opening, set(...LANE_ORDER));
+    assert.deepEqual(model.changes, []);
+  });
+
+  test('the model it builds drives the state queries: in flux from spawn to the authored end', () => {
+    // The model a test builds is the model the run uses, so this pins the seam rather than the
+    // builder: the second arc's lane is closed to spawns a `travelMs` before its head and does not
+    // exist at all until its authored end.
+    const TRAVEL_MS = 1500;
+    const model = laneModelFrom(
+      ['upperLeft', 'upperRight'],
+      [spec('upperLeft', 'lowerLeft', 10000, 2000), spec('upperLeft', 'left', 14000, 2000)],
+    );
+
+    // Before anything spawns, the first arc's lane does not exist and is not in flux.
+    assert.equal(laneStateAt(model, 'lowerLeft', 8000, TRAVEL_MS), 'closed');
+    assert.deepEqual(routableLanesAt(model, 8000, TRAVEL_MS), set('upperLeft', 'upperRight'));
+
+    // Between spawn (10000 − 1500) and the authored end, it is in flux: drawn, not routable. The
+    // second arc's lane is not in flux yet — its spawn is 12500.
+    assert.equal(laneStateAt(model, 'lowerLeft', 9000, TRAVEL_MS), 'inFlux');
+    assert.equal(laneStateAt(model, 'left', 9000, TRAVEL_MS), 'closed');
+
+    // At 13500 the second arc has spawned (14000 − 1500 = 12500) and the first has settled
+    // (12000), so exactly one lane is in flux and nothing has opened: neither arc was performed.
+    assert.equal(laneStateAt(model, 'lowerLeft', 13500, TRAVEL_MS), 'closed');
+    assert.equal(laneStateAt(model, 'left', 13500, TRAVEL_MS), 'inFlux');
+    assert.deepEqual(routableLanesAt(model, 13500, TRAVEL_MS), set('upperLeft', 'upperRight'));
+
+    // A planned arc is not performed, so neither lane ever opens: a missed arc adds nothing.
+    assert.equal(laneStateAt(model, 'lowerLeft', 20000, TRAVEL_MS), 'closed');
+    assert.equal(laneStateAt(model, 'left', 20000, TRAVEL_MS), 'closed');
+  });
+
+  test('a valid model built through it holds §4.3', () => {
+    const model = laneModelFrom(
+      ['upperLeft', 'lowerLeft', 'upperRight'],
+      [
+        spec('upperLeft', 'left', 4000, 1000),
+        spec('lowerLeft', 'upperLeft', 8000, 1000),
+      ],
+    );
+    assert.deepEqual(laneInvariantFindings(model, LANES), []);
+    assertLaneInvariants(model, LANES);
+  });
+
+  test('two calls with equal input are deep-equal, and the input is not mutated', () => {
+    const changes = [spec('upperLeft', 'lowerLeft', 10000, 2000)];
+    const before = JSON.stringify(changes);
+
+    const first = laneModelFrom(['upperLeft', 'upperRight'], changes);
+    const second = laneModelFrom(['upperLeft', 'upperRight'], changes);
+
+    assert.deepEqual(first, second);
+    assert.equal(JSON.stringify(first), JSON.stringify(second));
+    assert.equal(JSON.stringify(changes), before, 'the authored specs are the caller’s, untouched');
   });
 });
 
@@ -1150,83 +1235,6 @@ describe('two players who miss the same changes get the same chart', () => {
       JSON.stringify(notesForLaneHistory(notes, laneSetHistoryOf([{ timeMs: 0, count: 2 }]), LANES, PLAYFIELD_CENTRE)),
       JSON.stringify(notesForLaneHistory(notes, history, LANES, PLAYFIELD_CENTRE)),
     );
-  });
-});
-
-/* -------------------------------------------------------------------------- */
-/* The fenced interim swipe (D5) — phase 3 deletes it                         */
-/* -------------------------------------------------------------------------- */
-
-/** A trail of `samples` points travelling `dy` design px over `durationMs`, starting at `startMs`. */
-function swipeTrail(dy: number, dx: number, durationMs = 60, startMs = 1000): PointerTrail {
-  const steps = 6;
-  const samples: PointerSample[] = Array.from({ length: steps + 1 }, (_, index) => ({
-    pointerId: 1,
-    timeMs: startMs + (durationMs * index) / steps,
-    point: { x: 800 + (dx * index) / steps, y: 480 + (dy * index) / steps },
-    phase: index === 0 ? ('down' as const) : ('move' as const),
-  }));
-  return { pointerId: 1, samples };
-}
-
-describe('the interim row swipe moved verbatim (D5)', () => {
-  // These are `rows.test.ts`'s gesture and timeline assertions, reproduced so the move out of
-  // `rows.ts` is provably behaviour-preserving rather than merely a cut and paste.
-  const rows: LaneCountChange[] = [
-    { timeMs: 0, count: 2 },
-    { timeMs: 10000, count: 3 },
-  ];
-
-  test('the direction a change asks for', () => {
-    const timeline: LaneCountChange[] = [
-      { timeMs: 0, count: 2 },
-      { timeMs: 1000, count: 3 },
-      { timeMs: 2000, count: 2 },
-    ];
-    assert.equal(directionOfChange(timeline, 1), 'up');
-    assert.equal(directionOfChange(timeline, 2), 'down');
-    assert.equal(directionOfChange(timeline, 0), 'up', 'a first change has no predecessor');
-    assert.equal(directionFor(2, 3), 'up');
-    assert.equal(directionFor(3, 2), 'down');
-    assert.equal(directionFor(3, 3), null);
-  });
-
-  test('the window LEADS the change: claimable from −700 ms up to the instant, never after', () => {
-    assert.equal(ROW_SWIPE_WINDOW_MS, 700);
-    assert.equal(pendingRowChange(rows, [0], 10000 - ROW_SWIPE_WINDOW_MS - 1), null);
-    assert.equal(pendingRowChange(rows, [0], 10000 - ROW_SWIPE_WINDOW_MS)?.index, 1);
-    assert.equal(pendingRowChange(rows, [0], 9999)?.index, 1);
-    assert.equal(pendingRowChange(rows, [0], 10000)?.index, 1);
-    for (const late of [10001, 10500, 12000]) {
-      assert.equal(pendingRowChange(rows, [0], late), null, `a swipe at ${late} ms must claim nothing`);
-    }
-  });
-
-  test('the opening change is pending only when unclaimed, and a claimed change is not offered again', () => {
-    assert.equal(pendingRowChange(rows, [0], 0), null);
-    assert.equal(pendingRowChange(rows, [], 0)?.index, 0);
-    assert.equal(pendingRowChange(rows, [0, 1], 10000), null);
-    assert.equal(pendingRowChange([], [], 5000), null);
-  });
-
-  test('a fast swipe up the screen is “up”, down is “down”', () => {
-    assert.equal(classifyRowSwipe(swipeTrail(-400, 0), 120), 'up');
-    assert.equal(classifyRowSwipe(swipeTrail(400, 0), 120), 'down');
-  });
-
-  test('a diagonal lane slide is not a row swipe, and 2:1 is the boundary', () => {
-    assert.equal(classifyRowSwipe(swipeTrail(-400, 300), 120), null);
-    assert.equal(classifyRowSwipe(swipeTrail(-400, 250), 120), null);
-    assert.equal(classifyRowSwipe(swipeTrail(-400, 200), 120), 'up');
-  });
-
-  test('a slow drag, a short twitch, a stationary press and a missing trail are not row swipes', () => {
-    assert.equal(classifyRowSwipe(swipeTrail(-400, 0, 1000), 120), null);
-    assert.equal(classifyRowSwipe(swipeTrail(-60, 0, 20), 120), null);
-    assert.equal(classifyRowSwipe(swipeTrail(0, 0), 120), null);
-    assert.equal(classifyRowSwipe(undefined, 120), null);
-    const single = swipeTrail(-400, 0);
-    assert.equal(classifyRowSwipe({ pointerId: 1, samples: single.samples.slice(0, 1) }, 120), null);
   });
 });
 

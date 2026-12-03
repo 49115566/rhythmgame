@@ -60,8 +60,9 @@ import {
   type SessionInit,
 } from '@/game/session';
 import { chartTimingOf, resolveSong } from '@/game/song';
+import { laneSetOf, refoldChange } from '@/game/lanes';
 import type { PointerSample } from '@/game/judgement';
-import { HOLD_TAIL_TOLERANCE_MS, MISS_GRACE_MS, travelMsFor } from '@/game/tuning';
+import { HOLD_TAIL_TOLERANCE_MS, MISS_GRACE_MS, NOTE_SPEED_DEFAULT, travelMsFor } from '@/game/tuning';
 import type { NoteInstance } from '@/game/types';
 import type { NoteType } from '@/assets/types';
 import { designPointToStage, sampleFromTouch } from '@/input/mapping';
@@ -1055,11 +1056,12 @@ describe('the counting invariants hold for every sequence', () => {
       notes: song.notes,
       breakSection: meta.breakSection === null ? null : { startMs: meta.breakSection.startMs, endMs: meta.breakSection.endMs },
       countdownEndMs: song.countdownWindow.endMs,
-      // The chart's own opening lane set, seeded at the combined offset exactly as `game.tsx`
-      // passes it. This chart opens all six lanes, so the fold is the identity and this changes
+      // The chart's own opening lane set, exactly as `game.tsx` passes it, with the note speed's
+      // flight time. This chart opens all six lanes, so the fold is the identity and this changes
       // nothing today — which is the point of passing it: the test then does not depend on that
       // fact, and a later header edit cannot silently invalidate the run's lane assumptions.
-      rowTimeline: [{ timeMs: song.offsetMs, count: song.chart.lanes.length }],
+      openingLanes: laneSetOf(song.chart.lanes),
+      travelMs: song.travelMs,
     });
 
     // A real stage: an iPhone 13 in landscape, through the app's own measurement function.
@@ -1617,291 +1619,226 @@ describe('the diagnostics observations', () => {
 });
 
 /* -------------------------------------------------------------------------- */
-/* Rows — the up/down slide                                                   */
+/* The lane model the run holds — phase 3, milestone 2                        */
 /* -------------------------------------------------------------------------- */
 
 /**
- * The row model in the reducer, tested against the quote it implements.
+ * `GameplayState.laneModel` replaces the count timeline: the header's opening set, plus the chart's
+ * arcs with a `performed` flag each — and every note's lane is a function of that model.
  *
- * The session is where the quote's two halves meet: a swipe **claims** a charted change, and a
- * change nobody claimed simply never enters the history — which is the compression. So these tests
- * are about ownership rather than arithmetic: `lanes.test.ts` pins the fold, and this pins which
- * samples are allowed to cause it.
+ * These are **state-shape** claims rather than gesture claims, deliberately. The free-standing swipe
+ * is deleted (§4.2), and nothing in this milestone can flip `performed`: the release that settles an
+ * arc is milestone 3's. So the `restart` claim here is "the model and the notes come back identical
+ * to a fresh start's" rather than "the swipe's history reset" — that is honest for this milestone
+ * rather than a gap papered over with a test-only way to seed the flags.
+ *
+ * `lanes.test.ts` pins the arithmetic underneath (the fold, the states, the refold); this pins the
+ * seam — what a run holds, what it planned, and what its notes resolve to.
  */
-describe('lane changes — a swipe claims a charted change, a miss leaves the chart folded', () => {
-  /** Two rows, then three 10 s in. The quote's own example. */
-  const TIMELINE = [
-    { timeMs: 0, count: 2 },
-    { timeMs: 10000, count: 3 },
-  ];
+describe('the lane model a run holds', () => {
+  /** Two left lanes and one right: §4.3-valid, and `left` is closed until an arc opens it. */
+  const OPENING: LaneId[] = ['upperLeft', 'lowerLeft', 'upperRight'];
 
-  /** A note per lane at 1 s intervals, the last two in the lane the change adds. */
-  const ROW_NOTES: NoteInstance[] = [
+  const ARC_TIME_MS = 10000;
+  const ARC_DURATION_MS = 2000;
+
+  /** An **opening** arc: `lowerLeft` is open, `left` is not, so `left` arrives if it is performed. */
+  const OPENING_ARC = note(1, {
+    timeMs: ARC_TIME_MS,
+    lane: 'lowerLeft',
+    type: 'laneChange',
+    toLane: 'left',
+    durationMs: ARC_DURATION_MS,
+  });
+
+  /** Notes on three lanes, none of them a lane change — the "no arcs" fixture. */
+  const PLAIN: NoteInstance[] = [
     note(0, { timeMs: 1000, lane: 'upperLeft' }),
-    note(1, { timeMs: 2000, lane: 'upperRight' }),
-    note(2, { timeMs: 12000, lane: 'lowerLeft' }),
-    note(3, { timeMs: 13000, lane: 'lowerLeft' }),
+    note(1, { timeMs: 2000, lane: 'upperLeft' }),
+    note(2, { timeMs: 3000, lane: 'upperLeft' }),
   ];
 
-  const rowsSession = () => session({ notes: ROW_NOTES, rowTimeline: TIMELINE });
+  const modelSession = (notes: readonly NoteInstance[], openingLanes: LaneId[] = OPENING) =>
+    session({ notes, openingLanes: laneSetOf(openingLanes) });
 
-  /** A pointer trail: a fast vertical sweep of `dy` design px over ~60 ms, from `origin`. */
-  function sweep(
-    state: GameplayState,
-    dy: number,
-    timeMs: number,
-    pointerId = 1,
-    origin: Point = { x: 800, y: 480 },
-  ): GameplayState {
-    let next = input(state, down(origin, timeMs, pointerId));
-    for (let step = 1; step <= 5; step += 1) {
-      next = input(next, move({ x: origin.x, y: origin.y + (dy * step) / 5 }, timeMs + step * 12, pointerId));
-    }
-    return next;
-  }
+  test('a run opens in the header’s lane set — the model’s opening, the count and the indices', () => {
+    const state = modelSession([OPENING_ARC]);
 
-  test('a run opens in the timeline’s first count, with that change already claimed', () => {
-    // A player does not slide to reach the count the song starts in, and treating the opening
-    // change as pending would make the song's first instant a gesture.
-    const state = rowsSession();
-    assert.equal(rowCount(state), 2);
-    assert.deepEqual(state.claimedRowChanges, [0]);
-    assert.deepEqual(state.rowHistory, [{ timeMs: 0, count: 2 }]);
-  });
-
-  test('a run with no timeline is every lane, and folds nothing', () => {
-    // The compatibility claim: a pre-v2 chart plays byte-identically.
-    const plain = session({ notes: ROW_NOTES });
-    assert.equal(rowCount(plain), LANES.length);
-    assert.deepEqual(
-      plain.notes.map(n => n.geometry),
-      ROW_NOTES.map(n => n.geometry),
-    );
-  });
-
-  test('an up swipe inside the window claims the change, and the lane arrives at the change', () => {
-    let state = playTo(rowsSession(), 9800);
-    assert.equal(rowCount(state), 2);
-
-    // The window leads the change, so the swipe lands *before* 10 000 ms.
-    state = sweep(state, -300, 9800);
-    assert.deepEqual(state.claimedRowChanges, [0, 1]);
-    // The claim is recorded at the change's **authored** instant, not the swipe's — so two players
-    // who make the same change hold identical histories however far apart their fingers landed.
-    assert.deepEqual(state.rowHistory, [
-      { timeMs: 0, count: 2 },
-      { timeMs: 10000, count: 3 },
-    ]);
-    // Claiming early does not raise the count early: the count is a property of *time*, so it
-    // arrives when the chart says it does and not a frame before.
-    assert.equal(rowCount(state), 2);
-
-    state = playTo(state, 10000);
+    assert.deepEqual(state.laneModel.opening, laneSetOf(OPENING));
     assert.equal(rowCount(state), 3);
+    assert.deepEqual(activeLaneIndicesFor(state), [0, 1, 2], 'LANE_ORDER order, as membership');
+    assert.deepEqual(state.config.openingLanes, laneSetOf(OPENING));
   });
 
-  test('a claimed change leaves the chart unfolded: the new lane keeps its notes', () => {
-    // The fold is applied over the whole timeline at claim time, so this holds at the swipe's
-    // instant rather than only after the change has passed.
-    let state = playTo(rowsSession(), 9800);
-    state = sweep(state, -300, 9800);
+  test('a run with no arcs plans nothing, and folds nothing', () => {
+    // The compatibility claim: with no arcs and the whole layout open, every note keeps its authored
+    // lane — which is exactly how every pre-v3 fixture behaved, and why the default opening set is
+    // every lane.
+    const state = session({ notes: PLAIN });
 
-    // Notes 2 and 3 were authored on `lowerLeft` — live once the change takes effect, so they stay
-    // there.
-    assert.equal(state.notes[2].geometry, laneById('lowerLeft'));
-    assert.equal(state.notes[3].geometry, laneById('lowerLeft'));
-    // And the lane the player already had is untouched, which is the prefix property.
-    assert.equal(state.notes[0].geometry, laneById('upperLeft'));
-    assert.equal(state.notes[1].geometry, laneById('upperRight'));
-  });
-
-  test('a missed change folds the new lane’s notes onto the open lane on its own side', () => {
-    // No swipe at all: the player stays in two lanes, and the notes that would have used
-    // `lowerLeft` fold onto the only open lane on that side — the quote's example, end to end. The
-    // fold is geometric (`lanes.ts#foldLane`), so the reason is the same-side rule rather than index
-    // arithmetic; with this live set the two happen to agree on `upperLeft`.
-    const state = playTo(rowsSession(), 11000);
-
-    assert.equal(rowCount(state), 2, 'a missed change is not a failure and does not move the count');
-    assert.deepEqual(state.claimedRowChanges, [0]);
-    assert.equal(
-      state.notes[2].geometry,
-      laneById('upperLeft'),
-      'the open lane on lowerLeft’s side is upperLeft',
+    assert.deepEqual(state.laneModel.changes, []);
+    assert.deepEqual(state.laneModel.opening, laneSetOf([...LANE_ORDER]));
+    assert.equal(rowCount(state), LANES.length);
+    for (const resolved of state.notes) {
+      assert.equal(resolved.geometry, laneById(resolved.lane), `note ${resolved.index} must not have moved`);
+    }
+    // And the authored list is untouched: resolving produces new objects, it does not re-lane these.
+    assert.deepEqual(
+      PLAIN.map(entry => entry.geometry),
+      PLAIN.map(entry => laneById(entry.lane)),
     );
-    assert.equal(state.notes[3].geometry, laneById('upperLeft'));
-    // The authored lane is kept, so a judgement can still report what the chart asked for.
-    assert.equal(state.notes[2].lane, 'lowerLeft');
   });
 
-  test('the fold is idempotent across repeated frames at the same instant', () => {
-    // `advanceTo` is idempotent and returns the identical object; the fold must not disagree.
-    const state = playTo(rowsSession(), 11000);
-    assert.equal(playTo(state, 11000), state);
-    assert.equal(playTo(state, 11000).notes[2].geometry, laneById('upperLeft'));
+  test('a planned arc is carried with its authored endpoints, unperformed', () => {
+    const state = modelSession([OPENING_ARC]);
+
+    assert.equal(state.laneModel.changes.length, 1);
+    assert.deepEqual(state.laneModel.changes[0].spec, {
+      lane: 'lowerLeft',
+      toLane: 'left',
+      timeMs: ARC_TIME_MS,
+      durationMs: ARC_DURATION_MS,
+    });
+    assert.equal(state.laneModel.changes[0].performed, false, 'nothing has performed it');
   });
 
-  test('a swipe after the change claims nothing — the count has already taken effect', () => {
-    // The window closes *on* the change. A trailing window would let a late claim append a history
-    // entry at the authored instant and re-lane notes the player had already seen, so it is the
-    // property under test rather than an arbitrary boundary.
-    for (const late of [10001, 10500, 10800]) {
-      let state = playTo(rowsSession(), late);
-      state = sweep(state, -300, late);
-      assert.equal(rowCount(state), 2, `a swipe at ${late} ms must not change the count`);
-      assert.deepEqual(state.claimedRowChanges, [0], `a swipe at ${late} ms must claim nothing`);
-    }
-  });
-
-  test('a swipe before the window opens claims nothing', () => {
-    // The window opens 700 ms before the change; 800 ms before it there is nothing to claim.
-    let state = playTo(rowsSession(), 9200);
-    state = sweep(state, -300, 9200);
-    assert.deepEqual(state.claimedRowChanges, [0]);
-  });
-
-  test('a swipe in the wrong direction claims nothing, and the change stays claimable', () => {
-    // A down swipe during an up change is not "the change in the wrong direction": there is
-    // nothing to claim, and treating it as one would let a player skip the mechanic.
-    let state = playTo(rowsSession(), 9800);
-    state = sweep(state, 300, 9800);
-    assert.deepEqual(state.claimedRowChanges, [0]);
-    assert.equal(rowCount(playTo(state, 10000)), 2);
-
-    // And the correct swipe still works afterwards, inside the same window.
-    state = sweep(state, -300, 9900);
-    assert.equal(rowCount(playTo(state, 10000)), 3);
-  });
-
-  test('a change can only be claimed once', () => {
-    let state = playTo(rowsSession(), 9700);
-    state = sweep(state, -300, 9700);
-    const claimed = state.claimedRowChanges.length;
-
-    state = sweep(state, -300, 9900, 2);
-    assert.equal(state.claimedRowChanges.length, claimed);
-    assert.equal(rowCount(playTo(state, 10000)), 3);
-  });
-
-  test('a diagonal slide is not a row change — the note gesture wins', () => {
-    let state = playTo(rowsSession(), 9800);
-    // 300 px vertical against 250 px horizontal is inside the 2:1 band: a lane slide, not a row swipe.
-    const point = { x: 800, y: 480 };
-    state = input(state, down(point, 9800, 1));
-    for (let step = 1; step <= 5; step += 1) {
-      state = input(state, move({ x: 800 + (250 * step) / 5, y: 480 - (300 * step) / 5 }, 9800 + step * 12));
-    }
-    assert.deepEqual(state.claimedRowChanges, [0]);
-  });
-
-  test('a slow drag is not a row change', () => {
-    let state = playTo(rowsSession(), 9000);
-    const point = { x: 800, y: 480 };
-    state = input(state, down(point, 9000));
-    for (let step = 1; step <= 5; step += 1) {
-      // 300 px over 1000 ms is far under 700 px/s.
-      state = input(state, move({ x: 800, y: 480 - (300 * step) / 5 }, 9000 + step * 200));
-    }
-    assert.deepEqual(state.claimedRowChanges, [0]);
-  });
-
-  test('a sample that claims a note never becomes a row change', () => {
+  test('the drawn count follows §3.1: not before spawn, drawn in flux, gone after an unperformed settle', () => {
     /*
-     * Claim order is load-bearing. A note at 10 000 ms in lane 0 is pressed inside the row
-     * change's window with a fast upward sweep that would otherwise satisfy the recogniser; the
-     * note must win, because a slide up a lane is a note gesture and a row change is only what a
-     * *spare* sample means.
+     * The count is derived from the model at the run's own instant, so it moves at an arc's **spawn**
+     * and at its authored **end** — twice per arc, and never at a swipe. In flux counts as drawn
+     * (§3.1: the lane is still drawn and still hittable), which is why the middle window reads 4.
      */
-    const atChange = note(0, { timeMs: 10000, lane: 'upperLeft' });
-    let state = playTo(session({ notes: [atChange], rowTimeline: TIMELINE }), 9930);
-    // The sweep starts **on the note's target**, which is what makes it a gesture that could have
-    // hit the note rather than one that merely shares an instant with it. It runs 9930 → 9990, so
-    // every sample is inside the change's window.
-    state = sweep(state, -300, 9930, 1, atChange.target);
+    const travelMs = travelMsFor(NOTE_SPEED_DEFAULT);
+    const spawnMs = ARC_TIME_MS - travelMs;
+    let state = modelSession([OPENING_ARC]);
 
-    assert.equal(state.judgements[0] !== undefined, true, 'the note must be judged');
-    assert.deepEqual(state.claimedRowChanges, [0], 'and the row change must not have been claimed');
+    assert.equal(rowCount(state), 3, 'before the arc spawns, `left` does not exist');
+    assert.equal(rowCount(playTo(state, spawnMs - 1)), 3);
+
+    state = playTo(state, spawnMs + 1);
+    assert.equal(rowCount(state), 4, 'in flux, the lane is drawn even though it is not routable');
+    assert.equal(rowCount(playTo(state, ARC_TIME_MS + ARC_DURATION_MS - 1)), 4);
+
+    state = playTo(state, ARC_TIME_MS + ARC_DURATION_MS);
+    assert.equal(rowCount(state), 3, 'an unperformed arc never settles, so `left` never arrives');
+    assert.deepEqual(state.laneModel.changes[0].performed, false);
   });
 
-  test('the folds keep the judgement-count invariant intact', () => {
-    // A fold re-lanes; it must never add, drop or renumber a note, or `result()` would throw.
-    let state = playTo(rowsSession(), 9800);
-    state = sweep(state, -300, 9800);
+  test('a non-prefix opening set reports membership, not a prefix', () => {
+    /*
+     * `{upperLeft, upperRight, lowerLeft, right}` is not a prefix of `LANE_ORDER`, and the accessor
+     * says so: indices `[0, 1, 2, 5]`, skipping `lowerRight` and `left`. This is the honest model.
+     * `Playfield`'s `slice(0, rowCount)` still assumes a prefix — a picture bug phase 4 fixes, and
+     * one this milestone makes reachable rather than creates.
+     */
+    const state = modelSession([OPENING_ARC], ['upperLeft', 'upperRight', 'lowerLeft', 'right']);
+
+    assert.equal(rowCount(state), 4);
+    assert.deepEqual(activeLaneIndicesFor(state), [0, 1, 2, 5]);
+  });
+
+  test('travelMs defaults to the default note speed’s flight time, and restart carries an explicit one', () => {
+    // The default has to equal what the app passes at the default Note Speed, or a fixture and a real
+    // run fold against different spawn instants.
+    assert.equal(session({ notes: PLAIN }).config.travelMs, travelMsFor(NOTE_SPEED_DEFAULT));
+
+    const explicit = session({ notes: PLAIN, travelMs: 1200 });
+    assert.equal(explicit.config.travelMs, 1200);
+    assert.equal(restart(explicit).config.travelMs, 1200, 'restart reuses the configuration, not the default');
+  });
+
+  test('a laneChange whose authored endpoints are outside the opening set still resolves', () => {
+    /*
+     * `upperLeft → left` with only `lowerLeft` open on that side: both authored endpoints are closed.
+     * The head folds by §3.3 onto the one open lane; the end comes from `refoldChange` (§4.6), which
+     * has to find a playable pair. A hand-built fixture like this is why `start` does not assert
+     * §4.3 — a run must still be resolvable, and the validator is what reports the authoring.
+     */
+    const stranded = note(0, {
+      timeMs: ARC_TIME_MS,
+      lane: 'upperLeft',
+      type: 'laneChange',
+      toLane: 'left',
+      durationMs: ARC_DURATION_MS,
+    });
+    const state = modelSession([stranded], ['lowerLeft', 'upperRight']);
+
+    assert.equal(state.laneModel.changes.length, 1, 'the arc is planned even though its endpoints are not');
+    assert.equal(state.notes[0].geometry, laneById('lowerLeft'), 'the head folds onto the open lane');
+    assert.notEqual(state.notes[0].toLane, undefined);
+    assert.ok(LANE_ORDER.includes(state.notes[0].toLane as LaneId), 'and the end is a lane the layout draws');
+    assert.equal(state.status, 'countdown');
+  });
+
+  test('the resolved end lane is the refolded one, not the authored one (D5)', () => {
+    /*
+     * `left → upperLeft` against `{upperLeft, lowerLeft, upperRight}`: `left` is closed, so the arc's
+     * kind does not hold as authored and §4.6 repairs both endpoints against the run's actual state.
+     * The resolved note carries the **refolded** end (`lowerLeft`) — the arc a player is judged
+     * against and phase 4 draws — while `config.notes` keeps the authored pair.
+     */
+    const crossed = note(0, {
+      timeMs: ARC_TIME_MS,
+      lane: 'left',
+      type: 'laneChange',
+      toLane: 'upperLeft',
+      durationMs: ARC_DURATION_MS,
+    });
+    const state = modelSession([crossed]);
+
+    const refolded = refoldChange(
+      { lane: 'left', toLane: 'upperLeft', timeMs: ARC_TIME_MS, durationMs: ARC_DURATION_MS },
+      state.laneModel,
+      LANES,
+    );
+    assert.equal(state.notes[0].toLane, refolded.spec.toLane);
+    assert.equal(state.notes[0].toLane, 'lowerLeft');
+    assert.notEqual(state.notes[0].toLane, 'upperLeft', 'the authored end does not hold, so it is not what is drawn');
+    // The authored pair is untouched on the configuration.
+    assert.equal(state.config.notes[0].lane, 'left');
+    assert.equal(state.config.notes[0].toLane, 'upperLeft');
+  });
+
+  test('two runs with the same performed set hold byte-identical notes', () => {
+    // Nothing in this milestone can flip `performed`, so the performed set is empty in both runs —
+    // which is exactly the claim that matters: the notes are a function of the chart plus those
+    // booleans, and of nothing else. Two independently built runs are compared, not one object twice.
+    const build = () => modelSession([OPENING_ARC]).notes;
+    assert.equal(JSON.stringify(build()), JSON.stringify(build()));
+
+    // And `start` does not mutate the authored list it was handed.
+    const authored = [OPENING_ARC, ...PLAIN];
+    const before = JSON.stringify(authored);
+    session({ notes: authored, openingLanes: laneSetOf(OPENING) });
+    assert.equal(JSON.stringify(authored), before, 'resolving must not rewrite the chart');
+  });
+
+  test('restart re-seeds the model and the notes from the chart', () => {
+    const fresh = modelSession([OPENING_ARC]);
+    let played = playTo(fresh, 9000);
+    played = input(played, down(OPENING_ARC.target, 9000));
+    played = playTo(played, ARC_TIME_MS + ARC_DURATION_MS + 500);
+
+    const restarted = restart(played);
+    assert.deepEqual(restarted.laneModel, fresh.laneModel);
+    assert.equal(JSON.stringify(restarted.notes), JSON.stringify(fresh.notes));
+    assert.equal(restarted.songTimeMs, 0);
+    assert.equal(rowCount(restarted), 3);
+  });
+
+  test('resolving re-lanes but never adds, drops or renumbers a note', () => {
+    // A fold re-lanes; it must never change the list's shape, or `result()`'s invariant would throw.
+    const notes = [note(0, { timeMs: 1000, lane: 'upperLeft' }), OPENING_ARC, note(2, { timeMs: 14000, lane: 'left' })];
+    let state = modelSession(notes);
     state = playTo(state, 20000);
 
-    assert.equal(state.status, 'cleared');
-    assert.equal(countedTotal(state), ROW_NOTES.length);
-    assert.equal(result(state).noteCount, ROW_NOTES.length);
     assert.deepEqual(
-      state.notes.map(n => n.index),
-      ROW_NOTES.map(n => n.index),
+      state.notes.map(entry => entry.index),
+      [0, 1, 2],
     );
-  });
-
-  test('two players who miss the same change hold byte-identical notes', () => {
-    // The quote's requirement, at the level a run actually experiences it.
-    const playerA = playTo(rowsSession(), 14000);
-    const playerB = playTo(rowsSession(), 14000);
-    assert.equal(JSON.stringify(playerA.notes), JSON.stringify(playerB.notes));
-  });
-
-  test('two players who make the same change hold byte-identical notes', () => {
-    // The other half of the quote's promise, and the stronger one: the history records the
-    // *authored* instant, so where the finger landed cannot leak into the chart.
-    const makeIt = (swipeAt: number) => {
-      let state = playTo(rowsSession(), swipeAt);
-      state = sweep(state, -300, swipeAt);
-      return playTo(state, 14000);
-    };
-    assert.equal(JSON.stringify(makeIt(9500).notes), JSON.stringify(makeIt(9950).notes));
-  });
-
-  test('a player who makes the change holds different notes from one who missed it', () => {
-    const missed = playTo(rowsSession(), 14000);
-    let claimed = playTo(rowsSession(), 9800);
-    claimed = sweep(claimed, -300, 9800);
-    claimed = playTo(claimed, 14000);
-
-    assert.notEqual(JSON.stringify(missed.notes), JSON.stringify(claimed.notes));
-    // And specifically: only the notes authored on the lane the change adds differ. In v3 that is a
-    // named lane, `lowerLeft`, rather than "index ≥ 2".
-    const moved = missed.notes.filter((resolved, index) => resolved.geometry !== claimed.notes[index].geometry);
-    for (const resolved of moved) {
-      assert.equal(resolved.lane, 'lowerLeft', `note ${resolved.index} must not have moved`);
-    }
-    assert.ok(moved.length > 0);
-  });
-
-  test('restart re-seeds the history from the chart, not from the previous run', () => {
-    let state = playTo(rowsSession(), 9800);
-    state = sweep(state, -300, 9800);
-    state = playTo(state, 10000);
-    assert.equal(rowCount(state), 3);
-
-    const restarted = restart(state);
-    assert.equal(rowCount(restarted), 2);
-    assert.deepEqual(restarted.claimedRowChanges, [0]);
-    assert.deepEqual(restarted.rowHistory, [{ timeMs: 0, count: 2 }]);
-  });
-
-  test('a paused run records no swipe', () => {
-    let state = playTo(rowsSession(), 9800);
-    state = pause(state);
-    const before = state.claimedRowChanges.length;
-
-    state = sweep(state, -300, 9800);
-    assert.equal(state.claimedRowChanges.length, before);
-  });
-
-  test('activeLaneIndicesFor reports the lanes the player has, in LANE_ORDER order', () => {
-    // A prefix of `LANE_ORDER` only for as long as schema v2's bridge lasts (`laneSetForCount`);
-    // the accessor reports membership, so phase 4's arbitrary sets already work here.
-    const state = rowsSession();
-    assert.deepEqual(activeLaneIndicesFor(state), [0, 1]);
-
-    let claimed = playTo(rowsSession(), 9800);
-    claimed = sweep(claimed, -300, 9800);
-    claimed = playTo(claimed, 10000);
-    assert.deepEqual(activeLaneIndicesFor(claimed), [0, 1, 2]);
+    assert.equal(state.notes.length, notes.length);
+    assert.equal(state.status, 'cleared');
+    assert.equal(countedTotal(state), notes.length);
+    assert.equal(result(state).noteCount, notes.length);
   });
 });
