@@ -186,7 +186,7 @@ describe('the two mirrored tuples are held equal to the live ones', () => {
 const EXPECTED: Record<HapticNoteType, Record<HapticJudgement, HapticCue | null>> = {
   tap: { perfect: 'tapHit', great: 'tapHit', good: 'tapHit', bad: null, miss: null },
   flick: { perfect: 'flickTick', great: 'flickTick', good: 'flickTick', bad: null, miss: null },
-  slide: { perfect: 'tapHit', great: 'tapHit', good: 'tapHit', bad: null, miss: null },
+  laneChange: { perfect: 'tapHit', great: 'tapHit', good: 'tapHit', bad: null, miss: null },
   hold: { perfect: 'tapHit', great: 'tapHit', good: 'tapHit', bad: null, miss: null },
   break: { perfect: 'breakImpact', great: 'breakImpact', good: 'breakImpact', bad: null, miss: null },
 };
@@ -243,9 +243,10 @@ describe('hapticCueForNote', () => {
   });
 
   test('only the two special note types change the cue', () => {
-    // `tap`, `slide` and `hold` share the light impact — the description names one "light impact per
-    // tap hit", not one per contact shape.
-    for (const type of ['tap', 'slide', 'hold'] as const) {
+    // `tap`, `laneChange` and `hold` share the light impact — the description names one "light impact per
+    // tap hit", not one per contact shape. A laneChange's *release* is phase 3's to judge, so it earns
+    // the same head cue a tap does until then.
+    for (const type of ['tap', 'laneChange', 'hold'] as const) {
       for (const judgement of ['perfect', 'great', 'good'] as const) {
         assert.equal(hapticCueForNote(type, judgement), 'tapHit');
       }

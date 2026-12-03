@@ -1,46 +1,41 @@
 /**
- * The chart format, the committed Neon Skyline Expert chart, and the resolver
- * — phase 3, milestone 3; repointed at the hand-authored chart in phase 5, milestone 8.
+ * The chart format and the resolver — phase 3, milestone 3; repointed at schema v3 in phase 2,
+ * milestone 3.
  *
  * Three suites, deliberately independent:
  *
- * 1. **The validator, on hand-built fixtures.** No file is read, so these assertions are
- *    about `parseChart` alone and stay true whatever the committed chart contains.
- * 2. **The committed chart, read from disk.** Exactly the file the app plays, and the
- *    properties the format promises for it.
- * 3. **The resolver.** `song.ts` against the real chart and a small fixture.
+ * 1. **The validator, on hand-built v3 fixtures.** No chart file is read, so these assertions are
+ *    about `parseChart` alone and stay true whatever the committed charts contain.
+ * 2. **The committed chart — deferred.** The sixteen schedules are still schema v2 until phase 5
+ *    re-authors them, so the claims that used to live here cannot be made yet. The section below
+ *    names where they return rather than dropping them silently.
+ * 3. **The resolver.** `song.ts` against the same v3 fixture, so `resolveSong` coverage survives
+ *    the committed chart's absence.
  *
  * # Why `readFileSync` and not a JSON `import`
  *
- * These tests are about the **committed file**, not about a bundler's JSON module. A JSON
- * `import` would make the test pass through Metro's (or tsx's) resolution and its
- * inference, and would also make the whole file impossible to run if the import needed
- * anything from the registry. Reading the bytes with `new URL(…, import.meta.url)` is
- * cwd-independent (verified under `tsx --test`) and tests the artifact that ships.
+ * The `meta.json` read here is the committed file the app plays, not a bundler's JSON module. A JSON
+ * `import` would make the test pass through Metro's (or tsx's) resolution and its inference.
  *
- * The same reason shapes the imports below: **nothing here imports `@/assets/registry`**,
- * because its `require()` of an `.m4a` throws in Node. `chart.ts` and `song.ts` take the
- * song's timing as an argument precisely so this file can exist.
+ * The same reason shapes the imports below: **nothing here imports `@/assets/registry`**, because
+ * its `require()` of an `.m4a` throws in Node. `chart.ts` and `song.ts` take the song's timing as
+ * an argument precisely so this file can exist.
  *
- * # What this file stopped asserting, and why
+ * # What moved in phase 2
  *
- * Until phase 5 milestone 8 the chart read here was phase 3's *generated* placeholder, and
- * five tests in section 2 re-derived the generator's own rules from `events.json`: every
- * tap on a kick or snare, the tap set as the exact downbeat/backbeat transient list, every
- * slide starting a three-eighth lead run, every flick the offbeat hat, every hold bass on
- * an even bar lasting 1231 ms. Those were statements about **the generator's mapping**, not
- * about the chart format, and a hand-authored chart is free to place a note on any of its
- * song's events. They were retired with the generator. What stays is every *format* claim:
- * monotonicity, integer times, type coverage, break-section membership, no same-lane
- * overlap, and that each note time is some event's `round(sample / 44.1)` — which is
- * §6.5's rule for any chart, hand-authored or not.
+ * Schema v3 replaced the `rows` count timeline with `lanes` (the opening lane set), renamed the
+ * `slide` note type to `laneChange`, and replaced a slide's `slideDir` with the `toLane` its arc
+ * arrives at. So this file authors lane **ids** and states the v3 pair rules: `toLane` on a
+ * `laneChange` and nowhere else, `durationMs` on a `hold` and a `laneChange`. The per-note
+ * lane-range rule of v2 is gone (D6) and its replacement is stated as an *acceptance* — a note on a
+ * lane the header does not list parses, because a closed lane is folded rather than refused.
  */
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 
-import { DIFFICULTY_IDS, NOTE_TYPES, SONG_IDS, type SongMeta } from '@/assets/types';
+import { NOTE_TYPES, type SongMeta } from '@/assets/types';
 import {
   CHART_SCHEMA_VERSION,
   ChartValidationError,
@@ -48,12 +43,11 @@ import {
   parseChart,
   type ChartTiming,
 } from '@/game/chart';
-import { LANES, PLAYFIELD_CENTRE, hitTargetCentre } from '@/game/geometry';
-import { LEAD_IN_MS, chartTimingOf, resolveSong } from '@/game/song';
-import type { Chart, ChartNote } from '@/game/types';
+import { LANE_ORDER, PLAYFIELD_CENTRE, hitTargetCentre, laneById } from '@/game/geometry';
+import { LEAD_IN_MS, resolveSong } from '@/game/song';
 
 /* -------------------------------------------------------------------------- */
-/* The committed files                                                        */
+/* The committed meta                                                         */
 /* -------------------------------------------------------------------------- */
 
 function readJson(relativePath: string): unknown {
@@ -62,69 +56,61 @@ function readJson(relativePath: string): unknown {
 }
 
 /**
- * The committed chart and the song timing it must satisfy.
+ * The song meta the resolver is checked against.
  *
- * `SONGS` cannot be imported here (see the header), so the meta the chart is checked
- * against is the committed `meta.json` parsed as `SongMeta`. The cast is the one place
- * this file asserts rather than proves: `SongMeta`'s shape is `tools/`' type for the
- * synth's output, and the fields read below (`schema.lengthMs`, `breakSection`, `bpm`)
- * are the ones `asset-pipeline.md` §8 documents. A wrong shape fails the first assertion
- * that touches it.
+ * `SONGS` cannot be imported here (see the header), so the meta is the committed `meta.json`
+ * parsed as `SongMeta`. The cast is the one place this file asserts rather than proves: `SongMeta`'s
+ * shape is `tools/`' type for the synth's output, and the fields read below (`song`,
+ * `schema.lengthMs`) are the ones `asset-pipeline.md` §8 documents. A wrong shape fails the first
+ * assertion that touches it.
  */
 const meta = readJson('../../assets/audio/songs/neon-skyline.meta.json') as SongMeta;
-const events = readJson('../../assets/audio/songs/neon-skyline.events.json') as {
-  events: {
-    index: number;
-    voice: string;
-    sample: number;
-    bar: number;
-    beatInBar: number;
-    section: string;
-    durationSamples: number;
-  }[];
-};
-
-const timing: ChartTiming = chartTimingOf(meta);
-const committedChartValue = readJson('../../charts/neon-skyline/neon-skyline.expert.json');
-
-/** `asset-pipeline.md` §6.5 — the only conversion from a sample index to a chart time. */
-function timeMsOfSample(sample: number): number {
-  return Math.round(sample / 44.1);
-}
-
-const isInAB = (event: { section: string }): boolean => event.section === 'A' || event.section === 'B';
 
 /* -------------------------------------------------------------------------- */
 /* 1. The validator                                                           */
 /* -------------------------------------------------------------------------- */
 
 /**
- * A known-good chart: one of each note type, strictly increasing, a break inside the
- * section. Every rejection test below is one mutation of this value, so a failure says
- * which rule broke rather than "some chart was bad".
+ * A known-good **v3** chart: one of each note type, strictly increasing, a break inside the
+ * section, and every lane open at 0 ms.
+ *
+ * Every rejection test below is one mutation of this value, so a failure says which rule broke
+ * rather than "some chart was bad". Two properties are load-bearing and deliberately kept:
+ *
+ * - the note **count and times** (1000, 2000, 3000, 4000, 35000), because eleven mutations address
+ *   a note by its index — `withNote(4, …)` is the break — and the offset test states the five
+ *   shifted times;
+ * - the **opening set is all six lanes**, so the resolver's `note.geometry === laneById(note.lane)`
+ *   is an identity rather than a fold. A four-corner opening set would silently move the `left` and
+ *   `right` notes onto other lanes and turn that assertion into a different one.
  */
 function goodChartValue(): Record<string, unknown> {
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     songId: 'neon-skyline',
     difficulty: 'expert',
     level: 15,
     bpm: 168,
     offsetMs: 0,
-    // Schema v2's timeline: empty means the default count throughout, which is every
-    // pre-v2 chart and keeps these fixtures about the rules they were written for.
-    rows: [],
+    lanes: [...LANE_ORDER],
     notes: [
-      { timeMs: 1000, lane: 0, type: 'tap' },
-      { timeMs: 2000, lane: 1, type: 'hold', durationMs: 500 },
-      { timeMs: 3000, lane: 2, type: 'slide', slideDir: 'outward' },
-      { timeMs: 4000, lane: 3, type: 'flick' },
-      { timeMs: 35000, lane: 0, type: 'break' },
+      { timeMs: 1000, lane: 'upperLeft', type: 'tap' },
+      { timeMs: 2000, lane: 'lowerRight', type: 'hold', durationMs: 500 },
+      { timeMs: 3000, lane: 'lowerLeft', type: 'laneChange', toLane: 'upperLeft', durationMs: 400 },
+      { timeMs: 4000, lane: 'upperRight', type: 'flick' },
+      { timeMs: 35000, lane: 'upperLeft', type: 'break' },
     ],
   };
 }
 
 const FIXTURE_TIMING: ChartTiming = { lengthMs: 60000, breakSection: { startMs: 30000, endMs: 40000 } };
+
+/** The fixture's song, as `resolveSong` needs it: the same meta, at the fixture's length. */
+const FIXTURE_META: SongMeta = {
+  ...meta,
+  song: 'song/neon-skyline',
+  schema: { ...meta.schema, lengthMs: FIXTURE_TIMING.lengthMs },
+};
 
 /**
  * Assert that `parseChart` throws, with `pattern` matching the message.
@@ -160,7 +146,7 @@ function withNote(index: number, patch: (note: Record<string, unknown>) => void)
   });
 }
 
-describe('parseChart accepts a well-formed chart', () => {
+describe('parseChart accepts a well-formed v3 chart', () => {
   test('returns the header and the notes, unchanged and in file order', () => {
     const chart = parseChart(goodChartValue(), FIXTURE_TIMING);
     assert.equal(chart.schemaVersion, CHART_SCHEMA_VERSION);
@@ -173,8 +159,15 @@ describe('parseChart accepts a well-formed chart', () => {
     assert.equal(chart.notes.length, 5);
     assert.deepEqual(
       chart.notes.map(note => note.type),
-      ['tap', 'hold', 'slide', 'flick', 'break'],
+      ['tap', 'hold', 'laneChange', 'flick', 'break'],
     );
+    // Every v3 note type is in the vocabulary and represented once.
+    assert.deepEqual([...chart.notes.map(note => note.type)].sort(), [...NOTE_TYPES].sort());
+    // The `toLane` pair survives the reader intact — the arc is the one note-level field with two
+    // lane values.
+    assert.equal(chart.notes[2].lane, 'lowerLeft');
+    assert.equal(chart.notes[2].toLane, 'upperLeft');
+    assert.equal(chart.notes[2].durationMs, 400);
     // `parseChart` does not sort: file order is the contract.
     assert.deepEqual(
       chart.notes.map(note => note.timeMs),
@@ -185,6 +178,16 @@ describe('parseChart accepts a well-formed chart', () => {
   test('carries an optional levelSuffix through when the level has one', () => {
     const chart = parseChart(mutated(value => (value.levelSuffix = '+')), FIXTURE_TIMING);
     assert.equal(chart.levelSuffix, '+');
+  });
+
+  test('normalises the opening lane set into LANE_ORDER order (D7)', () => {
+    // The order an author writes is not constrained, so every later reader must still see one
+    // canonical set: the determinism claim ("two players hold byte-identical note arrays") has no
+    // order to mean otherwise. Written deliberately scrambled.
+    const scrambled = ['right', 'upperLeft', 'lowerRight', 'lowerLeft', 'upperRight', 'left'];
+    const chart = parseChart(mutated(value => (value.lanes = scrambled)), FIXTURE_TIMING);
+    assert.deepEqual(chart.lanes, [...LANE_ORDER]);
+    assert.notDeepEqual(scrambled, [...LANE_ORDER], 'the fixture must not already be in order');
   });
 });
 
@@ -201,21 +204,20 @@ describe('parseChart rejects a malformed chart — the six the milestone names',
     assert.equal(error.noteIndex, 4);
   });
 
-  test('a lane of 6, naming the note and the valid range', () => {
-    const value = withNote(0, note => (note.lane = 6));
-    const error = expectReject(value, /note 0 has lane 6; lanes are 0–5/);
+  test('a lane id the layout does not draw, naming the note and the ids there are', () => {
+    const value = withNote(0, note => (note.lane = 'centre'));
+    const error = expectReject(value, /note 0 has lane "centre"; expected one of "upperLeft", "upperRight"/);
     assert.equal(error.noteIndex, 0);
   });
 
-  test('lanes 4 and 5 are accepted, because the geometry has six lanes', () => {
-    // The direction that would otherwise be silent: a validator still carrying `[0, 1, 2, 3]`
+  test('every one of the six drawn ids is accepted', () => {
+    // The direction that would otherwise be silent: a validator carrying a stale four-lane list
     // refuses two lanes the layout draws, and the symptom is a load error on a valid chart rather
-    // than anything visible on the field. So both new lanes are asserted *accepted*, not merely
-    // that a seventh is refused.
-    for (const lane of [4, 5] as const) {
-      const value = withNote(0, note => (note.lane = lane));
-      const chart = parseChart(value, FIXTURE_TIMING);
-      assert.equal(chart.notes[0].lane, lane);
+    // than anything visible on the field. So every id is asserted *accepted*, not merely that a
+    // seventh is refused.
+    for (const id of LANE_ORDER) {
+      const chart = parseChart(withNote(0, note => (note.lane = id)), FIXTURE_TIMING);
+      assert.equal(chart.notes[0].lane, id);
     }
   });
 
@@ -227,14 +229,8 @@ describe('parseChart rejects a malformed chart — the six the milestone names',
 
   test('a tap with a durationMs', () => {
     const value = withNote(0, note => (note.durationMs = 500));
-    const error = expectReject(value, /note 0 is a tap with a durationMs; only a hold has a duration/);
+    const error = expectReject(value, /note 0 is a tap with a durationMs; only a hold or a laneChange has a duration/);
     assert.equal(error.noteIndex, 0);
-  });
-
-  test('a slide without slideDir', () => {
-    const value = withNote(2, note => delete note.slideDir);
-    const error = expectReject(value, /note 2 \(a slide\) has no slideDir/);
-    assert.equal(error.noteIndex, 2);
   });
 });
 
@@ -256,24 +252,48 @@ describe('parseChart rejects the neighbours of those six rules', () => {
     expectReject(value, /note 1 is a hold with durationMs 0; a hold lasts longer than 0 ms/);
   });
 
-  test('a durationMs on a slide — the "only on holds" half of the rule', () => {
-    const value = withNote(2, note => (note.durationMs = 500));
-    expectReject(value, /note 2 is a slide with a durationMs; only a hold has a duration/);
+  test('a durationMs on a flick — the “only on holds and laneChanges” half of the rule', () => {
+    const value = withNote(3, note => (note.durationMs = 500));
+    expectReject(value, /note 3 is a flick with a durationMs; only a hold or a laneChange has a duration/);
   });
 
-  test('a slideDir on a flick', () => {
-    const value = withNote(3, note => (note.slideDir = 'outward'));
-    expectReject(value, /note 3 is a flick with a slideDir; only a slide has a direction/);
+  test('a laneChange without toLane', () => {
+    const value = withNote(2, note => delete note.toLane);
+    const error = expectReject(value, /note 2 \(a laneChange\) has no toLane/);
+    assert.equal(error.noteIndex, 2);
   });
 
-  test('a slideDir that is not one of the two directions', () => {
-    const value = withNote(2, note => (note.slideDir = 'sideways'));
-    expectReject(value, /note 2 has slideDir "sideways"; expected one of "outward", "inward"/);
+  test('a laneChange without durationMs', () => {
+    const value = withNote(2, note => delete note.durationMs);
+    expectReject(value, /note 2 \(a laneChange\) has a non-finite durationMs \(undefined\)/);
+  });
+
+  test('a toLane on a non-laneChange', () => {
+    const value = withNote(3, note => (note.toLane = 'lowerLeft'));
+    expectReject(value, /note 3 is a flick with a toLane; only a laneChange moves lanes/);
+  });
+
+  test('a laneChange that arcs to its own lane', () => {
+    const value = withNote(2, note => (note.toLane = 'lowerLeft'));
+    expectReject(
+      value,
+      /note 2 is a laneChange from "lowerLeft" to "lowerLeft"; an arc moves the note to a different lane/,
+    );
+  });
+
+  test('a laneChange with a durationMs of 0 — an arc with no length', () => {
+    const value = withNote(2, note => (note.durationMs = 0));
+    expectReject(value, /note 2 is a laneChange with durationMs 0; a laneChange lasts longer than 0 ms/);
+  });
+
+  test('a laneChange whose toLane is not an id the layout draws', () => {
+    const value = withNote(2, note => (note.toLane = 'centre'));
+    expectReject(value, /note 2 \(a laneChange\) has toLane "centre"; expected one of/);
   });
 
   test('a note type that is not in NOTE_TYPES', () => {
     const value = withNote(0, note => (note.type = 'trill'));
-    expectReject(value, /note 0 has type "trill"; expected one of tap, flick, slide, hold, break/);
+    expectReject(value, /note 0 has type "trill"; expected one of tap, flick, laneChange, hold, break/);
   });
 
   test('a note that is missing timeMs entirely', () => {
@@ -295,13 +315,15 @@ describe('parseChart rejects the neighbours of those six rules', () => {
   });
 
   test('a schemaVersion this validator does not understand', () => {
-    const value = mutated(chart => (chart.schemaVersion = 3));
-    expectReject(value, /schemaVersion is 3; expected 2/);
+    // A v2 value is the case that matters: every committed chart is still v2 until phase 5, and the
+    // message says the format moved rather than calling the file malformed.
+    const value = mutated(chart => (chart.schemaVersion = 2));
+    expectReject(value, /schemaVersion is 2; this validator reads 3/);
   });
 
-  test('a v1 chart, which has no row timeline and is a different format', () => {
+  test('a v1 chart, which has no lane ids and is a different format', () => {
     const value = mutated(chart => (chart.schemaVersion = 1));
-    expectReject(value, /schemaVersion is 1; expected 2/);
+    expectReject(value, /schemaVersion is 1; this validator reads 3/);
   });
 
   test('a songId no song has', () => {
@@ -339,27 +361,111 @@ describe('parseChart rejects the neighbours of those six rules', () => {
   });
 });
 
-describe('the documented wart: lane is required on a break and ignored by it', () => {
-  test('a break with lane 6 is accepted — the validator exempts break from lane validity', () => {
-    // Phase 4's validator table has one row per field, so `lane` stays required for every
-    // note. A break is drawn at PLAYFIELD_CENTRE and never travels a lane, so its lane
-    // carries no meaning — and inventing a lane-range constraint for a value nobody reads would be
-    // the format pretending to more than it knows. This test is what keeps that settled: 6 is
-    // outside the six-lane range, so it can only be accepted by the break exemption.
-    const value = withNote(4, note => (note.lane = 6));
+describe('the opening lane set — v3’s replacement for the row timeline', () => {
+  test('a missing lanes key is a typo, not a chart that opens every lane', () => {
+    const value = mutated(chart => delete chart.lanes);
+    const error = expectReject(
+      value,
+      /lanes is not an array \(undefined\); a chart must state the lanes it opens with/,
+    );
+    // The failure is about the header, so a caller can tell it from a note-level failure.
+    assert.equal(error.noteIndex, undefined);
+  });
+
+  test('lanes that is not an array', () => {
+    const value = mutated(chart => (chart.lanes = 'all'));
+    expectReject(value, /lanes is not an array \("all"\)/);
+  });
+
+  test('an empty lane set', () => {
+    const value = mutated(chart => (chart.lanes = []));
+    expectReject(value, /lanes has 0 entries; a lane set is 2–6 lanes, one per entry/);
+  });
+
+  test('a one-entry lane set', () => {
+    const value = mutated(chart => (chart.lanes = ['upperLeft']));
+    expectReject(value, /lanes has 1 entry; a lane set is 2–6 lanes, one per entry/);
+  });
+
+  test('a seventh entry is always a repeat, and is named as one', () => {
+    // A seventh entry cannot reach the size rule: `LANE_ORDER` holds six ids and the duplicate
+    // check runs on the raw array *before* the size check, so a seventh id is necessarily one of
+    // the six already named. This test pins the message the reader actually produces rather than a
+    // size refusal that is unreachable — and it is why a `lanes` of seven entries is a duplicate,
+    // not a "too many" error.
+    assert.equal(LANE_ORDER.length, 6);
+    const value = mutated(chart => (chart.lanes = [...LANE_ORDER, 'upperLeft']));
+    expectReject(
+      value,
+      /lanes\[6\] repeats lane "upperLeft", which lanes\[0\] already names — a lane set lists each lane once/,
+    );
+  });
+
+  test('a lane set with no lane on one side', () => {
+    const value = mutated(chart => (chart.lanes = ['upperLeft', 'lowerLeft', 'left']));
+    expectReject(
+      value,
+      /lanes has no lane on the right side; a chart opens with at least 1 lane on each side/,
+    );
+  });
+
+  test('a repeated id', () => {
+    const value = mutated(chart => (chart.lanes = ['upperLeft', 'upperLeft', 'upperRight']));
+    expectReject(
+      value,
+      /lanes\[1\] repeats lane "upperLeft", which lanes\[0\] already names — a lane set lists each lane once/,
+    );
+  });
+
+  test('an id the layout does not draw', () => {
+    const value = mutated(chart => (chart.lanes = ['upperLeft', 'upperRight', 'centre']));
+    expectReject(value, /lanes\[2\] has lane "centre"; expected one of "upperLeft", "upperRight"/);
+  });
+
+  test('a note on a lane the header does not list parses — the fold is the behaviour (D6)', () => {
+    // The one place v3's deliberate loosening is visible. v2 refused a note whose lane was not live
+    // at its own instant; v3 names lanes, and a lane a lane change closed is folded onto the
+    // nearest open lane on its side (`lanes.ts#foldLane`) rather than refused, because the fold is
+    // what a player who missed the change actually gets. Without this test the regression — a
+    // validator that silently went back to refusing — would be a load error on a legal chart and
+    // nothing else would notice.
+    const fourCorners = ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight'];
+    const value = mutated(chart => {
+      chart.lanes = fourCorners;
+      (chart.notes as Record<string, unknown>[])[0].lane = 'left';
+    });
     const chart = parseChart(value, FIXTURE_TIMING);
-    assert.equal(chart.notes[4].lane, 6);
+    assert.equal(chart.notes[0].lane, 'left', 'the authored lane is kept, not rewritten');
+    assert.deepEqual(chart.lanes, fourCorners);
+  });
+});
+
+describe('the documented wart: lane is required on a break and ignored by it', () => {
+  test('a break on a lane the header does not list is accepted', () => {
+    // Phase 4's validator table has one row per field, so `lane` stays required for every note. A
+    // break is drawn at PLAYFIELD_CENTRE and never travels a lane, so its lane carries no meaning —
+    // and inventing a membership constraint for a value nobody reads would be the format pretending
+    // to more than it knows. `right` is a real id the header's four-corner set does not list, so it
+    // can only be accepted by the break exemption. (In v3 a *non*-break note on an unlisted lane is
+    // also legal, per D6; what stays special about break is that the value is ignored entirely.)
+    const value = mutated(chart => {
+      chart.lanes = ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight'];
+      (chart.notes as Record<string, unknown>[])[4].lane = 'right';
+    });
+    const chart = parseChart(value, FIXTURE_TIMING);
+    assert.equal(chart.notes[4].lane, 'right');
+    assert.equal(chart.notes[4].type, 'break');
   });
 
   test('a break with no lane at all is still rejected — the field is required', () => {
     const value = withNote(4, note => delete note.lane);
-    expectReject(value, /note 4 has a non-integer lane \(undefined\)/);
+    expectReject(value, /note 4 has no lane/);
   });
 
-  test('a non-break note with lane 6 is rejected, so the exemption really is break-only', () => {
+  test('a non-break note with an id the layout does not draw is rejected, so lane validity is real', () => {
     for (const index of [0, 1, 2, 3]) {
-      const value = withNote(index, note => (note.lane = 6));
-      expectReject(value, new RegExp(`note ${index} has lane 6; lanes are 0–5`));
+      const value = withNote(index, note => (note.lane = 'centre'));
+      expectReject(value, new RegExp(`note ${index} has lane "centre"; expected one of`));
     }
   });
 });
@@ -390,153 +496,32 @@ describe('break notes outside the break section are permitted but reported', () 
 });
 
 /* -------------------------------------------------------------------------- */
-/* 2. The committed chart                                                     */
+/* 2. The committed chart — phase 5                                           */
 /* -------------------------------------------------------------------------- */
 
-describe('the committed Neon Skyline Expert chart', () => {
-  const chart: Chart = parseChart(committedChartValue, timing);
-
-  test('parses against its own song’s timing', () => {
-    assert.equal(chart.songId, 'neon-skyline');
-    assert.equal(chart.difficulty, 'expert');
-    assert.ok(chart.notes.length > 0);
-  });
-
-  test('its header agrees with the song it names', () => {
-    assert.equal(chart.bpm, meta.schema.bpm);
-    assert.equal(chart.bpm, 168);
-    assert.equal(chart.offsetMs, 0);
-    // §3.3's Neon Skyline Expert level.
-    assert.equal(chart.level, 15);
-    assert.equal(chart.levelSuffix, undefined);
-    assert.equal(chart.schemaVersion, CHART_SCHEMA_VERSION);
-  });
-
-  test('is strictly monotone, and every time is an integer', () => {
-    for (let index = 1; index < chart.notes.length; index += 1) {
-      assert.ok(
-        chart.notes[index].timeMs > chart.notes[index - 1].timeMs,
-        `note ${index} at ${chart.notes[index].timeMs} ms does not follow note ${index - 1} at ${chart.notes[index - 1].timeMs} ms`,
-      );
-    }
-    chart.notes.forEach((note, index) => {
-      assert.ok(Number.isInteger(note.timeMs), `note ${index} has a non-integer timeMs ${note.timeMs}`);
-    });
-  });
-
-  test('exercises all five note types', () => {
-    const types = new Set(chart.notes.map(note => note.type));
-    for (const type of NOTE_TYPES) {
-      assert.ok(types.has(type), `the chart has no ${type} note`);
-    }
-    // The authored distribution, so an authoring change that silently dropped a whole rule
-    // fails here rather than passing on "all five types are present somehow".
-    const counts = new Map<string, number>();
-    for (const note of chart.notes) counts.set(note.type, (counts.get(note.type) ?? 0) + 1);
-    assert.equal(counts.get('tap'), 164);
-    assert.equal(counts.get('hold'), 4);
-    assert.equal(counts.get('slide'), 8);
-    assert.equal(counts.get('flick'), 20);
-    assert.equal(counts.get('break'), 3);
-    assert.equal(chart.notes.length, 199);
-  });
-
-  test('puts every break inside the song’s break section', () => {
-    assert.notEqual(timing.breakSection, null);
-    const section = timing.breakSection as { startMs: number; endMs: number };
-    const breaks = chart.notes.filter(note => note.type === 'break');
-    assert.equal(breaks.length, 3);
-    for (const note of breaks) {
-      assert.ok(
-        note.timeMs >= section.startMs && note.timeMs <= section.endMs,
-        `break at ${note.timeMs} ms is outside ${section.startMs}–${section.endMs} ms`,
-      );
-    }
-    // And the reporting helper agrees with the assertion above.
-    assert.deepEqual(breakNotesOutsideSection(chart, timing), []);
-    // The documented tight margin: bar 26's first event rounds *up* to 37143 ms against a
-    // section start of 37142.857 ms. It passes by 0.14 ms, which is why this assertion stays
-    // with the authored chart too — a change from `round` to `floor` anywhere in the authoring
-    // chain would break it silently otherwise.
-    assert.equal(breaks[0].timeMs, 37143);
-    assert.ok(section.startMs <= breaks[0].timeMs);
-  });
-
-  test('carries both slide directions — this is the chart that exercises `inward`', () => {
-    // The format offers two directions and phase 3's generated chart only ever used `outward`, so
-    // `judgement.ts`'s inward branch and the input layer's negated axis went unexercised
-    // against a shipped chart. The authored Expert chart is the first one to use both.
-    const slides = chart.notes.filter(note => note.type === 'slide');
-    const inward = slides.filter(note => note.slideDir === 'inward').map(note => note.timeMs);
-    const outward = slides.filter(note => note.slideDir === 'outward').map(note => note.timeMs);
-    assert.deepEqual(inward, [15357, 21071, 26786, 32500]);
-    assert.deepEqual(outward, [13214, 18929, 24643, 30357]);
-    assert.equal(inward.length + outward.length, slides.length);
-  });
-
-  test('has no same-lane overlap, counting a hold’s end as occupancy', () => {
-    // Break notes are exempt: their `lane` is required by the record and ignored, because
-    // they are drawn at PLAYFIELD_CENTRE rather than travelling a lane.
-    const byLane = new Map<number, { index: number; note: ChartNote }[]>();
-    chart.notes.forEach((note, index) => {
-      if (note.type === 'break') return;
-      const inLane = byLane.get(note.lane) ?? [];
-      inLane.push({ index, note });
-      byLane.set(note.lane, inLane);
-    });
-
-    assert.equal(byLane.size, 6, 'the chart should use all six lanes');
-    // And every lane carries notes, which is the stronger claim: a chart that touched six lanes
-    // once would satisfy `size === 6` while still being a four-lane chart in practice. The
-    // authored counts are close — 29 / 36 / 30 / 37 / 29 / 35 — which is the signature of a
-    // chart written to spread over every lane rather than to overflow into the edges.
-    const perLaneCounts = [...byLane.values()].map(inLane => inLane.length);
-    assert.equal(perLaneCounts.length, 6);
-    assert.ok(
-      Math.min(...perLaneCounts) > 0,
-      `a lane has no notes: ${perLaneCounts.join(', ')}`,
-    );
-    // The tightest start-to-previous-end gap on any lane. 267 ms is the authored chart's own
-    // number; an edit that slid a note earlier shows up here as a non-positive value naming the
-    // lane and the note index, and a change that merely tightened the spread shows up as a
-    // smaller positive one.
-    let minimumGapMs = Number.POSITIVE_INFINITY;
-    for (const [lane, inLane] of byLane) {
-      for (let k = 1; k < inLane.length; k += 1) {
-        const previous = inLane[k - 1].note;
-        const previousEnd = previous.timeMs + (previous.durationMs ?? 0);
-        assert.ok(
-          inLane[k].note.timeMs >= previousEnd,
-          `lane ${lane}: note ${inLane[k].index} at ${inLane[k].note.timeMs} ms starts before note ${inLane[k - 1].index} ends at ${previousEnd} ms`,
-        );
-        minimumGapMs = Math.min(minimumGapMs, inLane[k].note.timeMs - previousEnd);
-      }
-    }
-    assert.equal(minimumGapMs, 267, 'the authored chart’s tightest same-lane gap');
-  });
-});
-
-describe('the committed chart is aligned to the song’s own events', () => {
-  const chart: Chart = parseChart(committedChartValue, timing);
-  const eventTimes = new Set(events.events.map(event => timeMsOfSample(event.sample)));
-
-  test('every note time is some event’s round(sample / 44.1)', () => {
-    // The one mapping rule that is a *format* rule rather than a generator rule: §6.5's
-    // conversion is how any chart — hand-authored or generated — places a note on a transient.
-    // The authored chart satisfies it with no misses. The tests that pinned *which voice* each
-    // type sits on were the generator's rules and are retired with it (see the header).
-    chart.notes.forEach((note, index) => {
-      assert.ok(
-        eventTimes.has(note.timeMs),
-        `note ${index} at ${note.timeMs} ms is not any event's round(sample / 44.1)`,
-      );
-    });
-  });
-
-  test('the song ids and difficulty ids the chart claims are the closed asset ids', () => {
-    assert.ok((SONG_IDS as readonly string[]).includes(chart.songId));
-    assert.ok((DIFFICULTY_IDS as readonly string[]).includes(chart.difficulty));
-  });
+describe('the committed chart — restored in phase 5', () => {
+  /*
+   * Named, not deleted.
+   *
+   * Two suites lived here until phase 2, and they return in phase 5, milestone 5:
+   *
+   * - **`the committed Neon Skyline Expert chart`** — that the shipped file parses against its own
+   *   song's timing, that its header agrees with the meta it names, that its notes are strictly
+   *   monotone integers, that it exercises all five note types with known counts, that every break
+   *   sits inside the break section, and that no two notes on one lane overlap (counting a hold's
+   *   end as occupancy).
+   * - **`the committed chart is aligned to the song’s own events`** — that every note time is some
+   *   event's `round(sample / 44.1)` (§6.5), and that the song and difficulty ids it claims are the
+   *   closed asset ids.
+   *
+   * They cannot be made true yet, and faking them would be worse than their absence: all sixteen
+   * committed schedules are still **schema v2**, so `parseChart` refuses every one of them with the
+   * "the format moved" message. Phase 5 re-authors the sixteen schedules and regenerates the JSON;
+   * these assertions come back with it, against the same file. Until then `charts:check` is at
+   * 0/16 by design (see the phase plan's "What this phase deliberately leaves red", item 2).
+   * `song.test.ts`'s sixteen-chart loop and `session.test.ts`'s two real-chart runs are the same
+   * debt, and stay red for the same reason.
+   */
 });
 
 /* -------------------------------------------------------------------------- */
@@ -546,13 +531,13 @@ describe('the committed chart is aligned to the song’s own events', () => {
 describe('resolveSong', () => {
   const travelMs = 1455; // The default note speed's travel time (milestone 4's formula).
 
-  test('resolves the committed chart index for index, in the chart’s own order', () => {
-    const chart = parseChart(committedChartValue, timing);
-    const song = resolveSong({ meta, chart, travelMs });
+  test('resolves the fixture chart index for index, in the chart’s own order', () => {
+    const chart = parseChart(goodChartValue(), FIXTURE_TIMING);
+    const song = resolveSong({ meta: FIXTURE_META, chart, travelMs });
 
     assert.equal(song.songId, 'neon-skyline');
     assert.equal(song.difficulty, 'expert');
-    assert.equal(song.meta, meta);
+    assert.equal(song.meta, FIXTURE_META);
     assert.equal(song.chart, chart);
     assert.equal(song.travelMs, travelMs);
     assert.equal(song.notes.length, chart.notes.length);
@@ -565,36 +550,38 @@ describe('resolveSong', () => {
   });
 
   test('attaches each note’s lane geometry and its corner target', () => {
-    const chart = parseChart(committedChartValue, timing);
-    const song = resolveSong({ meta, chart, travelMs });
+    const chart = parseChart(goodChartValue(), FIXTURE_TIMING);
+    const song = resolveSong({ meta: FIXTURE_META, chart, travelMs });
 
+    // The fixture opens every lane, so this is the identity rather than a fold: `geometry` is the
+    // authored lane, looked up by id.
     for (const note of song.notes) {
       if (note.type === 'break') continue;
-      assert.deepEqual(note.geometry, LANES[note.lane]);
-      assert.deepEqual(note.target, hitTargetCentre(LANES[note.lane]));
+      assert.deepEqual(note.geometry, laneById(note.lane));
+      assert.deepEqual(note.target, hitTargetCentre(laneById(note.lane)));
     }
   });
 
   test('points a break at the playfield centre rather than down its authored lane', () => {
-    const chart = parseChart(committedChartValue, timing);
-    const song = resolveSong({ meta, chart, travelMs });
+    const chart = parseChart(goodChartValue(), FIXTURE_TIMING);
+    const song = resolveSong({ meta: FIXTURE_META, chart, travelMs });
     const breaks = song.notes.filter(note => note.type === 'break');
-    assert.equal(breaks.length, 3);
+    assert.equal(breaks.length, 1);
     for (const note of breaks) {
       // The wart one layer up: the authored lane is kept, and the target ignores it.
-      assert.equal(note.lane, 0);
+      assert.equal(note.lane, 'upperLeft');
       assert.deepEqual(note.target, PLAYFIELD_CENTRE);
       assert.notDeepEqual(note.target, hitTargetCentre(note.geometry));
     }
   });
 
-  test('gives a hold an endTimeMs and gives a tap none', () => {
-    const chart = parseChart(committedChartValue, timing);
-    const song = resolveSong({ meta, chart, travelMs });
+  test('gives a hold and a laneChange an endTimeMs, and a tap none', () => {
+    const chart = parseChart(goodChartValue(), FIXTURE_TIMING);
+    const song = resolveSong({ meta: FIXTURE_META, chart, travelMs });
 
     for (const note of song.notes) {
-      if (note.type === 'hold') {
-        const authored = chart.notes[note.index];
+      const authored = chart.notes[note.index];
+      if (note.type === 'hold' || note.type === 'laneChange') {
         assert.equal(note.endTimeMs, note.timeMs + (authored.durationMs as number));
         assert.ok((note.endTimeMs as number) > note.timeMs);
       } else {
@@ -603,35 +590,36 @@ describe('resolveSong', () => {
     }
   });
 
-  test('keeps a slide’s direction and drops it from every other type', () => {
-    const chart = parseChart(committedChartValue, timing);
-    const song = resolveSong({ meta, chart, travelMs });
-    // Both directions survive resolution: the authored chart carries four of each, so a
-    // resolver that defaulted every slide to `outward` would fail here rather than pass on
-    // "some direction is set".
-    const resolved = new Map(song.notes.filter(note => note.type === 'slide').map(note => [note.timeMs, note.slideDir]));
-    for (const authored of chart.notes) {
-      if (authored.type === 'slide') assert.equal(resolved.get(authored.timeMs), authored.slideDir);
-    }
-    assert.deepEqual(
-      [...resolved.values()].filter(direction => direction === 'inward').length,
-      4,
-      'the four inward slides must reach the judge as inward',
-    );
+  test('resolves a laneChange to endTimeMs = timeMs + durationMs with both endpoint ids intact (D8)', () => {
+    // Phase 3 judges a release against `toLane` and phase 4 draws the curve between the two ids, so
+    // both endpoints have to reach the note a player is judged against — and the arc's length is
+    // the same `durationMs` a hold uses. This is the only test that asserts the pair end to end.
+    const chart = parseChart(goodChartValue(), FIXTURE_TIMING);
+    const song = resolveSong({ meta: FIXTURE_META, chart, travelMs });
+
+    const arcs = song.notes.filter(note => note.type === 'laneChange');
+    assert.equal(arcs.length, 1);
+    const [arc] = arcs;
+    assert.equal(arc.lane, 'lowerLeft', 'the authored lane is the arc’s head');
+    assert.equal(arc.toLane, 'upperLeft', 'the authored arrival lane survives resolution');
+    assert.equal(arc.endTimeMs, arc.timeMs + 400);
+    assert.equal(arc.endTimeMs, 3400);
+
+    // And no other type grows a `toLane`, so the field really is the laneChange’s.
     for (const note of song.notes) {
-      if (note.type !== 'slide') assert.equal(note.slideDir, undefined);
+      if (note.type !== 'laneChange') assert.equal(note.toLane, undefined, `${note.type} carries a toLane`);
     }
   });
+
+  // The slide’s direction no longer exists: v3 has no `slideDir`, and the angle that describes an
+  // arc comes from its two endpoints. Deriving and drawing that curve is phase 4’s, so the old
+  // “keeps a slide’s direction” test is retired rather than restated.
 
   test('applies the chart’s offsetMs to every note time', () => {
     // A hand-built chart with a 250 ms author nudge: the whole chart moves, not just its
     // first note, and the song's own 0-based timeline is what the offset is measured in.
     const chart = parseChart(mutated(value => (value.offsetMs = 250)), FIXTURE_TIMING);
-    const song = resolveSong({
-      meta: { ...meta, song: 'song/neon-skyline', schema: { ...meta.schema, lengthMs: 60000 } },
-      chart,
-      travelMs,
-    });
+    const song = resolveSong({ meta: FIXTURE_META, chart, travelMs });
 
     assert.deepEqual(
       song.notes.map(note => note.timeMs),
@@ -640,52 +628,52 @@ describe('resolveSong', () => {
     // A hold's end moves with its head, so its duration is unchanged.
     assert.equal(song.notes[1].endTimeMs, 2250 + 500);
     assert.equal(song.notes[1].endTimeMs! - song.notes[1].timeMs, 500);
+    // And so does the arc's, for the same reason.
+    assert.equal(song.notes[2].endTimeMs! - song.notes[2].timeMs, 400);
   });
 
   test('leaves travelMs untouched — the formula belongs to milestone 4', () => {
     const chart = parseChart(goodChartValue(), FIXTURE_TIMING);
     for (const candidate of [400, 1455, 4000]) {
-      const song = resolveSong({
-        meta: { ...meta, song: 'song/neon-skyline', schema: { ...meta.schema, lengthMs: 60000 } },
-        chart,
-        travelMs: candidate,
-      });
+      const song = resolveSong({ meta: FIXTURE_META, chart, travelMs: candidate });
       assert.equal(song.travelMs, candidate);
     }
   });
 
   test('derives the countdown window from the song start to the first note minus the lead-in', () => {
-    const chart = parseChart(committedChartValue, timing);
-    const song = resolveSong({ meta, chart, travelMs });
+    // The fixture's first note is inside the lead-in, which the next test covers as the clamp, so
+    // this one shifts the whole chart out to 5000 ms — keeping it strictly increasing — and states
+    // the subtraction where it is visible.
+    const value = mutated(chart => {
+      (chart.notes as Record<string, unknown>[]).forEach((note, index) => (note.timeMs = 5000 + index * 1000));
+    });
+    const chart = parseChart(value, FIXTURE_TIMING);
+    const song = resolveSong({ meta: FIXTURE_META, chart, travelMs });
 
     const firstNoteMs = chart.notes[0].timeMs;
+    assert.equal(firstNoteMs, 5000);
     assert.equal(song.countdownWindow.startMs, 0);
     assert.equal(song.countdownWindow.endMs, firstNoteMs - LEAD_IN_MS);
-    // Neon Skyline's intro is six bars, so the pre-roll is long: 8571 − 1500.
-    assert.equal(firstNoteMs, 8571);
-    assert.equal(song.countdownWindow.endMs, 7071);
+    assert.equal(song.countdownWindow.endMs, 3500);
     // The window ends before the first note, never at or after it.
     assert.ok(song.countdownWindow.endMs < firstNoteMs);
   });
 
   test('clamps the countdown window at zero when the first note is inside the lead-in', () => {
     const chart = parseChart(goodChartValue(), FIXTURE_TIMING); // first note at 1000 ms
-    const song = resolveSong({
-      meta: { ...meta, song: 'song/neon-skyline', schema: { ...meta.schema, lengthMs: 60000 } },
-      chart,
-      travelMs,
-    });
+    const song = resolveSong({ meta: FIXTURE_META, chart, travelMs });
     assert.equal(song.countdownWindow.endMs, 0);
   });
 
   test('derives the outro window from the last note’s end to the song’s length', () => {
-    const chart = parseChart(committedChartValue, timing);
-    const song = resolveSong({ meta, chart, travelMs });
+    const chart = parseChart(goodChartValue(), FIXTURE_TIMING);
+    const song = resolveSong({ meta: FIXTURE_META, chart, travelMs });
 
     const lastEndMs = Math.max(...chart.notes.map(note => note.timeMs + (note.durationMs ?? 0)));
     assert.equal(song.outroWindow.startMs, lastEndMs);
-    assert.equal(song.outroWindow.endMs, meta.schema.lengthMs);
-    assert.equal(song.outroWindow.startMs, 51071);
+    assert.equal(song.outroWindow.endMs, FIXTURE_META.schema.lengthMs);
+    // The fixture's last note is the break at 35000 ms, which carries no duration.
+    assert.equal(song.outroWindow.startMs, 35000);
     assert.ok(song.outroWindow.endMs > song.outroWindow.startMs);
   });
 
@@ -694,16 +682,12 @@ describe('resolveSong', () => {
     // resolution card would appear while a note is still being held.
     const value = mutated(chart => {
       chart.notes = [
-        { timeMs: 1000, lane: 0, type: 'tap' },
-        { timeMs: 50000, lane: 1, type: 'hold', durationMs: 2000 },
+        { timeMs: 1000, lane: 'upperLeft', type: 'tap' },
+        { timeMs: 50000, lane: 'lowerRight', type: 'hold', durationMs: 2000 },
       ];
     });
     const chart = parseChart(value, FIXTURE_TIMING);
-    const song = resolveSong({
-      meta: { ...meta, song: 'song/neon-skyline', schema: { ...meta.schema, lengthMs: 60000 } },
-      chart,
-      travelMs,
-    });
+    const song = resolveSong({ meta: FIXTURE_META, chart, travelMs });
     assert.equal(song.outroWindow.startMs, 52000);
   });
 
@@ -719,12 +703,7 @@ describe('resolveSong', () => {
     assert.equal(chart.notes[4].timeMs, 59000);
 
     assert.throws(
-      () =>
-        resolveSong({
-          meta: { ...meta, song: 'song/neon-skyline', schema: { ...meta.schema, lengthMs: 60000 } },
-          chart,
-          travelMs,
-        }),
+      () => resolveSong({ meta: FIXTURE_META, chart, travelMs }),
       /note 4 is at 62000 ms after the chart offset 3000 ms plus the player offset 0 ms, outside the song's 0–60000 ms/,
     );
   });
@@ -733,18 +712,13 @@ describe('resolveSong', () => {
     const value = mutated(chart => {
       chart.offsetMs = 2000;
       chart.notes = [
-        { timeMs: 1000, lane: 0, type: 'tap' },
-        { timeMs: 57000, lane: 1, type: 'hold', durationMs: 2000 },
+        { timeMs: 1000, lane: 'upperLeft', type: 'tap' },
+        { timeMs: 57000, lane: 'lowerRight', type: 'hold', durationMs: 2000 },
       ];
     });
     const chart = parseChart(value, FIXTURE_TIMING); // valid at 57000 + 2000 = 59000 authored
     assert.throws(
-      () =>
-        resolveSong({
-          meta: { ...meta, song: 'song/neon-skyline', schema: { ...meta.schema, lengthMs: 60000 } },
-          chart,
-          travelMs,
-        }),
+      () => resolveSong({ meta: FIXTURE_META, chart, travelMs }),
       // Shifted: the hold is at 59000 and ends at 61000.
       /note 1 is a hold ending at 61000 ms after the chart offset 2000 ms plus the player offset 0 ms, past the song's 60000 ms/,
     );
@@ -760,10 +734,9 @@ describe('resolveSong', () => {
 
   test('throws on a travelMs that is not a positive, finite time', () => {
     const chart = parseChart(goodChartValue(), FIXTURE_TIMING);
-    const quietMeta = { ...meta, song: 'song/neon-skyline', schema: { ...meta.schema, lengthMs: 60000 } };
     for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
       assert.throws(
-        () => resolveSong({ meta: quietMeta, chart, travelMs: bad }),
+        () => resolveSong({ meta: FIXTURE_META, chart, travelMs: bad }),
         /travelMs is .*; a note must be on screen for a positive, finite time/,
       );
     }

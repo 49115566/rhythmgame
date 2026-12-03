@@ -30,14 +30,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 
-import type { SongMeta } from '@/assets/types';
+import { NOTE_TYPES, type SongMeta } from '@/assets/types';
 import { parseChart } from '@/game/chart';
 import {
   LANES,
+  LANE_ORDER,
   PLAYFIELD_CENTRE,
   hitTargetCentre,
+  laneById,
   laneUnitOutward,
-  type LaneIndex,
+  type LaneId,
   type Point,
 } from '@/game/geometry';
 import {
@@ -60,7 +62,7 @@ import {
 import { chartTimingOf, resolveSong } from '@/game/song';
 import type { PointerSample } from '@/game/judgement';
 import { HOLD_TAIL_TOLERANCE_MS, MISS_GRACE_MS, travelMsFor } from '@/game/tuning';
-import type { NoteInstance, SlideDir } from '@/game/types';
+import type { NoteInstance } from '@/game/types';
 import type { NoteType } from '@/assets/types';
 import { designPointToStage, sampleFromTouch } from '@/input/mapping';
 import { computeStageRect } from '@/ui/stageMetrics';
@@ -71,30 +73,32 @@ import { computeStageRect } from '@/ui/stageMetrics';
 
 type NoteOptions = {
   timeMs?: number;
-  lane?: LaneIndex;
+  lane?: LaneId;
   type?: NoteType;
-  slideDir?: SlideDir;
+  toLane?: LaneId;
   durationMs?: number;
 };
 
 /** A `NoteInstance` shaped the way `song.ts` resolves one. */
 function note(index: number, options: NoteOptions = {}): NoteInstance {
   // Spread over however many lanes the geometry has rather than a literal four: the six-lane
-  // layout should flow through these fixtures without a second edit, and `LANES.length` is what
-  // the chart format's own range is derived from.
-  const laneIndex = options.lane ?? ((index % LANES.length) as LaneIndex);
+  // layout should flow through these fixtures without a second edit, and `LANE_ORDER` is what
+  // the chart format's own ids are derived from.
+  const laneId = options.lane ?? LANE_ORDER[index % LANE_ORDER.length];
   const type = options.type ?? 'tap';
-  const geometry = LANES[laneIndex];
+  const geometry = laneById(laneId);
   const resolved: NoteInstance = {
     index,
     timeMs: options.timeMs ?? 1000 + index * 400,
-    lane: laneIndex,
+    lane: laneId,
     type,
     geometry,
     target: type === 'break' ? PLAYFIELD_CENTRE : hitTargetCentre(geometry),
   };
-  if (options.slideDir !== undefined) resolved.slideDir = options.slideDir;
-  if (type === 'hold') resolved.endTimeMs = resolved.timeMs + (options.durationMs ?? 1000);
+  if (options.toLane !== undefined) resolved.toLane = options.toLane;
+  if (type === 'hold' || type === 'laneChange') {
+    resolved.endTimeMs = resolved.timeMs + (options.durationMs ?? 1000);
+  }
   return resolved;
 }
 
@@ -129,8 +133,8 @@ function playTo(state: GameplayState, timeMs: number, wallClockMs = 1_000_000): 
 }
 
 /** The lane's outward unit vector, from the real geometry. */
-function outward(laneIndex: LaneIndex): Point {
-  const lane = LANES[laneIndex];
+function outward(laneId: LaneId): Point {
+  const lane = laneById(laneId);
   const length = Math.hypot(lane.to.x - lane.from.x, lane.to.y - lane.from.y);
   return { x: (lane.to.x - lane.from.x) / length, y: (lane.to.y - lane.from.y) / length };
 }
@@ -276,7 +280,7 @@ describe('narrowing the scans changes no outcome', () => {
      * `endTimeMs`, which can be far past its head — and past several later notes. The expiry scan
      * stops at the first unexpired note, so a tail reachable only through that scan would be lost.
      */
-    const hold = note(0, { type: 'hold', lane: 0, timeMs: 1000, durationMs: 1200 });
+    const hold = note(0, { type: 'hold', lane: 'upperLeft', timeMs: 1000, durationMs: 1200 });
     const later = [note(1, { timeMs: 1400 }), note(2, { timeMs: 1800 })];
     let state = playTo(session({ notes: [hold, ...later] }), 0);
 
@@ -334,7 +338,7 @@ describe('advanceTo is idempotent', () => {
    * has applied the transition. So the sample promotes the status from its own instant.
    */
   test('a tap at the first note is judged even if the tick never left the countdown', () => {
-    const first = note(0, { timeMs: 1000, lane: 0 });
+    const first = note(0, { timeMs: 1000, lane: 'upperLeft' });
     // The pre-roll ends 200 ms before the first note, so a tap at the note's own instant is live.
     let state = session({ notes: [first], countdownEndMs: 800 });
     assert.equal(state.status, 'countdown');
@@ -346,7 +350,7 @@ describe('advanceTo is idempotent', () => {
   });
 
   test('a tap inside the pre-roll is still held back, so the countdown keeps its meaning', () => {
-    const first = note(0, { timeMs: 1000, lane: 0 });
+    const first = note(0, { timeMs: 1000, lane: 'upperLeft' });
     let state = session({ notes: [first], countdownEndMs: 800 });
 
     // Before the window closes nothing is judged — the trailing `SONG` beat is not a note.
@@ -362,8 +366,8 @@ describe('advanceTo is idempotent', () => {
      * clock forward and auto-miss every note in between — the exact hazard `interruptions.ts`
      * exists for, arriving through the input path instead of through a backgrounding.
      */
-    const first = note(0, { timeMs: 1000, lane: 0 });
-    const second = note(1, { timeMs: 1400, lane: 1 });
+    const first = note(0, { timeMs: 1000, lane: 'upperLeft' });
+    const second = note(1, { timeMs: 1400, lane: 'upperRight' });
     let state = session({ notes: [first, second], countdownEndMs: 800 });
 
     // A press far in the future, aimed at nothing: it promotes play but must not move the clock.
@@ -374,14 +378,14 @@ describe('advanceTo is idempotent', () => {
   });
 
   test('an up during the pre-roll is not promoted — there is no hold to release', () => {
-    const first = note(0, { timeMs: 1000, lane: 0 });
+    const first = note(0, { timeMs: 1000, lane: 'upperLeft' });
     const state = session({ notes: [first], countdownEndMs: 800 });
     const released = input(state, up(first.target, 1000));
     assert.equal(released.status, 'countdown', 'a release cannot open play on its own');
   });
 
   test('a paused or finished run is never promoted by an input', () => {
-    const first = note(0, { timeMs: 1000, lane: 0 });
+    const first = note(0, { timeMs: 1000, lane: 'upperLeft' });
 
     // Paused: the clock is frozen, so "past the pre-roll" may be true of the wall clock and false
     // of the song. `input` drops a paused sample whole before this question is ever asked.
@@ -563,7 +567,7 @@ describe('health depletion fails the run', () => {
 /* -------------------------------------------------------------------------- */
 
 describe('a hold yields exactly one judgement', () => {
-  const hold = note(0, { type: 'hold', lane: 0, timeMs: 1000, durationMs: 1000 });
+  const hold = note(0, { type: 'hold', lane: 'upperLeft', timeMs: 1000, durationMs: 1000 });
   const HOLD_CHART = [hold];
 
   function press(headOffsetMs = 0): GameplayState {
@@ -644,8 +648,8 @@ describe('a hold yields exactly one judgement', () => {
 /* -------------------------------------------------------------------------- */
 
 describe('two pointers: a hold is not stolen by a tap', () => {
-  const hold = note(0, { type: 'hold', lane: 0, timeMs: 1000, durationMs: 1200 });
-  const tapNote = note(1, { type: 'tap', lane: 3, timeMs: 1400 });
+  const hold = note(0, { type: 'hold', lane: 'upperLeft', timeMs: 1000, durationMs: 1200 });
+  const tapNote = note(1, { type: 'tap', lane: 'lowerRight', timeMs: 1400 });
   const CHART = [hold, tapNote];
 
   test('pointer 1 sustains the hold while pointer 2 taps another lane', () => {
@@ -693,10 +697,10 @@ describe('two pointers: a hold is not stolen by a tap', () => {
 
 describe('gestures are enforced by the reducer, not by the input layer', () => {
   test('an outward flick is not claimed and the note expires as a Miss', () => {
-    const flick = note(0, { type: 'flick', lane: 2, timeMs: 1000 });
+    const flick = note(0, { type: 'flick', lane: 'lowerLeft', timeMs: 1000 });
     let state = playTo(session({ notes: [flick] }), 0);
 
-    const axis = outward(2);
+    const axis = outward('lowerLeft');
     // Landing on the target from inside it — i.e. moving outwards, away from the centre, which
     // is the wrong way for a flick now that its arrow points inward.
     state = input(state, down(offset(flick.target, axis, -50), 970, 1));
@@ -708,10 +712,10 @@ describe('gestures are enforced by the reducer, not by the input layer', () => {
   });
 
   test('an inward flick is claimed', () => {
-    const flick = note(0, { type: 'flick', lane: 2, timeMs: 1000 });
+    const flick = note(0, { type: 'flick', lane: 'lowerLeft', timeMs: 1000 });
     let state = playTo(session({ notes: [flick] }), 0);
 
-    const axis = outward(2);
+    const axis = outward('lowerLeft');
     // Landing on the target from outside it — sweeping back toward the playfield's centre.
     state = input(state, down(offset(flick.target, axis, 50), 970, 1));
     state = input(state, move(flick.target, 1000, 1));
@@ -810,8 +814,8 @@ describe('lastJudgement names the newest resolved note, not the highest index', 
      * tail *after* a tap at index 1 would report index 1 as "last" if it were derived from the
      * record. It is not derived; `resolveNote` sets it.
      */
-    const hold = note(0, { type: 'hold', lane: 0, timeMs: 1000, durationMs: 1200 });
-    const tapNote = note(1, { type: 'tap', lane: 3, timeMs: 1400 });
+    const hold = note(0, { type: 'hold', lane: 'upperLeft', timeMs: 1000, durationMs: 1200 });
+    const tapNote = note(1, { type: 'tap', lane: 'lowerRight', timeMs: 1400 });
 
     let state = playTo(session({ notes: [hold, tapNote] }), 0);
     state = input(state, down(hold.target, hold.timeMs, 1));
@@ -831,7 +835,7 @@ describe('lastJudgement names the newest resolved note, not the highest index', 
   });
 
   test('an early release records the downgraded verdict, not the head’s', () => {
-    const hold = note(0, { type: 'hold', lane: 0, timeMs: 1000, durationMs: 1200 });
+    const hold = note(0, { type: 'hold', lane: 'upperLeft', timeMs: 1000, durationMs: 1200 });
     let state = playTo(session({ notes: [hold] }), 0);
     state = input(state, down(hold.target, hold.timeMs, 1));
     state = input(state, up(hold.target, 1500, 1));
@@ -891,7 +895,7 @@ function mulberry32(seed: number): () => number {
 
 /** A pseudo-random chart of `count` notes, every type represented. */
 function randomChart(random: () => number, count: number): NoteInstance[] {
-  const types: NoteType[] = ['tap', 'flick', 'slide', 'hold', 'break'];
+  const types: NoteType[] = [...NOTE_TYPES];
   const notes: NoteInstance[] = [];
   let timeMs = 500;
   for (let index = 0; index < count; index += 1) {
@@ -899,14 +903,20 @@ function randomChart(random: () => number, count: number): NoteInstance[] {
     // windows and out-of-order expiries are exercised rather than assumed away.
     timeMs += 170 + Math.floor(random() * 250);
     const type = types[Math.floor(random() * types.length)];
-    const lane = Math.floor(random() * LANES.length) as LaneIndex;
+    const lane = LANE_ORDER[Math.floor(random() * LANE_ORDER.length)];
+    // A laneChange needs an arc, or `note()` builds a run the app cannot create: the arrival lane
+    // is a real id, distinct from the head, chosen next door in `LANE_ORDER` order.
+    const toLane =
+      type === 'laneChange'
+        ? LANE_ORDER[(LANE_ORDER.indexOf(lane) + 1) % LANE_ORDER.length]
+        : undefined;
     notes.push(
       note(index, {
         timeMs,
         lane,
         type,
-        slideDir: type === 'slide' ? (random() < 0.5 ? 'outward' : 'inward') : undefined,
-        durationMs: type === 'hold' ? 400 + Math.floor(random() * 800) : undefined,
+        toLane,
+        durationMs: type === 'hold' || type === 'laneChange' ? 400 + Math.floor(random() * 800) : undefined,
       }),
     );
   }
@@ -1022,15 +1032,15 @@ describe('the counting invariants hold for every sequence', () => {
      * and the health bar only survives ~13 misses: a run that only hit the taps would fail on
      * health and would be testing the failure path instead of the playable one. Each gesture is
      * the *minimum* one `judgement.ts` accepts, built from the note's own lane axis — 120 design
-     * px over 120 ms is 1000 px/s, which clears the flick's 900 and the slide's 250 plus its
-     * 60 ms sustain.
+     * px over 120 ms is 1000 px/s, which clears the flick's 900.
      *
-     * **The slide's direction is the subtle one.** `judgement.ts` negates the acceptance axis
-     * for `slideDir: 'inward'` exactly as it does for every flick, and this chart carries four
-     * of each direction (outward at 13214 / 18929 / 24643 / 30357 ms, inward at 15357 / 21071 /
-     * 26786 / 32500 ms). A slide swept the wrong way is not *failed* — it expires as a `miss`,
-     * and the assertion that catches it is a health or count assertion many notes later. So the
-     * branch below is stated explicitly rather than left to "a slide arrives from the spawn box".
+     * **This run is red until phase 5, and for a documented reason.** The committed chart is still
+     * schema v2, so `parseChart` refuses it on the first line ("the format moved"). Phase 5
+     * re-authors the sixteen schedules and regenerates the JSON; this test comes back with them.
+     * It stays here, and stays compiling, rather than being deleted: the seam it proves (the input
+     * layer's own conversion functions feeding the reducer) is not the chart's, and phase 2's plan
+     * leaves the committed-chart readers red by design (item 2 of "What this phase deliberately
+     * leaves red").
      */
     const meta = JSON.parse(
       readFileSync(new URL('../../assets/audio/songs/neon-skyline.meta.json', import.meta.url), 'utf8'),
@@ -1045,14 +1055,11 @@ describe('the counting invariants hold for every sequence', () => {
       notes: song.notes,
       breakSection: meta.breakSection === null ? null : { startMs: meta.breakSection.startMs, endMs: meta.breakSection.endMs },
       countdownEndMs: song.countdownWindow.endMs,
-      // The chart's own row timeline, shifted by its offset exactly as `game.tsx` passes it. This
-      // chart's timeline is one change at count 6, so the fold is the identity and this changes
+      // The chart's own opening lane set, seeded at the combined offset exactly as `game.tsx`
+      // passes it. This chart opens all six lanes, so the fold is the identity and this changes
       // nothing today — which is the point of passing it: the test then does not depend on that
-      // fact, and a later timeline edit cannot silently invalidate the run's lane assumptions.
-      rowTimeline: song.chart.rows.map(change => ({
-        timeMs: change.timeMs + song.chart.offsetMs,
-        count: change.count,
-      })),
+      // fact, and a later header edit cannot silently invalidate the run's lane assumptions.
+      rowTimeline: [{ timeMs: song.offsetMs, count: song.chart.lanes.length }],
     });
 
     // A real stage: an iPhone 13 in landscape, through the app's own measurement function.
@@ -1083,11 +1090,6 @@ describe('the counting invariants hold for every sequence', () => {
     for (const note of song.notes) {
       pointerId += 1;
       const axis = laneUnitOutward(note.geometry);
-      /** `distance` design px back along the note's lane from its target, toward the spawn box. */
-      const towardSpawn = (distance: number): Point => ({
-        x: note.target.x - axis.x * distance,
-        y: note.target.y - axis.y * distance,
-      });
       /** `distance` design px forward along the note's lane, further from the centre. */
       const awayFromCentre = (distance: number): Point => ({
         x: note.target.x + axis.x * distance,
@@ -1105,22 +1107,11 @@ describe('the counting invariants hold for every sequence', () => {
                 sampleAt(pointerId, awayFromCentre(120), note.timeMs - 120, 'down'),
                 sampleAt(pointerId, note.target, note.timeMs, 'move'),
               ]
-            : note.type === 'slide'
-              ? // A slide runs along its *accepted* axis. `judgement.ts` negates the axis for
-                // `slideDir: 'inward'`, so an inward slide is swept from past the target back
-                // to it — exactly the flick's shape — while an outward slide starts short and
-                // arrives. Getting this backwards leaves the note to expire as a miss.
-                note.slideDir === 'inward'
-                ? [
-                    sampleAt(pointerId, awayFromCentre(120), note.timeMs - 120, 'down'),
-                    sampleAt(pointerId, note.target, note.timeMs, 'move'),
-                  ]
-                : [
-                    sampleAt(pointerId, towardSpawn(120), note.timeMs - 120, 'down'),
-                    sampleAt(pointerId, note.target, note.timeMs, 'move'),
-                  ]
-              : // tap and break: a press on the target (the playfield centre, for a break).
-                [sampleAt(pointerId, note.target, note.timeMs, 'down')];
+            : // tap, laneChange and break: a press on the target (the playfield centre, for a
+              // break). A laneChange is judged like a tap until phase 3 judges its release
+              // against `toLane`, so a head press is all this run can supply today — and this
+              // test is red until phase 5 re-authors the committed chart it plays (see below).
+              [sampleAt(pointerId, note.target, note.timeMs, 'down')];
 
       // Advance to just before the gesture begins, feed it, then advance onto the note.
       clockMs = advanceTo(state, Math.max(clockMs, samples[0].timeMs - 1), 1_000_000).songTimeMs;
@@ -1242,12 +1233,12 @@ describe('a paused run is frozen', () => {
   });
 
   test('a paused run records no trail, so a stale press cannot lend a flick its speed', () => {
-    const flick = note(0, { type: 'flick', lane: 2, timeMs: 1000 });
+    const flick = note(0, { type: 'flick', lane: 'lowerLeft', timeMs: 1000 });
     let state = playTo(session({ notes: [flick] }), 0);
     state = pause(state);
 
     // The finger lands while the menu is up. Nothing may be recorded from it.
-    const paused = input(state, down(offset(flick.target, outward(2), 40), 900, 1));
+    const paused = input(state, down(offset(flick.target, outward('lowerLeft'), 40), 900, 1));
     assert.equal(paused, state, 'a sample while paused is dropped whole');
     assert.deepEqual(paused.trails, {});
 
@@ -1257,7 +1248,7 @@ describe('a paused run is frozen', () => {
 });
 
 describe('a hold open at the pause instant is settled by the early-release rule', () => {
-  const hold = note(0, { type: 'hold', lane: 0, timeMs: 1000, durationMs: 1000 });
+  const hold = note(0, { type: 'hold', lane: 'upperLeft', timeMs: 1000, durationMs: 1000 });
 
   function pressAndRunTo(timeMs: number): GameplayState {
     let state = playTo(session({ notes: [hold] }), 0);
@@ -1480,7 +1471,7 @@ describe('the diagnostics observations', () => {
   });
 
   test('a hold’s delta is its head’s press, not its tail’s resolve instant', () => {
-    const hold = note(0, { type: 'hold', lane: 0, timeMs: 1000, durationMs: 1200 });
+    const hold = note(0, { type: 'hold', lane: 'upperLeft', timeMs: 1000, durationMs: 1200 });
 
     // Pressed 10 ms late, contact kept to the tail.
     let state = playTo(session({ notes: [hold] }), 0);
@@ -1497,7 +1488,7 @@ describe('the diagnostics observations', () => {
   });
 
   test('a hold released early keeps the press’s delta, not the release’s', () => {
-    const hold = note(0, { type: 'hold', lane: 0, timeMs: 1000, durationMs: 1200 });
+    const hold = note(0, { type: 'hold', lane: 'upperLeft', timeMs: 1000, durationMs: 1200 });
 
     let state = playTo(session({ notes: [hold] }), 0);
     state = input(state, down(hold.target, hold.timeMs - 5, 1));
@@ -1646,10 +1637,10 @@ describe('lane changes — a swipe claims a charted change, a miss leaves the ch
 
   /** A note per lane at 1 s intervals, the last two in the lane the change adds. */
   const ROW_NOTES: NoteInstance[] = [
-    note(0, { timeMs: 1000, lane: 0 }),
-    note(1, { timeMs: 2000, lane: 1 }),
-    note(2, { timeMs: 12000, lane: 2 }),
-    note(3, { timeMs: 13000, lane: 2 }),
+    note(0, { timeMs: 1000, lane: 'upperLeft' }),
+    note(1, { timeMs: 2000, lane: 'upperRight' }),
+    note(2, { timeMs: 12000, lane: 'lowerLeft' }),
+    note(3, { timeMs: 13000, lane: 'lowerLeft' }),
   ];
 
   const rowsSession = () => session({ notes: ROW_NOTES, rowTimeline: TIMELINE });
@@ -1715,34 +1706,39 @@ describe('lane changes — a swipe claims a charted change, a miss leaves the ch
     let state = playTo(rowsSession(), 9800);
     state = sweep(state, -300, 9800);
 
-    // Notes 2 and 3 were authored in lane 2 — live once the change takes effect, so they stay there.
-    assert.equal(state.notes[2].geometry, LANES[2]);
-    assert.equal(state.notes[3].geometry, LANES[2]);
+    // Notes 2 and 3 were authored on `lowerLeft` — live once the change takes effect, so they stay
+    // there.
+    assert.equal(state.notes[2].geometry, laneById('lowerLeft'));
+    assert.equal(state.notes[3].geometry, laneById('lowerLeft'));
     // And the lane the player already had is untouched, which is the prefix property.
-    assert.equal(state.notes[0].geometry, LANES[0]);
-    assert.equal(state.notes[1].geometry, LANES[1]);
+    assert.equal(state.notes[0].geometry, laneById('upperLeft'));
+    assert.equal(state.notes[1].geometry, laneById('upperRight'));
   });
 
   test('a missed change folds the new lane’s notes onto the open lane on its own side', () => {
-    // No swipe at all: the player stays in two lanes, and the notes that would have used lane 2
-    // fold onto the only open lane on that side — the quote's example, end to end. The fold is
-    // geometric now (`lanes.ts#foldLane`), so the reason is the same-side rule rather than index
-    // arithmetic; with this live set the two happen to agree on lane 0.
+    // No swipe at all: the player stays in two lanes, and the notes that would have used
+    // `lowerLeft` fold onto the only open lane on that side — the quote's example, end to end. The
+    // fold is geometric (`lanes.ts#foldLane`), so the reason is the same-side rule rather than index
+    // arithmetic; with this live set the two happen to agree on `upperLeft`.
     const state = playTo(rowsSession(), 11000);
 
     assert.equal(rowCount(state), 2, 'a missed change is not a failure and does not move the count');
     assert.deepEqual(state.claimedRowChanges, [0]);
-    assert.equal(state.notes[2].geometry, LANES[0], 'the open lane on lane 2’s side is lane 0');
-    assert.equal(state.notes[3].geometry, LANES[0]);
+    assert.equal(
+      state.notes[2].geometry,
+      laneById('upperLeft'),
+      'the open lane on lowerLeft’s side is upperLeft',
+    );
+    assert.equal(state.notes[3].geometry, laneById('upperLeft'));
     // The authored lane is kept, so a judgement can still report what the chart asked for.
-    assert.equal(state.notes[2].lane, 2);
+    assert.equal(state.notes[2].lane, 'lowerLeft');
   });
 
   test('the fold is idempotent across repeated frames at the same instant', () => {
     // `advanceTo` is idempotent and returns the identical object; the fold must not disagree.
     const state = playTo(rowsSession(), 11000);
     assert.equal(playTo(state, 11000), state);
-    assert.equal(playTo(state, 11000).notes[2].geometry, LANES[0]);
+    assert.equal(playTo(state, 11000).notes[2].geometry, laneById('upperLeft'));
   });
 
   test('a swipe after the change claims nothing — the count has already taken effect', () => {
@@ -1816,7 +1812,7 @@ describe('lane changes — a swipe claims a charted change, a miss leaves the ch
      * note must win, because a slide up a lane is a note gesture and a row change is only what a
      * *spare* sample means.
      */
-    const atChange = note(0, { timeMs: 10000, lane: 0 });
+    const atChange = note(0, { timeMs: 10000, lane: 'upperLeft' });
     let state = playTo(session({ notes: [atChange], rowTimeline: TIMELINE }), 9930);
     // The sweep starts **on the note's target**, which is what makes it a gesture that could have
     // hit the note rather than one that merely shares an instant with it. It runs 9930 → 9990, so
@@ -1867,9 +1863,12 @@ describe('lane changes — a swipe claims a charted change, a miss leaves the ch
     claimed = playTo(claimed, 14000);
 
     assert.notEqual(JSON.stringify(missed.notes), JSON.stringify(claimed.notes));
-    // And specifically: only the lanes the change added differ.
+    // And specifically: only the notes authored on the lane the change adds differ. In v3 that is a
+    // named lane, `lowerLeft`, rather than "index ≥ 2".
     const moved = missed.notes.filter((resolved, index) => resolved.geometry !== claimed.notes[index].geometry);
-    for (const resolved of moved) assert.ok(resolved.lane >= 2, `note ${resolved.index} must not have moved`);
+    for (const resolved of moved) {
+      assert.equal(resolved.lane, 'lowerLeft', `note ${resolved.index} must not have moved`);
+    }
     assert.ok(moved.length > 0);
   });
 

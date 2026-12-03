@@ -76,7 +76,7 @@ function noteAt(index: number, type: NoteInstance['type'] = 'tap'): NoteInstance
   return {
     index,
     timeMs: 1000 * (index + 1),
-    lane: 2,
+    lane: 'lowerLeft',
     type,
     geometry: { from: { x: 0, y: 0 }, to: target, laneId: 'left' } as unknown as NoteInstance['geometry'],
     target,

@@ -30,7 +30,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, test } from 'node:test';
 
 import { DESIGN_CANVAS } from '@/design/canvas';
-import { LANES, PLAYFIELD_CENTRE, laneUnitOutward, type Lane, type LaneIndex, type Point } from '@/game/geometry';
+import { LANES, PLAYFIELD_CENTRE, laneById, laneUnitOutward, type Lane, type LaneId, type Point } from '@/game/geometry';
 import { claimNote, type PointerSample } from '@/game/judgement';
 import { JUDGEMENT_WINDOWS, hitRadiusPxFor } from '@/game/tuning';
 import type { NoteInstance } from '@/game/types';
@@ -66,12 +66,12 @@ const METRICS = computeStageRect(
 const SCALE = METRICS.scale;
 
 /** A `NoteInstance` shaped the way `song.ts` resolves one, for the targeting check. */
-function note(index: number, laneIndex: LaneIndex, timeMs: number): NoteInstance {
-  const geometry = LANES[laneIndex];
+function note(index: number, laneId: LaneId, timeMs: number): NoteInstance {
+  const geometry = laneById(laneId);
   return {
     index,
     timeMs,
-    lane: laneIndex,
+    lane: laneId,
     type: 'flick',
     geometry,
     target: { x: geometry.to.x, y: geometry.to.y },
@@ -315,7 +315,7 @@ describe('a simulated input sequence reaches judgement correctly', () => {
      */
     const window = JUDGEMENT_WINDOWS.expert;
     const hitTimeMs = 20000;
-    const notes: NoteInstance[] = [note(0, 0, hitTimeMs), note(1, 3, hitTimeMs)];
+    const notes: NoteInstance[] = [note(0, 'upperLeft', hitTimeMs), note(1, 'lowerRight', hitTimeMs)];
 
     const performanceNowMs = 10_000;
     const songTimeAt = (performanceMs: number) => hitTimeMs + (performanceMs - performanceNowMs);
