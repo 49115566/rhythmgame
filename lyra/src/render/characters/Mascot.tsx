@@ -39,12 +39,18 @@
  * percentage of a squashed box.
  *
  * The ink stays inside the box, and the margins are **measured from the paths above rather
- * than asserted**. At rest the ink runs x ≈ 70…296, y ≈ 40…509. Two motions change that:
- * the wave turns the raised arm about the shoulder at (162, 220), which carries the finger
- * tips to x ≈ 50 at the far end of its swing, and the sway turns the skirt about (206, 300),
- * which carries its hem to x ≈ 303. Add the bob's ±6 and the worst case is x 50…303 by
- * y 34…515 — inside the 384 × 530 box with 50 px of margin on the left, 81 on the right,
- * 34 above and 15 below.
+ * than asserted**. At rest the ink runs x ≈ 84…298, y ≈ 38…509. Two motions change that:
+ * the wave turns the raised arm about the shoulder at (162, 220), which carries the raised
+ * hand's own ink to x ≈ 38 at the far end of its swing (the thumbs-up's knuckles reach
+ * ≈ 125 on the other side), and the sway turns the skirt about (206, 300), which carries its
+ * hem to x ≈ 303. Add the bob's ±6 and the worst case is x 38…303 by y 32…515 — inside the
+ * 384 × 530 box with 38 px of margin on the left, 81 on the right, 32 above and 15 below.
+ *
+ * The hand used to be a 34 px circle at (98, 112) with two or three bare strokes on it, and
+ * its bounds moved by about 30 px in each direction when it was redrawn from `./hand` — so
+ * these numbers are re-derived from the new art rather than carried over. The left margin is
+ * the one that shrank, which is expected: the fist has to be wide to read at Results' 0.294,
+ * and the head leaves it nowhere to grow but away from the face.
  *
  * # The asymmetry is real, and is left for the device
  *
@@ -89,6 +95,13 @@ import { Group, Path, Circle, type Transforms3d } from '@shopify/react-native-sk
 import type { SongPalette } from '@/render/songPalette';
 import { characterColours } from './palette';
 import {
+  FOREARM_WIDTH,
+  HAND_OUTLINE_WIDTH,
+  raisedHand,
+  FOREARM_PATH,
+  HAND_SHOULDER,
+} from './hand';
+import {
   IDLE_PERIOD_MS,
   MASCOT_BOX,
   MASCOT_SEED,
@@ -119,7 +132,7 @@ const HAIR_PIVOT: Pivot = { x: 206, y: 196 };
 const SKIRT_PIVOT: Pivot = { x: 206, y: 300 };
 
 /** The raised arm's shoulder — the distant end of the arm, so the hand is what swings. */
-const SHOULDER_PIVOT: Pivot = { x: 162, y: 220 };
+const SHOULDER_PIVOT: Pivot = HAND_SHOULDER;
 
 /** Each eye's own centre: an eyelid closes *its* eye, so each one scales about itself. */
 const LEFT_EYE_PIVOT: Pivot = { x: 168, y: 140 };
@@ -165,10 +178,12 @@ const TORSO_PATH =
 /** Neck — skin, drawn under the torso so the collar covers its base. */
 const NECK_PATH = 'M 192 190 L 222 190 L 222 218 L 192 218 Z';
 
-/** The raised arm, stroked: shoulder to wrist, with the bend of a wave rather than a stick. */
-const RAISED_ARM_PATH = 'M 164 224 C 150 194 126 156 102 124';
-
-/** The arm at rest, stroked: shoulder to wrist, hanging and slightly forward. */
+/**
+ * The arm at rest, stroked: shoulder to wrist, hanging and slightly forward.
+ *
+ * The *raised* arm's path is `./hand`'s `FOREARM_PATH` — the raised arm and its hand are one
+ * unit, so they are drawn from one owner — while this one stays here with the body it hangs off.
+ */
 const RESTING_ARM_PATH = 'M 250 222 C 262 254 268 288 272 312';
 
 /** Skirt: waist to hem, flaring. Its own group, so it sways about the waist. */
@@ -198,7 +213,7 @@ export type MascotProps = {
    * Optional because Home before Song Select has no song to speak of.
    */
   songPalette?: SongPalette;
-  /** `idle` waves; `thumbs-up` holds the arm still and swaps the raised hand for a thumb. */
+  /** `idle` waves an open hand; `thumbs-up` holds the arm still and closes it into a fist. */
   pose?: CharacterPose;
   /**
    * The greyscale treatment for a preview that is not drawable yet (decision 7 names the
@@ -218,6 +233,14 @@ export function Mascot({ width, height, clock, songPalette, pose = 'idle', muted
    * no reason.
    */
   const accent = songPalette?.glow ?? colours.accent;
+
+  /*
+   * The raised hand's geometry, from `./hand`. Two poses are two *masses* — an open mitten and
+   * a closed fist — rather than one ball with a different digit on top, because at Results the
+   * whole hand is about 13 dp across and only a silhouette survives that. The module owns the
+   * numbers and `hand.test.ts` owns the shapes; this component only decides where to draw them.
+   */
+  const hand = raisedHand(pose);
 
   // The fit is static for a given allocation, so it is computed once per render rather than
   // per frame. `scale: 0` on a degenerate box draws nothing, which is the honest first frame.
@@ -278,43 +301,24 @@ export function Mascot({ width, height, clock, songPalette, pose = 'idle', muted
         <Group>
           <Path path={RESTING_ARM_PATH} style="stroke" strokeWidth={22} strokeCap="round" color={colours.skin} />
           <Circle cx={276} cy={326} r={16} color={colours.skin} />
+          {/* The same outline pass the raised hand gets, so the two hands are one drawing. */}
+          <Circle cx={276} cy={326} r={16} style="stroke" strokeWidth={HAND_OUTLINE_WIDTH} color={colours.outline} />
         </Group>
 
         <Group>
-          <Path path={RAISED_ARM_PATH} style="stroke" strokeWidth={22} strokeCap="round" color={colours.skin} />
-          <Circle cx={98} cy={112} r={17} color={colours.skin} />
-          {pose === 'thumbs-up' ? (
-            // The thumb: one short stroke off the top of the fist. Results is phase 7's; this
-            // is the whole of the pose difference on the arm, and it is why the parameter is
-            // implemented rather than accepted and ignored.
-            <Path
-              path="M 98 96 L 100 76"
-              style="stroke"
-              strokeWidth={11}
-              strokeCap="round"
-              color={colours.skin}
-            />
-          ) : (
-            // Three finger strokes, so the raised hand is a hand and not a ball. Static:
-            // the wave is the arm's rotation, and a hand that also opened and closed would
-            // be a second animation for one greeting.
-            <>
-              <Path
-                path="M 86 100 L 74 88"
-                style="stroke"
-                strokeWidth={8}
-                strokeCap="round"
-                color={colours.skin}
-              />
-              <Path
-                path="M 108 100 L 118 86"
-                style="stroke"
-                strokeWidth={8}
-                strokeCap="round"
-                color={colours.skin}
-              />
-            </>
-          )}
+          <Path path={FOREARM_PATH} style="stroke" strokeWidth={FOREARM_WIDTH} strokeCap="round" color={colours.skin} />
+          {/*
+            The hand itself: filled parts from `./hand`, each with the same 4 px outline the head,
+            hair, torso and skirt get. Without that pass every digit is flat skin on flat skin,
+            and at Results' 0.294 scale the parts anti-alias into one blob — which is half of why
+            the old thumbs-up read as the wrong gesture. `hand.test.ts` owns the shapes.
+          */}
+          {hand.silhouette.map((part, index) => (
+            <Group key={`${pose}-${index}`}>
+              <Path path={part.path} color={colours.skin} />
+              <Path path={part.path} style="stroke" strokeWidth={HAND_OUTLINE_WIDTH} color={colours.outline} />
+            </Group>
+          ))}
         </Group>
 
         <Group>
