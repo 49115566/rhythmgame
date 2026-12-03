@@ -41,6 +41,7 @@ import {
   isExpired,
   isWithinWindow,
   judgementFor,
+  laneChangeRelease,
   measureMotion,
   type ClaimOptions,
   type ClaimResult,
@@ -54,8 +55,10 @@ import {
   HIT_RADIUS_DESIGN_PX,
   BREAK_RADIUS_DESIGN_PX,
   JUDGEMENT_WINDOWS,
+  LANE_CHANGE_MAX_BACKTRACK_PX,
+  LANE_CHANGE_MIN_DURATION_MS,
+  LANE_CHANGE_MIN_SPEED_PX_PER_S,
   MISS_GRACE_MS,
-  SLIDE_MIN_DURATION_MS,
   hitRadiusPxFor,
   judgementWindowsFor,
   travelMsFor,
@@ -105,6 +108,40 @@ function note(options: NoteOptions = {}): NoteInstance {
     resolved.endTimeMs = resolved.timeMs + (options.durationMs ?? 1000);
   }
   return resolved;
+}
+
+/**
+ * A `laneChange` fixture whose **end target** is exposed alongside the note.
+ *
+ * `note({ type: 'laneChange', toLane })` already sets `endTimeMs`, but a release test needs the end
+ * lane's hit-target centre too, and the real geometry is where that comes from — a hand-written
+ * point would prove nothing about whether the end ring fits.
+ *
+ * The pairs used are legal same-side ones (`upperLeft → lowerLeft`, `upperLeft → left`,
+ * `lowerLeft → left`), never a pair the validator would reject for crossing the centre (§4.3): a
+ * fixture the chart format refuses makes a weak test of a rule the format guards.
+ */
+function laneChangeNote(
+  from: LaneId,
+  to: LaneId,
+  options: { timeMs?: number; durationMs?: number; index?: number } = {},
+): { note: NoteInstance; endTarget: Point } {
+  const timeMs = options.timeMs ?? 1000;
+  const resolved = note({
+    type: 'laneChange',
+    lane: from,
+    toLane: to,
+    timeMs,
+    durationMs: options.durationMs ?? 1000,
+    index: options.index,
+  });
+  return { note: resolved, endTarget: hitTargetCentre(laneById(to)) };
+}
+
+/** The chord of a lane change as a unit vector, from the start target to the end target. */
+function chord(startTarget: Point, endTarget: Point): Point {
+  const length = Math.hypot(endTarget.x - startTarget.x, endTarget.y - startTarget.y);
+  return { x: (endTarget.x - startTarget.x) / length, y: (endTarget.y - startTarget.y) / length };
 }
 
 /** A pointer sample at a point, in the design px the geometry uses. */
@@ -662,13 +699,15 @@ describe('slide needs sustained movement along the lane — retired with schema 
    * **deleted that branch**: schema v3 has no `slide` type and no `slideDir`, so there is no
    * direction for the rule to be right or wrong about.
    *
-   * A `laneChange` is not the same gesture. It has two endpoints (`lane`, `toLane`) and a
-   * `durationMs`, so its complete judgement is a head **and** a release against the arrival lane —
-   * and that is phase 3's (`judgement.ts` judges a laneChange like a tap for now; see the comment in
-   * `typeRuleRejection`). Restating these five as laneChange tests would assert a rule nobody wrote.
+   * A `laneChange` is not the same gesture, so these five are still not resurrected here — but the
+   * travel rule they pinned *did* survive, renamed: it is now `laneChangeRelease`'s third test, on
+   * the arc's own chord axis, and `a lane change needs real travel` below restates what still
+   * holds. What does not carry over is the *direction*: a slide swept along its lane, while a lane
+   * change sweeps from one lane's target to another's, so the axis is the chord rather than
+   * `±laneUnitOutward`.
    *
    * `measureMotion` itself survives and still has its own suite below — the flick uses it, and so
-   * will phase 3.
+   * does the lane-change release.
    */
 });
 
@@ -681,6 +720,307 @@ describe('holds need a press', () => {
     const moved = claimNote([hold], sample(hold.target, 1000, 'move'), undefined, NO_BREAK_SECTION);
     assert.equal(moved.claimed, undefined);
     assert.equal(rejectionFor(moved), 'needs-press');
+  });
+});
+
+describe('a lane change needs a press', () => {
+  test('a down claims a lane change; a move on the start target does not', () => {
+    // The hold's rule, for the hold's reason: a `move` that happens to cross the start target must
+    // not open an arc. The press itself earns no judgement — it only opens the note (§5).
+    const { note: arc } = laneChangeNote('upperLeft', 'lowerLeft');
+    assert.ok(
+      claimNote([arc], sample(arc.target, 1000, 'down'), undefined, NO_BREAK_SECTION).claimed,
+    );
+
+    const moved = claimNote([arc], sample(arc.target, 1000, 'move'), undefined, NO_BREAK_SECTION);
+    assert.equal(moved.claimed, undefined, 'a move must not open a lane change');
+    assert.equal(rejectionFor(moved), 'needs-press');
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* The lane change's release                                                  */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * A release fixture's arc: `upperLeft → lowerLeft`, head 1000, end `1000 + durationMs`.
+ *
+ * That pair is chosen for its chord. Both targets share an x, so the chord is exactly `(0, 1)` and a
+ * fixture placed `n` design px along it has *exactly* `n` px of forward travel — which is what makes
+ * "exactly at the threshold" mean something in binary floating point. It is also a legal arc: both
+ * lanes are on the left side, so the validator would author it (§4.3).
+ */
+function arcFixture(durationMs = 1000): {
+  arc: NoteInstance;
+  endTarget: Point;
+  end: number;
+  direction: Point;
+} {
+  const { note: arc, endTarget } = laneChangeNote('upperLeft', 'lowerLeft', {
+    timeMs: 1000,
+    durationMs,
+  });
+  const path = chord(arc.target, endTarget);
+  assert.deepEqual(path, { x: 0, y: 1 }, 'the fixture arc’s chord is exactly downward');
+  return { arc, endTarget, end: arc.endTimeMs as number, direction: path };
+}
+
+/** The release sample of a trail: the last sample, which the reducer appends before dispatching. */
+function releaseOf(trail: PointerTrail): PointerSample {
+  return trail.samples[trail.samples.length - 1];
+}
+
+/** A trail with a release sample appended — the shape the reducer hands to a release judgement. */
+function withRelease(trail: PointerTrail, point: Point, timeMs: number): PointerTrail {
+  return appendPointerSample(trail, sample(point, timeMs, 'up', trail.pointerId), GESTURE_TRAIL_MS);
+}
+
+/**
+ * A trail whose samples sit `positions` design px from `origin` along `direction`, one every
+ * `stepMs` — the shape a real drag has when the test needs each sample's position stated rather than
+ * interpolated.
+ */
+function chordTrail(
+  origin: Point,
+  direction: Point,
+  positions: readonly number[],
+  startMs: number,
+  stepMs = 10,
+): PointerTrail {
+  let trail: PointerTrail = { pointerId: 1, samples: [] };
+  positions.forEach((position, index) => {
+    const phase = index === 0 ? 'down' : index === positions.length - 1 ? 'up' : 'move';
+    const point = offset(origin, direction, position);
+    trail = appendPointerSample(trail, sample(point, startMs + index * stepMs, phase), GESTURE_TRAIL_MS);
+  });
+  return trail;
+}
+
+describe('a lane change is judged at its release, against the authored end', () => {
+  test('an early release inside the Bad window is graded by the release delta, not the head', () => {
+    // 155 ms early: inside Expert's 160 ms Bad window, and 845 ms from the head.
+    const { arc, endTarget, end } = arcFixture();
+    const release = end - 155;
+    const trail = withRelease(straightTrail(arc.target, endTarget, release, 800), endTarget, release);
+
+    // The two deltas, side by side — this pair is what proves the tier came from the end.
+    assert.equal(judgementFor(end, release, EXPERT), 'bad');
+    assert.equal(judgementFor(arc.timeMs, release, EXPERT), 'miss', 'the head delta is a miss');
+
+    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
+    assert.equal(result.judgement, 'bad', 'an early release is Bad, not Perfect');
+    assert.equal(result.performed, true, 'a sloppy but in-window release still moves the lane');
+    assert.equal(result.rejection, undefined);
+  });
+
+  test('a release outside the Bad window is a Miss and performs nothing', () => {
+    const { arc, endTarget, end } = arcFixture();
+    const release = end + 161;
+    const trail = withRelease(straightTrail(arc.target, endTarget, release, 800), endTarget, release);
+    assert.equal(judgementFor(end, release, EXPERT), 'miss');
+
+    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
+    assert.equal(result.judgement, 'miss');
+    assert.equal(result.performed, false, 'the lane must not move');
+    assert.equal(result.rejection, 'outside-window');
+  });
+
+  test('a release inside the window but off the end ring does not perform the arc', () => {
+    const { arc, endTarget, end, direction } = arcFixture();
+    // One design px outside the ring the renderer draws for the end lane's target.
+    const short = offset(endTarget, direction, -(HIT_RADIUS_DESIGN_PX + 1));
+    assert.ok(Math.hypot(short.x - endTarget.x, short.y - endTarget.y) > HIT_RADIUS_DESIGN_PX);
+    const trail = withRelease(straightTrail(arc.target, short, end, 800), short, end);
+
+    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
+    assert.equal(result.judgement, 'miss');
+    assert.equal(result.performed, false);
+    assert.equal(result.rejection, 'end-ring-missed');
+  });
+
+  test('the three rejections are ordered: window, then ring, then travel', () => {
+    // Outside the window *and* far off the end ring: the timing failure is the one reported, because
+    // it is the cheaper test and the more fundamental one. The order is pinned because the
+    // diagnostics overlay counts these three separately, so a silent swap would move three counters
+    // at once.
+    const { arc, endTarget, end, direction } = arcFixture();
+    const release = end + 200;
+    const far = offset(endTarget, direction, -(HIT_RADIUS_DESIGN_PX + 200));
+    const trail = withRelease(straightTrail(arc.target, far, release, 800), far, release);
+
+    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
+    assert.equal(result.rejection, 'outside-window');
+    assert.equal(result.performed, false);
+  });
+});
+
+describe('a lane change needs real travel', () => {
+  test('a press and release in one place does not perform the arc', () => {
+    // The exit bar's "press-with-no-travel failing": a finger that lands and lifts without going
+    // anywhere. On the end ring — so only the travel test is wrong — that is `no-travel`; on the
+    // start target it fails the ring first, and the precedence above reports that instead.
+    const { arc, endTarget, end } = arcFixture();
+
+    let jitter = appendPointerSample(undefined, sample(endTarget, end - 20, 'down'), GESTURE_TRAIL_MS);
+    jitter = appendPointerSample(jitter, sample(endTarget, end, 'up'), GESTURE_TRAIL_MS);
+    const still = laneChangeRelease(arc, releaseOf(jitter), jitter, endTarget, { windows: EXPERT });
+    assert.equal(still.judgement, 'miss');
+    assert.equal(still.performed, false);
+    assert.equal(still.rejection, 'no-travel');
+
+    let atStart = appendPointerSample(undefined, sample(arc.target, end - 20, 'down'), GESTURE_TRAIL_MS);
+    atStart = appendPointerSample(atStart, sample(arc.target, end, 'up'), GESTURE_TRAIL_MS);
+    const neverMoved = laneChangeRelease(arc, releaseOf(atStart), atStart, endTarget, { windows: EXPERT });
+    assert.equal(neverMoved.performed, false);
+    assert.equal(neverMoved.rejection, 'end-ring-missed');
+  });
+
+  test('all three thresholds accept exactly at their boundary', () => {
+    const { arc, endTarget, end, direction } = arcFixture();
+    // 15 design px over exactly 60 ms, sampled in 2.5 px steps: 250 px/s and 60 ms, both exact in
+    // binary on this arc's (0, 1) chord. One fixture, two of the three thresholds, and the release
+    // lands dead on the end target dead on the authored end.
+    const start = offset(endTarget, direction, -15);
+    const positions = [0, 2.5, 5, 7.5, 10, 12.5, 15];
+    const trail = chordTrail(start, direction, positions, end - 60);
+
+    const motion = measureMotion(trail, direction, GESTURE_SAMPLE_WINDOW_MS);
+    assert.equal(motion.durationMs, 60);
+    assert.equal(motion.netForward, 15);
+    assert.equal(motion.maxBacktrack, 0);
+    assert.equal(motion.forwardSpeed, LANE_CHANGE_MIN_SPEED_PX_PER_S);
+
+    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
+    assert.equal(result.performed, true, 'exactly at every threshold must perform');
+    assert.equal(result.judgement, 'perfect');
+    assert.equal(result.rejection, undefined);
+  });
+
+  test('one millisecond short of the speed threshold fails on speed alone', () => {
+    const { arc, endTarget, end, direction } = arcFixture();
+    // The same 15 px over 61 ms: 245.9 px/s, inside the duration and backtrack rules.
+    const start = offset(endTarget, direction, -15);
+    const trail = withRelease(straightTrail(start, endTarget, end, 61), endTarget, end);
+
+    const motion = measureMotion(trail, direction, GESTURE_SAMPLE_WINDOW_MS);
+    assert.equal(motion.durationMs, 61);
+    assert.ok(motion.forwardSpeed < LANE_CHANGE_MIN_SPEED_PX_PER_S, `speed ${motion.forwardSpeed}`);
+    assert.ok(motion.durationMs >= LANE_CHANGE_MIN_DURATION_MS);
+    assert.equal(motion.maxBacktrack, 0);
+
+    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
+    assert.equal(result.rejection, 'no-travel');
+    assert.equal(result.performed, false);
+  });
+
+  test('ten milliseconds short of the duration threshold fails on duration alone', () => {
+    const { arc, endTarget, end, direction } = arcFixture();
+    // The same 15 px over 50 ms: 300 px/s, so only the duration is short of its threshold.
+    const start = offset(endTarget, direction, -15);
+    const trail = withRelease(straightTrail(start, endTarget, end, 50), endTarget, end);
+
+    const motion = measureMotion(trail, direction, GESTURE_SAMPLE_WINDOW_MS);
+    assert.equal(motion.durationMs, 50);
+    assert.ok(motion.forwardSpeed >= LANE_CHANGE_MIN_SPEED_PX_PER_S, `speed ${motion.forwardSpeed}`);
+
+    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
+    assert.equal(result.rejection, 'no-travel');
+    assert.equal(result.performed, false);
+  });
+
+  test('exactly the backtrack tolerance still performs the arc', () => {
+    const { arc, endTarget, end, direction } = arcFixture();
+    // A fast forward drag with one 6 px back-step in it: a shaky thumb, not a jitter.
+    const start = offset(endTarget, direction, -15);
+    const positions = [0, 9, 3, 9, 12, 15, 15];
+    const trail = chordTrail(start, direction, positions, end - 60);
+
+    const motion = measureMotion(trail, direction, GESTURE_SAMPLE_WINDOW_MS);
+    assert.equal(motion.maxBacktrack, LANE_CHANGE_MAX_BACKTRACK_PX);
+    assert.equal(motion.forwardSpeed, LANE_CHANGE_MIN_SPEED_PX_PER_S);
+
+    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
+    assert.equal(result.performed, true);
+    assert.equal(result.judgement, 'perfect');
+  });
+
+  test('two pixels more backtrack than the tolerance does not perform the arc', () => {
+    const { arc, endTarget, end, direction } = arcFixture();
+    const start = offset(endTarget, direction, -15);
+    const positions = [0, 9, 1, 9, 12, 15, 15];
+    const trail = chordTrail(start, direction, positions, end - 60);
+
+    const motion = measureMotion(trail, direction, GESTURE_SAMPLE_WINDOW_MS);
+    assert.equal(motion.maxBacktrack, LANE_CHANGE_MAX_BACKTRACK_PX + 2);
+    assert.equal(motion.forwardSpeed, LANE_CHANGE_MIN_SPEED_PX_PER_S);
+    assert.equal(motion.durationMs, 60);
+
+    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
+    assert.equal(result.rejection, 'no-travel');
+    assert.equal(result.performed, false);
+  });
+
+  test('a drag the wrong way along the chord is not travel toward the end lane', () => {
+    // The whole movement is *backwards* along the chord — 15 px in 60 ms — ending inside the end
+    // ring only because it started 79 px past it. This is the fixture that pins the axis's sign: with
+    // the chord reversed it would read +250 px/s with 15 px of net forward travel and perform the arc.
+    const { arc, endTarget, end, direction } = arcFixture();
+    const start = offset(endTarget, direction, 79);
+    const positions = [0, -2.5, -5, -7.5, -10, -12.5, -15];
+    const trail = chordTrail(start, direction, positions, end - 60);
+
+    const motion = measureMotion(trail, direction, GESTURE_SAMPLE_WINDOW_MS);
+    assert.equal(motion.netForward, -15);
+    assert.ok(motion.forwardSpeed < 0, `speed ${motion.forwardSpeed}`);
+    assert.equal(motion.maxBacktrack, 2.5);
+
+    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
+    assert.equal(result.judgement, 'miss');
+    assert.equal(result.performed, false);
+    assert.equal(result.rejection, 'no-travel');
+  });
+
+  test('a missing trail is a failure rather than a pass', () => {
+    const { arc, endTarget, end } = arcFixture();
+    const result = laneChangeRelease(arc, sample(endTarget, end, 'up'), undefined, endTarget, {
+      windows: EXPERT,
+    });
+    assert.equal(result.performed, false);
+    assert.equal(result.rejection, 'no-travel');
+  });
+
+  test('a degenerate chord reports no travel rather than a NaN speed', () => {
+    // Start and end targets coincide — a fixture `laneChangeKind` refuses (`lane === toLane`, so a
+    // validated chart cannot produce it), but one a hand-built note can. There is no axis to measure
+    // along, so the arc cannot have shown travel however far the finger moved.
+    const { note: arc, endTarget } = laneChangeNote('upperLeft', 'upperLeft');
+    const end = arc.endTimeMs as number;
+    const trail = withRelease(
+      straightTrail(offset(endTarget, { x: 0, y: 1 }, -100), endTarget, end, 200),
+      endTarget,
+      end,
+    );
+
+    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
+    assert.equal(result.performed, false);
+    assert.equal(result.rejection, 'no-travel');
+    assert.equal(result.judgement, 'miss');
+  });
+});
+
+describe('a lane change without an authored end cannot be judged', () => {
+  test('a lane change missing its endTimeMs throws rather than grading against the head', () => {
+    const { note: arc, endTarget } = laneChangeNote('upperLeft', 'lowerLeft');
+    const withoutEnd: NoteInstance = { ...arc };
+    delete withoutEnd.endTimeMs;
+
+    assert.throws(
+      () =>
+        laneChangeRelease(withoutEnd, sample(endTarget, 2000, 'up'), undefined, endTarget, {
+          windows: EXPERT,
+        }),
+      /endTimeMs/,
+    );
   });
 });
 
@@ -819,7 +1159,7 @@ describe('pointer trails', () => {
 
   test('the retention window outlasts the longest gesture it must prove', () => {
     assert.ok(GESTURE_TRAIL_MS >= GESTURE_SAMPLE_WINDOW_MS);
-    assert.ok(GESTURE_TRAIL_MS >= SLIDE_MIN_DURATION_MS);
+    assert.ok(GESTURE_TRAIL_MS >= LANE_CHANGE_MIN_DURATION_MS);
   });
 
   test('two pointers keep separate trails', () => {

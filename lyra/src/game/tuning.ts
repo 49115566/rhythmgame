@@ -199,25 +199,34 @@ export function hitRadiusPxFor(type: NoteType): number {
 export const FLICK_MIN_SPEED_PX_PER_S = 900;
 
 /**
- * `Tuning choice:` how fast a slide's along-lane movement must be, and for how long
- * it must be sustained, for the slide to count.
+ * `Tuning choice:` how fast a lane change's drag must run and for how long it must be
+ * sustained, for the drag to count as **real travel**.
  *
- * Slower than a flick because a slide is a sweep, not a snap; sustained because a
- * single move sample is not a sweep. Both are well under what a thumb does when it
- * means it (a relaxed swipe is 1000–2000 px/s on the design canvas).
+ * Measured along the arc's **chord**: the unit vector from the start lane's hit target to
+ * the end lane's (`judgement.ts#chordAxis`), because a lane change travels across the
+ * playfield rather than down a lane — neither `laneUnitOutward` nor a flick's inward axis
+ * describes it. Chasing the drawn curve is deliberately *not* required (§4.2: "endpoints
+ * plus real travel is the rule"), so the chord is the whole test.
+ *
+ * Slower than a flick because a lane change is a sweep, not a snap; sustained because a
+ * single move sample is not a sweep. Both are well under what a thumb does when it means
+ * it (a relaxed swipe is 1000–2000 px/s on the design canvas).
+ *
+ * These are the retired slide's numbers, renamed and unchanged in value (§4.2 asks for
+ * exactly that): the gesture they measure is new, the feel they were sized for is not.
  */
-export const SLIDE_MIN_SPEED_PX_PER_S = 250;
-export const SLIDE_MIN_DURATION_MS = 60;
+export const LANE_CHANGE_MIN_SPEED_PX_PER_S = 250;
+export const LANE_CHANGE_MIN_DURATION_MS = 60;
 
 /**
- * `Tuning choice:` how far a slide may move *backwards* along its lane between two
- * samples and still count as a sweep.
+ * `Tuning choice:` how far a lane-change drag may move *backwards* along its chord between
+ * two samples and still count as real travel.
  *
- * Exists so a shaky sweep is accepted while a jitter — a finger oscillating in place
- * — is not: jitter cancels its own net movement, so it fails the speed test above, and
- * this tolerance stops a single noisy sample from failing a real sweep.
+ * Exists so a shaky drag is accepted while a jitter — a finger oscillating in place — is
+ * not: jitter cancels its own net movement, so it fails the speed test above, and this
+ * tolerance stops a single noisy sample from failing a real drag.
  */
-export const SLIDE_MAX_BACKTRACK_PX = 6;
+export const LANE_CHANGE_MAX_BACKTRACK_PX = 6;
 
 /**
  * `Tuning choice:` how far back a *speed* is measured, in ms.
@@ -235,8 +244,8 @@ export const GESTURE_SAMPLE_WINDOW_MS = 120;
  *
  * Plumbing rather than feel, but it lives here because it must satisfy two of the
  * values above: at least `GESTURE_SAMPLE_WINDOW_MS` (or a speed has no samples to
- * measure over) and well over `SLIDE_MIN_DURATION_MS` (or a sweep cannot be shown to
- * be sustained). 250 ms is roughly four times the longest of those.
+ * measure over) and well over `LANE_CHANGE_MIN_DURATION_MS` (or a lane-change drag cannot
+ * be shown to be sustained). 250 ms is roughly four times the longest of those.
  */
 export const GESTURE_TRAIL_MS = 250;
 
