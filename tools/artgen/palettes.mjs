@@ -102,7 +102,7 @@ export const NOTE_SKINS = Object.freeze({
     unlocked: true,
     tap: Object.freeze({ ring: '#ff3b52', inner: '#fff6f9', core: '#ff3b52' }),
     flick: Object.freeze({ ring: '#2fe0d2', inner: '#fff6f9', arrow: '#fff6f9' }),
-    slide: Object.freeze({ chevron: '#ffc23d', terminal: '#ffc23d' }),
+    laneChange: Object.freeze({ chevron: '#ffc23d', terminal: '#ffc23d' }),
     hold: Object.freeze({ body: '#a66bff', cap: '#fff6f9', shade: '#7a45c8' }),
     break: Object.freeze({
       outline: '#f2f0f7',
@@ -123,7 +123,7 @@ export const NOTE_SKINS = Object.freeze({
     // `atlas.mjs`.
     tap: Object.freeze({ ring: '#ffd23f', inner: '#2f6bff', core: '#ffd23f' }),
     flick: Object.freeze({ ring: '#e8253a', inner: '#ffd23f', arrow: '#ffd23f' }),
-    slide: Object.freeze({ chevron: '#2f6bff', terminal: '#e8253a' }),
+    laneChange: Object.freeze({ chevron: '#2f6bff', terminal: '#e8253a' }),
     hold: Object.freeze({ body: '#e8253a', cap: '#ffd23f', shade: '#b0182c' }),
     break: Object.freeze({
       outline: '#f4f6ff',
@@ -160,7 +160,7 @@ export const NOTE_SKINS = Object.freeze({
     // chroma, which is what reads as "pastel" against a near-black playfield.
     tap: Object.freeze({ ring: '#7fe3d4', inner: '#e8fbf6', core: '#4fc9b8' }),
     flick: Object.freeze({ ring: '#a3e07a', inner: '#eefbe2', arrow: '#eefbe2' }),
-    slide: Object.freeze({ chevron: '#f79ac8', terminal: '#e56ba8' }),
+    laneChange: Object.freeze({ chevron: '#f79ac8', terminal: '#e56ba8' }),
     hold: Object.freeze({ body: '#7fd6e0', cap: '#f2fdff', shade: '#4fb6c4' }),
     break: Object.freeze({
       outline: '#fdf4fa',
@@ -178,7 +178,7 @@ export const NOTE_SKINS = Object.freeze({
     // palm green, so the skin reads at speed on a small screen where a low-chroma skin would not.
     tap: Object.freeze({ ring: '#b45cff', inner: '#e9d4ff', core: '#8b2be0' }),
     flick: Object.freeze({ ring: '#ffc23d', inner: '#e08a1e', arrow: '#e08a1e' }),
-    slide: Object.freeze({ chevron: '#2fe0d2', terminal: '#0fb8a8' }),
+    laneChange: Object.freeze({ chevron: '#2fe0d2', terminal: '#0fb8a8' }),
     hold: Object.freeze({ body: '#3ddc84', cap: '#f0fff4', shade: '#1f9e58' }),
     break: Object.freeze({
       outline: '#f2fff0',
@@ -196,7 +196,7 @@ export const NOTE_SKINS = Object.freeze({
 export const NOTE_SKIN_ORDER = Object.freeze(['default', 'primary', 'pastel', 'tropical']);
 
 // The five note types, in the legend's own order, which is also the atlas's column order.
-export const NOTE_TYPES = Object.freeze(['tap', 'flick', 'slide', 'hold', 'break']);
+export const NOTE_TYPES = Object.freeze(['tap', 'flick', 'laneChange', 'hold', 'break']);
 
 // ---------------------------------------------------------------------------
 // Menu washes

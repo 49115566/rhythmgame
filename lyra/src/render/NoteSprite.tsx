@@ -161,7 +161,7 @@ export function NoteSprite({ note, image, songTime, travelMs, skin }: NoteSprite
    * A break has no lane; its art is a star, so any angle draws the same silhouette and 0 is
    * the honest one.
    */
-  const rotationRad = isBreak ? 0 : spriteRotationRad(note.type, laneAngleDeg(note.geometry), note.slideDir);
+  const rotationRad = isBreak ? 0 : spriteRotationRad(note.type, laneAngleDeg(note.geometry));
 
   const hold = note.type === 'hold' ? holdBodyFor(note, travelMs, frame) : null;
 

@@ -709,23 +709,34 @@ function GameSession({
       breakSection: song.meta.breakSection,
       countdownEndMs: song.countdownWindow.endMs,
       /*
-       * Schema v2's row timeline, shifted by the **resolved** offset — `song.offsetMs`, which is
-       * `chart.offsetMs + playerOffsetMs` as `song.ts` summed it. The same shifted timeline the
-       * resolver folded `song.notes` with, so the run's first fold reproduces the notes the
-       * resolver produced rather than shifting them again.
+       * The run's row timeline: **one entry, at the resolved offset** — the same one-entry timeline
+       * `session.start` opens every run in, so this phase does not change how a run folds.
        *
-       * Reading `song.chart.offsetMs` here would be the phase-6 plan's risk 6: the notes would
-       * move with the player's Offset setting and the rows would not. It typechecks and every
-       * existing test passes, because all sixteen committed charts ship `offsetMs: 0` — so this
-       * one word is the whole fix and nothing but a device run would catch it regressing.
+       * Schema v3's header has no per-time entries to copy: `chart.lanes` is the opening set and
+       * nothing more (`ChartHeader`), so the whole timeline is that set. `count` is therefore the
+       * set's size, which reproduces today's number exactly for every four-, five- and six-lane
+       * chart.
+       *
+       * **It is lossy for a two- or three-lane opening set that is not a prefix of `LANE_ORDER`**,
+       * because `session.ts` still records its history as counts and `laneSetForCount` maps a count
+       * onto `LANE_ORDER.slice(0, count)`. No chart can be such a set yet — the sixteen committed
+       * ones are schema v2 and carry no `lanes` header at all — and phase 3 replaces the count with
+       * a `LaneSet` when the session resolves against the lane model. Recorded rather than fixed
+       * here: a stopgap that invented a set-shaped timeline would be phase 3's rewiring arriving a
+       * phase early.
+       *
+       * The offset is `song.offsetMs`, the **resolved** total (`chart.offsetMs + playerOffsetMs` as
+       * `song.ts` summed it) — the same shift the notes got, so the run's first fold reproduces the
+       * notes the resolver produced rather than shifting them again. Reading `song.chart.offsetMs`
+       * here would be the phase-6 plan's risk 6: the notes would move with the player's Offset
+       * setting and the rows would not. It typechecks and every existing test passes, because all
+       * sixteen committed charts ship `offsetMs: 0` — so this one word is the whole fix and nothing
+       * but a device run would catch it regressing.
        *
        * `lanes` and `centre` are the device layout's, not the reference one: a fold re-derives
        * `target` from a lane, and the judge tests a touch against it.
        */
-      rowTimeline: song.chart.rows.map(change => ({
-        timeMs: change.timeMs + song.offsetMs,
-        count: change.count,
-      })),
+      rowTimeline: [{ timeMs: song.offsetMs, count: song.chart.lanes.length }],
       lanes: layout.lanes,
       centre: layout.centre,
     }),

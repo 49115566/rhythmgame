@@ -108,7 +108,7 @@ export type HapticCue = (typeof HAPTIC_CUES)[number];
  * type without widening this list means the new type silently gets `tapHit`; narrowing it here means
  * a type that can be hit and cannot buzz.
  */
-export const HAPTIC_NOTE_TYPES = Object.freeze(['tap', 'flick', 'slide', 'hold', 'break'] as const);
+export const HAPTIC_NOTE_TYPES = Object.freeze(['tap', 'flick', 'laneChange', 'hold', 'break'] as const);
 
 /** One note type, as this module names it. Structurally `@/assets/types#NoteType`. */
 export type HapticNoteType = (typeof HAPTIC_NOTE_TYPES)[number];
@@ -140,9 +140,10 @@ export type HapticJudgement = (typeof HAPTIC_JUDGEMENTS)[number];
  * - `miss` and `bad` → `null`, checked before the type so an unhit break is silent;
  * - `flick` → `flickTick` (the description's "selection tick on flick");
  * - `break` → `breakImpact` (its "medium impact on break");
- * - everything else → `tapHit` — `tap`, `slide` and `hold` all confirm with the light impact, which
- *   is the description's single "light impact per tap hit" applied to every contact that is not one
- *   of the two special cases.
+ * - everything else → `tapHit` — `tap`, `laneChange` and `hold` all confirm with the light impact,
+ *   which is the description's single "light impact per tap hit" applied to every contact that is
+ *   not one of the two special cases. A lane change's *release* is phase 3's to judge, so it earns
+ *   no second cue here; the fallthrough is what it gets until then.
  *
  * `null` rather than a `tapHit` fallback for the two silent judgements: a caller that must branch on
  * the miss is a caller that cannot forget to, and milestone 6's `shouldFireHaptic(cue !== null)`

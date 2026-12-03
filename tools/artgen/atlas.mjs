@@ -471,32 +471,38 @@ function tropicalBreak(p, id) {
 
 // Which silhouette function draws which note, per skin. A missing entry is a build error
 // naming the pair, not a blank cell discovered by measurement.
+//
+// The `laneChange` entry still draws the slide's chevron chain in schema v3: the format renamed
+// the third column (§6, "replaced in place … so no atlas geometry moves") and phase 4 replaces the
+// *drawing* with the arc. So the pixels here are deliberately the old slide's, and the function
+// names keep the old word for the same reason — renaming them would be four lines of diff with no
+// pixel change, and phase 4 rewrites the bodies.
 const SILHOUETTES = Object.freeze({
   default: Object.freeze({
     tap: defaultTap,
     flick: defaultFlick,
-    slide: defaultSlide,
+    laneChange: defaultSlide,
     hold: defaultHold,
     break: defaultBreak,
   }),
   primary: Object.freeze({
     tap: primaryTap,
     flick: primaryFlick,
-    slide: primarySlide,
+    laneChange: primarySlide,
     hold: primaryHold,
     break: primaryBreak,
   }),
   pastel: Object.freeze({
     tap: pastelTap,
     flick: pastelFlick,
-    slide: pastelSlide,
+    laneChange: pastelSlide,
     hold: pastelHold,
     break: pastelBreak,
   }),
   tropical: Object.freeze({
     tap: tropicalTap,
     flick: tropicalFlick,
-    slide: tropicalSlide,
+    laneChange: tropicalSlide,
     hold: tropicalHold,
     break: tropicalBreak,
   }),

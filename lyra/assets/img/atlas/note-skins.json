@@ -30,7 +30,7 @@
           "anchorY": 90,
           "anchorOrigin": "frame-centre"
         },
-        "slide": {
+        "laneChange": {
           "x": 600,
           "y": 27,
           "w": 80,
@@ -89,7 +89,7 @@
           "anchorY": 74,
           "anchorOrigin": "frame-centre"
         },
-        "slide": {
+        "laneChange": {
           "x": 538,
           "y": 344,
           "w": 214,
@@ -148,7 +148,7 @@
           "anchorY": 68,
           "anchorOrigin": "frame-centre"
         },
-        "slide": {
+        "laneChange": {
           "x": 617,
           "y": 547,
           "w": 46,
@@ -207,7 +207,7 @@
           "anchorY": 74,
           "anchorOrigin": "frame-centre"
         },
-        "slide": {
+        "laneChange": {
           "x": 512,
           "y": 799,
           "w": 225,

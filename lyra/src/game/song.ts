@@ -72,7 +72,13 @@
 
 import type { SongMeta } from '@/assets/types';
 import { REFERENCE_LAYOUT, type GameplayLayout } from '@/game/geometry';
-import { laneSetHistoryOf, notesForLaneHistory, type RelaneableNote } from '@/game/lanes';
+import {
+  laneSetHistoryOf,
+  laneSetOf,
+  notesForLaneHistory,
+  type LaneSetChange,
+  type RelaneableNote,
+} from '@/game/lanes';
 import type { Chart, DifficultyId, NoteInstance, RowChange, SongId } from '@/game/types';
 
 /**
@@ -253,54 +259,80 @@ export function resolveSong({
       );
     }
 
+    /*
+     * Both of schema v3's gestures with a length derive `endTimeMs` here: a `hold` lasts, and a
+     * `laneChange` arcs for a stated duration. One branch rather than two, because the rule is
+     * literally the same rule — `durationMs` means "how long this gesture lasts" in both cases
+     * (`types.ts#ChartNote`) — and a second copy would be a second chance to forget the song-end
+     * guard. The messages name the type so a failure says which gesture was at fault.
+     */
+    const hasDuration = note.type === 'hold' || note.type === 'laneChange';
     let endTimeMs: number | undefined;
-    if (note.type === 'hold') {
-      // `parseChart` guarantees a hold carries `durationMs`; the `?? 0` is for the type
-      // checker, and the guard below is what catches a hand-built chart that skipped the
-      // validator rather than letting a zero-length hold through silently.
+    if (hasDuration) {
+      // `parseChart` guarantees a note with a duration carries `durationMs`; the `?? 0` is for
+      // the type checker, and the guard below is what catches a hand-built chart that skipped the
+      // validator rather than letting a zero-length gesture through silently.
       const durationMs = note.durationMs ?? 0;
       if (!(durationMs > 0)) {
-        fail(`note ${index} is a hold with no duration; a hold must last longer than 0 ms`);
+        fail(`note ${index} is a ${note.type} with no duration; a ${note.type} must last longer than 0 ms`);
       }
       endTimeMs = timeMs + durationMs;
       if (endTimeMs > lengthMs) {
         fail(
-          `note ${index} is a hold ending at ${endTimeMs} ms after the chart offset ${chart.offsetMs} ms ` +
-            `plus the player offset ${playerOffsetMs} ms, past the song's ${lengthMs} ms`,
+          `note ${index} is a ${note.type} ending at ${endTimeMs} ms after the chart offset ` +
+            `${chart.offsetMs} ms plus the player offset ${playerOffsetMs} ms, past the song's ${lengthMs} ms`,
         );
       }
     }
 
     // Built in one expression rather than assigned field by field: `RelaneableNote` is the
     // session's `NoteInstance` shape, whose fields are readonly.
+    //
+    // `toLane` is the arc's arrival lane, carried through to `NoteInstance` (D8): phase 3 judges a
+    // release against it and phase 4 draws the curve between the two endpoints. It is the authored
+    // *id* rather than a resolved lane because a fold settles where the note is played, not where
+    // the gesture ends.
     return {
       index,
       timeMs,
       lane: note.lane,
       type: note.type,
       ...(endTimeMs === undefined ? {} : { endTimeMs }),
-      ...(note.slideDir === undefined ? {} : { slideDir: note.slideDir }),
+      ...(note.toLane === undefined ? {} : { toLane: note.toLane }),
     };
   });
 
   /*
-   * The offset is already applied above, so the history is shifted too — otherwise a nonzero
-   * `offsetMs` would fold each note against the rows live at the *authored* time rather than at
-   * the time the player hears it. The shift is a plain translation of every change's instant; a
-   * change pushed before 0 simply means "from the start", which is what it already was.
+   * The lane history to fold against. Three things to keep straight, and they are all here rather
+   * than spread across the callers:
    *
-   * `offsetMs` is the combined chart-plus-player shift, so a player offset moves the rows with
-   * the notes. It is read from the same local the notes read, on purpose.
+   * 1. **A caller-supplied `rowHistory` wins**, and it is a **count** timeline (schema v2's shape)
+   *    because that is what `session.ts` records a swipe in and what `app/game.tsx` passes. It goes
+   *    through `laneSetHistoryOf`, the one count → lane-set conversion.
+   * 2. **Otherwise the chart's own opening set is the whole history** — one entry at `offsetMs`,
+   *    with `chart.lanes` as a lane *set* (D10). This is where v2's `chart.rows` used to be, and the
+   *    shape differs in a way worth naming: `chart.rows` was a count, so `laneSetForCount` mapped it
+   *    through `LANE_ORDER.slice(0, count)`, a **prefix**. A v3 `lanes` header can name any
+   *    `LANE_ORDER`-ordered set, so it is seeded as the set itself and never as a count — a
+   *    four-lane opening set is `['upperLeft','upperRight','lowerLeft','lowerRight']`, not the
+   *    first four lanes of the layout with `left`/`right` in their place.
+   * 3. **The offset is applied to the history too.** Otherwise a nonzero `offsetMs` would fold each
+   *    note against the lanes live at the *authored* time rather than at the time the player hears
+   *    it. `offsetMs` is the combined chart-plus-player shift, read from the same local the notes
+   *    read, on purpose.
    */
-  const authoredHistory = rowHistory ?? chart.rows;
-  const shiftedHistory: RowChange[] = authoredHistory.map(change => ({
+  const shiftedHistory: RowChange[] = (rowHistory ?? []).map(change => ({
     timeMs: change.timeMs + offsetMs,
     count: change.count,
   }));
+  const laneHistory: LaneSetChange[] =
+    rowHistory === undefined
+      ? [{ timeMs: offsetMs, lanes: laneSetOf(chart.lanes) }]
+      : laneSetHistoryOf(shiftedHistory);
 
   const notes: NoteInstance[] = notesForLaneHistory(
     timed,
-    laneSetHistoryOf(shiftedHistory),
+    laneHistory,
     layout.lanes,
     layout.centre,
   );
