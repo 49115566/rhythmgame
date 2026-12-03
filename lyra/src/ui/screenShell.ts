@@ -157,6 +157,44 @@ export function fitFor(
   return { scale, originX, originY };
 }
 
+/**
+ * The margin a **modal** keeps from the stage's edge, as a fraction of the shorter side.
+ *
+ * Twice {@link SHELL_INSET}, and that is the whole difference between the two fits: a page fills
+ * the phone, while a modal has to stay visibly *inside* the screen it covers — the dimmed Shop
+ * behind the pop-up is the point of a `transparentModal`. At 0.04 the card covers ~92 % of the
+ * stage's shorter side and the drop shadow of the screen underneath still reads.
+ */
+export const MODAL_SHELL_INSET = 0.04;
+
+/**
+ * The fit that makes a **modal**'s card legible without hiding the screen it is a modal *of*.
+ *
+ * `fitFor` with a larger inset and its own name, because the two are different decisions and a
+ * caller should not have to guess which constant belongs to which. Preferring the page fit here
+ * would be the bug this function exists to fix in the other direction: at `SHELL_INSET` the pop-up
+ * card covers a third of the stage and its 18 px flavour text lands at about 7 dp on a phone.
+ *
+ * `keys` names the rects that define "the modal", exactly as {@link fitFor}'s `keys` does — the
+ * pop-up passes only `modalCard` because every other rect it draws is inside that card, so the
+ * union *is* the card and the six children stay in registration with it.
+ *
+ * The wireframe's off-centre x is not preserved: `fitFor` centres the union on the shell, while
+ * `08_skin_detail_popup.json` puts the card at `x: 31…51` of a 1600 px canvas because it draws the
+ * Shop behind it at wireframe positions. The screen underneath is fitted too, so keeping the
+ * modal's wireframe x would put the card beside its own backdrop rather than over it. Recorded in
+ * `docs/wireframe-mapping.md`.
+ */
+export function modalFitFor(
+  layout: Readonly<Record<string, Pct>>,
+  keys: readonly string[],
+  canvas: Size,
+  shell: Size = canvas,
+  inset = MODAL_SHELL_INSET,
+): Fit {
+  return fitFor(layout, keys, canvas, shell, inset);
+}
+
 /** One canvas-px rect through a fit. The single place the affine map is written. */
 export function fitRect(rect: Rect, fit: Fit): Rect {
   return {
@@ -180,9 +218,11 @@ export function fitRect(rect: Rect, fit: Fit): Rect {
  * by filling the *stage*, and the card still covers 58 % × 62 % of that stage. The fit is what
  * takes it the rest of the way.
  *
- * The Skin Detail pop-up is deliberately **absent**: it is a modal over the Shop, and a modal that
- * filled the screen would hide the screen it is a modal *of*. It keeps its wireframe rect, which is
- * the same call `skinDetailScreen.test.ts` makes about its root.
+ * The Skin Detail pop-up is deliberately **absent**, and the absence is a decision about *which*
+ * fit rather than about whether to fit: it is a modal over the Shop, and a modal that filled the
+ * screen would hide the screen it is a modal *of*. It therefore asks for {@link modalFitFor} with
+ * the larger {@link MODAL_SHELL_INSET}, which grows its card to a legible size while leaving the
+ * dimmed Shop visible at the edges. `screenShell.test.ts` pins both halves of that.
  */
 export const SHELL_KEYS: Readonly<Record<string, readonly string[]>> = {
   start: ['screenCard'],

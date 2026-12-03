@@ -197,6 +197,70 @@ describe('the pop-up computes its own stage metrics', () => {
 });
 
 /* -------------------------------------------------------------------------- */
+/* 3b. The modal fit — the reported "the pop-up is too small"                 */
+/* -------------------------------------------------------------------------- */
+
+describe('the pop-up is fitted, and its type with it', () => {
+  test('it asks for the modal fit, through the one shell module', () => {
+    /*
+     * `modal_card` is 20 % × 40 % of the canvas, so kept literally the card covers about a third of
+     * a phone's stage and its 18 px flavour text lands near 7 dp. The fit is the fix, and it is a
+     * **derivation on top of** `SKIN_DETAIL_LAYOUT` rather than an edit to it: decision 1 keeps the
+     * table wireframe-true and `menuLayout.test.ts` audits it in four directions.
+     */
+    assert.ok(/import \{[^}]*modalFitFor[^}]*\} from '@\/ui\/screenShell'/.test(SCREEN), 'modalFitFor is not imported from the shell module');
+    assert.ok(/modalFitFor\(SKIN_DETAIL_LAYOUT, \['modalCard'\]/.test(SCREEN), 'the fit does not union the card');
+    assert.ok(/MODAL_SHELL_INSET/.test(SCREEN), 'the fit uses no named modal inset');
+  });
+
+  test('every rect is converted against the fitted canvas, and none is hand-placed', () => {
+    const fitted = SCREEN.match(/menuRect\(SKIN_DETAIL_LAYOUT\.\w+, fittedCanvas, scale\)/g) ?? [];
+    assert.equal(fitted.length, 7, `${fitted.length} of the seven rects are converted against the fitted canvas`);
+    // The unfitted canvas must not survive anywhere in the placement: one set of boxes, one space.
+    assert.ok(!/menuRect\(SKIN_DETAIL_LAYOUT\.\w+, canvas, scale\)/.test(SCREEN), 'a rect is still placed against the unfitted canvas');
+  });
+
+  test('the type tracks the fitted scale — otherwise it is a big card with tiny text', () => {
+    /*
+     * The card grows twice (`modalFitFor`), so the design px that size its type have to grow twice
+     * too. The kit components take `scale` as a prop (`PillButton`'s convention) and are handed
+     * `drawScale`; the two card components here take the fitted number under its own name, so a
+     * call site cannot pass the stage's `scale` by habit.
+     *
+     * The failure this guards is the one that typechecks: a large modal whose flavour text is
+     * unreadable because the fonts were left on the unfitted scale.
+     */
+    assert.ok(/drawScale/.test(SCREEN), 'there is no fitted design-px → screen-px scale');
+
+    // Both cards are handed the fitted number, and the toast still takes `scale`.
+    const cards = SCREEN.match(/drawScale=\{drawScale\}/g) ?? [];
+    assert.equal(cards.length, 2, `${cards.length} card(s) take the fitted scale; the pop-up and the refusal both must`);
+    assert.ok(/<Toast[^>]*scale=\{drawScale\}/.test(SCREEN), 'the toast was left on the unfitted scale');
+
+    // The two spec font sizes and the card radius are design px, so they multiply it.
+    assert.ok(/SKIN_NAME_FONT_PX \* drawScale/.test(SCREEN), 'the title does not scale the spec’s 26 px');
+    assert.ok(/FLAVOR_FONT_PX \* drawScale/.test(SCREEN), 'the flavour does not scale the spec’s 18 px');
+    assert.ok(/radii\.modal \* drawScale/.test(SCREEN), 'the card radius does not scale');
+    // And the pill inside the card, whose `scale` prop the kit defines.
+    assert.ok(/scale=\{drawScale\}/.test(SCREEN), 'the price pill was left on the unfitted scale');
+  });
+
+  test('the drawing sits inside a wrapper offset by the fit’s origin', () => {
+    // The same two-step `DesignStage` performs: fitted canvas for the arithmetic, an offset wrapper
+    // for the drawing. Without the wrapper the card lands at the stage's top-left.
+    assert.ok(/left: fit\.originX \* scale/.test(SCREEN), 'the fitted wrapper takes no x origin');
+    assert.ok(/top: fit\.originY \* scale/.test(SCREEN), 'the fitted wrapper takes no y origin');
+    assert.ok(/width: fittedCanvas\.width \* scale/.test(SCREEN), 'the fitted wrapper is not sized to the fitted canvas');
+  });
+
+  test('it is still not a DesignStage — the Shop underneath must stay visible', () => {
+    // The whole reason the fit is derived here rather than handed in: `DesignStage`'s root is
+    // opaque, and a shell fit on top of it would fill the screen with the modal.
+    assert.ok(!/DesignStage/.test(SCREEN), 'the fit arrived by making the pop-up a DesignStage');
+  });
+});
+
+/* -------------------------------------------------------------------------- */
 /* 4. The store, the purchase, and the button’s words                         */
 /* -------------------------------------------------------------------------- */
 

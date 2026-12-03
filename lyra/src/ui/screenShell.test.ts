@@ -26,7 +26,16 @@ import { describe, test } from 'node:test';
 import { DESIGN_CANVAS } from '@/design/canvas';
 import { pctRectToCanvas, type Pct, type Size } from '@/game/geometry';
 import { MENU_SCREENS, type MenuScreenId } from '@/ui/menuLayout';
-import { IDENTITY_FIT, SHELL_INSET, SHELL_KEYS, fitFor, fitRect, unionOf } from '@/ui/screenShell';
+import {
+  IDENTITY_FIT,
+  MODAL_SHELL_INSET,
+  SHELL_INSET,
+  SHELL_KEYS,
+  fitFor,
+  fitRect,
+  modalFitFor,
+  unionOf,
+} from '@/ui/screenShell';
 
 /**
  * The stages a menu can draw on, in dp — a 19.5:9 iPhone in landscape at two sizes, a 16:9 phone,
@@ -121,14 +130,89 @@ describe('screenShell: every shell screen names rects that exist', () => {
     }
   });
 
-  test('the pop-up is deliberately not a shell screen', () => {
+  test('the pop-up is deliberately not a *page* shell screen, and asks for the modal fit instead', () => {
     // A modal that filled the screen would hide the screen it is a modal *of*. Asserted rather than
-    // left as a gap in a list, so "skinDetail is missing" reads as a decision.
-    assert.equal(SHELL_KEYS.skinDetail, undefined, 'the Skin Detail pop-up must keep its modal rect');
+    // left as a gap in a list, so "skinDetail is missing" reads as a decision rather than an
+    // oversight — and the fix for "the pop-up is too small" is a *modal* fit, not this table.
+    assert.equal(SHELL_KEYS.skinDetail, undefined, 'the Skin Detail pop-up must not take the page fit');
     assert.deepEqual(
       Object.keys(SHELL_KEYS).sort(),
       [...SHELL_SCREENS].sort(),
       'the shell keys and the shell screens disagree',
+    );
+  });
+});
+
+describe('screenShell: the modal fit makes the pop-up legible without hiding the Shop', () => {
+  /* The pop-up's own table, read from the menu module rather than re-declared here. */
+  const MODAL_LAYOUT = MENU_SCREENS.skinDetail.layout;
+  const MODAL_KEYS = ['modalCard'] as const;
+
+  test('the card covers most of the stage’s shorter side', () => {
+    /*
+     * The reported defect was *"the pop-up to purchase items is too small"*. `modal_card` is
+     * 20 % × 40 % of the canvas — a tall portrait card — so kept literally it covers ~40 % of the
+     * stage's height and its 18 px flavour text lands near 7 dp. The fit must take it well past
+     * that, and still stop short of the edges, because a modal that fills the screen hides the Shop.
+     *
+     * Every number here is in **canvas** px: `fitRect` answers in that space, and the stage's own
+     * extent in canvas px is `shellOf`. Mixing the two is the mistake this comment is paid for.
+     */
+    for (const [name, stage] of STAGES) {
+      const shell = shellOf(stage);
+      const fit = modalFitFor(MODAL_LAYOUT, MODAL_KEYS, DESIGN_CANVAS, shell);
+      const fitted = fitRect(pctRectToCanvas(MODAL_LAYOUT.modalCard, DESIGN_CANVAS), fit);
+      const shorter = Math.min(shell.width, shell.height);
+      const share = Math.max(fitted.width, fitted.height) / shorter;
+
+      assert.ok(share > 0.85, `${name}: the fitted modal covers ${(share * 100).toFixed(0)} % of the shorter side`);
+      assert.ok(share < 1, `${name}: the fitted modal fills the stage, so the Shop behind it is hidden`);
+      // Centred and inside the stage: the dimmed Shop has to read at every edge.
+      assert.ok(fitted.x > 0 && fitted.y > 0, `${name}: the fitted modal sits on the stage’s corner`);
+      assert.ok(
+        fitted.x + fitted.width <= shell.width && fitted.y + fitted.height <= shell.height,
+        `${name}: the fitted modal runs off the stage`,
+      );
+    }
+  });
+
+  test('the modal fit is a uniform scale of the wireframe card, and at least twice it', () => {
+    /*
+     * Two claims. First, uniformity — the one structural property that keeps the card's 16 dp
+     * corners round and its type unsquashed whatever the stage's shape. Second, that it is actually
+     * an enlargement: today's literal drawing multiplies nothing, so a fitted scale near 1 would
+     * leave the reported defect in place.
+     *
+     * It is compared against the **unfitted** card rather than against the page fit, because on a
+     * landscape phone the card is height-bound and the modal inset makes the fitted card *shorter*
+     * than the page fit's: 2 % of the stage's shorter side is 20 canvas px, 4 % is 40. That trade —
+     * a little height for the dimmed backdrop the spec asks for — is the point of a modal fit, and
+     * the height the card loses is ~4 % of the stage.
+     */
+    assert.ok(MODAL_SHELL_INSET > SHELL_INSET, 'the modal inset is not larger than the page’s');
+
+    const literal = pctRectToCanvas(MODAL_LAYOUT.modalCard, DESIGN_CANVAS);
+
+    for (const [name, stage] of STAGES) {
+      const fit = modalFitFor(MODAL_LAYOUT, MODAL_KEYS, DESIGN_CANVAS, shellOf(stage));
+      assert.deepEqual(Object.keys(fit).sort(), ['originX', 'originY', 'scale'], 'the modal fit grew a second scale');
+
+      const fitted = fitRect(literal, fit);
+      assert.ok(
+        fitted.width > literal.width * 1.9 && fitted.height > literal.height * 1.9,
+        `${name}: the fitted card is only ${(fitted.width / literal.width).toFixed(2)}× the wireframe’s`,
+      );
+    }
+  });
+
+  test('the degenerate cases fall back to the identity, exactly as the page fit does', () => {
+    // The two are `fitFor` with a different inset, so this is the claim that the delegation did not
+    // grow its own arithmetic — a first frame with no insets must draw the wireframe, not nothing.
+    assert.deepEqual(modalFitFor(MODAL_LAYOUT, ['nope'], DESIGN_CANVAS), IDENTITY_FIT);
+    assert.deepEqual(modalFitFor(MODAL_LAYOUT, MODAL_KEYS, { width: 0, height: 0 }), IDENTITY_FIT);
+    assert.deepEqual(
+      modalFitFor(MODAL_LAYOUT, MODAL_KEYS, DESIGN_CANVAS, { width: 0, height: 0 }),
+      IDENTITY_FIT,
     );
   });
 });
