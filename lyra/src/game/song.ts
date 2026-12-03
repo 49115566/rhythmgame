@@ -39,10 +39,10 @@
  * would move and the rows would not, and every committed chart having `offsetMs: 0` means
  * no existing test would notice.
  *
- * The combined value is also carried out on `PlayableSong.offsetMs`, because `app/game.tsx`
- * builds the run's `rowTimeline` from `song.chart.rows` and must shift it by the *resolved*
- * total rather than re-deriving it from the chart. That restatement is the trap; the field
- * is what makes reading it the only option.
+ * The combined value is also carried out on `PlayableSong.offsetMs`, because the caller that
+ * builds a run's configuration from the resolved song must read the *resolved* total rather than
+ * re-deriving it from the chart. That restatement is the trap; the field is what makes reading it
+ * the only option.
  *
  * # The throw is a guard, not a policy
  *

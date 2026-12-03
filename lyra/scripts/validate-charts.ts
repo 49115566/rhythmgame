@@ -83,7 +83,6 @@ import { DIFFICULTY_IDS, SONG_IDS, type DifficultyId, type SongEvents, type Song
 import { ChartValidationError, breakNotesOutsideSection, parseChart, type ChartTiming } from '@/game/chart';
 import { LANE_ORDER, type LaneId } from '@/game/geometry';
 import { SONG_LEVELS } from '@/game/handoff';
-import { ROW_SWIPE_WINDOW_MS } from '@/game/lanes';
 import { chartTimingOf } from '@/game/song';
 import type { Chart, ChartNote } from '@/game/types';
 
@@ -117,7 +116,6 @@ import {
   DIFFICULTIES,
   FIRST_NOTE_MIN_MS,
   OFFSET_MS_REQUIRED,
-  ROW_CHANGE_MIN_SPACING_MS,
   budgetPolicyFindings,
   checkBudgets,
   checkRowPolicy,
@@ -1085,9 +1083,10 @@ function runSelfTest(records: SongRecord[]): number {
     results.push({ name: 'a row change 400 ms after the previous one is refused', ok: matched, detail: matched ? [] : findings });
   }
 
-  // The two cross-checks `budget.mjs`'s header and `chart-format.md` §9 assign to this milestone,
-  // because both need `tsx`: the restatement's keys are the tier list, in order, and its row-spacing
-  // constant is `lanes.ts`'s own claim window.
+  // The one cross-check `budget.mjs`'s header and `chart-format.md` §9 assign to this milestone,
+  // because it needs `tsx`: the restatement's keys are the tier list, in order. (The row-spacing
+  // half of this pair went with the free-standing swipe: `ROW_CHANGE_MIN_SPACING_MS` no longer
+  // mirrors a constant in `lanes.ts`, so there is nothing left to cross-check it against.)
   {
     const names = Object.keys(BUDGETS);
     const same = names.length === DIFFICULTY_IDS.length && names.every((name, index) => name === DIFFICULTY_IDS[index]);
@@ -1095,14 +1094,6 @@ function runSelfTest(records: SongRecord[]): number {
       name: 'Object.keys(BUDGETS) is DIFFICULTY_IDS, in order',
       ok: same,
       detail: same ? [] : [`BUDGETS has ${describe(names)}, DIFFICULTY_IDS has ${describe([...DIFFICULTY_IDS])}`],
-    });
-  }
-  {
-    const same = ROW_CHANGE_MIN_SPACING_MS === ROW_SWIPE_WINDOW_MS;
-    results.push({
-      name: 'ROW_CHANGE_MIN_SPACING_MS is lanes.ts#ROW_SWIPE_WINDOW_MS',
-      ok: same,
-      detail: same ? [] : [`budget.mjs has ${ROW_CHANGE_MIN_SPACING_MS}, lanes.ts has ${ROW_SWIPE_WINDOW_MS}`],
     });
   }
   {

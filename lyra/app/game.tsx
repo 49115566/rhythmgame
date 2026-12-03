@@ -107,9 +107,11 @@
  *   `useMemo` that resolves the song, so a Restart or a fresh run picks up a new value and a
  *   mounted run never does.
  * - **Offset** → `loadPlayableSong`'s `playerOffsetMs`, so `resolveSong` sums it with the chart's
- *   author offset into one shift. The run's own `rowTimeline` reads `song.offsetMs` (the combined
- *   value), **never** `song.chart.offsetMs` — that restatement is the one place a partial change
- *   would pass `typecheck` and every test, because all sixteen charts ship `offsetMs: 0`.
+ *   author offset into one shift. That shift reaches the **notes**, through `resolveSong` — the run
+ *   reads `song.offsetMs` (the combined value) for note times and **never** `song.chart.offsetMs`;
+ *   that restatement is the one place a partial change would pass `typecheck` and every test,
+ *   because all sixteen charts ship `offsetMs: 0`. The lane state is not offset at all: the
+ *   header's opening set is the model's base set, applied before the first settle.
  * - **Background Brightness** → `Playfield`'s `brightness` prop, frozen at mount beside `runSkin`.
  * - **Tap Sounds** and **SFX Volume** → the three `TAP_VARIATIONS` players this file now owns.
  *   They are created once per run, released with the run's other teardown, and one plays when a
@@ -206,6 +208,7 @@ import { formatScore } from '@/game/handoff';
 // route decides only *where* to call them. The reason is published with the run and read by
 // `/pause`; see the AppState effect below for why the two are one effect.
 import { appStateOf, interruptionFor, type InterruptionAppState, type PauseReason } from '@/game/interruptions';
+import { laneSetOf } from '@/game/lanes';
 import { loadPlayableSong, MissingChartError, type LoadedSong } from '@/game/playable';
 import { advanceTo, endSession, input, pause, resume, rowCount, start, type GameplayState } from '@/game/session';
 import { beginRun, clearRun, pending, publish, recordResult, recordReward, subscribe, take } from '@/game/sessionStore';
@@ -709,34 +712,33 @@ function GameSession({
       breakSection: song.meta.breakSection,
       countdownEndMs: song.countdownWindow.endMs,
       /*
-       * The run's row timeline: **one entry, at the resolved offset** — the same one-entry timeline
-       * `session.start` opens every run in, so this phase does not change how a run folds.
+       * The lane state the run opens in and the window that makes it computable — fixed for the
+       * run, like the note speed above.
        *
-       * Schema v3's header has no per-time entries to copy: `chart.lanes` is the opening set and
-       * nothing more (`ChartHeader`), so the whole timeline is that set. `count` is therefore the
-       * set's size, which reproduces today's number exactly for every four-, five- and six-lane
-       * chart.
+       * `openingLanes` is the chart's header set (`ChartHeader.lanes`, already normalised to
+       * `LANE_ORDER` order by `parseChart`) and it is the lane model's **base set**, applied before
+       * any arc settles. There is no per-time entry to copy and no count to lose: a set-shaped
+       * header goes in, a `LaneSet` comes out, so the earlier stopgap's "lossy for a non-prefix
+       * opening set" caveat is gone rather than worked around.
        *
-       * **It is lossy for a two- or three-lane opening set that is not a prefix of `LANE_ORDER`**,
-       * because `session.ts` still records its history as counts and `laneSetForCount` maps a count
-       * onto `LANE_ORDER.slice(0, count)`. No chart can be such a set yet — the sixteen committed
-       * ones are schema v2 and carry no `lanes` header at all — and phase 3 replaces the count with
-       * a `LaneSet` when the session resolves against the lane model. Recorded rather than fixed
-       * here: a stopgap that invented a set-shaped timeline would be phase 3's rewiring arriving a
-       * phase early.
+       * The song's offset does **not** reach the lane state. It reaches the notes, through
+       * `resolveSong` (chart `offsetMs` + the player's Offset setting summed into one shift), so a
+       * run's arcs and folds are all in the same time base as its notes. Reading
+       * `song.chart.offsetMs` here — or offsetting the opening set — would be the phase-6 plan's
+       * risk 6: the notes would move with the player's Offset setting and the lanes would not. That
+       * mistake typechecks and every test passes, because all sixteen committed charts ship
+       * `offsetMs: 0`, so nothing but a device run would catch it regressing.
        *
-       * The offset is `song.offsetMs`, the **resolved** total (`chart.offsetMs + playerOffsetMs` as
-       * `song.ts` summed it) — the same shift the notes got, so the run's first fold reproduces the
-       * notes the resolver produced rather than shifting them again. Reading `song.chart.offsetMs`
-       * here would be the phase-6 plan's risk 6: the notes would move with the player's Offset
-       * setting and the rows would not. It typechecks and every existing test passes, because all
-       * sixteen committed charts ship `offsetMs: 0` — so this one word is the whole fix and nothing
-       * but a device run would catch it regressing.
+       * `travelMs` is the note speed's flight time, read once at resolve time beside it. The
+       * session needs it to compute each arc's spawn instant (and therefore its in-flux window);
+       * passing the same value the resolver used is what keeps the notes a run draws and the lanes
+       * it draws them on in step.
        *
        * `lanes` and `centre` are the device layout's, not the reference one: a fold re-derives
        * `target` from a lane, and the judge tests a touch against it.
        */
-      rowTimeline: [{ timeMs: song.offsetMs, count: song.chart.lanes.length }],
+      openingLanes: laneSetOf(song.chart.lanes),
+      travelMs: song.travelMs,
       lanes: layout.lanes,
       centre: layout.centre,
     }),

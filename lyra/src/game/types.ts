@@ -165,9 +165,11 @@ export type Chart = ChartHeader & { notes: ChartNote[] };
  * the other, which is exactly the pair a judgement and a diagnostic need; one field could not carry
  * both.
  *
- * `toLane` is the authored **arrival** lane of a `laneChange`, carried here for the same reason
- * `lane` is: phase 3 judges the release against it and phase 4 draws the arc between the two.
- * `geometry` remains the single resolved lane — the fold settles the note, it does not draw the arc.
+ * `toLane` is the **effective end lane** of a `laneChange` — the counterpart of `geometry` being the
+ * effective start. As authored it is the note's arrival lane; as a run resolves it, it is that pair
+ * after §4.6's refold (`lanes.ts#refoldChange`), so it names a lane that really is reachable for
+ * this player. The authored pair stays on the chart note (`ChartNote.toLane`) and on the run's
+ * `config.notes`; this field is what the release is judged against and what an arc is drawn between.
  */
 export type NoteInstance = {
   /** Index into the chart's `notes`, so a judgement can name its note. */
