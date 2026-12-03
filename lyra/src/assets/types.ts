@@ -89,8 +89,15 @@ export const SKIN_IDS = ['default', 'primary', 'pastel', 'tropical'] as const;
 
 export type SkinId = (typeof SKIN_IDS)[number];
 
-/** Mirrors `tools/artgen/palettes.mjs#NOTE_TYPES`; also the atlas's five columns. */
-export const NOTE_TYPES = ['tap', 'flick', 'slide', 'hold', 'break'] as const;
+/**
+ * Mirrors `tools/artgen/palettes.mjs#NOTE_TYPES`; also the atlas's five columns.
+ *
+ * The third entry is **`laneChange`** as of schema v3: the note that moves from one lane to
+ * another, authored as a `toLane`. It keeps the third position so the atlas column does not move —
+ * the *drawing* there is still phase 4's bezier, and the frame map's own key for that column is
+ * renamed in the milestone after this one.
+ */
+export const NOTE_TYPES = ['tap', 'flick', 'laneChange', 'hold', 'break'] as const;
 
 export type NoteType = (typeof NOTE_TYPES)[number];
 
