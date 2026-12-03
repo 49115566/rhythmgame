@@ -85,7 +85,7 @@
  * the HUD is drawn by screens with no run to pause.
  */
 
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withTiming } from 'react-native-reanimated';
 
@@ -228,7 +228,26 @@ export type HudProps = HudState & {
  */
 export const DIAGNOSTICS_LONG_PRESS_MS = 600;
 
-export function Hud({
+/**
+ * The HUD, memoised — phase 9's overload fix.
+ *
+ * The route re-renders about sixty times a second while a song plays, and this component builds
+ * seven `stageStyle` results (each a `pctRectToCanvas` + `canvasRectToStage` round trip) plus its
+ * whole RN view tree on every one of those renders. Only four numbers in it can actually change:
+ * `score`, `combo`, `health` and `judgement`, plus `judgementKey` when a note is judged.
+ *
+ * **The memo only holds because every prop is stable or primitive**, and that is a property of
+ * the call site rather than of this wrapper: `canvas` is `metrics.canvas`, `scale` is
+ * `metrics.scale`, and both come from a `computeStageRect` call on the same window and insets for
+ * the whole run. `onPause` and `onToggleDiagnostics` are `useCallback`s in the route for exactly
+ * this reason — an inline arrow here would hand this component a fresh function on every frame
+ * and the `memo` would never once bail out.
+ *
+ * A default shallow comparison, deliberately: the props are numbers, strings, booleans and two
+ * small objects from one source, so a custom comparator would be a second definition of "the same
+ * HUD" to keep in step with them.
+ */
+export const Hud = memo(function Hud({
   score,
   combo,
   health,
@@ -532,7 +551,7 @@ export function Hud({
       </Animated.View>
     </View>
   );
-}
+});
 
 /**
  * Score with thousands separators, as a HUD reads it.

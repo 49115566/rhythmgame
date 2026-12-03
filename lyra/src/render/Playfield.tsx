@@ -85,6 +85,7 @@
  * than promised.
  */
 
+import { memo } from 'react';
 import { Image, Line, Path, Rect, Circle, Group, LinearGradient, RoundedRect, useImage } from '@shopify/react-native-skia';
 
 import type { AssetModule } from '@/assets/types';
@@ -186,7 +187,25 @@ export function brightnessOverlayOpacity(brightness: number): number {
   return 1 - clamped / 100;
 }
 
-export function Playfield({
+/**
+ * The playfield's static art, memoised — phase 9's overload fix.
+ *
+ * `app/game.tsx` re-renders about sixty times a second while a song plays (the session's
+ * `songTimeMs` is in the state object the route renders), and `NoteLayer` beside this component
+ * has always been `memo`ed for that reason. Its *siblings* were not: the background `Image`, six
+ * lanes × three strokes, the diamond and the five targets were rebuilt on every one of those
+ * frames, which is JS-thread work for a picture that never changes mid-song.
+ *
+ * Every prop here is stable for a run, which is what makes the memo hold rather than being
+ * cosmetic — `background` is a module handle, `brightness`, `rowCount` and the `palette` are
+ * primitives or a frozen table, and `layout` is `useMemo`ed on `metrics.canvas.width` in the
+ * route (it changes only when the canvas width does). `rowCount` is the only one that moves
+ * during a run, and it moves once per row change — which is exactly when this should redraw.
+ *
+ * The wrapper is a plain `memo` with React's default shallow comparison: a custom comparator
+ * here would be a second definition of "the same picture" to keep in step with the props.
+ */
+export const Playfield = memo(function Playfield({
   background,
   brightness = BACKGROUND_BRIGHTNESS_DEFAULT,
   layout,
@@ -401,7 +420,7 @@ export function Playfield({
       />
     </Group>
   );
-}
+});
 
 /**
  * One lane rail: three stacked strokes along a single segment, all sharing one gradient.

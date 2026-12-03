@@ -1481,6 +1481,18 @@ function GameSession({
   );
 
   /*
+   * The HUD's short press, as a **stable** callback.
+   *
+   * `Hud` is `memo`ed (it was rebuilt on all ~60 renders a second, and the memo is what stops
+   * that), so an inline `() => openPauseMenu('player-pause')` at the call site handed it a fresh
+   * function every frame and the memo never once bailed out. This is that same arrow, hoisted and
+   * memoised: the behaviour is identical — `openPauseMenu` with the player's reason, which pauses,
+   * records the reason and pushes `/pause` — and the identity is now tied to `openPauseMenu`
+   * rather than to the render.
+   */
+  const pauseFromHud = useCallback(() => openPauseMenu('player-pause'), [openPauseMenu]);
+
+  /*
    * The app-state listener — phase 9, milestone 7.
    *
    * The whole hazard is in `interruptions.ts`'s header (a monotone `songTime` extrapolates a
@@ -1955,7 +1967,7 @@ function GameSession({
           // note index can tell them apart — and only a different key re-plays the pop.
           judgementKey={state.lastJudgedIndex}
           pauseEnabled={state.status === 'countdown' || state.status === 'playing'}
-          onPause={() => openPauseMenu('player-pause')}
+          onPause={pauseFromHud}
           diagnosticsOpen={overlayOpen}
           onToggleDiagnostics={toggleOverlay}
         />
