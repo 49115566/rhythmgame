@@ -13,12 +13,16 @@
 // A chart is **hand-authored as data**, and the authoring source is a schedule
 // (`tools/charts/schedules/<song>.<difficulty>.mjs`) — a file of `(bar, beatInBar)` positions, lanes
 // and types that a person writes and can read in one sitting. This module is the **formatter** between
-// that schedule and the shipped JSON, and it decides nothing. Its four transformations are:
+// that schedule and the shipped JSON, and it decides nothing. Its three transformations are:
 //
 //   1. a note's position `(bar, beatInBar)` → the song's own event at that position → `timeMs`;
-//   2. a hold's end position → its own event → `durationMs`;
-//   3. a `rows` entry's position → its event → `timeMs`;
-//   4. serialise in the format's key order.
+//   2. a gesture's end position (`hold` or `laneChange`) → its own event → `durationMs`;
+//   3. serialise in the format's key order.
+//
+// The header's lane set has no time of its own, so a v3 schedule states `lanes` as ids and this file
+// copies them: there is nothing to resolve. Lane ids are the format's own vocabulary — a note names a
+// lane rather than indexing the lanes live at its instant — so the only lane-shaped refusal left is
+// "an id the layout does not draw", which is D6's one rule.
 //
 // That is the whole list. In particular this file has **no lane assignment, no note type choice, no
 // dropping, no thinning and no rule over the event list** — it never reads `events` to decide what a
@@ -82,11 +86,12 @@ const CHARTS_DIR = path.join(REPO_ROOT, 'lyra/charts');
 /**
  * The chart schema this expander writes.
  *
- * **2** adds the `rows` timeline. Bumped in lockstep with `lyra/src/game/chart.ts#CHART_SCHEMA_VERSION`,
- * because a file this expands and a parser that does not understand it is a load error with no useful
- * cause.
+ * **3** replaces v2's `rows` count timeline with `lanes` (the opening lane set, as ids) and a slide's
+ * `slideDir` with the `toLane` a `laneChange` arcs to. Bumped in lockstep with
+ * `lyra/src/game/chart.ts#CHART_SCHEMA_VERSION`, because a file this expands and a parser that does
+ * not understand it is a load error with no useful cause.
  */
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 /**
  * Samples per millisecond at the pipeline's 44.1 kHz — the only conversion in this file.
@@ -101,13 +106,16 @@ const SAMPLES_PER_MS = 44.1;
 const OFFSET_MS = 0;
 
 /**
- * `@/game/rows.ts#ROW_COUNT_MIN` / `#ROW_COUNT_MAX` — restated, because this is a `.mjs` tool that
- * cannot load the TypeScript (`rows.ts` imports `./geometry` extensionlessly and Node does not resolve
- * that). The bounds are asserted against `rows.ts` where both are reachable: `chart.ts#parseRows` is
- * what actually enforces them, and `charts:check` runs it over every chart this writes.
+ * `@/game/geometry.ts#LANE_ORDER` — restated, because this is a `.mjs` tool that cannot load the
+ * TypeScript (`geometry.ts` imports `@/design/canvas` and `./tuning` extensionlessly and Node does not
+ * resolve that). The same six ids `tools/validate-charts/fold.mjs` spells for its gap reports.
+ *
+ * It is the format's whole lane vocabulary (D5): the one lane-shaped refusal v3 keeps is "an id the
+ * layout does not draw", and every lane id in a schedule — a note's `lane`, a `laneChange`'s `toLane`,
+ * an entry of the header's `lanes` — is checked against this list. A typo here would refuse legal
+ * schedules, so `chart.test.ts` asserts this copy equals `@/game/geometry`'s where both are reachable.
  */
-const ROW_COUNT_MIN = 2;
-const ROW_COUNT_MAX = 6;
+export const LANE_ORDER = ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight', 'left', 'right'];
 
 /** The one note type that must *not* resolve to an attack: a break is a section marker (§2's wart). */
 const BREAK = 'break';
@@ -189,14 +197,33 @@ export function attackVoicesAt(position) {
   return ONSET_ATTACK_VOICES.filter(voice => position.voices.includes(voice));
 }
 
-/** The row count in effect at `timeMs` — `rows.ts#rowCountAt`, restated for the lane assertion. */
-function rowCountAt(rows, timeMs) {
-  let count = rows[0].count;
-  for (const change of rows) {
-    if (change.timeMs > timeMs) break;
-    count = change.count;
-  }
-  return count;
+/**
+ * `@/game/lanes.ts#laneSetOf` — deduplicated, in `LANE_ORDER` order.
+ *
+ * Total by construction, like its TypeScript twin: anything not in `LANE_ORDER` is dropped rather than
+ * thrown on. That is safe here only because `requireLaneId` refuses such an id first, on the schedule
+ * line that named it — this function's job is the *order* (D7), so the bytes a schedule expands to do
+ * not depend on the order its author happened to write the opening set in.
+ */
+export function laneSetOf(ids) {
+  return LANE_ORDER.filter(id => ids.includes(id));
+}
+
+/**
+ * One lane id from a schedule, or a refusal naming the line and every id the layout draws.
+ *
+ * The single spelling of v3's only lane-shaped rule (D5/D6), used for a note's `lane`, a
+ * `laneChange`'s `toLane` and each entry of the header's `lanes`. A note's lane is **not** checked
+ * against the header's set: a note on a lane the opening set does not list is a legal chart, because
+ * the fold is the behaviour rather than a rejection.
+ */
+function requireLaneId(value, songLabel, where, key) {
+  assert(
+    typeof value === 'string' && LANE_ORDER.includes(value),
+    songLabel,
+    `${where} has ${key} ${describe(value)}; expected one of ${LANE_ORDER.map(id => describe(id)).join(', ')}`,
+  );
+  return value;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -209,55 +236,32 @@ function labelOf(entry, index) {
 }
 
 /**
- * A schedule → the chart's header, rows and notes. Pure: no file reads, no writes, no clock.
+ * A schedule → the chart's header and notes. Pure: no file reads, no writes, no clock.
  *
  * The assertions are all here rather than in `charts:check` because a failed expand should be a local
  * failure naming a schedule line, not a validator finding far from its cause. They are *form
- * invariants* — strictly increasing times, one note per instant, everything inside the song, a lane the
- * row timeline actually has — and not difficulty policy: the budgets, the same-lane floor and the
+ * invariants* — strictly increasing times, one note per instant, everything inside the song, every
+ * lane id one the layout draws — and not difficulty policy: the budgets, the same-lane floor and the
  * break-count band stay in `budget.mjs`, where there is exactly one spelling of them.
+ *
+ * The header's `lanes` is a set of ids with no time of its own, so it is copied rather than resolved
+ * and normalised to `LANE_ORDER` order (D7) — an author's order is free, and the bytes are not.
+ * Deliberately *not* checked here: the set's size, duplicates, and one lane per side. Those are
+ * `chart.ts#parseLanes`'s (D5), and a second spelling is a second thing to keep in step.
  *
  * @param {object} schedule the schedule module's `schedule` export
  * @param {object} meta the song's committed `meta.json`
  * @param {Array<object>} events the song's committed `events.json`'s `events`
  */
 export function expandSchedule(schedule, meta, events) {
-  const { header: authored, rows: authoredRows, notes: authoredNotes } = schedule;
+  const { header: authored, lanes: authoredLanes, notes: authoredNotes } = schedule;
   const songLabel = `${authored.songId} ${authored.difficulty}`;
   const built = buildEventIndex(meta, events);
 
-  /* ---- rows ------------------------------------------------------------- */
+  /* ---- the opening lane set: ids, copied not resolved ------------------- */
 
-  assert(Array.isArray(authoredRows), songLabel, 'the schedule has no rows array');
-  const rows = authoredRows.map((entry, index) => {
-    const where = `rows[${index}] (bar ${describe(entry.bar)}, beat ${describe(entry.beatInBar)})`;
-    const position = resolvePosition(built, entry.bar, entry.beatInBar, where);
-    return { timeMs: timeMsOfSample(position.sample), count: entry.count };
-  });
-
-  if (rows.length > 0) {
-    // `chart.ts#parseRows`'s three rules, asserted here so the message names a schedule line.
-    assert(rows[0].timeMs === 0, songLabel, `rows[0] resolves to ${rows[0].timeMs} ms; a timeline must open at 0`);
-    for (let index = 1; index < rows.length; index += 1) {
-      assert(
-        rows[index].timeMs > rows[index - 1].timeMs,
-        songLabel,
-        `rows[${index}] resolves to ${rows[index].timeMs} ms, not after rows[${index - 1}]'s ${rows[index - 1].timeMs} ms`,
-      );
-      assert(
-        rows[index].count !== rows[index - 1].count,
-        songLabel,
-        `rows[${index}] repeats count ${rows[index].count} — a change to the count the song is already in has no direction to swipe`,
-      );
-    }
-  }
-  for (const [index, change] of rows.entries()) {
-    assert(
-      Number.isInteger(change.count) && change.count >= ROW_COUNT_MIN && change.count <= ROW_COUNT_MAX,
-      songLabel,
-      `rows[${index}] has count ${describe(change.count)}; a row count is an integer in ${ROW_COUNT_MIN}–${ROW_COUNT_MAX}`,
-    );
-  }
+  assert(Array.isArray(authoredLanes), songLabel, 'the schedule has no lanes array');
+  authoredLanes.forEach((id, index) => requireLaneId(id, songLabel, `lanes[${index}]`, 'lane'));
 
   /* ---- notes ------------------------------------------------------------ */
 
@@ -268,11 +272,16 @@ export function expandSchedule(schedule, meta, events) {
     const where = labelOf(entry, index);
     const position = resolvePosition(built, entry.bar, entry.beatInBar, where);
     const timeMs = timeMsOfSample(position.sample);
-    const note = { timeMs, lane: entry.lane, type: entry.type };
+    // A real lane id on **every** note, `break` included — the format keeps the field on all five
+    // types so its record stays rectangular (`chart.ts`'s header wart). It is not checked against the
+    // opening set: D6 makes a note on a lane the set does not list a legal chart, because a closed
+    // lane is folded rather than refused.
+    const lane = requireLaneId(entry.lane, songLabel, where, 'lane');
+    const note = { timeMs, lane, type: entry.type };
 
     if (entry.type !== BREAK) {
-      // A tap or hold needs an attack voice; a slide or flick is a gesture over an interval and is
-      // held only to "the instant exists" (`align.mjs`'s rule, and §3.4's own wording).
+      // A tap or hold needs an attack voice; a laneChange or flick is a gesture over an interval and
+      // is held only to "the instant exists" (`align.mjs`'s rule, and §3.4's own wording).
       if (entry.type === 'tap' || entry.type === 'hold') {
         assert(
           attackVoicesAt(position).length > 0,
@@ -280,14 +289,11 @@ export function expandSchedule(schedule, meta, events) {
           `${where} is a ${entry.type} on [${position.voices.join(', ')}] — no attack voice there, so the note is on nothing`,
         );
       }
-      assert(
-        Number.isInteger(entry.lane) && entry.lane >= 0,
-        songLabel,
-        `${where} has lane ${describe(entry.lane)}; a lane is an integer ≥ 0`,
-      );
     }
 
-    if (entry.type === 'hold') {
+    // A hold lasts and a `laneChange`'s arc has a length (D1), so both resolve an end position to the
+    // event the synth wrote there. One rule, named once: a zero-length gesture is not a gesture.
+    if (entry.type === 'hold' || entry.type === 'laneChange') {
       const end = resolvePosition(built, entry.endBar, entry.endBeat, `${where}'s end (bar ${describe(entry.endBar)}, beat ${describe(entry.endBeat)})`);
       const endMs = timeMsOfSample(end.sample);
       const durationMs = endMs - timeMs;
@@ -297,15 +303,19 @@ export function expandSchedule(schedule, meta, events) {
       assert(entry.endBar === undefined, songLabel, `${where} is a ${entry.type} and may not carry endBar`);
     }
 
-    if (entry.type === 'slide') {
+    // The other half of the arc's pair, checked in both directions — the rule `chart.ts#parseNote`
+    // already spells, so a schedule cannot produce a document the reader refuses for a reason the
+    // expander could have named on the schedule line instead.
+    if (entry.type === 'laneChange') {
+      const toLane = requireLaneId(entry.toLane, songLabel, where, 'toLane');
       assert(
-        entry.slideDir === 'outward' || entry.slideDir === 'inward',
+        toLane !== lane,
         songLabel,
-        `${where} is a slide with slideDir ${describe(entry.slideDir)}; expected 'outward' or 'inward'`,
+        `${where} is a laneChange from ${describe(lane)} to ${describe(toLane)}; an arc moves the note to a different lane`,
       );
-      note.slideDir = entry.slideDir;
+      note.toLane = toLane;
     } else {
-      assert(entry.slideDir === undefined, songLabel, `${where} is a ${entry.type} and may not carry slideDir`);
+      assert(entry.toLane === undefined, songLabel, `${where} is a ${entry.type} and may not carry toLane`);
     }
 
     return note;
@@ -345,16 +355,6 @@ export function expandSchedule(schedule, meta, events) {
     );
   }
 
-  for (const [index, note] of notes.entries()) {
-    if (note.type === BREAK) continue;
-    const live = rowCountAt(rows, note.timeMs);
-    assert(
-      note.lane < live,
-      songLabel,
-      `${labelOf(authoredNotes[index], index)} has lane ${note.lane}; lanes are 0–${live - 1} at ${note.timeMs} ms, where ${live} rows are live`,
-    );
-  }
-
   /* ---- the header, copied not derived ----------------------------------- */
 
   assert(
@@ -376,9 +376,12 @@ export function expandSchedule(schedule, meta, events) {
     // judgement-window bug on the phone rather than a finding.
     bpm: meta.schema.bpm,
     offsetMs: OFFSET_MS,
+    // D7: `LANE_ORDER` order, whatever order the schedule listed them in, so an author's editorial
+    // ordering cannot change the bytes `--check` compares.
+    lanes: laneSetOf(authoredLanes),
   };
 
-  return { header, rows, notes };
+  return { header, notes };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -390,22 +393,27 @@ export function expandSchedule(schedule, meta, events) {
  *
  * Written out rather than handed to `JSON.stringify` so the byte layout is a property of this function
  * rather than of the order the mapping happened to insert keys in — which is what makes `--check` a
- * byte comparison. `durationMs` is emitted only on a hold and `slideDir` only on a slide: the format's
- * own rule expressed twice, here as layout and in `parseChart` as validation.
+ * byte comparison. The header's block order matches `chart.ts#HEADER_KEYS` and the note's matches
+ * `#NOTE_KEYS`: `durationMs` on a hold and a laneChange, `toLane` on a laneChange, and neither on the
+ * three types that carry neither — the format's own rule expressed twice, here as layout and in
+ * `parseChart` as validation.
+ *
+ * `header.lanes` is written through `laneSetOf` (D7), so a caller that skipped `expandSchedule` —
+ * `chart.test.ts` re-serialising a reparsed chart, say — still exports `LANE_ORDER` order.
  */
-export function serialiseChart(header, rows, notes) {
+export function serialiseChart(header, notes) {
   const noteLines = notes.map(note => {
     const lines = [
       `      "timeMs": ${note.timeMs}`,
-      `      "lane": ${note.lane}`,
+      `      "lane": ${JSON.stringify(note.lane)}`,
       `      "type": ${JSON.stringify(note.type)}`,
     ];
     if (note.durationMs !== undefined) lines.push(`      "durationMs": ${note.durationMs}`);
-    if (note.slideDir !== undefined) lines.push(`      "slideDir": ${JSON.stringify(note.slideDir)}`);
+    if (note.toLane !== undefined) lines.push(`      "toLane": ${JSON.stringify(note.toLane)}`);
     return `    {\n${lines.join(',\n')}\n    }`;
   });
 
-  const rowLines = rows.map(change => `    {\n      "timeMs": ${change.timeMs},\n      "count": ${change.count}\n    }`);
+  const laneLines = laneSetOf(header.lanes).map(id => `    ${JSON.stringify(id)}`);
 
   const suffix = header.levelSuffix === undefined ? '' : `\n  "levelSuffix": ${JSON.stringify(header.levelSuffix)},`;
 
@@ -418,8 +426,8 @@ export function serialiseChart(header, rows, notes) {
     suffix +
     `\n  "bpm": ${header.bpm},\n` +
     `  "offsetMs": ${header.offsetMs},\n` +
-    '  "rows": [\n' +
-    rowLines.join(',\n') +
+    '  "lanes": [\n' +
+    laneLines.join(',\n') +
     '\n  ],\n' +
     '  "notes": [\n' +
     noteLines.join(',\n') +
@@ -437,7 +445,7 @@ export function serialiseChart(header, rows, notes) {
  * sanity-read before the validator runs. Printed, never written — the chart file is the record, and a
  * second copy of these facts in a comment is a number that can drift.
  */
-function report(header, rows, notes) {
+function report(header, notes) {
   const counts = {};
   for (const note of notes) counts[note.type] = (counts[note.type] ?? 0) + 1;
   const types = Object.keys(counts)
@@ -447,14 +455,11 @@ function report(header, rows, notes) {
   const firstMs = notes[0].timeMs;
   const lastMs = notes[notes.length - 1].timeMs;
   const lastEndMs = Math.max(...notes.map(note => note.timeMs + (note.durationMs ?? 0)));
-  const rowsText =
-    rows.length === 1
-      ? `rows ${rows[0].count} constant`
-      : `rows ${rows.map(change => `${change.count}@${change.timeMs}`).join(' ')}`;
+  const lanes = laneSetOf(header.lanes);
 
   return [
     `${header.songId} ${header.difficulty} L${header.level}${header.levelSuffix ?? ''}: ${notes.length} notes (${types})`,
-    `${rowsText}; ${firstMs}–${lastMs} ms, last note ends ${lastEndMs} ms`,
+    `lanes ${lanes.length} (${lanes.join(', ')}); ${firstMs}–${lastMs} ms, last note ends ${lastEndMs} ms`,
   ];
 }
 
@@ -469,6 +474,10 @@ function report(header, rows, notes) {
  * construct the exact illegal case, and no committed song has a canonical position with no attack
  * voice or a bar the schedule may name but the index excludes. `beatInBar: 4` in bar 1 is Overclock's
  * own defect in miniature.
+ *
+ * `samplesPerBeat` is 22,050 = 500 ms, so bar *n* beat *b* is `n·4 + b` quarter-beats of 500 ms: the
+ * last two events are bar 3's downbeat at 6000 ms and its second beat at 6500 ms, which is what gives
+ * the positive control's `laneChange` its 500 ms arc.
  */
 const SELF_TEST_META = {
   schema: { bpm: 120, beatsPerBar: 4, totalBars: 4, lengthMs: 8000, samplesPerBeat: 22050 },
@@ -484,19 +493,30 @@ const SELF_TEST_EVENTS = [
   { voice: 'kick', sample: 110250, bar: 1, beatInBar: 4 },
   { voice: 'bass', sample: 132300, bar: 2, beatInBar: 0 },
   { voice: 'chordPad', sample: 154350, bar: 2, beatInBar: 1 },
+  // Bar 3, the arc's two endpoints: a laneChange's start and its end resolve exactly like a hold's.
+  { voice: 'kick', sample: 264600, bar: 3, beatInBar: 0 },
+  { voice: 'snare', sample: 286650, bar: 3, beatInBar: 1 },
 ];
 
-/** A schedule that expands cleanly, so "every bad schedule is refused" is not the whole story. */
+/**
+ * A schedule that expands cleanly, so "every bad schedule is refused" is not the whole story.
+ *
+ * The `laneChange` is appended as `notes[5]` rather than inserted, so every index-addressed refusal
+ * below still names the line it was written about. One note sits on `left`, an id the opening set does
+ * not list: D6 makes that legal, so the positive control would fail loudly if the expander ever went
+ * back to refusing it.
+ */
 function selfTestCase() {
   return {
     header: { songId: 'self-test', difficulty: 'easy', level: 1 },
-    rows: [{ bar: 0, beatInBar: 0, count: 4 }],
+    lanes: ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight'],
     notes: [
-      { bar: 0, beatInBar: 0, lane: 0, type: 'tap' },
-      { bar: 0, beatInBar: 1, lane: 1, type: 'tap' },
-      { bar: 0, beatInBar: 2, lane: 2, type: 'hold', endBar: 1, endBeat: 0 },
-      { bar: 1, beatInBar: 0, lane: 3, type: 'tap' },
-      { bar: 2, beatInBar: 0, lane: 0, type: 'break' },
+      { bar: 0, beatInBar: 0, lane: 'upperLeft', type: 'tap' },
+      { bar: 0, beatInBar: 1, lane: 'upperRight', type: 'tap' },
+      { bar: 0, beatInBar: 2, lane: 'lowerLeft', type: 'hold', endBar: 1, endBeat: 0 },
+      { bar: 1, beatInBar: 0, lane: 'lowerRight', type: 'tap' },
+      { bar: 2, beatInBar: 0, lane: 'left', type: 'break' },
+      { bar: 3, beatInBar: 0, lane: 'upperRight', type: 'laneChange', toLane: 'lowerRight', endBar: 3, endBeat: 1 },
     ],
   };
 }
@@ -518,12 +538,19 @@ function refusalOf(name, mutate, expected) {
 }
 
 /**
- * Prove the expander can fail, on every refusal this milestone's verification names.
+ * Prove the expander can fail, on every refusal this file means.
  *
  * The first case is the positive control: an unperturbed schedule must expand, otherwise a green
- * self-test would mean nothing. The four after it are the refusals: a position with no event in its bar
- * (whose message must list the bar's real beats), an alias beat outside `beatsPerBar`, two entries that
- * resolve to one instant, and a hold whose end precedes its start.
+ * self-test would mean nothing. It asserts the header's lane set is copied in `LANE_ORDER` order, that
+ * the hold resolves its 1000 ms duration and the `laneChange` its 500 ms one, and that the break's
+ * lane — an id the opening set does not list — survives (D6).
+ *
+ * The cases after it are the refusals: a position with no event in its bar (whose message must list
+ * the bar's real beats), an alias beat outside `beatsPerBar`, two entries that resolve to one instant,
+ * a hold whose end precedes its start, a tap on an `fx`-only instant, a `laneChange` that arcs to its
+ * own lane, and a lane id the layout does not draw. v2's "a lane the row timeline does not have is
+ * refused" is retired rather than restated: v3 makes such a note legal, and the positive control's
+ * break is where that shows.
  */
 export function selfTest() {
   const results = [];
@@ -532,10 +559,21 @@ export function selfTest() {
     try {
       const expanded = expandSchedule(selfTestCase(), SELF_TEST_META, SELF_TEST_EVENTS);
       const times = expanded.notes.map(note => note.timeMs).join(', ');
+      const arc = expanded.notes[5];
       results.push({
         name: 'a well-formed schedule expands',
-        ok: expanded.notes.length === 5 && expanded.notes[2].durationMs === 1000,
-        detail: `notes ${times}; hold duration ${expanded.notes[2] ? expanded.notes[2].durationMs : 'none'} ms`,
+        ok:
+          expanded.notes.length === 6 &&
+          expanded.notes[2].durationMs === 1000 &&
+          arc !== undefined &&
+          arc.durationMs === 500 &&
+          arc.toLane === 'lowerRight' &&
+          expanded.notes[4].lane === 'left' &&
+          expanded.header.lanes.join(',') === 'upperLeft,upperRight,lowerLeft,lowerRight',
+        detail:
+          `notes ${times}; hold duration ${expanded.notes[2] ? expanded.notes[2].durationMs : 'none'} ms; ` +
+          `arc ${arc === undefined ? 'none' : `${arc.durationMs} ms to ${arc.toLane}`}; ` +
+          `lanes ${expanded.header.lanes.join(', ')}`,
       });
     } catch (error) {
       results.push({ name: 'a well-formed schedule expands', ok: false, detail: error instanceof Error ? error.message : String(error) });
@@ -546,7 +584,7 @@ export function selfTest() {
     refusalOf(
       'a position with no event in its bar is refused, naming the bar\'s beats',
       schedule => {
-        schedule.notes[1] = { bar: 0, beatInBar: 3.3, lane: 1, type: 'tap' };
+        schedule.notes[1] = { bar: 0, beatInBar: 3.3, lane: 'upperRight', type: 'tap' };
       },
       'bar 0 has no event at beatInBar 3.3. That bar\'s beats are 0, 1, 2, 3.',
     ),
@@ -556,7 +594,7 @@ export function selfTest() {
     refusalOf(
       'a beat outside beatsPerBar is refused rather than resolved to its alias',
       schedule => {
-        schedule.notes[3] = { bar: 1, beatInBar: 4, lane: 0, type: 'tap' };
+        schedule.notes[3] = { bar: 1, beatInBar: 4, lane: 'upperLeft', type: 'tap' };
       },
       'bar 1 has no event at beatInBar 4',
     ),
@@ -566,7 +604,7 @@ export function selfTest() {
     refusalOf(
       'two entries resolving to one instant are refused, naming both',
       schedule => {
-        schedule.notes[1] = { bar: 0, beatInBar: 0, lane: 1, type: 'tap' };
+        schedule.notes[1] = { bar: 0, beatInBar: 0, lane: 'upperRight', type: 'tap' };
       },
       'one note per instant',
     ),
@@ -576,7 +614,7 @@ export function selfTest() {
     refusalOf(
       'a hold whose end precedes its start is refused',
       schedule => {
-        schedule.notes[2] = { bar: 0, beatInBar: 2, lane: 2, type: 'hold', endBar: 0, endBeat: 1 };
+        schedule.notes[2] = { bar: 0, beatInBar: 2, lane: 'lowerLeft', type: 'hold', endBar: 0, endBeat: 1 };
       },
       'not after its start',
     ),
@@ -586,7 +624,7 @@ export function selfTest() {
     refusalOf(
       'a tap on an fx-only instant is refused',
       schedule => {
-        schedule.notes[1] = { bar: 0, beatInBar: 3, lane: 1, type: 'tap' };
+        schedule.notes[1] = { bar: 0, beatInBar: 3, lane: 'upperRight', type: 'tap' };
       },
       'no attack voice there',
     ),
@@ -594,12 +632,31 @@ export function selfTest() {
 
   results.push(
     refusalOf(
-      'a lane the row timeline does not have is refused',
+      'a laneChange that arcs to its own lane is refused',
       schedule => {
-        schedule.rows = [{ bar: 0, beatInBar: 0, count: 2 }];
-        schedule.notes[3] = { bar: 1, beatInBar: 0, lane: 3, type: 'tap' };
+        schedule.notes[5] = { bar: 3, beatInBar: 0, lane: 'upperRight', type: 'laneChange', toLane: 'upperRight', endBar: 3, endBeat: 1 };
       },
-      'lanes are 0–1 at',
+      'an arc moves the note to a different lane',
+    ),
+  );
+
+  results.push(
+    refusalOf(
+      'a lane id the layout does not draw is refused, naming the ids it does',
+      schedule => {
+        schedule.notes[5] = { bar: 3, beatInBar: 0, lane: 'centre', type: 'laneChange', toLane: 'lowerRight', endBar: 3, endBeat: 1 };
+      },
+      'has lane "centre"; expected one of "upperLeft", "upperRight", "lowerLeft", "lowerRight", "left", "right"',
+    ),
+  );
+
+  results.push(
+    refusalOf(
+      'a schedule with no lanes array is refused',
+      schedule => {
+        delete schedule.lanes;
+      },
+      'the schedule has no lanes array',
     ),
   );
 
@@ -691,8 +748,8 @@ function firstDifference(committed, derived) {
 async function runOne(id, { check }) {
   const { schedule, outFile } = await loadSchedule(id);
   const { meta, events } = readSong(schedule.header.songId);
-  const { header, rows, notes } = expandSchedule(schedule, meta, events);
-  const text = serialiseChart(header, rows, notes);
+  const { header, notes } = expandSchedule(schedule, meta, events);
+  const text = serialiseChart(header, notes);
   const relative = path.relative(REPO_ROOT, outFile);
 
   if (check) {
@@ -712,14 +769,14 @@ async function runOne(id, { check }) {
       return false;
     }
     console.log(`✓ ${relative} matches its schedule, byte for byte`);
-    for (const line of report(header, rows, notes)) console.log(`  · ${line}`);
+    for (const line of report(header, notes)) console.log(`  · ${line}`);
     return true;
   }
 
   mkdirSync(path.dirname(outFile), { recursive: true });
   writeFileSync(outFile, text);
   console.log(`wrote ${relative}`);
-  for (const line of report(header, rows, notes)) console.log(`  · ${line}`);
+  for (const line of report(header, notes)) console.log(`  · ${line}`);
   return true;
 }
 
@@ -773,6 +830,14 @@ export async function main(argv) {
 }
 
 // Run only when invoked as a program, so the self-test and the pure functions stay importable.
+//
+// Deliberately **not** a top-level `await`: a top-level await makes this whole module graph async, and
+// an async module cannot be `require()`d at all (`ERR_REQUIRE_ASYNC_MODULE`). `chart.test.ts` imports
+// `expandSchedule`/`serialiseChart` statically for the round-trip test, so whether that import compiles
+// to ESM or CJS is not something this file may depend on. Promise callbacks still run to completion
+// before the process exits, and setting `process.exitCode` from one is the same contract as before.
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.exitCode = await main(process.argv.slice(2));
+  void main(process.argv.slice(2)).then(code => {
+    process.exitCode = code;
+  });
 }

@@ -1,8 +1,8 @@
 /**
  * The chart format and the resolver — phase 3, milestone 3; repointed at schema v3 in phase 2,
- * milestone 3.
+ * milestone 3; given the expander round trip in phase 2, milestone 4.
  *
- * Three suites, deliberately independent:
+ * Four suites, deliberately independent:
  *
  * 1. **The validator, on hand-built v3 fixtures.** No chart file is read, so these assertions are
  *    about `parseChart` alone and stay true whatever the committed charts contain.
@@ -11,6 +11,9 @@
  *    names where they return rather than dropping them silently.
  * 3. **The resolver.** `song.ts` against the same v3 fixture, so `resolveSong` coverage survives
  *    the committed chart's absence.
+ * 4. **The expander's round trip.** `tools/charts/authoring.mjs` expands an in-memory v3 schedule,
+ *    and the bytes it writes survive `parseChart` and re-serialisation unchanged — the one place both
+ *    halves of the format are loaded together.
  *
  * # Why `readFileSync` and not a JSON `import`
  *
@@ -45,6 +48,16 @@ import {
 } from '@/game/chart';
 import { LANE_ORDER, PLAYFIELD_CENTRE, hitTargetCentre, laneById } from '@/game/geometry';
 import { LEAD_IN_MS, resolveSong } from '@/game/song';
+
+// The expander that writes the shipped JSON. A `.mjs` tool, imported statically: its CLI guard is
+// inert under `import`, and the file has no top-level `await`, so this works however `tsx` compiles
+// this module. The `.mjs` carries no type export, so its return shapes are inferred — which is enough
+// for the round trip, because every assertion below is about the bytes rather than a type.
+import {
+  LANE_ORDER as EXPANDER_LANE_ORDER,
+  expandSchedule,
+  serialiseChart,
+} from '../../../tools/charts/authoring.mjs';
 
 /* -------------------------------------------------------------------------- */
 /* The committed meta                                                         */
@@ -740,5 +753,161 @@ describe('resolveSong', () => {
         /travelMs is .*; a note must be on screen for a positive, finite time/,
       );
     }
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* 4. The expander's round trip                                               */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * `tools/charts/authoring.mjs` → `parseChart` → back to text, byte for byte.
+ *
+ * This is the one place both halves of the format are loaded together: the expander is the only writer
+ * of the shipped JSON and `chart.ts` is its only reader, so a field either side renamed without the
+ * other is invisible until this runs. The fixture is built **here** rather than imported from the
+ * expander's own `SELF_TEST_META`, deliberately: a shared fixture could drift into agreeing with
+ * whatever the expander happened to emit, and the test would then prove nothing.
+ *
+ * What it does not prove: that a real chart loads. The committed sixteen are still schema v2 until
+ * phase 5, and both sides here are in-memory.
+ */
+describe('the expander’s output round-trips through the reader', () => {
+  /**
+   * A four-bar, four-beat song at 120 BPM with 22,050 samples per beat — exactly 500 ms a beat, so
+   * every position below is a round number and a wrong one is obvious. Two voices per instant, at
+   * least one of them an attack, so a tap or hold anywhere in the fixture is legal.
+   */
+  const EXPAND_META = {
+    schema: { bpm: 120, beatsPerBar: 4, totalBars: 4, lengthMs: 8000, samplesPerBeat: 22050 },
+  };
+
+  /** `bar`/`beatInBar` → the sample the synth would have written there. */
+  const sampleAt = (bar: number, beatInBar: number): number => (bar * 4 + beatInBar) * 22050;
+
+  const EXPAND_EVENTS = (() => {
+    const events: { voice: string; sample: number; bar: number; beatInBar: number }[] = [];
+    for (let bar = 0; bar < 4; bar += 1) {
+      for (let beatInBar = 0; beatInBar < 4; beatInBar += 1) {
+        events.push({ voice: 'kick', sample: sampleAt(bar, beatInBar), bar, beatInBar });
+        events.push({ voice: 'snare', sample: sampleAt(bar, beatInBar), bar, beatInBar });
+      }
+    }
+    return events;
+  })();
+
+  const EXPAND_TIMING: ChartTiming = { lengthMs: EXPAND_META.schema.lengthMs, breakSection: null };
+
+  /**
+   * The schedule: one note of each of the five types plus a `laneChange`, strictly increasing.
+   *
+   * Two properties are load-bearing and stated here rather than left to be re-derived:
+   *
+   * - **`lanes` is written scrambled**, so D7 is proven end to end: the bytes must come out in
+   *   `LANE_ORDER` order even though the schedule did not write them that way.
+   * - **the tap at 500 ms names `left`**, which the opening set does not list. D6 makes that a legal
+   *   chart — a note on a closed lane is folded at play time, not refused — so the round trip must
+   *   carry the authored id through without rewriting it.
+   */
+  function expandScheduleFixture() {
+    return {
+      header: { songId: 'neon-skyline', difficulty: 'expert', level: 12 },
+      lanes: ['right', 'upperLeft', 'lowerRight', 'upperRight'],
+      notes: [
+        { bar: 0, beatInBar: 0, lane: 'upperLeft', type: 'tap' },
+        { bar: 0, beatInBar: 1, lane: 'left', type: 'tap' },
+        { bar: 0, beatInBar: 2, lane: 'lowerLeft', type: 'hold', endBar: 1, endBeat: 0 },
+        { bar: 1, beatInBar: 0, lane: 'upperRight', type: 'flick' },
+        { bar: 2, beatInBar: 0, lane: 'upperRight', type: 'laneChange', toLane: 'lowerRight', endBar: 2, endBeat: 3 },
+        { bar: 3, beatInBar: 0, lane: 'upperLeft', type: 'break' },
+      ],
+    };
+  }
+
+  /** The schedule expanded and serialised — the bytes the shipped JSON would carry. */
+  function expandToText(): string {
+    const { header, notes } = expandSchedule(expandScheduleFixture(), EXPAND_META, EXPAND_EVENTS);
+    return serialiseChart(header, notes);
+  }
+
+  test('serialise(parse(serialise(expand(s)))) === serialise(expand(s)), byte for byte', () => {
+    const first = expandToText();
+
+    const parsed = parseChart(JSON.parse(first), EXPAND_TIMING);
+    const second = serialiseChart(parsed, parsed.notes);
+
+    assert.equal(second, first);
+    // Stated separately so a failure says which half moved: the reader accepted the document at all,
+    // and the re-serialisation is a fixed point rather than merely equal by luck.
+    assert.equal(parsed.notes.length, 6);
+    assert.deepEqual(JSON.parse(second), JSON.parse(first));
+  });
+
+  test('writes a v3 document — lanes, not rows — in LANE_ORDER order (D7)', () => {
+    const text = expandToText();
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+
+    assert.equal(parsed.schemaVersion, 3);
+    assert.match(text, /"lanes": \[/);
+    assert.doesNotMatch(text, /"rows"/);
+    assert.doesNotMatch(text, /"slideDir"/);
+
+    // The schedule listed four of the six ids, scrambled; the document carries them in layout order.
+    assert.deepEqual(parsed.lanes, ['upperLeft', 'upperRight', 'lowerRight', 'right']);
+    assert.match(text, /"lanes": \[\n {4}"upperLeft",\n {4}"upperRight",\n {4}"lowerRight",\n {4}"right"\n {2}\]/);
+    // `lanes` sits between `offsetMs` and `notes`, as `HEADER_KEYS` declares.
+    assert.ok(text.indexOf('"offsetMs"') < text.indexOf('"lanes"'));
+    assert.ok(text.indexOf('"lanes"') < text.indexOf('"notes"'));
+  });
+
+  test('emits durationMs and toLane only where they belong', () => {
+    const parsed = JSON.parse(expandToText()) as { notes: Record<string, unknown>[] };
+    const byType = (type: string) => parsed.notes.find(note => note.type === type)!;
+
+    // The arc carries both halves of the pair, resolved from endBar/endBeat exactly as a hold is.
+    const arc = byType('laneChange');
+    assert.equal(arc.lane, 'upperRight');
+    assert.equal(arc.toLane, 'lowerRight');
+    assert.equal(arc.durationMs, 1500); // bar 2 beat 0 (4000 ms) → bar 2 beat 3 (5500 ms)
+    assert.equal(arc.timeMs, 4000);
+
+    // A hold carries a duration and no toLane; a tap carries neither.
+    const hold = byType('hold');
+    assert.equal(hold.durationMs, 1000); // bar 0 beat 2 (1000 ms) → bar 1 beat 0 (2000 ms)
+    assert.equal(hold.toLane, undefined);
+    for (const type of ['tap', 'flick', 'break']) {
+      assert.equal(byType(type).durationMs, undefined, `${type} carries a durationMs`);
+      assert.equal(byType(type).toLane, undefined, `${type} carries a toLane`);
+    }
+
+    // The literal bytes too: a block for a tap really has three keys and no more.
+    assert.match(
+      expandToText(),
+      /"timeMs": 500,\n {6}"lane": "left",\n {6}"type": "tap"\n {4}\}/,
+      'a tap’s block carries exactly timeMs, lane and type',
+    );
+  });
+
+  test('carries a note on a lane the opening set does not list, unrewritten (D6)', () => {
+    // `left` is a real id the fixture's `lanes` omits. v3 removed the per-note lane-range rule, so
+    // this is accepted and kept exactly as authored; without this test the loosening could be undone
+    // by a reader that started refusing again, and the symptom would be a load error on a legal chart.
+    const text = expandToText();
+    const parsed = parseChart(JSON.parse(text), EXPAND_TIMING);
+
+    assert.equal(parsed.notes[1].lane, 'left');
+    assert.ok(!parsed.lanes.includes('left'), 'the opening set must not have grown a lane');
+    assert.match(text, /"lane": "left"/);
+    // And it survives the re-serialisation as itself, which is the round trip's own claim.
+    assert.match(serialiseChart(parsed, parsed.notes), /"lane": "left"/);
+  });
+
+  test('the expander’s LANE_ORDER mirror is the layout’s own list', () => {
+    // The expander cannot import `geometry.ts` (a `.mjs` tool, extensionless relative specifiers), so
+    // it restates the six ids. A typo there would refuse a legal schedule or accept an illegal one,
+    // and nothing else in either direction would notice — `charts:expand:check` only compares bytes
+    // against files this same list wrote.
+    assert.deepEqual([...EXPANDER_LANE_ORDER], [...LANE_ORDER]);
+    assert.equal(EXPANDER_LANE_ORDER.length, LANE_ORDER.length);
   });
 });
