@@ -175,7 +175,7 @@ import { useLocalSearchParams, router, useIsFocused, type ErrorBoundaryProps } f
 import { Canvas, Group } from '@shopify/react-native-skia';
 import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
 import { useKeepAwake } from 'expo-keep-awake';
-import type { SharedValue } from 'react-native-reanimated';
+import { useAnimatedReaction, runOnJS, type SharedValue } from 'react-native-reanimated';
 
 import { BACKGROUNDS, TAP_VARIATIONS } from '@/assets/registry';
 import { DIFFICULTY_IDS, SONG_IDS, type DifficultyId, type SkinId, type SongId } from '@/assets/types';
@@ -186,7 +186,7 @@ import { RENDER_BACKEND } from '@/config/renderBackend';
 // place here (the `fireCue` helper below), so the five call sites cannot disagree about it.
 import { hapticCueForNote, healthCriticalCrossed, shouldFireHaptic, type HapticCue } from '@/feedback/cues';
 import { fireHaptic } from '@/feedback/haptics';
-import { countdownLabelFor, countdownProgress, isStalled, showOutroCard } from '@/game/countdown';
+import { countdownProgress, countdownWordFor, countdownWordIndexAt, isStalled, showOutroCard } from '@/game/countdown';
 import { beatMsFor, SessionDiagnostics, type JudgedTimingSample } from '@/game/diagnostics';
 import { gameplayLayout, type GameplayLayout } from '@/game/geometry';
 import { formatScore } from '@/game/handoff';
@@ -1803,7 +1803,39 @@ function GameSession({
     router.replace('/results');
   }, [state, outroElapsed, stopAudio, fireCue]);
 
-  const countdownWord = countdownLabelFor(state.songTimeMs, song.countdownWindow);
+  /*
+   * The countdown's word, read off the **renderer's** clock rather than the judge's.
+   *
+   * Two defects are fixed by this being here rather than at render time:
+   *
+   * 1. **Skipped numerals.** `state.songTimeMs` only moves when the JS tick runs, and the label
+   *    used to be derived from it *during render*. A 400 ms catch-up frame therefore moved song
+   *    time straight past a 375 ms step and the numeral was never drawn. `clock.songTime` is
+   *    written every frame by a `useFrameCallback` worklet on the UI runtime, so it keeps
+   *    advancing while the JS thread is stalled, and a reaction on it sees every frame.
+   * 2. **A `SONG` that never left.** `countdownWordIndexAt` clamps to the last word for every
+   *    instant past the window, so the old unconditional render put a 96 pt `SONG` over the
+   *    playfield's centre — the break target — for the whole song. `countdownWordFor` gates it on
+   *    the run still counting in.
+   *
+   * The hop is `runOnJS` only when the *index* changes, so this costs four state updates per run
+   * instead of sixty a second. The window's two numbers are captured by value (they are
+   * primitives, and the reaction is rebuilt if they ever change) — a worklet cannot read a ref's
+   * `.current` reliably, because a captured ref is a copy.
+   */
+  const countdownStartMs = song.countdownWindow.startMs;
+  const countdownEndMs = song.countdownWindow.endMs;
+  const [countdownIndex, setCountdownIndex] = useState(-1);
+
+  useAnimatedReaction(
+    () => countdownWordIndexAt(clock.songTime.value, countdownStartMs, countdownEndMs),
+    (index, previous) => {
+      if (index !== previous) runOnJS(setCountdownIndex)(index);
+    },
+    [countdownStartMs, countdownEndMs],
+  );
+
+  const countdownWord = countdownWordFor(state.status, countdownIndex);
   const countdownFade = 1 - countdownProgress(state.songTimeMs, song.countdownWindow) * 0.35;
   const outro = showOutroCard(state.status, state.songTimeMs, song.outroWindow);
 

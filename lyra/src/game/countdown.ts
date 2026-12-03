@@ -56,6 +56,7 @@ export type CountdownWord = (typeof COUNTDOWN_WORDS)[number];
  * rather than drawing `SONG` on frame one.
  */
 function animationSpanMs(window: TimeWindow): number {
+  'worklet';
   const span = Math.max(0, window.endMs - window.startMs);
   return Math.min(span, LEAD_IN_MS);
 }
@@ -68,7 +69,65 @@ function animationSpanMs(window: TimeWindow): number {
  * a 1500 ms animation of four 1000 ms steps would show `3` and then `SONG` and skip two numerals.
  */
 export function countdownStepMs(window: TimeWindow): number {
+  'worklet';
   return animationSpanMs(window) / COUNTDOWN_WORDS.length;
+}
+
+/**
+ * Which of `COUNTDOWN_WORDS` is on screen at `songTimeMs`, as an index, or `-1` for "none".
+ *
+ * This is the **single formula** behind both `countdownLabelFor` (the words, for a test and for
+ * anything reading song time on the JS thread) and the route's UI-runtime reaction. It carries
+ * `'worklet'` because the route computes it from the renderer's shared `songTime` on the UI
+ * thread: a label derived from the JS tick is read at *render* time, and a stalled frame moves
+ * song time straight past a 375 ms step, so a numeral is never drawn — the reported "the
+ * countdown skips numbers". The shared value advances every frame whatever the JS thread is
+ * doing, because `useFrameCallback` runs on the UI runtime, so the same formula asked there
+ * cannot skip a word.
+ *
+ * Indices rather than a word string on purpose: putting a word in React state needs a `runOnJS`
+ * hop, and comparing two small integers lets the caller hop only when the word actually changes —
+ * four times per run instead of sixty times a second.
+ *
+ * Takes the window as two numbers rather than a `TimeWindow` so the worklet captures numbers; the
+ * arithmetic itself is still `animationSpanMs`/`countdownStepMs`, reassembled into a window here,
+ * so there is one formula and not two.
+ */
+export function countdownWordIndexAt(songTimeMs: number, startMs: number, endMs: number): number {
+  'worklet';
+  if (!Number.isFinite(songTimeMs)) return -1;
+  if (!(endMs > startMs)) return -1;
+  if (songTimeMs < startMs) return -1;
+
+  const window: TimeWindow = { startMs, endMs };
+  const stepMs = countdownStepMs(window);
+  if (!(stepMs > 0)) return -1;
+
+  // How far into the animation we are; `< 0` means the window's head, which shows nothing.
+  const elapsed = songTimeMs - (endMs - stepMs * COUNTDOWN_WORDS.length);
+  if (elapsed < 0) return -1;
+
+  // At or past the end the index clamps to the last word — see the note on `countdownLabelFor`.
+  return Math.min(COUNTDOWN_WORDS.length - 1, Math.floor(elapsed / stepMs));
+}
+
+/**
+ * The word to draw, given the run's status and `countdownWordIndexAt`'s index.
+ *
+ * **The status gate lives here, not in the route**, because it is the half of this feature that
+ * was missing: `countdownWordIndexAt` clamps to `SONG` for every instant past the window, so a
+ * route that drew whatever it returned put a 96 pt `SONG` over the playfield's centre — exactly
+ * where a break note is judged — for the whole song. A run that is `playing`, `paused`, `cleared`
+ * or `failed` has no countdown on screen, whatever the clock says.
+ *
+ * Pure so the gate can be pinned by a Node test: `game.tsx` imports Skia and cannot be loaded
+ * there, and "the card is only up while the run is counting in" is precisely the claim that
+ * regressed.
+ */
+export function countdownWordFor(status: GameplayStatus, index: number): CountdownWord | null {
+  if (status !== 'countdown') return null;
+  if (!(index >= 0)) return null;
+  return COUNTDOWN_WORDS[Math.min(index, COUNTDOWN_WORDS.length - 1)] ?? null;
 }
 
 /**
@@ -81,23 +140,19 @@ export function countdownStepMs(window: TimeWindow): number {
  * Before the animation begins the answer is `null`: the song's intro is playing and the milestone
  * asks for a countdown over the pre-roll, not a numeral over six bars of intro. The one exception
  * is a window with no length at all, which has nothing to count and returns `null` everywhere.
+ *
+ * # It returns `SONG` for every instant past the window, and that is intentional
+ *
+ * `Math.min` clamps the index, so every instant at or past `endMs` reads `SONG` — not only the
+ * instant of crossing. `countdown.test.ts` pins that deliberately. It means **the route must gate
+ * the word on the run still being in `countdown`**; drawing this unconditionally put a 96 pt
+ * `SONG` over the playfield's centre — exactly where a break note is judged — for the whole song.
+ * `app/game.tsx` does gate it. This function answers "what would the countdown say", which is not
+ * the same question as "is a countdown on screen".
  */
 export function countdownLabelFor(songTimeMs: number, window: TimeWindow): CountdownWord | null {
-  if (!Number.isFinite(songTimeMs)) return null;
-  if (!(window.endMs > window.startMs)) return null;
-  if (songTimeMs < window.startMs) return null;
-
-  const stepMs = countdownStepMs(window);
-  if (!(stepMs > 0)) return null;
-
-  // How far into the animation we are; `< 0` means the window's head, which shows nothing.
-  const elapsed = songTimeMs - (window.endMs - stepMs * COUNTDOWN_WORDS.length);
-  if (elapsed < 0) return null;
-
-  // At or past the end: the last word, held for the instant the clock spends crossing
-  // `endMs` (the session flips to `playing` on the same frame).
-  const index = Math.min(COUNTDOWN_WORDS.length - 1, Math.floor(elapsed / stepMs));
-  return COUNTDOWN_WORDS[index];
+  const index = countdownWordIndexAt(songTimeMs, window.startMs, window.endMs);
+  return index < 0 ? null : COUNTDOWN_WORDS[index];
 }
 
 /**
