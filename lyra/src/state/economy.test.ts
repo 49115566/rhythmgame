@@ -30,6 +30,7 @@ import {
   purchase,
   purchaseActionLabel,
   purchaseMessage,
+  shopCardLabel,
   type PurchaseOutcome,
 } from '@/state/economy';
 import { INITIAL_COINS, initialProfile, type ProfileState } from '@/state/profile';
@@ -378,5 +379,46 @@ describe('the messages', () => {
     assert.equal(purchaseActionLabel(owned, 'skin', 'default'), 'Equip');
     assert.equal(purchaseActionLabel(owned, 'partner', 'mascot'), 'Equip');
     assert.equal(purchaseActionLabel(owned, 'skin', 'primary'), 'SOLD', 'a SOLD shelf card still says SOLD');
+  });
+
+  test('the shelf’s card says SOLD once you own the item, and the pop-up’s button still says Equip', () => {
+    /*
+     * The reported defect — *"buying something doesn't mark it as sold in the shop menu"* — is the
+     * reason there are two functions rather than one. A card states a shelf fact ("nothing here to
+     * buy"), a button offers an action ("press to equip"), and the same string cannot do both.
+     *
+     * This test is written as a **pair** so the split is the claim: a later "simplification" that
+     * re-merged them would fail one half here and the other in `economy.test.ts`'s button test.
+     */
+    const before = profile();
+    assert.equal(shopCardLabel(before, 'skin', 'pastel'), '5,000', 'an unbought card does not show its price');
+    assert.equal(shopCardLabel(before, 'partner', 'partner-one'), '10,000');
+    assert.equal(shopCardLabel(before, 'skin', 'primary'), 'SOLD', 'the SOLD card’s label changed');
+    // Owned at first launch and on no shelf: nothing to buy, so the card says SOLD.
+    assert.equal(shopCardLabel(before, 'skin', 'default'), 'SOLD');
+    assert.equal(shopCardLabel(before, 'partner', 'mascot'), 'SOLD');
+
+    // The instant after a purchase, which is the state the pop-up leaves the Shop in.
+    const afterPastel = purchase(before, 'pastel').profile;
+    assert.equal(shopCardLabel(afterPastel, 'skin', 'pastel'), 'SOLD', 'a bought card still shows a price');
+    assert.equal(
+      purchaseActionLabel(afterPastel, 'skin', 'pastel'),
+      'Equip',
+      'the pop-up’s button must still offer its one action after a purchase',
+    );
+
+    // The partner path, so the test is about the shelf and not about skins.
+    const afterPip = purchase(before, 'partner-one').profile;
+    assert.equal(shopCardLabel(afterPip, 'partner', 'partner-one'), 'SOLD');
+    assert.equal(purchaseActionLabel(afterPip, 'partner', 'partner-one'), 'Equip');
+  });
+
+  test('an id that is not in the catalogue is SOLD on a card, never a crash', () => {
+    /*
+     * Unreachable from the Shop — its grids come from the catalogue's own shelf orders — but the
+     * function takes a `string` id because `shop-item.tsx` receives one from a URL, and the honest
+     * answer for garbage is the same "nothing to buy" the shelf says for `primary`.
+     */
+    assert.equal(shopCardLabel(profile(), 'skin', 'banana' as never), 'SOLD');
   });
 });

@@ -132,7 +132,7 @@ import { useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { ATLAS_MAP, frameFor } from '@/assets/atlas';
 import { WASHES } from '@/assets/registry';
 import type { AtlasFrame } from '@/assets/types';
-import { purchaseActionLabel } from '@/state/economy';
+import { owns, shopCardLabel } from '@/state/economy';
 import {
   CATALOGUE,
   SHOP_PARTNER_ORDER,
@@ -178,6 +178,29 @@ const GRID_GAP_PCT = 2.5;
 
 /** `item_style.name_font_px` and `item_style.price_font_px`, both 22, in design px. */
 const ITEM_FONT_PX = 22;
+
+/**
+ * The invented way back to Home, one per card — `07_shop.json` draws none.
+ *
+ * `flows` in `07_shop.json` offer `shop → skin_detail_popup` and `shop → customization_menu` and
+ * nothing else, so the screen shipped with **no exit** and trapped the player: the only way out was
+ * the Android back button or a kill. The spec's omission is real (a shop with no way home is a
+ * wireframe gap, not a design), so the control is invented and recorded in
+ * `docs/wireframe-mapping.md`.
+ *
+ * Two of them, one per card, on `settings.tsx`'s precedent for its two close buttons: the screen
+ * scrolls, so a single control would be off-screen half the time and the exit would look absent
+ * again. Each sits in the card's own top-right corner, clear of the tab (which ends at `x: 25` /
+ * `x: 26`), clear of the currency pill (which starts at `x: 44`), and above the grid (which starts
+ * at `y: 19` / `y: 61`). They are re-origined with `local()` against their own card, so the shell
+ * fit maps them with everything else and they cannot drift off the stage.
+ *
+ * **Not** in `menuLayout.ts`: decision 1 keeps that table wireframe-derived, and
+ * `menuLayout.test.ts` audits every key in it against the committed JSON. An invented rect belongs
+ * with the screen that draws it, which is the same call `customization.tsx#BACK_AFFORDANCE` makes.
+ */
+const HOME_AFFORDANCE_SKINS = { x: 37, y: 11, w: 4, h: 5 } as const;
+const HOME_AFFORDANCE_PARTNER = { x: 37, y: 53, w: 4, h: 5 } as const;
 
 /* -------------------------------------------------------------------------- */
 /* The screen                                                                 */
@@ -234,6 +257,10 @@ function ShopScreen({ metrics }: { metrics: StageMetrics }) {
       currencyPartner: local(menuRect(SHOP_LAYOUT.currencyPartner, canvas, scale), partnerCard),
       scrollDownHint: local(menuRect(SHOP_LAYOUT.scrollDownHint, canvas, scale), skinsCard),
       scrollIcon: local(menuRect(SHOP_LAYOUT.scrollIcon, canvas, scale), partnerCard),
+      // The two invented Home controls — see `HOME_AFFORDANCE_SKINS`. Re-origined into their own
+      // card like every other child, so the shell fit carries them with the card they sit on.
+      homeSkins: local(menuRect(HOME_AFFORDANCE_SKINS, canvas, scale), skinsCard),
+      homePartner: local(menuRect(HOME_AFFORDANCE_PARTNER, canvas, scale), partnerCard),
       // The item cards, derived from their own grid and the catalogue's shelf order. See the
       // header: this is the one invented rect family on the screen.
       skinsCards: gridCards(SHOP_SKIN_ORDER.length, skinsGrid, canvas.width, scale).map(box =>
@@ -341,6 +368,23 @@ function ShopScreen({ metrics }: { metrics: StageMetrics }) {
 
           <ScrollDownHint box={boxes.scrollDownHint} />
 
+          {/*
+            * The way out, which `07_shop.json` does not draw — see `HOME_AFFORDANCE_SKINS`.
+            *
+            * `replace('/home')`, always, and **not** `canGoBack() ? back() : …`: the glyph is a
+            * house, so it goes to the house. `select.tsx` and `customization.tsx` both record the
+            * bug that a branching version caused — the one home symbol on a screen behaving like a
+            * browser back button, landing on whatever route happened to be under it.
+            */}
+          <IconButton
+            glyph="house"
+            rect={boxes.homeSkins}
+            hitSlop={16}
+            onPress={() => router.replace('/home')}
+            accessibilityLabel="Back to the Home menu"
+            testID="shop-home-skins"
+          />
+
           {SHOP_SKIN_ORDER.map((id, index) => (
             <SkinCard
               key={id}
@@ -376,6 +420,16 @@ function ShopScreen({ metrics }: { metrics: StageMetrics }) {
             rect={boxes.currencyPartner}
             scale={scale}
             testID="shop-currency-partner"
+          />
+
+          {/* The Partner card's own way out — the same control, the same always-`replace`. */}
+          <IconButton
+            glyph="house"
+            rect={boxes.homePartner}
+            hitSlop={16}
+            onPress={() => router.replace('/home')}
+            accessibilityLabel="Back to the Home menu"
+            testID="shop-home-partner"
           />
 
           {SHOP_PARTNER_ORDER.map((id, index) => (
@@ -688,11 +742,23 @@ function PartnerCard({
 /**
  * The card's box, its preview slot, its name and its price — and the press, or the absence of one.
  *
- * The branch that matters is the outer element: an **available** card is a `Pressable` that pushes
- * the pop-up's route with its id, and a **sold-out** card is a plain `View`, so there is no press
- * handler for a future edit to disable and nothing for a screen reader to call a button. The
- * accessible name carries the same two facts the card draws — the catalogue's title and the price
- * line — because a screen reader cannot see either.
+ * # Two ways a card is unavailable, and one branch
+ *
+ * A card you **cannot buy** is drawn as a plain `View` with no press handler and nothing for a
+ * screen reader to call a button. `soldOut` is one way to be unavailable; **owning the item** is
+ * the other, and it is the reported *"buying something doesn't mark it as sold in the shop menu"*.
+ * The price line already changed on purchase (the store notifies and this screen is mounted under
+ * the pop-up), but it changed to `Equip`, and the card stayed a live `Pressable` — so a bought card
+ * still read as something to buy. `shopCardLabel` is the shelf's word: `SOLD` once you own it.
+ *
+ * The two unavailability causes are **not** drawn identically, and that split is deliberate:
+ *
+ * - a `soldOut` card gets the hatch and the slash, which mean "never available";
+ * - an owned card keeps its art untouched, because the art is what the player just paid for. A
+ *   bought card reads `SOLD` and does not open, and that is the whole statement.
+ *
+ * `soldOut` (not `unavailable`) drives the `muted` palette and the frozen clock, so a bought
+ * partner keeps idling: it is alive and yours, not a tombstone.
  */
 function ItemCardFrame({
   box,
@@ -716,12 +782,14 @@ function ItemCardFrame({
   const item = CATALOGUE[id];
   const name = titleFor(id);
   /*
-   * The price line, from the **one** function milestone 9's pop-up button also calls. It takes the
-   * live profile, so an owned item reads `Equip` rather than a price — the honest consequence of a
-   * single shared function, recorded for `wireframe-mapping.md` at milestone 12. A SOLD item
-   * answers `SOLD` regardless of ownership, which is exactly the wireframe's text.
+   * The price line, from the **shelf's** function rather than the pop-up button's. The button has
+   * to offer `Equip` for an owned item; a shelf card has to stop offering anything, so the two
+   * cannot share one string — see `economy.ts#shopCardLabel`. Both still format a price the one
+   * way, so `5,000` on a card and `5,000` on the button are the same string.
    */
-  const price = purchaseActionLabel(profile, item.kind, id);
+  const price = shopCardLabel(profile, item.kind, id);
+  /** Owned *or* never for sale. Either way there is nothing on this card to buy. */
+  const unavailable = soldOut || owns(profile, item.kind, id);
   const previewRect = previewBox(box);
   const nameTop = previewRect.top + previewRect.height + box.height * 0.05;
   /*
@@ -746,7 +814,7 @@ function ItemCardFrame({
           {
             top: nameTop + font * 1.35,
             fontSize: font,
-            color: soldOut ? colors.textSecondary : neon.edge,
+            color: unavailable ? colors.textSecondary : neon.edge,
             left: box.width * 0.1,
             right: box.width * 0.1,
           },
@@ -763,14 +831,16 @@ function ItemCardFrame({
     height: box.height,
   };
 
-  if (soldOut) {
+  if (unavailable) {
     return (
       <View
         accessible
         accessibilityRole="text"
-        accessibilityLabel={`${name}, sold out`}
+        // The accessible name says which of the two states it is, since a reader cannot see whether
+        // the card is hatched. "Sold out" is the shelf's word and "sold" is the player's receipt.
+        accessibilityLabel={soldOut ? `${name}, sold out` : `${name}, sold`}
         testID={`shop-item-${id}`}
-        style={[styles.itemCard, styles.itemCardSoldOut, frameStyle]}>
+        style={[styles.itemCard, soldOut ? styles.itemCardSoldOut : null, frameStyle]}>
         {body}
       </View>
     );

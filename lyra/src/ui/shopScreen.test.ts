@@ -181,19 +181,44 @@ describe('the grids and the balances', () => {
 /* 4. Sold out is drawn, muted and inert                                      */
 /* -------------------------------------------------------------------------- */
 
-describe('sold-out cards are drawn and have no press handler', () => {
-  test('the price line comes from the one shared economy function', () => {
-    // The same function words milestone 9's pop-up button, so the card and the button cannot
-    // disagree about `5000` / `10,000` / `SOLD` / `Equip`.
-    assert.ok(/import \{ purchaseActionLabel \} from '@\/state\/economy'/.test(SHOP), 'purchaseActionLabel is not imported');
-    assert.ok(/purchaseActionLabel\(profile, item\.kind, id\)/.test(SHOP), 'the price line is not purchaseActionLabel');
+describe('sold-out and bought cards are drawn and have no press handler', () => {
+  test('the price line comes from the shelf’s own economy function', () => {
+    /*
+     * Two functions, and the split is the fix for *"buying something doesn't mark it as sold"*:
+     * `purchaseActionLabel` words the pop-up's **button** and must answer `Equip` for an owned item,
+     * while `shopCardLabel` words this screen's **card** and must answer `SOLD`. Sharing one string
+     * made a bought card read `Equip` and stay pressable.
+     */
+    assert.ok(/import \{[^}]*shopCardLabel[^}]*\} from '@\/state\/economy'/.test(SHOP), 'shopCardLabel is not imported');
+    assert.ok(/shopCardLabel\(profile, item\.kind, id\)/.test(SHOP), 'the price line is not shopCardLabel');
+    // The pop-up's function is deliberately gone from this file: one card, one function, no drift.
+    assert.ok(!/purchaseActionLabel/.test(SHOP), 'the card still reads the pop-up button’s label');
     // A hand-written price anywhere would be the drift that function exists to stop.
     assert.ok(!/['"]5000['"]|['"]10,000['"]/.test(SHOP), 'a price is written as a literal');
   });
 
-  test('a sold-out card is a View with no onPress, not a disabled Pressable', () => {
-    assert.ok(/if \(soldOut\) \{/.test(SHOP), 'the sold-out branch is missing');
-    assert.ok(/accessibilityRole="text"/.test(SHOP), 'the sold-out card has no non-button role');
+  test('a bought card is marked sold, by folding ownership into the unavailable branch', () => {
+    // The reported defect, as an assertion about the branch rather than about a screenshot: the
+    // card stops being pressable when the player owns the item, not only when the shelf is SOLD.
+    assert.ok(/const unavailable = soldOut \|\| owns\(profile, item\.kind, id\);/.test(SHOP), 'ownership is not folded into the unavailable branch');
+    assert.ok(/import \{[^}]*owns[^}]*\} from '@\/state\/economy'/.test(SHOP), 'owns is not imported');
+    assert.ok(/if \(unavailable\) \{/.test(SHOP), 'the unavailable branch is missing');
+  });
+
+  test('the hatch and slash stay on the SOLD card alone, so a bought card keeps its art', () => {
+    // "Never available" and "you own it" are different statements. Hatching a card the player just
+    // paid for would cross out the payoff — the phase plan's risk 1.
+    assert.ok(/soldOut \? styles\.itemCardSoldOut : null/.test(SHOP), 'the owned card takes the sold-out palette');
+    assert.ok(/item\.soldOut \? <SoldOutOverlay box=\{preview\} \/> : null/.test(SHOP), 'the overlay is not gated on soldOut alone');
+    // And the live partner keeps idling when bought: `muted`/`clock` stay keyed on `soldOut`.
+    assert.ok(/muted=\{item\.soldOut\}/.test(SHOP), 'a bought partner is drawn muted');
+    assert.ok(/clock=\{item\.soldOut \? frozenClock : clock\}/.test(SHOP), 'a bought partner is on the frozen clock');
+  });
+
+  test('an unavailable card is a View with no onPress, not a disabled Pressable', () => {
+    assert.ok(/accessibilityRole="text"/.test(SHOP), 'the unavailable card has no non-button role');
+    // The accessible name distinguishes the two states, since a reader cannot see the hatch.
+    assert.ok(/soldOut \? `\$\{name\}, sold out` : `\$\{name\}, sold`/.test(SHOP), 'the two unavailability causes share one spoken name');
     // "Absent, not greyed": there is no `disabled` anywhere in the file, because a disabled
     // Pressable is a handler that still exists and a card that still looks pressable.
     assert.ok(!/\bdisabled\b/.test(SHOP), 'a card is drawn as a disabled control rather than as a plain View');
@@ -208,9 +233,7 @@ describe('sold-out cards are drawn and have no press handler', () => {
   test('the sold-out partner is muted and on a frozen clock', () => {
     // The two facts that keep a hatched card from breathing at the eye: `PartnerTwo.tsx` hands
     // both choices to this screen, and both are asserted because either one alone is half the fix.
-    assert.ok(/muted=\{item\.soldOut\}/.test(SHOP), 'the sold-out partner is not drawn muted');
     assert.ok(/useSharedValue\(0\)/.test(SHOP), 'there is no frozen clock for the sold-out partner');
-    assert.ok(/clock=\{item\.soldOut \? frozenClock : clock\}/.test(SHOP), 'the sold-out partner is not on the frozen clock');
   });
 });
 
@@ -257,6 +280,34 @@ describe('the screen’s controls', () => {
     assert.notEqual(hint, -1, 'the scroll-down hint is not drawn');
     assert.ok(/Swipe down/.test(SHOP), 'the hint lacks the wireframe’s label');
     assert.ok(/pointerEvents="none"/.test(SHOP), 'the hint can eat a press');
+  });
+
+  test('each card carries a way back to Home, and it is a house that goes to the house', () => {
+    /*
+     * `07_shop.json` draws no exit and its `flows` offer none, so the screen shipped with no way
+     * out of the shop — the reported "locks you in the shop menu". Two controls, one per card,
+     * on `settings.tsx`'s two-close precedent: the screen scrolls, so one would be off-screen
+     * half the time.
+     */
+    const houses = SHOP.match(/glyph="house"/g) ?? [];
+    assert.equal(houses.length, 2, `${houses.length} house control(s) drawn; both cards need one`);
+
+    const replaces = SHOP.match(/router\.replace\('\/home'\)/g) ?? [];
+    assert.equal(replaces.length, 2, `${replaces.length} press(es) go to Home; both controls must`);
+
+    assert.ok(SHOP.includes('boxes.homeSkins'), 'the Skins card has no Home control');
+    assert.ok(SHOP.includes('boxes.homePartner'), 'the Partner card has no Home control');
+    assert.ok(/testID="shop-home-skins"/.test(SHOP), 'the Skins Home control has no test id');
+    assert.ok(/testID="shop-home-partner"/.test(SHOP), 'the Partner Home control has no test id');
+
+    // A house that means "wherever you came from" is the bug `select.tsx` and `customization.tsx`
+    // both record: it made the one home symbol on those screens behave like a browser back button.
+    assert.ok(!/router\.canGoBack\(\)/.test(SHOP), 'the Home control branches on history');
+    assert.ok(!/router\.back\(\)/.test(SHOP), 'the Home control pops the stack');
+
+    // Both invented rects must be mapped, not hand-placed, so the shell fit carries them.
+    assert.ok(/local\(menuRect\(HOME_AFFORDANCE_SKINS, canvas, scale\), skinsCard\)/.test(SHOP), 'the Skins Home rect is not re-origined into its card');
+    assert.ok(/local\(menuRect\(HOME_AFFORDANCE_PARTNER, canvas, scale\), partnerCard\)/.test(SHOP), 'the Partner Home rect is not re-origined into its card');
   });
 });
 

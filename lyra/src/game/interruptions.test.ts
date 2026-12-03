@@ -368,22 +368,25 @@ describe('the two economy refusals need no code — the claim, checked', () => {
     assert.match(purchaseMessage(OUTCOME_PER_KIND.insufficient), /123/);
   });
 
-  test('a sold-out card in app/shop.tsx draws no press handler', () => {
+  test('a card that cannot be bought in app/shop.tsx draws no press handler', () => {
     const shop = liveCodeOf(read('../../app/shop.tsx'));
     assert.ok(shop.length > 8000, `app/shop.tsx stripped to ${shop.length} chars — stripper broken?`);
 
-    const start = shop.indexOf('if (soldOut) {');
-    assert.notEqual(start, -1, 'app/shop.tsx has no sold-out branch, so there is nothing to check');
+    // The branch is `unavailable` — SOLD **or owned** — since a bought card must stop offering to
+    // be bought. `shopScreen.test.ts` owns the fuller claim; this one keeps the original statement
+    // ("an unavailable card has no handler") true after that branch grew a second cause.
+    const start = shop.indexOf('if (unavailable) {');
+    assert.notEqual(start, -1, 'app/shop.tsx has no unavailable branch, so there is nothing to check');
     const end = shop.indexOf('\n  return (', start);
-    assert.notEqual(end, -1, 'the sold-out branch has no following return; the slice would be the whole file');
+    assert.notEqual(end, -1, 'the unavailable branch has no following return; the slice would be the whole file');
 
     const branch = shop.slice(start, end);
-    assert.ok(branch.length > 100, `the sold-out branch sliced to ${branch.length} chars — too short to be the card`);
-    assert.ok(!/onPress/.test(branch), 'the sold-out card has a press handler');
-    assert.ok(!/onOpen/.test(branch), 'the sold-out card calls the pop-up opener');
+    assert.ok(branch.length > 100, `the unavailable branch sliced to ${branch.length} chars — too short to be the card`);
+    assert.ok(!/onPress/.test(branch), 'the unavailable card has a press handler');
+    assert.ok(!/onOpen/.test(branch), 'the unavailable card calls the pop-up opener');
     // And it is drawn as a `View`, not a disabled `Pressable`: a disabled Pressable is a handler that
     // still exists and a card that still looks pressable (`PillButton`'s absent-not-greyed rule).
-    assert.ok(/<View/.test(branch), 'the sold-out card is not a View');
-    assert.ok(!/<Pressable/.test(branch), 'the sold-out card is a Pressable');
+    assert.ok(/<View/.test(branch), 'the unavailable card is not a View');
+    assert.ok(!/<Pressable/.test(branch), 'the unavailable card is a Pressable');
   });
 });
