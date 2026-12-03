@@ -288,6 +288,33 @@ export function fitRate(samples: readonly AudioAnchorSample[]): number | null {
  * stream or a query with an out-of-order timestamp can therefore slow the clock, but
  * never make a note jump backwards on screen or make judgement see time rewind.
  *
+ * # And `sampleAt` is not, which is a second method on purpose
+ *
+ * The monotone clamp is a **renderer's** requirement: a note must never jump backwards on
+ * screen. It is not a requirement of judgement, which is a pure function of
+ * `(noteTimeMs, inputTimeMs)` — a note authored 1400 ms in, judged against a touch whose
+ * own instant is 1398 ms, needs no history at all.
+ *
+ * Making the judge share the renderer's clamp is what silently discarded the touch-instant
+ * correction the input layer is built around. `timeAt` raises `lastReturnedMs` on *every*
+ * call, and the game's tick calls it ~60 times a second. A touch's instant, by
+ * construction, is **earlier** than "now" — it is the moment the finger landed, before the
+ * handler ran — so `timeAt(touchInstant)` returned the newest frame's value instead of the
+ * touch's. Every touch was therefore judged at the last rendered frame's song position and
+ * charged the full frame gap plus handler latency on top of it. On Expert, whose Perfect
+ * window is ±35 ms, a healthy 16 ms frame plus handler delay already eats most of the
+ * window, and one stalled frame pushes a perfectly timed tap outside the 160 ms Bad window.
+ * The player was blamed for the phone's scheduling.
+ *
+ * So there are two readout methods with different contracts, and a caller must choose:
+ *
+ * - **`timeAt`** — monotone, for the renderer and for the session's clock (the tick, the
+ *   stall rule). Anything that decides "the song has moved on" wants this.
+ * - **`sampleAt`** — honest, for judgement. It answers "where was the song at *this*
+ *   instant", including an instant older than the last query, and never touches the
+ *   high-water mark. Both project the same anchor the same way, so this is not a second
+ *   clock: it is the same model asked a question the clamp made unanswerable.
+ *
  * # What `degraded` means, and what "holds with rate = 1" means
  *
  * Decision 2 says that after 250 ms without a sample the clock "holds with `rate = 1`
@@ -382,12 +409,32 @@ export class AudioAnchorClock {
   timeAt(nowMs: number): number {
     this.lastNowMs = nowMs;
 
-    const anchor = this.anchor();
-    const extrapolated =
-      anchor === null ? 0 : anchor.audioMs + (nowMs - anchor.receivedAtMs) * this.rateAt(nowMs);
+    const extrapolated = this.extrapolateAt(nowMs);
 
     if (extrapolated > this.lastReturnedMs) this.lastReturnedMs = extrapolated;
     return this.lastReturnedMs;
+  }
+
+  /**
+   * The song's position at `nowMs`, **without** the monotone clamp — the judge's read.
+   *
+   * Same projection as `timeAt` (the same anchor, the same rate at that instant), and no
+   * side effect at all: it neither raises `lastReturnedMs` nor remembers `nowMs`. That is
+   * what makes it safe to ask about an instant that has already passed, which is exactly
+   * what a touch's own timestamp is — see the header's "`sampleAt` is not monotone".
+   *
+   * The result can therefore be *smaller* than the last `timeAt` returned, and can be
+   * negative at song start in fitted mode (`clock.ts`'s header notes that the fitted line
+   * can sit very slightly before zero). Every caller floors it at 0; `useSongClock` does.
+   */
+  sampleAt(nowMs: number): number {
+    return this.extrapolateAt(nowMs);
+  }
+
+  /** The affine projection `timeAt` clamps and `sampleAt` publishes: anchor + elapsed × rate. */
+  private extrapolateAt(nowMs: number): number {
+    const anchor = this.anchor();
+    return anchor === null ? 0 : anchor.audioMs + (nowMs - anchor.receivedAtMs) * this.rateAt(nowMs);
   }
 
   /**

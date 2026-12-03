@@ -59,7 +59,7 @@ import {
 } from '@/game/session';
 import { chartTimingOf, resolveSong } from '@/game/song';
 import type { PointerSample } from '@/game/judgement';
-import { HOLD_TAIL_TOLERANCE_MS, travelMsFor } from '@/game/tuning';
+import { HOLD_TAIL_TOLERANCE_MS, MISS_GRACE_MS, travelMsFor } from '@/game/tuning';
 import type { NoteInstance, SlideDir } from '@/game/types';
 import type { NoteType } from '@/assets/types';
 import { designPointToStage, sampleFromTouch } from '@/input/mapping';
@@ -227,10 +227,75 @@ describe('the transition table', () => {
   });
 });
 
+/*
+ * The windowed scan, and the early break in `advanceTo`, must change **cost** and not outcome.
+ *
+ * Both are narrowing passes over a chart that is time-ordered (`chart.ts` refuses a chart whose
+ * times are not strictly increasing). The risk they carry is silent: a scan that stops too early,
+ * or a window that is too tight, drops a legal claim or lets an expired note sit unjudged — and
+ * neither shows up as a crash, only as a run that scores strangely.
+ */
+describe('narrowing the scans changes no outcome', () => {
+  /** A chart long enough that windowing is a real narrow, spaced like a dense tier. */
+  const DENSE = Array.from({ length: 200 }, (_, index) => note(index, { timeMs: 1000 + index * 90 }));
+
+  test('every note in a long chart is claimable at its own instant', () => {
+    let state = playTo(session({ notes: DENSE }), 0);
+    assert.equal(state.status, 'playing');
+
+    // Walk the first stretch in order, tapping each note at its own time. With a 90 ms spacing
+    // and a `bad + grace` of 280 ms several notes sit inside one window, so this also exercises
+    // nearest-first within the narrowed list.
+    for (const target of DENSE.slice(0, 25)) {
+      state = playTo(state, target.timeMs);
+      state = input(state, tap(target.target, target.timeMs));
+      assert.equal(state.judgements[target.index], 'perfect', `note ${target.index} claimed at its own instant`);
+    }
+
+    assert.equal(judgedCount(state), 25);
+  });
+
+  test('a partly judged chart still auto-misses every note it reaches', () => {
+    // Note 0 is tapped; notes 1..3 are never touched and are well past their windows.
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+    state = input(state, tap(FOUR_TAPS[0].target, FOUR_TAPS[0].timeMs));
+    assert.equal(state.judgements[0], 'perfect');
+
+    state = playTo(state, 4000);
+    assert.deepEqual(
+      [0, 1, 2, 3].map(index => state.judgements[index]),
+      ['perfect', 'miss', 'miss', 'miss'],
+      'the early break must not stop at the judged note and leave the rest pending',
+    );
+    assert.equal(state.status, 'cleared');
+  });
+
+  test('a hold’s tail resolves even with later notes still pending', () => {
+    /*
+     * The tail pass is separate from the expiry pass precisely because a hold's tail is due at its
+     * `endTimeMs`, which can be far past its head — and past several later notes. The expiry scan
+     * stops at the first unexpired note, so a tail reachable only through that scan would be lost.
+     */
+    const hold = note(0, { type: 'hold', lane: 0, timeMs: 1000, durationMs: 1200 });
+    const later = [note(1, { timeMs: 1400 }), note(2, { timeMs: 1800 })];
+    let state = playTo(session({ notes: [hold, ...later] }), 0);
+
+    state = input(state, down(hold.target, hold.timeMs));
+    state = playTo(state, 1400);
+    assert.equal(state.judgements[0], undefined, 'the hold is still open at 1400');
+
+    // 2200 is the tail. Notes 1 and 2 are expired by now; the hold must resolve as well.
+    state = playTo(state, 2300);
+    assert.equal(state.judgements[0], 'perfect', 'contact kept to the tail keeps the head’s tier');
+    assert.equal(state.judgements[1], 'miss');
+    assert.equal(state.judgements[2], 'miss');
+  });
+});
+
 describe('advanceTo is idempotent', () => {
   test('a repeated song time returns the identical state, so a doubled frame cannot double-judge', () => {
     let state = playTo(session({ notes: FOUR_TAPS }), 0);
-    // Note 0 is at 1000 ms and expires at 1000 + 160 + 40 = 1200; 1300 is past it.
+    // Note 0 is at 1000 ms and expires at 1000 + 160 + 120 = 1280; 1300 is past it.
     state = playTo(state, 1300);
     assert.equal(state.counts.miss, 1);
 
@@ -1389,7 +1454,7 @@ describe('the diagnostics observations', () => {
   test('lateInputCount counts an input that arrived after its note was missed', () => {
     let state = playTo(session({ notes: FOUR_TAPS }), 0);
 
-    // Let note 0 expire: `bad + grace` = 160 + 40 = 200 ms after its time.
+    // Let note 0 expire: `bad + grace` = 160 + 120 = 280 ms after its time.
     state = playTo(state, FOUR_TAPS[0].timeMs + 400);
     assert.equal(state.judgements[0], 'miss');
     assert.equal(state.lateInputCount, 0, 'the expiry itself is not a late input');
@@ -1398,6 +1463,49 @@ describe('the diagnostics observations', () => {
     // arrived on time. The note is already gone; the input was late.
     state = input(state, tap(FOUR_TAPS[0].target, FOUR_TAPS[0].timeMs + 150));
     assert.equal(state.lateInputCount, 1);
+  });
+
+  /*
+   * The overload case this grace exists for, as a reducer test.
+   *
+   * The sequence is the reported one: a frame stalls, the tick jumps, the note's window
+   * closes inside that gap, and the player's tap — which landed *on time* but is delivered
+   * on the next turn of the JS thread — arrives to find the note already expired. With a
+   * 40 ms grace a single 80 ms stalled frame plus handler latency lost that race, which is
+   * why a tap at the right instant scored nothing while the note flew by apparently
+   * unjudged.
+   */
+  test('a tap delivered after a stalled frame still claims its note', () => {
+    const head = FOUR_TAPS[0];
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+    let previous = state.songTimeMs;
+
+    // An 80 ms frame gap: the tick jumps past the note's Bad window in one call.
+    for (const step of [40, 80]) {
+      const next = advanceTo(state, head.timeMs + 160 + step);
+      const jumped = next.songTimeMs - previous;
+      assert.equal(jumped, head.timeMs + 160 + step - previous, 'the tick moved by the whole gap');
+      previous = next.songTimeMs;
+      state = next;
+    }
+    assert.equal(state.judgements[head.index], undefined, 'the note survives its own Bad window');
+
+    // The tap, delivered late, still carries its own on-time instant. Inside the Bad
+    // window is a real hit — not a miss, and not a lost note.
+    state = input(state, tap(head.target, head.timeMs + 40));
+    assert.equal(state.judgements[head.index], 'great', 'a tap 40 ms late is a Great on Expert');
+    assert.equal(state.lateInputCount, 0, 'the input was not late: the note was still there');
+  });
+
+  test('the grace is still finite: a note nobody claims auto-misses on time', () => {
+    const head = FOUR_TAPS[0];
+    let state = playTo(session({ notes: FOUR_TAPS }), 0);
+    state = playTo(state, head.timeMs + 160 + MISS_GRACE_MS + 1);
+    assert.equal(state.judgements[head.index], 'miss', 'the deferral cannot wedge a run');
+
+    // And a tap after that is too late even for the grace, so it is counted as late input.
+    state = input(state, tap(head.target, head.timeMs + 40));
+    assert.equal(state.lateInputCount, 1, 'the input arrived to find the note gone');
   });
 
   test('lateInputCount does not count a press near nothing', () => {

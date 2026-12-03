@@ -175,7 +175,7 @@ import { useLocalSearchParams, router, useIsFocused, type ErrorBoundaryProps } f
 import { Canvas, Group } from '@shopify/react-native-skia';
 import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
 import { useKeepAwake } from 'expo-keep-awake';
-import type { SharedValue } from 'react-native-reanimated';
+import { useAnimatedReaction, runOnJS, type SharedValue } from 'react-native-reanimated';
 
 import { BACKGROUNDS, TAP_VARIATIONS } from '@/assets/registry';
 import { DIFFICULTY_IDS, SONG_IDS, type DifficultyId, type SkinId, type SongId } from '@/assets/types';
@@ -186,7 +186,7 @@ import { RENDER_BACKEND } from '@/config/renderBackend';
 // place here (the `fireCue` helper below), so the five call sites cannot disagree about it.
 import { hapticCueForNote, healthCriticalCrossed, shouldFireHaptic, type HapticCue } from '@/feedback/cues';
 import { fireHaptic } from '@/feedback/haptics';
-import { countdownLabelFor, countdownProgress, isStalled, showOutroCard } from '@/game/countdown';
+import { countdownProgress, countdownWordFor, countdownWordIndexAt, isStalled, showOutroCard } from '@/game/countdown';
 import { beatMsFor, SessionDiagnostics, type JudgedTimingSample } from '@/game/diagnostics';
 import { gameplayLayout, type GameplayLayout } from '@/game/geometry';
 import { formatScore } from '@/game/handoff';
@@ -1262,14 +1262,36 @@ function GameSession({
    * position recovered by the re-anchor below. The clock's 250 ms re-acquisition window is
    * what covers the gap, and the pause rule in the file header is what keeps it from being
    * charged to the picture.
+   *
+   * # It also measures its own lateness, which is the overload fix
+   *
+   * `setInterval` cannot fire while the JS thread is blocked, so the delay between two
+   * heartbeats is exactly how long this process was not running. That number is subtracted from
+   * the anchor's age in `isStalled`, because an age produced *by* the JS block is not evidence
+   * about the audio — without it, a 1 s stall on a busy thread auto-paused a perfectly good run,
+   * which is the watchdog punishing the player for the overload. `jsGapRef` is written here and
+   * read in the render below, so the heartbeat that refreshes the age also supplies the
+   * correction for it.
    */
   const [, setWatchdog] = useState(0);
+  const jsGapRef = useRef(0);
   useEffect(() => {
-    const handle = setInterval(() => setWatchdog(previous => previous + 1), STALL_WATCHDOG_MS);
+    let previous = performance.now();
+    const handle = setInterval(() => {
+      const now = performance.now();
+      // How late this beat was, beyond its own period: the JS thread's block, if any.
+      jsGapRef.current = Math.max(0, now - previous - STALL_WATCHDOG_MS);
+      previous = now;
+      setWatchdog(previous => previous + 1);
+    }, STALL_WATCHDOG_MS);
     return () => clearInterval(handle);
   }, []);
 
-  const stalled = isStalled({ anchorAgeMs: clock.clockState.anchorAgeMs, status: state.status });
+  const stalled = isStalled({
+    anchorAgeMs: clock.clockState.anchorAgeMs,
+    status: state.status,
+    jsGapMs: jsGapRef.current,
+  });
 
   /**
    * A touch, reduced.
@@ -1479,6 +1501,18 @@ function GameSession({
     },
     [pauseRun],
   );
+
+  /*
+   * The HUD's short press, as a **stable** callback.
+   *
+   * `Hud` is `memo`ed (it was rebuilt on all ~60 renders a second, and the memo is what stops
+   * that), so an inline `() => openPauseMenu('player-pause')` at the call site handed it a fresh
+   * function every frame and the memo never once bailed out. This is that same arrow, hoisted and
+   * memoised: the behaviour is identical — `openPauseMenu` with the player's reason, which pauses,
+   * records the reason and pushes `/pause` — and the identity is now tied to `openPauseMenu`
+   * rather than to the render.
+   */
+  const pauseFromHud = useCallback(() => openPauseMenu('player-pause'), [openPauseMenu]);
 
   /*
    * The app-state listener — phase 9, milestone 7.
@@ -1803,7 +1837,39 @@ function GameSession({
     router.replace('/results');
   }, [state, outroElapsed, stopAudio, fireCue]);
 
-  const countdownWord = countdownLabelFor(state.songTimeMs, song.countdownWindow);
+  /*
+   * The countdown's word, read off the **renderer's** clock rather than the judge's.
+   *
+   * Two defects are fixed by this being here rather than at render time:
+   *
+   * 1. **Skipped numerals.** `state.songTimeMs` only moves when the JS tick runs, and the label
+   *    used to be derived from it *during render*. A 400 ms catch-up frame therefore moved song
+   *    time straight past a 375 ms step and the numeral was never drawn. `clock.songTime` is
+   *    written every frame by a `useFrameCallback` worklet on the UI runtime, so it keeps
+   *    advancing while the JS thread is stalled, and a reaction on it sees every frame.
+   * 2. **A `SONG` that never left.** `countdownWordIndexAt` clamps to the last word for every
+   *    instant past the window, so the old unconditional render put a 96 pt `SONG` over the
+   *    playfield's centre — the break target — for the whole song. `countdownWordFor` gates it on
+   *    the run still counting in.
+   *
+   * The hop is `runOnJS` only when the *index* changes, so this costs four state updates per run
+   * instead of sixty a second. The window's two numbers are captured by value (they are
+   * primitives, and the reaction is rebuilt if they ever change) — a worklet cannot read a ref's
+   * `.current` reliably, because a captured ref is a copy.
+   */
+  const countdownStartMs = song.countdownWindow.startMs;
+  const countdownEndMs = song.countdownWindow.endMs;
+  const [countdownIndex, setCountdownIndex] = useState(-1);
+
+  useAnimatedReaction(
+    () => countdownWordIndexAt(clock.songTime.value, countdownStartMs, countdownEndMs),
+    (index, previous) => {
+      if (index !== previous) runOnJS(setCountdownIndex)(index);
+    },
+    [countdownStartMs, countdownEndMs],
+  );
+
+  const countdownWord = countdownWordFor(state.status, countdownIndex);
   const countdownFade = 1 - countdownProgress(state.songTimeMs, song.countdownWindow) * 0.35;
   const outro = showOutroCard(state.status, state.songTimeMs, song.outroWindow);
 
@@ -1923,7 +1989,7 @@ function GameSession({
           // note index can tell them apart — and only a different key re-plays the pop.
           judgementKey={state.lastJudgedIndex}
           pauseEnabled={state.status === 'countdown' || state.status === 'playing'}
-          onPause={() => openPauseMenu('player-pause')}
+          onPause={pauseFromHud}
           diagnosticsOpen={overlayOpen}
           onToggleDiagnostics={toggleOverlay}
         />

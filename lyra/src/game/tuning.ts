@@ -255,12 +255,37 @@ export const GESTURE_TRAIL_MS = 250;
  * `bad + MISS_GRACE_MS` still claims the note (and is judged `miss` if it is outside
  * the Bad window) rather than finding the note already gone.
  *
- * 40 ms is a frame at 24 fps plus a JS-thread hiccup, measured against the 32.6 ms
- * status cadence `docs/device-testing.md` §8 records. Milestone 9 may move it, and
- * the diagnostics overlay counts "inputs that arrived after their note was missed" so
- * the number is chosen from evidence rather than taste.
+ * # Why 120 and not 40 — the overload fix
+ *
+ * 40 was "a frame at 24 fps plus a JS-thread hiccup", chosen against phase 1's 32.6 ms
+ * status cadence. That budget is too small for the case players actually report: when the
+ * JS thread stalls for 60–80 ms (the overload the flakiness work started from), the tick
+ * jumps, every note whose window closed inside the gap expires in that one call, and the
+ * player's tap — delivered on the next turn, a frame plus handler latency later — finds
+ * nothing to claim. The tap was on time; the note was taken away first.
+ *
+ * So the grace covers the whole late-delivery path rather than one frame of it: an 80 ms
+ * stalled frame plus ~30 ms of handler latency, with margin. `lateInputCount` in
+ * `session.ts` counts exactly this failure and is the number that says whether 120 is
+ * still enough — it stays the measurement this value is chosen from.
+ *
+ * **The verdict is unchanged.** A claim past `bad` is judged `miss` by `judgementFor`
+ * either way; the grace decides *who* settles the note (the input rather than the
+ * clock's tick) and never what tier it earns. It is not a widened judgement window, and
+ * `judgementWindowsFor` is untouched.
+ *
+ * # Why this is a constant and not a per-frame deferral
+ *
+ * The obvious refinement — defer expiry only on frames that jumped — cannot be written
+ * in this reducer. `advanceTo` must be a function of song time and not of how the caller
+ * chunks it (`session.test.ts`'s "a doubled frame and two single frames reach the same
+ * state"), because combo and score would otherwise depend on the frame rate, and a
+ * deferral keyed on the gap either never fires (`gap < min(gap, CAP)` is false for every
+ * gap) or, written the other way, defers forever under a steady stream of ordinary
+ * frames. A larger constant is the deterministic form of the same promise: it buys the
+ * late input its turn without making the outcome depend on frame pacing.
  */
-export const MISS_GRACE_MS = 40;
+export const MISS_GRACE_MS = 120;
 
 /**
  * `Tuning choice:` how close to a hold's tail a release may be and still keep the

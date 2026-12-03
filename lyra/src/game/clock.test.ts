@@ -893,6 +893,104 @@ describe('timeAt never decreases', () => {
 });
 
 /* -------------------------------------------------------------------------- */
+/* (f2) sampleAt is honest where timeAt must clamp — the judge's read          */
+/* -------------------------------------------------------------------------- */
+
+describe('sampleAt answers for an instant in the past, where timeAt cannot', () => {
+  /*
+   * The bug this pins, in one sentence: the tick calls `timeAt(now)` ~60 times a second and
+   * raises the monotone high-water mark, so `timeAt(touchInstant)` — where `touchInstant` is
+   * by construction *earlier* than now — returned the newest frame's position instead of the
+   * touch's, and every touch was judged a frame-plus-handler late. `sampleAt` is the same
+   * projection without the clamp, and it is what `useSongClock.readSongTimeAt` asks.
+   */
+  const stream = jitteredStream({
+    durationMs: 4000,
+    intervalMs: 32,
+    rate: 1,
+    audioJitterMs: 0,
+    arrivalJitterMs: 0,
+    seed: 5,
+  });
+
+  function anchored(): AudioAnchorClock {
+    const clock = new AudioAnchorClock();
+    for (const sample of stream) clock.ingest(sample);
+    return clock;
+  }
+
+  test('an older instant samples older, while timeAt still holds its high-water mark', () => {
+    const clock = anchored();
+    const last = stream[stream.length - 1].receivedAtMs;
+    const anchor = clock.state(last).anchor;
+    assert.ok(anchor !== null, 'the stream must leave an anchor');
+
+    // The tick's read at 80 ms after the last sample: the high-water mark.
+    const nowValue = clock.timeAt(anchor.receivedAtMs + 80);
+    assert.ok(nowValue > 0);
+
+    // A touch that landed 60 ms before that reading — the pathological but ordinary case
+    // of a handler running after a stalled frame.
+    const touchInstant = anchor.receivedAtMs + 20;
+    const honest = clock.sampleAt(touchInstant);
+
+    assert.equal(honest, anchor.audioMs + 20, 'the touch instant must project from the anchor, not from the frame');
+    assert.ok(honest < nowValue, 'the touch happened before now, so it must read earlier than now');
+    assert.equal(
+      clock.timeAt(touchInstant),
+      nowValue,
+      'timeAt stays monotone on purpose — it is the renderer’s guarantee, not the judge’s',
+    );
+    assert.equal(
+      clock.sampleAt(touchInstant),
+      honest,
+      'sampleAt must not be affected by the timeAt call above it: it has no high-water mark',
+    );
+  });
+
+  test('it has no side effect, so a later timeAt is unaffected by having asked it', () => {
+    const clean = new AudioAnchorClock();
+    const sampled = new AudioAnchorClock();
+    for (const sample of stream) {
+      clean.ingest(sample);
+      sampled.ingest(sample);
+    }
+    const last = stream[stream.length - 1].receivedAtMs;
+
+    // The sampled clock is asked about the future, then about the distant past.
+    sampled.sampleAt(last + 10_000);
+    sampled.sampleAt(last - 3000);
+
+    assert.equal(
+      sampled.timeAt(last + 5),
+      clean.timeAt(last + 5),
+      'sampleAt must not have raised, lowered or seeded the high-water mark',
+    );
+    assert.equal(sampled.state(last).anchorAgeMs, clean.state(last).anchorAgeMs, 'nor touched the anchor');
+  });
+
+  test('before the first sample both reads say 0', () => {
+    const clock = new AudioAnchorClock();
+    assert.equal(clock.sampleAt(1234), 0);
+    assert.equal(clock.sampleAt(-50_000), 0);
+  });
+
+  test('on a jittered stream it is monotone in the *query*, unlike timeAt', () => {
+    // The honest read is a plain affine function of `nowMs`, so unlike `timeAt` it is
+    // strictly increasing in its argument; that is exactly why it must never be used for the
+    // renderer, where a backwards jump would move a note backwards on screen.
+    const clock = anchored();
+    const last = stream[stream.length - 1].receivedAtMs;
+    let previous = Number.NEGATIVE_INFINITY;
+    for (let now = last - 1000; now <= last; now += 10) {
+      const value = clock.sampleAt(now);
+      assert.ok(value > previous, `sampleAt must be strictly increasing in its argument (at ${now})`);
+      previous = value;
+    }
+  });
+});
+
+/* -------------------------------------------------------------------------- */
 /* Rejection that is not backwards: arrival order and invalid numbers          */
 /* -------------------------------------------------------------------------- */
 

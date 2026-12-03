@@ -28,6 +28,8 @@ import {
   countdownLabelFor,
   countdownProgress,
   countdownStepMs,
+  countdownWordFor,
+  countdownWordIndexAt,
   isStalled,
   showOutroCard,
 } from '@/game/countdown';
@@ -108,6 +110,89 @@ describe('the countdown reads 3 · 2 · 1 · SONG over the lead-in', () => {
 
   test('a non-finite song time has no label', () => {
     assert.equal(countdownLabelFor(Number.NaN, NEON_SKYLINE_COUNTDOWN), null);
+  });
+
+  /*
+   * The shared formula the route's UI-runtime reaction calls, and the gate that was missing.
+   *
+   * Both matter for the same reported symptom. `countdownWordIndexAt` is what the reaction asks
+   * on the UI thread, where it sees every frame — so a stalled JS frame can no longer move song
+   * time past a 375 ms step and skip a numeral. `countdownWordFor` is the status gate: without it
+   * the label clamps to `SONG` for every instant past the window and a 96 pt word sits over the
+   * break target for the whole song.
+   */
+  test('the index formula agrees with the four words at every step boundary', () => {
+    const window = NEON_SKYLINE_COUNTDOWN;
+    const start = animationStart(window);
+    const step = countdownStepMs(window);
+
+    for (const [index, word] of COUNTDOWN_WORDS.entries()) {
+      const at = start + step * index;
+      assert.equal(countdownWordIndexAt(at, window.startMs, window.endMs), index, `${word} starts at its step`);
+      assert.equal(
+        countdownWordIndexAt(at + step - 1, window.startMs, window.endMs),
+        index,
+        `${word} holds to its last ms`,
+      );
+      assert.equal(countdownLabelFor(at, window), word, 'the word helper and the index helper agree');
+    }
+  });
+
+  test('the index formula reports -1 exactly where the label reports null', () => {
+    const window = NEON_SKYLINE_COUNTDOWN;
+    for (const songTimeMs of [0, animationStart(window) - 1, Number.NaN, -50]) {
+      assert.equal(countdownWordIndexAt(songTimeMs, window.startMs, window.endMs), -1);
+      assert.equal(countdownLabelFor(songTimeMs, window), null);
+    }
+    // A window with no length counts nothing, in both spellings.
+    assert.equal(countdownWordIndexAt(0, 500, 500), -1);
+    assert.equal(countdownWordIndexAt(0, 0, 0), -1);
+  });
+
+  test('the index survives a stalled series: a 400 ms hole does not skip a numeral', () => {
+    /*
+     * The reported "the countdown sometimes skips numbers", as a sampled series.
+     *
+     * The route used to sample a *stalled* `state.songTimeMs` at render time, so a catch-up frame
+     * jumped straight past a step. The UI-runtime reaction sees every frame, and this asserts the
+     * formula is safe for a series with a hole in it as well. Note the arithmetic rather than
+     * asserting a round number: skipping a word requires the gap to clear a whole step, so a hole
+     * shorter than one 375 ms step cannot skip one *even with no frames drawn inside it*.
+     */
+    const window = NEON_SKYLINE_COUNTDOWN;
+    const start = animationStart(window);
+    const step = countdownStepMs(window);
+
+    const sampled: number[] = [];
+    for (let t = start; t < window.endMs; t += 16) sampled.push(t);
+    const seen = new Set(sampled.map(t => countdownWordIndexAt(t, window.startMs, window.endMs)));
+    assert.deepEqual([...seen].sort((a, b) => a - b), [0, 1, 2, 3], 'a 60 Hz series sees all four');
+
+    const holed = [start, start + 400, start + 800, start + 1200, start + 1500 - 20];
+    const holedSeen = new Set(holed.map(t => countdownWordIndexAt(t, window.startMs, window.endMs)));
+    assert.deepEqual([...holedSeen].sort((a, b) => a - b), [0, 1, 2, 3], 'a 400 ms hole still sees all four');
+    assert.ok(step * 2 > 400, 'and that holds because a single hole must clear two steps to skip a word');
+
+    // The pathological case the reaction exists for: a gap long enough to clear two steps. With
+    // no frames drawn it *would* skip — which is exactly why the label is read off the shared
+    // value on the UI runtime, where a stalled JS thread no longer stops the frames.
+    const skipped = [start, start + step * 2 + 1];
+    const skippedSeen = new Set(skipped.map(t => countdownWordIndexAt(t, window.startMs, window.endMs)));
+    assert.deepEqual([...skippedSeen].sort((a, b) => a - b), [0, 2], 'a two-step gap skips a word, as advertised');
+  });
+
+  test('the word is drawn only while the run is counting in', () => {
+    // The gate that was missing: `SONG` over the playfield's centre for the whole song.
+    assert.equal(countdownWordFor('countdown', 3), 'SONG');
+    for (const status of ['playing', 'paused', 'cleared', 'failed'] as const) {
+      assert.equal(countdownWordFor(status, 3), null, `${status} must not draw a countdown`);
+    }
+    // And no word for "none".
+    assert.equal(countdownWordFor('countdown', -1), null);
+  });
+
+  test('the gate clamps a runaway index rather than reading past the words', () => {
+    assert.equal(countdownWordFor('countdown', 99), COUNTDOWN_WORDS[COUNTDOWN_WORDS.length - 1]);
   });
 
   test('progress is 0 before the animation, 1 at the window’s end, and clamped', () => {
@@ -191,5 +276,49 @@ describe('a stall is read from the anchor’s age, not from song time', () => {
   test('the threshold is overridable, so the rule can be tested without a phone', () => {
     assert.equal(isStalled({ anchorAgeMs: 50, status: 'playing', stallMs: 40 }), true);
     assert.equal(isStalled({ anchorAgeMs: 30, status: 'playing', stallMs: 40 }), false);
+  });
+
+  /*
+   * The watchdog must not punish the thread it measures.
+   *
+   * `anchorAgeMs` is a `performance.now()` measurement taken on the JS thread, and the status
+   * samples that refresh the anchor are delivered on that same thread. A blocked JS thread
+   * therefore stops the samples *and* stops the 4 Hz watchdog, and the first render afterwards
+   * sees a huge age — so the old rule fired on the block itself and auto-paused a perfectly good
+   * run, which is the game punishing the player for the overload it was already suffering.
+   */
+  test('an age the JS thread’s own gap explains is not a stall', () => {
+    // A 900 ms block on the JS thread: the anchor is 900 ms stale, and the heartbeat was 900 ms
+    // late. Nothing here is evidence that the *audio* stopped.
+    assert.equal(isStalled({ anchorAgeMs: 900, status: 'playing', jsGapMs: 900 }), false);
+    assert.equal(isStalled({ anchorAgeMs: 1200, status: 'playing', jsGapMs: 1150 }), false);
+  });
+
+  test('a real audio stall is still caught while the thread is healthy', () => {
+    // A watchdog beat that arrived on time, against an anchor that has gone quiet: the audio is
+    // genuinely stalled and nothing explains the age but the stream itself.
+    assert.equal(isStalled({ anchorAgeMs: 1000, status: 'playing', jsGapMs: 0 }), true);
+    // A small jitter-sized gap is within the threshold's own slack — 1000 − 20 is still short of
+    // 1 s, so this one is *not* a stall, and the next beat a quarter-second later will be.
+    assert.equal(isStalled({ anchorAgeMs: 1000, status: 'playing', jsGapMs: 20 }), false);
+    assert.equal(isStalled({ anchorAgeMs: 1250, status: 'playing', jsGapMs: 20 }), true);
+  });
+
+  test('the two conditions add up: age minus gap is what is judged', () => {
+    // 1500 ms of age, 900 of which is this process being blocked: 600 ms unexplained, under 1 s.
+    assert.equal(isStalled({ anchorAgeMs: 1500, status: 'playing', jsGapMs: 900 }), false);
+    // The same block plus a genuine 1 s of audio silence: the unexplained part is over the line.
+    assert.equal(isStalled({ anchorAgeMs: 2900, status: 'playing', jsGapMs: 900 }), true);
+  });
+
+  test('a negative or non-finite gap falls back to the plain age rule', () => {
+    // A caller that has not measured the gap must get the old behaviour, not a silent exemption.
+    assert.equal(isStalled({ anchorAgeMs: 5000, status: 'playing', jsGapMs: -100 }), true);
+    assert.equal(isStalled({ anchorAgeMs: 5000, status: 'playing', jsGapMs: Number.NaN }), true);
+  });
+
+  test('the gap cannot make a non-playing or unanchored run a stall', () => {
+    assert.equal(isStalled({ anchorAgeMs: 5000, status: 'paused', jsGapMs: 0 }), false);
+    assert.equal(isStalled({ anchorAgeMs: Number.NaN, status: 'playing', jsGapMs: 0 }), false);
   });
 });
