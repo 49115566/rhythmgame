@@ -42,7 +42,6 @@ import {
   directionFor,
   directionOfChange,
   foldLane,
-  foldLaneIndex,
   isLaneCount,
   laneChangeKind,
   laneInvariantFindings,
@@ -328,15 +327,9 @@ describe('foldLane — geometric, same side first (§3.3)', () => {
     }
   });
 
-  test('foldLaneIndex is the LANE_ORDER bridge for a v2 chart', () => {
-    for (const live of [...validSets(), set()]) {
-      for (const index of [0, 1, 2, 3, 4, 5] as const) {
-        assert.equal(foldLaneIndex(index, live, LANES), foldLane(LANE_ORDER[index], live, LANES));
-      }
-    }
-    // A hand-built index outside `LaneIndex` folds rather than resolving onto `undefined`.
-    assert.equal(foldLaneIndex(9 as 0, set('upperLeft', 'upperRight'), LANES), 'upperLeft');
-  });
+  // `foldLaneIndex` lived here. It was the v2 bridge's `LaneIndex` → `LaneId` step, and schema v3
+  // authors an id directly, so there is no index left to bridge. Phase 2, milestone 2 deleted the
+  // function and phase 2, milestone 3 deleted its test with it; the fold itself is above, unchanged.
 });
 
 /* -------------------------------------------------------------------------- */
@@ -943,8 +936,8 @@ describe('the v2 bridge reproduces the prefix model exactly (§3.2, D4)', () => 
 /* -------------------------------------------------------------------------- */
 
 /** A note at `timeMs` in `lane`, of the simplest type — the fold only reads time and lane. */
-function note(index: number, timeMs: number, lane: number, type: RelaneableNote['type'] = 'tap'): RelaneableNote {
-  return { index, timeMs, lane: lane as RelaneableNote['lane'], type };
+function note(index: number, timeMs: number, lane: LaneId, type: RelaneableNote['type'] = 'tap'): RelaneableNote {
+  return { index, timeMs, lane, type };
 }
 
 /** The v2 chart's own timeline: two rows, then three at 10 s. */
@@ -955,9 +948,9 @@ const CHART_ROWS: LaneCountChange[] = [
 
 describe('notesForLaneHistory folds at the note’s own instant (D6, D7)', () => {
   const notes: RelaneableNote[] = [
-    note(0, 1000, 0), // two lanes live → upperLeft
-    note(1, 2000, 1), // two lanes live → upperRight
-    note(2, 11000, 2), // three lanes live → lowerLeft exists
+    note(0, 1000, 'upperLeft'), // two lanes live → upperLeft
+    note(1, 2000, 'upperRight'), // two lanes live → upperRight
+    note(2, 11000, 'lowerLeft'), // three lanes live → lowerLeft exists
   ];
   const history = laneSetHistoryOf(CHART_ROWS);
 
@@ -965,7 +958,11 @@ describe('notesForLaneHistory folds at the note’s own instant (D6, D7)', () =>
     const folded = notesForLaneHistory(notes, history, LANES, PLAYFIELD_CENTRE);
     folded.forEach((resolved, index) => {
       const authored = notes[index];
-      assert.equal(resolved.geometry, LANES[authored.lane], `note ${index} must sit in its authored lane`);
+      assert.equal(
+        resolved.geometry,
+        laneById(authored.lane),
+        `note ${index} must sit in its authored lane`,
+      );
       assert.equal(resolved.timeMs, authored.timeMs);
       assert.equal(resolved.index, authored.index);
       assert.equal(resolved.lane, authored.lane, 'the authored lane is kept for the judgement to report');
@@ -973,17 +970,17 @@ describe('notesForLaneHistory folds at the note’s own instant (D6, D7)', () =>
   });
 
   test('a missed change folds the would-be new lane onto the nearest live one — and only that lane', () => {
-    // The player never made the 2→3 slide, so their history is the opening count alone.
+    // The player never made the 2→3 change, so their history is the opening count alone.
     const missed = laneSetHistoryOf([{ timeMs: 0, count: 2 }]);
     const folded = notesForLaneHistory(notes, missed, LANES, PLAYFIELD_CENTRE);
 
-    assert.equal(folded[0].geometry, LANES[0], 'a lane that exists must not move');
-    assert.equal(folded[1].geometry, LANES[1], 'a lane that exists must not move');
+    assert.equal(folded[0].geometry, laneById('upperLeft'), 'a lane that exists must not move');
+    assert.equal(folded[1].geometry, laneById('upperRight'), 'a lane that exists must not move');
     // Note 2 was authored in `lowerLeft`, which does not exist at two lanes: it folds to the
     // nearest open lane on the left side, which is `upperLeft` — the geometric rule, not the old
     // middle-lane rule.
     assert.equal(folded[2].geometry, laneById('upperLeft'));
-    assert.equal(folded[2].lane, 2, 'the authored lane is kept');
+    assert.equal(folded[2].lane, 'lowerLeft', 'the authored lane is kept');
   });
 
   test('the fold never adds, drops or renumbers a note', () => {
@@ -999,21 +996,26 @@ describe('notesForLaneHistory folds at the note’s own instant (D6, D7)', () =>
   test('a break in a closed lane still aims at the playfield centre (D7)', () => {
     // The format's wart, preserved rather than fixed: aiming a break at its folded lane would move
     // every break star off the rim, which is an art change (`breakStar.ts:242`).
-    const withBreak: RelaneableNote[] = [note(0, 11000, 5, 'break')];
+    const withBreak: RelaneableNote[] = [note(0, 11000, 'right', 'break')];
     const folded = notesForLaneHistory(withBreak, laneSetHistoryOf([{ timeMs: 0, count: 2 }]), LANES, PLAYFIELD_CENTRE);
     assert.deepEqual(folded[0].target, PLAYFIELD_CENTRE);
     // Even though its geometry folded somewhere real.
-    assert.notEqual(folded[0].geometry, LANES[5]);
+    assert.notEqual(folded[0].geometry, laneById('right'));
   });
 
-  test('a hold keeps its end time and a slide its direction', () => {
+  test('a hold keeps its end time and a laneChange its toLane', () => {
+    // The v2 fixture here carried a `slideDir`; v3 has no direction field, and what must survive the
+    // fold instead is the arc's **arrival lane**. `session.start` rebuilds every note through this
+    // function, so a `toLane` dropped here would be missing from the note a player is judged
+    // against — the only place phase 3 needs both endpoints (D8).
     const tailed: RelaneableNote[] = [
-      { index: 0, timeMs: 1000, lane: 0, type: 'hold', endTimeMs: 1500 },
-      { index: 1, timeMs: 2000, lane: 1, type: 'slide', slideDir: 'inward' },
+      { index: 0, timeMs: 1000, lane: 'upperLeft', type: 'hold', endTimeMs: 1500 },
+      { index: 1, timeMs: 2000, lane: 'upperRight', type: 'laneChange', toLane: 'lowerLeft' },
     ];
     const folded = notesForLaneHistory(tailed, history, LANES, PLAYFIELD_CENTRE);
     assert.equal(folded[0].endTimeMs, 1500);
-    assert.equal(folded[1].slideDir, 'inward');
+    assert.equal(folded[1].toLane, 'lowerLeft');
+    assert.equal(folded[0].toLane, undefined, 'a hold carries no toLane');
   });
 
   test('targets are hoisted from the same lane the geometry names', () => {
@@ -1043,12 +1045,12 @@ describe('resolveSpawnLanes folds at spawn − travel, not at the note’s play 
     // played at 13000 ms, after the lane has settled open, but it spawned at 11500 ms while the
     // lane was in flux — so it goes to `upperLeft`, and a resolver folding at the play instant
     // would leave it in `lowerLeft`.
-    const late = [note(0, 13000, 2)];
+    const late = [note(0, 13000, 'lowerLeft')];
     assert.deepEqual(routableLanesAt(model, 13000, TRAVEL_MS), set('upperLeft', 'upperRight', 'lowerLeft'));
 
     const spawned = resolveSpawnLanes(model, late, TRAVEL_MS, LANES);
     assert.equal(spawned[0].geometry, laneById('upperLeft'));
-    assert.equal(spawned[0].lane, 2, 'the authored lane is kept');
+    assert.equal(spawned[0].lane, 'lowerLeft', 'the authored lane is kept');
 
     // The v2 bridge, folding at the play instant against the same settled state, keeps the lane —
     // which is exactly the disagreement, and why both functions name each other.
@@ -1057,23 +1059,23 @@ describe('resolveSpawnLanes folds at spawn − travel, not at the note’s play 
   });
 
   test('a note that spawns after the settle is routed onto the opened lane', () => {
-    const after = [note(0, 20000, 2)];
+    const after = [note(0, 20000, 'lowerLeft')];
     assert.equal(resolveSpawnLanes(model, after, TRAVEL_MS, LANES)[0].geometry, laneById('lowerLeft'));
     // And not when the arc was missed: the lane never opened.
     assert.equal(resolveSpawnLanes(missed, after, TRAVEL_MS, LANES)[0].geometry, laneById('upperLeft'));
   });
 
   test('a break note is aimed at the centre when the caller passes one (D7)', () => {
-    const breaks = [note(0, 20000, 2, 'break')];
+    const breaks = [note(0, 20000, 'lowerLeft', 'break')];
     assert.deepEqual(resolveSpawnLanes(model, breaks, TRAVEL_MS, LANES, PLAYFIELD_CENTRE)[0].target, PLAYFIELD_CENTRE);
   });
 
   test('with no changes it is the identity on every open lane', () => {
     const open = modelOf(['upperLeft', 'lowerLeft', 'upperRight']);
-    const notes = [note(0, 1000, 0), note(1, 2000, 2), note(2, 3000, 1)];
+    const notes = [note(0, 1000, 'upperLeft'), note(1, 2000, 'lowerLeft'), note(2, 3000, 'upperRight')];
     const resolved = resolveSpawnLanes(open, notes, TRAVEL_MS, LANES);
     resolved.forEach((instance, index) => {
-      assert.equal(instance.geometry, LANES[notes[index].lane]);
+      assert.equal(instance.geometry, laneById(notes[index].lane));
     });
   });
 });
@@ -1085,7 +1087,9 @@ describe('resolveSpawnLanes folds at spawn − travel, not at the note’s play 
 describe('two players who miss the same changes get the same chart', () => {
   // The quote's requirement, stated as the property it actually is: the notes are a pure function
   // of the *set* of performed changes, so anything computed from a history is reproducible.
-  const notes: RelaneableNote[] = Array.from({ length: 60 }, (_, index) => note(index, 500 + index * 400, index % 4));
+  const notes: RelaneableNote[] = Array.from({ length: 60 }, (_, index) =>
+    note(index, 500 + index * 400, LANE_ORDER[index % 4]),
+  );
 
   const buildModel = (claimed: boolean[]) =>
     modelOf(
@@ -1117,7 +1121,11 @@ describe('two players who miss the same changes get the same chart', () => {
       const claimed = claimedAll[instance.index];
       if (instance.geometry !== claimed.geometry) {
         assert.ok(
-          instance.lane >= 2,
+          // Only the lanes an opening arc can reach move. In `LANE_ORDER` terms those are the two
+          // lower corners — `lowerLeft`, which one arc opens directly, and `lowerRight`, whose fold
+          // depends on whether `right` is open. The upper pair never moves, because an opening arc
+          // only ever adds a lane.
+          instance.lane === 'lowerLeft' || instance.lane === 'lowerRight',
           `note ${instance.index} (authored lane ${instance.lane}) is not in a lane an opening arc adds`,
         );
       }

@@ -64,26 +64,27 @@ const meta: SongMeta = { ...COMMITTED_META, schema: { ...COMMITTED_META.schema, 
 const travelMs = 1455;
 
 /**
- * A chart header with no offset and no row changes, so each test states only what it is about.
+ * A schema-v3 chart header with no offset and no lane changes, so each test states only what it is
+ * about. The opening set is the four corners, which is the common authored shape.
  *
- * Built as a value and run through `parseChart`, rather than cast: the validator is what proves
- * a note's lane is legal at its time, and a test that skipped it could assert on a chart the app
- * would refuse.
+ * Built as a value and run through `parseChart`, rather than cast: the validator is what proves a
+ * note's lane is a real id and a `laneChange` carries an arc, and a test that skipped it could
+ * assert on a chart the app would refuse.
  */
 function chartValue(): Record<string, unknown> {
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     songId: 'neon-skyline',
     difficulty: 'expert',
     level: 15,
     bpm: 168,
     offsetMs: 0,
-    rows: [],
+    lanes: ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight'],
     notes: [
-      { timeMs: 8000, lane: 0, type: 'tap' },
-      { timeMs: 12000, lane: 1, type: 'hold', durationMs: 800 },
-      { timeMs: 16000, lane: 2, type: 'slide', slideDir: 'outward' },
-      { timeMs: 20000, lane: 3, type: 'flick' },
+      { timeMs: 8000, lane: 'upperLeft', type: 'tap' },
+      { timeMs: 12000, lane: 'upperRight', type: 'hold', durationMs: 800 },
+      { timeMs: 16000, lane: 'lowerLeft', type: 'laneChange', toLane: 'upperLeft', durationMs: 400 },
+      { timeMs: 20000, lane: 'lowerRight', type: 'flick' },
     ],
   };
 }
@@ -189,59 +190,61 @@ describe('a positive player offset shifts the whole song', () => {
     assert.equal(shifted.outroWindow.endMs, LENGTH_MS, 'the song’s own end does not move');
   });
 
-  test('the rows move with the notes', () => {
+  test('the lane history moves with the notes', () => {
     /*
-     * The observable proof of "the rows moved too", and it needs a specific shape of chart.
+     * The observable proof of "the history moved too", and it needs a specific shape of chart.
      *
-     * A *uniform* shift cannot change which row count a note folds against — the note and the
+     * A *uniform* shift cannot change which lane set a note folds against — the note and the
      * boundary move together, so their relationship is preserved. That invariance is exactly the
-     * property this milestone wants, and it is what a note-only shift breaks:
+     * property this milestone wants, and it is what a note-only shift breaks. The history is the
+     * v2-shaped `rowHistory` argument `resolveSong` still takes (D10), so the trap survives the
+     * header's move from `rows` to `lanes`:
      *
-     * - The authored chart holds 6 lanes until 20000 ms, then 4. The note sits at 19990 ms in
-     *   lane 5, which exists only at 6 rows.
-     * - At `+60` the note is at 20050 and the boundary at 20060, so the note is still at 6 rows
+     * - The history holds 6 lanes until 20000 ms, then 4. The note sits at 19990 ms on `right`,
+     *   which exists only in a six-lane set.
+     * - At `+60` the note is at 20050 and the boundary at 20060, so the note is still at 6 lanes
      *   and resolves to the **same geometry** it had at a 0 offset.
-     * - Hand-shift the notes by 60 and leave the row timeline where it was (the trap, built
-     *   directly as a `Chart` value — a note-only shift is not a chart `parseChart` would accept,
-     *   which is the point): the same note now sits at 20050 against a boundary still at 20000,
-     *   so lane 5 is no longer live and the note folds onto another lane. Different geometry, from
-     *   the same resolver.
+     * - Hand-shift the notes by 60 and leave the history where it was (the trap, built directly as
+     *   a `Chart` value — a note-only shift is not a chart `parseChart` would accept, which is the
+     *   point): the same note now sits at 20050 against a boundary still at 20000, so `right` is no
+     *   longer live and the note folds onto another lane. Different geometry, from the same
+     *   resolver.
      *
      * So the equality above is a statement about the shift, not a fact that holds for any two
      * charts — the second half proves the assertion has teeth.
      */
     const value = chartValue();
-    value.rows = [
+    value.notes = [
+      { timeMs: 8000, lane: 'upperLeft', type: 'tap' },
+      { timeMs: 19990, lane: 'right', type: 'tap' },
+    ];
+    const rowChart = chartOf(value);
+    const rowHistory = [
       { timeMs: 0, count: 6 },
       { timeMs: 20000, count: 4 },
     ];
-    value.notes = [
-      { timeMs: 8000, lane: 0, type: 'tap' },
-      { timeMs: 19990, lane: 5, type: 'tap' },
-    ];
-    const rowChart = chartOf(value);
 
-    const base = resolveSong({ meta, chart: rowChart, travelMs });
-    const shifted = resolveSong({ meta, chart: rowChart, travelMs, playerOffsetMs: 60 });
+    const base = resolveSong({ meta, chart: rowChart, travelMs, rowHistory });
+    const shifted = resolveSong({ meta, chart: rowChart, travelMs, rowHistory, playerOffsetMs: 60 });
 
     assert.equal(shifted.notes[1].timeMs, 20050);
     assert.deepEqual(
       shifted.notes[1].geometry,
       base.notes[1].geometry,
-      'the note and the row boundary did not move together',
+      'the note and the lane boundary did not move together',
     );
 
     const noteOnly: Chart = {
       ...rowChart,
       notes: rowChart.notes.map(note => ({ ...note, timeMs: note.timeMs + 60 })),
     };
-    const noteOnlySong = resolveSong({ meta, chart: noteOnly, travelMs });
+    const noteOnlySong = resolveSong({ meta, chart: noteOnly, travelMs, rowHistory });
 
     assert.equal(noteOnlySong.notes[1].timeMs, 20050);
     assert.notDeepEqual(
       noteOnlySong.notes[1].geometry,
       base.notes[1].geometry,
-      'a note-only shift must fold against the wrong row count — otherwise this proof says nothing',
+      'a note-only shift must fold against the wrong lane set — otherwise this proof says nothing',
     );
   });
 });
@@ -289,7 +292,7 @@ describe('a negative shift keeps the windows non-inverted', () => {
     // at 500 and the lead-in's end at −1000: the existing `Math.max(0, …)` is what keeps the
     // window from ending before it starts.
     const value = chartValue();
-    value.notes = [{ timeMs: 8000, lane: 0, type: 'tap' }];
+    value.notes = [{ timeMs: 8000, lane: 'upperLeft', type: 'tap' }];
     const chart = chartOf(value);
 
     const song = resolveSong({ meta, chart, travelMs, playerOffsetMs: -7500 });
@@ -300,24 +303,26 @@ describe('a negative shift keeps the windows non-inverted', () => {
     assert.ok(song.countdownWindow.endMs >= song.countdownWindow.startMs);
   });
 
-  test('a row change pushed before 0 means “from the start”, not a negative instant', () => {
-    // A timeline must open at 0 ms (`parseChart`'s rule), so the change at 0 is the only one a
-    // player offset can push below zero — and −100 is the Offset row's own floor, so this is a
-    // reachable setting rather than a hypothetical.
+  test('a lane change pushed before 0 means “from the start”, not a negative instant', () => {
+    // The session's `rowHistory` (v2's shape, still accepted per D10) must open at 0 ms, so the
+    // entry at 0 is the only one a player offset can push below zero — and −100 is the Offset row's
+    // own floor, so this is a reachable setting rather than a hypothetical.
     const value = chartValue();
-    value.rows = [{ timeMs: 0, count: 4 }];
     value.notes = [
-      { timeMs: 8000, lane: 0, type: 'tap' },
-      { timeMs: 12000, lane: 1, type: 'tap' },
+      { timeMs: 8000, lane: 'upperLeft', type: 'tap' },
+      { timeMs: 12000, lane: 'upperRight', type: 'tap' },
     ];
     const chart = chartOf(value);
+    const rowHistory = [{ timeMs: 0, count: 4 }];
 
-    const song = resolveSong({ meta, chart, travelMs, playerOffsetMs: -100 });
+    const song = resolveSong({ meta, chart, travelMs, rowHistory, playerOffsetMs: -100 });
 
     assert.equal(song.countdownWindow.startMs, 0);
     assert.ok(song.notes.every(note => note.timeMs >= 0));
-    // The change at −100 is in force at every note, which is what "from the start" means.
-    assert.ok(song.notes.every(note => note.lane < 4));
+    // The change at −100 is in force at every note, which is what "from the start" means: every
+    // resolved note sits in one of the four lanes the history's count names.
+    const fourLanes = new Set(['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight']);
+    assert.ok(song.notes.every(note => fourLanes.has(note.geometry.id)));
   });
 });
 
@@ -330,8 +335,8 @@ describe('a shift that leaves the song still fails, naming both offsets', () => 
     const value = chartValue();
     value.offsetMs = 30;
     value.notes = [
-      { timeMs: 8000, lane: 0, type: 'tap' },
-      { timeMs: 59900, lane: 1, type: 'tap' },
+      { timeMs: 8000, lane: 'upperLeft', type: 'tap' },
+      { timeMs: 59900, lane: 'upperRight', type: 'tap' },
     ];
     // 59900 authored is inside the song, so `parseChart` accepts it; only the shift moves it out.
     const chart = chartOf(value);
@@ -347,8 +352,8 @@ describe('a shift that leaves the song still fails, naming both offsets', () => 
     const value = chartValue();
     value.offsetMs = -10;
     value.notes = [
-      { timeMs: 50, lane: 0, type: 'tap' },
-      { timeMs: 8000, lane: 1, type: 'tap' },
+      { timeMs: 50, lane: 'upperLeft', type: 'tap' },
+      { timeMs: 8000, lane: 'upperRight', type: 'tap' },
     ];
     const chart = chartOf(value);
 
@@ -362,8 +367,8 @@ describe('a shift that leaves the song still fails, naming both offsets', () => 
     const value = chartValue();
     value.offsetMs = 0;
     value.notes = [
-      { timeMs: 8000, lane: 0, type: 'tap' },
-      { timeMs: 59500, lane: 1, type: 'hold', durationMs: 500 },
+      { timeMs: 8000, lane: 'upperLeft', type: 'tap' },
+      { timeMs: 59500, lane: 'upperRight', type: 'hold', durationMs: 500 },
     ];
     const chart = chartOf(value); // the hold ends at 60000 authored — exactly at the song's end
 

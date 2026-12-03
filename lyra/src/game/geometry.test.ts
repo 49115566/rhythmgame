@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import type { NoteType } from '@/assets/types';
+import { NOTE_TYPES } from '@/assets/types';
 import { DESIGN_CANVAS, DESIGN_STAGE_ASPECT, GAMEPLAY_CANVAS_HEIGHT, canvasWidthForAspect } from '@/design/canvas';
 import {
   CORNER_LANE_ORDER,
@@ -1078,7 +1078,7 @@ describe('hit targets', () => {
     // and the touch radius are one number, so the picture a player aims at is the area that
     // claims the note. Asserted as an equality against `tuning.ts`'s own function rather than
     // against a literal, so milestone 9 moving the radius moves both at once.
-    for (const type of ['tap', 'hold', 'slide', 'flick', 'break'] as NoteType[]) {
+    for (const type of NOTE_TYPES) {
       assert.equal(
         targetRingRadius(type),
         hitRadiusPxFor(type),

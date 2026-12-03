@@ -451,14 +451,14 @@ describe('rotation', () => {
     );
   });
 
-  test('gives a slide its quarter turn and a flick none, because the flick art points inward', () => {
+  test('gives a laneChange its quarter turn and a flick none, because the flick art points inward', () => {
     for (const lane of LANES) {
       const angle = laneAngleDeg(lane);
-      // A slide's chevrons are drawn pointing −y (screen up); rotating −y by θ = angle + 90°
+      // A laneChange's chevrons are drawn pointing −y (screen up); rotating −y by θ = angle + 90°
       // yields exactly the lane's outward unit vector. That is the assertion below.
-      approx(spriteRotationDeg('slide', angle), angle + 90);
+      approx(spriteRotationDeg('laneChange', angle), angle + 90);
 
-      const rad = spriteRotationRad('slide', angle);
+      const rad = spriteRotationRad('laneChange', angle);
       const artDirection = { x: 0, y: -1 };
       const turned = {
         x: artDirection.x * Math.cos(rad) - artDirection.y * Math.sin(rad),
@@ -487,15 +487,18 @@ describe('rotation', () => {
     }
   });
 
-  test('mirrors an inward slide by 180° and leaves an outward one alone', () => {
-    for (const lane of LANES) {
-      const angle = laneAngleDeg(lane);
-      approx(spriteRotationDeg('slide', angle, 'outward'), angle + 90);
-      approx(spriteRotationDeg('slide', angle, 'inward'), angle + 270);
-      // Inward is exactly the opposite direction, which is why a mirror is the right shape
-      // of edit rather than a second offset table.
-      approx(spriteRotationDeg('slide', angle, 'inward') - spriteRotationDeg('slide', angle, 'outward'), 180);
-    }
+  test('no longer mirrors an inward laneChange: the arc between its two endpoints is phase 4’s', () => {
+    /*
+     * Named, not deleted.
+     *
+     * `mirrors an inward slide by 180° and leaves an outward one alone` lived here. It called
+     * `spriteRotationDeg('slide', angle, 'outward'|'inward')` and asserted the inward case was the
+     * outward case plus a half turn — v2's `slideDir` mirror. Schema v3 has no `slideDir`: a
+     * `laneChange` is an arc from `lane` to `toLane`, and the angle (and curvature) that describes
+     * it comes from those two endpoints. Phase 4 draws the Bezier; `spriteRotationDeg` is back to
+     * two arguments (`type`, `laneAngleDeg`) and has no direction to mirror. Restating this test
+     * would assert a field the format no longer has.
+     */
   });
 
   test('leaves tap, hold and break on the lane axis', () => {
@@ -551,18 +554,16 @@ describe('sprites stay on the canvas', () => {
           for (const type of NOTE_TYPES) {
             if (type === 'break') continue;
             const frame = frameFor(skin, type);
-            for (const slideDir of type === 'slide' ? (['outward', 'inward'] as const) : ([undefined] as const)) {
-              const rotation = spriteRotationRad(type, laneAngleDeg(lane), slideDir);
+            const rotation = spriteRotationRad(type, laneAngleDeg(lane));
 
-              for (const progress of sweepProgresses()) {
-                const bounds = spriteBoundsAt(lane, progress, frame, SOURCE_SCALE, rotation);
-                assert.ok(
-                  rectInsideCanvas(bounds, width),
-                  `${width}px canvas: ${lane.id} ${skin}/${type}${slideDir ? `/${slideDir}` : ''} ` +
-                    `at progress ${progress} is outside the canvas: ${JSON.stringify(bounds)}`,
-                );
-                checked += 1;
-              }
+            for (const progress of sweepProgresses()) {
+              const bounds = spriteBoundsAt(lane, progress, frame, SOURCE_SCALE, rotation);
+              assert.ok(
+                rectInsideCanvas(bounds, width),
+                `${width}px canvas: ${lane.id} ${skin}/${type} ` +
+                  `at progress ${progress} is outside the canvas: ${JSON.stringify(bounds)}`,
+              );
+              checked += 1;
             }
           }
         }

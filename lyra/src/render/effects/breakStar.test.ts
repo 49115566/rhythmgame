@@ -72,13 +72,13 @@ import {
 /** The three break instants the shipped charts carry, from the tightest one (pixel-heart). */
 const SHIPPED_BREAKS: readonly number[] = [34_286, 37_714, 39_429];
 
-/** A break note, as `rows.ts#notesForRowHistory` hands one to the judge and the renderer. */
+/** A break note, as `lanes.ts#notesForLaneHistory` hands one to the judge and the renderer. */
 function breakNote(timeMs: number, index = 0): NoteInstance {
   const target = { x: 800, y: 480 };
   return {
     index,
     timeMs,
-    lane: 0,
+    lane: 'upperLeft',
     type: 'break',
     geometry: { from: { x: 0, y: 0 }, to: target, laneId: 'left' } as unknown as NoteInstance['geometry'],
     target,
@@ -91,7 +91,7 @@ function tapNote(timeMs: number, index = 0): NoteInstance {
   return {
     index,
     timeMs,
-    lane: 2,
+    lane: 'lowerLeft',
     type: 'tap',
     geometry: { from: { x: 0, y: 0 }, to: target, laneId: 'centre' } as unknown as NoteInstance['geometry'],
     target,

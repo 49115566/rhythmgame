@@ -23,14 +23,15 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { DIFFICULTY_IDS } from '@/assets/types';
+import { DIFFICULTY_IDS, NOTE_TYPES } from '@/assets/types';
 import {
-  LANES,
+  LANE_ORDER,
   PLAYFIELD_CENTRE,
   gameplayLayout,
   hitTargetCentre,
+  laneById,
   targetRingRadius,
-  type LaneIndex,
+  type LaneId,
   type Point,
 } from '@/game/geometry';
 import {
@@ -60,7 +61,7 @@ import {
   travelMsFor,
   type JudgementWindows,
 } from '@/game/tuning';
-import type { NoteInstance, SlideDir } from '@/game/types';
+import type { NoteInstance } from '@/game/types';
 import type { NoteType } from '@/assets/types';
 
 /* -------------------------------------------------------------------------- */
@@ -72,9 +73,9 @@ const EXPERT: JudgementWindows = { perfect: 35, great: 75, good: 110, bad: 160 }
 
 type NoteOptions = {
   timeMs?: number;
-  lane?: LaneIndex;
+  lane?: LaneId;
   type?: NoteType;
-  slideDir?: SlideDir;
+  toLane?: LaneId;
   durationMs?: number;
   index?: number;
 };
@@ -82,21 +83,27 @@ type NoteOptions = {
 /**
  * A `NoteInstance` on a real lane (or the playfield centre for a break), shaped the
  * way `song.ts` resolves one — `target` hoisted, `geometry` the lane.
+ *
+ * The lane is an **id**, because schema v3 names a lane rather than indexing the lanes live at
+ * its instant. `geometry` is looked up by that id, so a fixture cannot disagree with the chart a
+ * player would author.
  */
 function note(options: NoteOptions = {}): NoteInstance {
-  const laneIndex = options.lane ?? 0;
+  const laneId = options.lane ?? 'upperLeft';
   const type = options.type ?? 'tap';
-  const geometry = LANES[laneIndex];
+  const geometry = laneById(laneId);
   const resolved: NoteInstance = {
     index: options.index ?? 0,
     timeMs: options.timeMs ?? 1000,
-    lane: laneIndex,
+    lane: laneId,
     type,
     geometry,
     target: type === 'break' ? PLAYFIELD_CENTRE : hitTargetCentre(geometry),
   };
-  if (options.slideDir !== undefined) resolved.slideDir = options.slideDir;
-  if (type === 'hold') resolved.endTimeMs = resolved.timeMs + (options.durationMs ?? 1000);
+  if (options.toLane !== undefined) resolved.toLane = options.toLane;
+  if (type === 'hold' || type === 'laneChange') {
+    resolved.endTimeMs = resolved.timeMs + (options.durationMs ?? 1000);
+  }
   return resolved;
 }
 
@@ -138,8 +145,8 @@ function straightTrail(
 }
 
 /** The lane's outward unit direction, from the real geometry. */
-function outward(laneIndex: LaneIndex): Point {
-  const lane = LANES[laneIndex];
+function outward(laneId: LaneId): Point {
+  const lane = laneById(laneId);
   const length = Math.hypot(lane.to.x - lane.from.x, lane.to.y - lane.from.y);
   return { x: (lane.to.x - lane.from.x) / length, y: (lane.to.y - lane.from.y) / length };
 }
@@ -381,12 +388,12 @@ describe('targeting is nearest-first within the window', () => {
 
   test('out of the hit radius is not claimed, even inside the window', () => {
     const laneNote = note({ timeMs: 1000 });
-    const justOutside = offset(laneNote.target, outward(0), HIT_RADIUS_DESIGN_PX + 1);
+    const justOutside = offset(laneNote.target, outward('upperLeft'), HIT_RADIUS_DESIGN_PX + 1);
     const result = claimNote([laneNote], sample(justOutside, 1000), undefined, NO_BREAK_SECTION);
     assert.equal(result.claimed, undefined);
     assert.equal(rejectionFor(result), 'out-of-radius');
 
-    const justInside = offset(laneNote.target, outward(0), HIT_RADIUS_DESIGN_PX - 1);
+    const justInside = offset(laneNote.target, outward('upperLeft'), HIT_RADIUS_DESIGN_PX - 1);
     assert.ok(claimNote([laneNote], sample(justInside, 1000), undefined, NO_BREAK_SECTION).claimed);
   });
 
@@ -402,7 +409,7 @@ describe('targeting is nearest-first within the window', () => {
     // because the drawn ring was a marker and the touch radius an invisible, much larger area. Phase
     // 4's decision 4 collapses the two: the ring *is* the radius a note is claimed within, so the
     // relationship to assert is equality — the target you can hit is the target you can see.
-    for (const type of ['tap', 'hold', 'slide', 'flick', 'break'] as NoteType[]) {
+    for (const type of NOTE_TYPES) {
       assert.equal(
         targetRingRadius(type),
         hitRadiusPxFor(type),
@@ -418,8 +425,8 @@ describe('targeting is nearest-first within the window', () => {
     // — the corner-to-centre distance is the budget. Since the rings are 80 and 170 rather than 14
     // and 34, the budget is now genuinely tested: 250 against 630.29 at the reference width.
     const cornerToCentre = Math.hypot(
-      LANES[0].to.x - PLAYFIELD_CENTRE.x,
-      LANES[0].to.y - PLAYFIELD_CENTRE.y,
+      laneById('upperLeft').to.x - PLAYFIELD_CENTRE.x,
+      laneById('upperLeft').to.y - PLAYFIELD_CENTRE.y,
     );
     approx(cornerToCentre, 630.2902519719955, 1e-9);
     assert.ok(
@@ -511,9 +518,9 @@ describe('targeting is nearest-first within the window', () => {
     // px at 2027 — far outside both 80 px radii, so a touch in the middle of the top edge is a
     // miss. (It was 642.66 px against the old 120 px inset, and 368 px before phase 4 widened the
     // playfield. The number moved with the inset; the conclusion did not.)
-    const between = { x: PLAYFIELD_CENTRE.x, y: LANES[0].to.y };
-    const upperLeft = note({ lane: 0, index: 0 });
-    const upperRight = note({ lane: 1, index: 1 });
+    const between = { x: PLAYFIELD_CENTRE.x, y: laneById('upperLeft').to.y };
+    const upperLeft = note({ lane: 'upperLeft', index: 0 });
+    const upperRight = note({ lane: 'upperRight', index: 1 });
     // Asserted as arithmetic as well as through the claim: a claim that was rejected for some
     // *other* reason would otherwise make this test pass while proving nothing.
     for (const lane of [upperLeft.geometry, upperRight.geometry]) {
@@ -534,8 +541,8 @@ describe('targeting is nearest-first within the window', () => {
 
 describe('flick needs inward motion', () => {
   test('an inward flick is accepted', () => {
-    const flick = note({ type: 'flick', lane: 2 });
-    const axis = outward(2);
+    const flick = note({ type: 'flick', lane: 'lowerLeft' });
+    const axis = outward('lowerLeft');
     // Landing on the target from *outside* it — i.e. sweeping back down the lane, toward the
     // playfield's centre, which is the way the note's arrow points.
     const trail = straightTrail(
@@ -549,8 +556,8 @@ describe('flick needs inward motion', () => {
   });
 
   test('an outward flick is rejected, and says why', () => {
-    const flick = note({ type: 'flick', lane: 2 });
-    const axis = outward(2);
+    const flick = note({ type: 'flick', lane: 'lowerLeft' });
+    const axis = outward('lowerLeft');
     // Moving the opposite way, at the same speed, ending on the target.
     const trail = straightTrail(
       offset(flick.target, axis, -40),
@@ -564,8 +571,8 @@ describe('flick needs inward motion', () => {
   });
 
   test('an inward but too-slow flick is rejected', () => {
-    const flick = note({ type: 'flick', lane: 2 });
-    const axis = outward(2);
+    const flick = note({ type: 'flick', lane: 'lowerLeft' });
+    const axis = outward('lowerLeft');
     // 40 px over 200 ms is 200 px/s, well under the threshold.
     const trail = straightTrail(
       offset(flick.target, axis, 40),
@@ -601,25 +608,25 @@ describe('flick needs inward motion', () => {
     //
     // The accepted direction is `−axis` — inward, toward the centre — because that is the gesture
     // the note's arrow asks for. So each lane is tested both ways: inward claimed, outward not.
-    for (const laneIndex of [0, 1, 2, 3, 4, 5] as const) {
-      const flick = note({ type: 'flick', lane: laneIndex, index: laneIndex });
-      const axis = outward(laneIndex);
+    for (const laneId of LANE_ORDER) {
+      const flick = note({ type: 'flick', lane: laneId, index: LANE_ORDER.indexOf(laneId) });
+      const axis = outward(laneId);
       const trail = straightTrail(offset(flick.target, axis, 40), flick.target, 1000, 40);
       const result = claimNote([flick], sample(flick.target, 1000, 'move'), trail, NO_BREAK_SECTION);
-      assert.ok(result.claimed, `lane ${laneIndex} rejected an inward flick`);
+      assert.ok(result.claimed, `lane ${laneId} rejected an inward flick`);
       // And the outward version of the same lane is rejected.
       const outwardTrail = straightTrail(offset(flick.target, axis, -40), flick.target, 1000, 40);
       const rejected = claimNote([flick], sample(flick.target, 1000, 'move'), outwardTrail, NO_BREAK_SECTION);
-      assert.equal(rejected.claimed, undefined, `lane ${laneIndex} accepted an outward flick`);
+      assert.equal(rejected.claimed, undefined, `lane ${laneId} accepted an outward flick`);
     }
 
     // The edge lanes' axes, stated exactly: the left lane's outward direction is `−x`, so a
     // *leftward* flick on it runs away from the centre and must be rejected, while a rightward
     // one — toward the middle of the playfield — is accepted.
-    assert.deepEqual(outward(4), { x: -1, y: 0 });
-    assert.deepEqual(outward(5), { x: 1, y: 0 });
+    assert.deepEqual(outward('left'), { x: -1, y: 0 });
+    assert.deepEqual(outward('right'), { x: 1, y: 0 });
 
-    const leftFlick = note({ type: 'flick', lane: 4, index: 0 });
+    const leftFlick = note({ type: 'flick', lane: 'left', index: 0 });
     const leftward = straightTrail(
       offset(leftFlick.target, { x: -1, y: 0 }, -40),
       leftFlick.target,
@@ -644,77 +651,30 @@ describe('flick needs inward motion', () => {
   });
 });
 
-describe('slide needs sustained movement along the lane', () => {
-  test('a sustained outward sweep is accepted', () => {
-    const slide = note({ type: 'slide', lane: 0, slideDir: 'outward' });
-    const axis = outward(0);
-    const trail = straightTrail(offset(slide.target, axis, -60), slide.target, 1000, 120);
-    const result = claimNote([slide], sample(slide.target, 1000, 'move'), trail, NO_BREAK_SECTION);
-    assert.ok(result.claimed);
-  });
-
-  test('a sweep too brief to be sustained is rejected', () => {
-    const slide = note({ type: 'slide', lane: 0, slideDir: 'outward' });
-    const axis = outward(0);
-    const trail = straightTrail(
-      offset(slide.target, axis, -30),
-      slide.target,
-      1000,
-      SLIDE_MIN_DURATION_MS - 20,
-      5,
-    );
-    const result = claimNote([slide], sample(slide.target, 1000, 'move'), trail, NO_BREAK_SECTION);
-    assert.equal(result.claimed, undefined);
-    assert.equal(rejectionFor(result), 'needs-sustained-slide');
-  });
-
-  test('jitter in place is rejected', () => {
-    const slide = note({ type: 'slide', lane: 0, slideDir: 'outward' });
-    const axis = outward(0);
-    let trail: PointerTrail = { pointerId: 1, samples: [] };
-    // Oscillate ±40 px, ten times over 200 ms: fast at every step, but nets to nothing
-    // and backtracks constantly.
-    for (let index = 0; index <= 20; index += 1) {
-      const displacement = index % 2 === 0 ? -40 : 40;
-      trail = appendPointerSample(
-        trail,
-        sample(offset(slide.target, axis, displacement), 800 + index * 10, index === 0 ? 'down' : 'move'),
-        GESTURE_TRAIL_MS,
-      );
-    }
-    const result = claimNote([slide], sample(slide.target, 1000, 'move'), trail, NO_BREAK_SECTION);
-    assert.equal(result.claimed, undefined);
-    assert.equal(rejectionFor(result), 'needs-sustained-slide');
-  });
-
-  test('an inward slide accepts movement along −laneUnitOutward only', () => {
-    const inward = note({ type: 'slide', lane: 1, slideDir: 'inward' });
-    const axis = outward(1);
-
-    const alongInward = straightTrail(offset(inward.target, axis, 60), inward.target, 1000, 120);
-    assert.ok(
-      claimNote([inward], sample(inward.target, 1000, 'move'), alongInward, NO_BREAK_SECTION).claimed,
-      'an inward slide must accept motion toward the vanishing point',
-    );
-
-    const alongOutward = straightTrail(offset(inward.target, axis, -60), inward.target, 1000, 120);
-    assert.equal(
-      claimNote([inward], sample(inward.target, 1000, 'move'), alongOutward, NO_BREAK_SECTION).claimed,
-      undefined,
-      'an inward slide must reject motion away from the vanishing point',
-    );
-  });
-
-  test('a slide with no trail is rejected', () => {
-    const slide = note({ type: 'slide', lane: 3, slideDir: 'outward' });
-    const result = claimNote([slide], sample(slide.target, 1000, 'move'), undefined, NO_BREAK_SECTION);
-    assert.equal(result.claimed, undefined);
-  });
+describe('slide needs sustained movement along the lane — retired with schema v3', () => {
+  /*
+   * Named, not deleted.
+   *
+   * Five tests lived here (`a sustained outward sweep is accepted`, `a sweep too brief to be
+   * sustained is rejected`, `jitter in place is rejected`, `an inward slide accepts movement along
+   * −laneUnitOutward only`, `a slide with no trail is rejected`). They pinned
+   * `judgement.ts#typeRuleRejection`'s `needs-sustained-slide` branch, and phase 2, milestone 2
+   * **deleted that branch**: schema v3 has no `slide` type and no `slideDir`, so there is no
+   * direction for the rule to be right or wrong about.
+   *
+   * A `laneChange` is not the same gesture. It has two endpoints (`lane`, `toLane`) and a
+   * `durationMs`, so its complete judgement is a head **and** a release against the arrival lane —
+   * and that is phase 3's (`judgement.ts` judges a laneChange like a tap for now; see the comment in
+   * `typeRuleRejection`). Restating these five as laneChange tests would assert a rule nobody wrote.
+   *
+   * `measureMotion` itself survives and still has its own suite below — the flick uses it, and so
+   * will phase 3.
+   */
 });
 
 describe('holds need a press', () => {
   test('a down claims a hold; a move on the target does not', () => {
-    const hold = note({ type: 'hold', lane: 0 });
+    const hold = note({ type: 'hold', lane: 'upperLeft' });
     assert.ok(
       claimNote([hold], sample(hold.target, 1000, 'down'), undefined, NO_BREAK_SECTION).claimed,
     );
@@ -726,9 +686,9 @@ describe('holds need a press', () => {
 
 describe('taps have no gesture rule', () => {
   test('a press on target claims, and a press on another lane does not', () => {
-    const tap = note({ type: 'tap', lane: 3 });
+    const tap = note({ type: 'tap', lane: 'lowerRight' });
     assert.ok(claimNote([tap], sample(tap.target, 1000), undefined, NO_BREAK_SECTION).claimed);
-    const elsewhere = note({ type: 'tap', lane: 0, index: 1 });
+    const elsewhere = note({ type: 'tap', lane: 'upperLeft', index: 1 });
     assert.equal(
       claimNote([tap], sample(elsewhere.target, 1000), undefined, NO_BREAK_SECTION).claimed,
       undefined,
@@ -780,7 +740,7 @@ describe('break notes are gated on the section and the centre', () => {
   });
 
   test('a touch on a lane corner does not claim a break', () => {
-    const result = claimNote([breakNote], sample(LANES[0].to, 40000), undefined, {
+    const result = claimNote([breakNote], sample(laneById('upperLeft').to, 40000), undefined, {
       windows: EXPERT,
       breakSection: CHART_BREAK_SECTION,
     });
@@ -789,7 +749,7 @@ describe('break notes are gated on the section and the centre', () => {
 
   test('a break in radius does not also claim a lane note at that point', () => {
     // A lane note at the same instant, whose corner target is 501 px away from centre.
-    const laneNote = note({ type: 'tap', lane: 0, timeMs: 40000, index: 1 });
+    const laneNote = note({ type: 'tap', lane: 'upperLeft', timeMs: 40000, index: 1 });
     const result = claimNote([breakNote, laneNote], sample(PLAYFIELD_CENTRE, 40000), undefined, {
       windows: EXPERT,
       breakSection: CHART_BREAK_SECTION,

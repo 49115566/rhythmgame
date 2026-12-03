@@ -167,17 +167,17 @@ describe('the per-note-type breakdown', () => {
   test('separates a biased gesture from a clean session', () => {
     const diagnostics = new SessionDiagnostics();
 
-    // Taps are clean; flicks are 20 ms late; slides are 5 ms early.
+    // Taps are clean; flicks are 20 ms late; lane changes are 5 ms early.
     for (let index = 0; index < 5; index += 1) diagnostics.onJudged(judged(index, 'tap', 1));
     for (let index = 5; index < 10; index += 1) diagnostics.onJudged(judged(index, 'flick', 20));
-    diagnostics.onJudged(judged(10, 'slide', -5));
+    diagnostics.onJudged(judged(10, 'laneChange', -5));
 
     const snapshot = diagnostics.snapshot();
     const byType = new Map(snapshot.judgement.byType.map(row => [row.type, row]));
 
     assert.equal(byType.get('tap')?.meanDeltaMs, 1);
     assert.equal(byType.get('flick')?.meanDeltaMs, 20);
-    assert.equal(byType.get('slide')?.meanDeltaMs, -5);
+    assert.equal(byType.get('laneChange')?.meanDeltaMs, -5);
 
     // And the overall mean is pulled by the flicks — which is precisely why a single
     // number cannot answer "is the offset wrong or is the velocity threshold wrong".
