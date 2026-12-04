@@ -53,7 +53,7 @@ import {
   GESTURE_SAMPLE_WINDOW_MS,
   LANE_CHANGE_MAX_BACKTRACK_PX,
   LANE_CHANGE_MIN_DURATION_MS,
-  LANE_CHANGE_MIN_SPEED_PX_PER_S,
+  LANE_CHANGE_MIN_TRAVEL_FRACTION,
   MISS_GRACE_MS,
   hitRadiusPxFor,
   type JudgementWindows,
@@ -418,8 +418,20 @@ export type LaneChangeRelease = {
 /** What `laneChangeRelease` needs to know about the run, rather than about the note. */
 export type LaneChangeReleaseOptions = {
   windows: JudgementWindows;
-  /** Speed-window override, for tests. Defaults to `GESTURE_SAMPLE_WINDOW_MS`. */
-  sampleWindowMs?: number;
+  /**
+   * Where the finger landed, so travel can be measured across the whole gesture.
+   *
+   * The press point the reducer recorded when it opened the arc. When omitted, the trail's first
+   * sample stands in — which is the same point for every trail the reducer builds, since a press is
+   * the trail's first sample.
+   */
+  pressPoint?: Point;
+  /** Backtrack-tolerance override, for tests. Defaults to `LANE_CHANGE_MAX_BACKTRACK_PX`. */
+  maxBacktrackPx?: number;
+  /** Duration-floor override, for tests. Defaults to `LANE_CHANGE_MIN_DURATION_MS`. */
+  minDurationMs?: number;
+  /** Travel-fraction override, for tests. Defaults to `LANE_CHANGE_MIN_TRAVEL_FRACTION`. */
+  minTravelFraction?: number;
 };
 
 /**
@@ -438,19 +450,28 @@ export type LaneChangeReleaseOptions = {
  * 2. **End ring** — the release point within `hitRadiusPxFor('laneChange')` of `endTarget`. The
  *    **release sample's** point is used rather than the trail's last sample, so retention can never
  *    perturb this test.
- * 3. **Travel** — the retired slide's measured rule, on the arc's own chord axis (§4.2: "endpoints
- *    plus real travel is the rule"; chasing the drawn curve is not required). A missing trail is a
- *    failure rather than a pass, so a caller that forgot to record samples cannot accept every arc.
- *    The four conditions are `durationMs >= LANE_CHANGE_MIN_DURATION_MS`, `forwardSpeed >=
- *    LANE_CHANGE_MIN_SPEED_PX_PER_S`, `netForward > 0` (the drag went *toward* the end lane, not
- *    away from it) and `maxBacktrack <= LANE_CHANGE_MAX_BACKTRACK_PX` (a shaky drag is fine, a
- *    jitter in place is not).
+ * 3. **Travel** — measured on the arc's own chord axis (§4.2: "endpoints plus real travel is the
+ *    rule"; chasing the drawn curve is not required). A missing trail is a failure rather than a
+ *    pass, so a caller that forgot to record samples cannot accept every arc. The four conditions
+ *    are `durationMs >= LANE_CHANGE_MIN_DURATION_MS` (one `move` is not a trace), `netForward > 0`
+ *    (the drag went *toward* the end lane, not away from it), `maxBacktrack <=
+ *    LANE_CHANGE_MAX_BACKTRACK_PX` (a shaky drag is fine, a jitter in place is not) and **the finger
+ *    covered at least `LANE_CHANGE_MIN_TRAVEL_FRACTION` of the chord from where it pressed**.
  *
- * Note what the travel test inherits from the retired slide and must not "improve" here: the speed
- * is measured over the last `sampleWindowMs`, so a player who traces the arc and then pauses before
- * releasing shows no speed at the release; and `GESTURE_TRAIL_MS` bounds how much evidence
- * `durationMs` and `maxBacktrack` can ever see. Both are the tuning pass's (milestone 9), and the
- * three thresholds were sized against that retention window.
+ * # The travel test is a distance, not a speed, and that distinction is the whole fix
+ *
+ * It used to require `forwardSpeed >= 250 px/s` over the last `GESTURE_SAMPLE_WINDOW_MS`. A player
+ * following the arc — which is what the picture now asks for, since the arc unfurls at note speed —
+ * spends the note's whole authored duration crossing the chord, and **23 of the 40 arcs the shipped
+ * charts author trace slower than 250 px/s**. So an honest trace was rejected as `no-travel` while
+ * a late flick through the last 200 ms passed: the rule rewarded the opposite of the drawing.
+ *
+ * Measuring the net distance from the press point fixes it at the root, and it is the reading
+ * `LANE_CHANGE_MIN_DURATION_MS` and `LANE_CHANGE_MAX_BACKTRACK_PX` were always about. It also does
+ * **not** rely on `GESTURE_TRAIL_MS`: the press point is recorded by the reducer
+ * (`options.pressPoint`), not recovered from a trail that has aged out the moment the trace began.
+ * The trail's first sample stands in when no press point is passed, which is the same point for
+ * every trail the reducer builds.
  *
  * `release` is assumed to **already be in `trail`**: the reducer appends every sample before it
  * dispatches on the phase, so the trail's last sample is the release itself.
@@ -479,14 +500,28 @@ export function laneChangeRelease(
     return { judgement: 'miss', performed: false, rejection: 'end-ring-missed' };
   }
 
-  const windowMs = options.sampleWindowMs ?? GESTURE_SAMPLE_WINDOW_MS;
-  const motion = trail ? measureMotion(trail, chordAxis(note.target, endTarget), windowMs) : undefined;
+  const axis = chordAxis(note.target, endTarget);
+  const motion = trail === undefined ? undefined : measureMotion(trail, axis, GESTURE_SAMPLE_WINDOW_MS);
+  if (motion === undefined) return { judgement: 'miss', performed: false, rejection: 'no-travel' };
+
+  /*
+   * The press, from the reducer's own record — a trail's first sample only when the caller did not
+   * pass one. `measureMotion`'s `netForward` cannot be used for this: it measures from the trail's
+   * oldest retained sample, which for a trace that began before `GESTURE_TRAIL_MS` ago is a point
+   * along the way, not the press.
+   */
+  const pressPoint = options.pressPoint ?? trail?.samples[0]?.point;
+  if (pressPoint === undefined) return { judgement: 'miss', performed: false, rejection: 'no-travel' };
+
+  const travelledPx = dot({ x: release.point.x - pressPoint.x, y: release.point.y - pressPoint.y }, axis);
+  const chordPx = distance(note.target, endTarget);
+  const fraction = chordPx > 0 ? travelledPx / chordPx : 0;
+
   const travelled =
-    motion !== undefined &&
-    motion.durationMs >= LANE_CHANGE_MIN_DURATION_MS &&
-    motion.forwardSpeed >= LANE_CHANGE_MIN_SPEED_PX_PER_S &&
-    motion.netForward > 0 &&
-    motion.maxBacktrack <= LANE_CHANGE_MAX_BACKTRACK_PX;
+    motion.durationMs >= (options.minDurationMs ?? LANE_CHANGE_MIN_DURATION_MS) &&
+    motion.maxBacktrack <= (options.maxBacktrackPx ?? LANE_CHANGE_MAX_BACKTRACK_PX) &&
+    travelledPx > 0 &&
+    fraction >= (options.minTravelFraction ?? LANE_CHANGE_MIN_TRAVEL_FRACTION);
 
   if (!travelled) return { judgement: 'miss', performed: false, rejection: 'no-travel' };
 

@@ -94,8 +94,10 @@ import { FrameImage, NOTE_SOURCE_SCALE, type Frame } from './AtlasFrame';
 import {
   alphaAt,
   holdBodyGeometry,
+  holdDrawProgress,
   holdFillSourcePx,
   holdPieceScale,
+  isHoldVisible,
   isNoteVisible,
   noteScaleAt,
   songTimeToProgress,
@@ -242,6 +244,13 @@ export function NoteSprite({ note, image, songTime, travelMs, skin }: NoteSprite
   const holdDurationMs = Math.max(0, holdEndMs - note.timeMs);
 
   const hold = note.type === 'hold' ? holdBodyFor(note, holdDurationMs, travelMs, frame) : null;
+  /*
+   * Keyed on the note's **type**, not on `hold !== null`: a hold whose atlas frame has no usable
+   * 9-slice insets falls back to drawing the frame whole (`HoldBody`'s honest degradation), and that
+   * fallback sprite is still a hold with a duration — culling it at the travel bound would bring the
+   * bug back in exactly the case where the art is already broken.
+   */
+  const isHold = note.type === 'hold';
 
   // Hoisted to consts so the worklet closure captures numbers rather than an object graph.
   // A worklet that closed over `note` would deep-copy it to the UI runtime at mount; four
@@ -264,10 +273,10 @@ export function NoteSprite({ note, image, songTime, travelMs, skin }: NoteSprite
   const live = useDerivedValue(() => {
     // `songTimeToProgress`, `isNoteVisible`, `noteScaleAt` and `alphaAt` are the worklets in
     // `./layout`: the formula has one home and the renderer calls it rather than restating it.
-    const progress = songTimeToProgress(noteTimeMs, songTime.value, travelMs);
+    const travelProgress = songTimeToProgress(noteTimeMs, songTime.value, travelMs);
 
     /*
-     * The cull, and the whole point is that it stops **before** building the frame's value.
+     * The cull, by type, and the whole point is that it stops **before** building the frame's value.
      *
      * `isNoteVisible` has existed in `layout.ts` and been tested since milestone 5, but nothing
      * called it: every one of the chart's notes — 199 on Neon Skyline Expert — was drawn at
@@ -282,8 +291,22 @@ export function NoteSprite({ note, image, songTime, travelMs, skin }: NoteSprite
      * the same `select` keys either way, so the scene graph's shape does not change and the hook
      * order is untouched: this is a value-level cull, not a conditional mount, which is what keeps
      * it safe to do inside a worklet.
+     *
+     * # A hold is culled by its own span, not by the travel bound
+     *
+     * `CULL_MAX_PROGRESS` is an overshoot distance for a *missed* note, not a duration. The shipped
+     * holds are 1379–1715 ms against a 1454.5 ms travel, so a hold's tail sits near progress 2 and
+     * the travel bound culled the whole sprite about 204 ms after its head landed — while the player
+     * was still holding it, and with its fill at roughly a quarter. `layout.ts#isHoldVisible` is the
+     * duration-based window instead; `playfield.test.ts` pins both bounds.
      */
-    if (!isNoteVisible(progress)) return HIDDEN_NOTE;
+    const progress = isHold
+      ? holdDrawProgress(noteTimeMs, songTime.value, travelMs)
+      : travelProgress;
+    const visible = isHold
+      ? isHoldVisible(noteTimeMs, holdEndMs, songTime.value, travelMs)
+      : isNoteVisible(travelProgress);
+    if (!visible) return HIDDEN_NOTE;
 
     /*
      * The hold's progress fill, from the run's one `songTime`. It is a length, so it is derived
@@ -312,7 +335,7 @@ export function NoteSprite({ note, image, songTime, travelMs, skin }: NoteSprite
       // The fill's left edge: the band's right edge less its own length, so it ends at the head's
       // shoulder and grows back toward the tail. After `transform`/`opacity` on purpose — the
       // cull-before-allocation scan in `memoBoundaries.test.ts` searches for `transform: [` after
-      // `isNoteVisible(progress)`, and this keeps that reading intact.
+      // the cull, and this keeps that reading intact.
       fillX: bandRight - fillWidth,
       fillWidth,
     };

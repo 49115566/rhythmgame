@@ -52,14 +52,23 @@
  * only per-frame string in this file; the marker's rotation is fixed for the arc's life
  * (`laneChangeRotationDeg`, also plain, resolved here on the JS thread).
  *
- * # Stationary, because a lane change no longer travels a lane
+ * # The arc approaches, because every other note does
  *
- * Phase 4's D7. The arc's endpoints are the same two targets for the note's whole life, and the
- * marker sits at the **start** target for that whole life — it says "press here", not "here is the
- * note now". Nothing is invented about what happens after the end: the ghost's solidity after a
- * release is `laneTargetStates`' business, not this layer's, and a failed run drops its open arcs
- * unjudged, so the picture can freeze mid-arc. Both are harmless, and second-guessing the reducer
- * here would be a second judge.
+ * Phase 4's D7 drew the whole arc from the instant it spawned, with the marker pinned on the start
+ * target for the note's entire life. The effect was a note that gave no read on *when* it means
+ * anything: a finished picture, at full length, ~1.45 s early, with nothing moving to say which end
+ * arrives first.
+ *
+ * So both ends travel out of the **playfield centre** at note speed (`layout.ts#laneArcSpanAt`):
+ * the press end lands on the start target exactly at `headMs`, and the release end lands on the end
+ * target exactly at `endMs`, which means it leaves the centre `endMs − travelMs` — later than the
+ * press end whenever the arc is longer than one travel time. The arc therefore unfurls, and its two
+ * ends are two instants of one gesture rather than two points of one shape.
+ *
+ * Nothing is invented about what happens after the end: the ghost's solidity after a release is
+ * `laneTargetStates`' business, not this layer's, and a failed run drops its open arcs unjudged, so
+ * the picture can freeze mid-arc. Both are harmless, and second-guessing the reducer here would be a
+ * second judge.
  *
  * # Visibility, derived on the UI runtime
  *
@@ -84,7 +93,7 @@
 
 import { memo } from 'react';
 import { useDerivedValue, type SharedValue } from 'react-native-reanimated';
-import { Group, Path, select, type SkImage } from '@shopify/react-native-skia';
+import { Group, Path, select, type SkImage, type Transforms3d } from '@shopify/react-native-skia';
 
 import type { AtlasFrame } from '@/assets/types';
 import type { Point } from '@/game/geometry';
@@ -92,10 +101,10 @@ import type { LaneArc } from '@/game/session';
 import { FrameImage, NOTE_SOURCE_SCALE } from './AtlasFrame';
 import {
   ARC_FILL_SEGMENTS,
-  arcControlPoint,
+  alphaAt,
   arcFillProgress,
-  arcPath,
   arcProgressPath,
+  laneArcSpanAt,
   laneChangeRotationDeg,
 } from './layout';
 
@@ -134,10 +143,26 @@ export const ARC_FILL_OPACITY = 0.6;
  * as SVG and an empty string is not a path — a culled arc must still bind something Skia can read.
  * Opacity 0 makes where it lands irrelevant.
  */
-const HIDDEN_ARC: ArcFrame = { path: 'M 0 0', opacity: 0 };
+const HIDDEN_ARC: ArcFrame = {
+  path: 'M 0 0',
+  fillPath: 'M 0 0',
+  opacity: 0,
+  markerTransform: [{ translateX: 0 }],
+};
 
-/** What one arc's derived value returns, visible or culled. */
-type ArcFrame = { path: string; opacity: number };
+/**
+ * What one arc's derived value returns, visible or culled.
+ *
+ * Four keys, not two, since the arc became a moving shape: the arc's own polyline, its fill, the
+ * group's opacity, and the marker's transform (the marker rides the press end now, so its position
+ * is per-frame — the reason `markerTransform` exists rather than a static `transform` prop).
+ */
+type ArcFrame = {
+  path: string;
+  fillPath: string;
+  opacity: number;
+  markerTransform: Transforms3d;
+};
 
 export type LaneChangesProps = {
   /** The run's planned arcs, from `lanePictureOf(state).arcs` — resolved, in chart order. */
@@ -202,14 +227,16 @@ export const LaneChanges = memo(function LaneChanges({
 });
 
 /**
- * One arc: its full path, its fill and its marker.
+ * One arc: its unfurling path, its fill and its marker.
  *
- * Everything static is resolved **here, on the JS thread**, because `arcControlPoint`, `arcPath` and
- * `laneChangeRotationDeg` are plain functions and a worklet may not call a plain function — it throws
- * `Tried to synchronously call a non-worklet function` on the UI runtime, and `workletCalls.test.ts`
- * scans this file, which is the guard rather than a nuisance. The worklet below therefore captures
- * three plain `{x, y}` points and three numbers, and calls only the two functions `layout.ts` marks
- * as worklets.
+ * Everything static is resolved **here, on the JS thread** — `laneChangeRotationDeg` is a plain
+ * function and a worklet may not call a plain function, so the marker's angle is computed once. The
+ * moving geometry is not static any more: both endpoints travel, so the path, the control point and
+ * the marker's position are all derived from the run's clock inside the one `useDerivedValue`, and
+ * the worklet calls only `layout.ts`'s two worklets (`laneArcSpanAt`, `arcProgressPath`).
+ *
+ * The worklet captures the three plain points and four numbers it needs, not the `arc` object — the
+ * same trade `NoteSprite` makes for its coordinates.
  */
 function LaneArcView({
   arc,
@@ -227,46 +254,91 @@ function LaneArcView({
   const from = arc.from;
   const to = arc.to;
 
-  // The bow, the full path and the marker's angle: fixed for the arc's life, so resolved once.
-  const control = arcControlPoint(from, to, centre);
-  const fullPath = arcPath(from, control, to, ARC_FILL_SEGMENTS);
-  const rotationRad = (laneChangeRotationDeg(from, to) * Math.PI) / 180;
+  // Fixed for the arc's life: the chord, and so the marker's angle. Resolved once, on the JS thread.
+  const rotationDeg = laneChangeRotationDeg(from, to);
 
   /*
-   * The run's one clock, read on the UI runtime — the window test and the fill are in the same
-   * worklet, so a pause freezes both for free (a paused clock stops writing `songTime`, and there is
-   * no pause check anywhere in this file).
+   * The run's one clock, read on the UI runtime — the window test, both endpoints and the fill are
+   * in the same worklet, so a pause freezes all of them for free (a paused clock stops writing
+   * `songTime`, and there is no pause check anywhere in this file).
    *
-   * `spawnMs`/`headMs`/`endMs` are hoisted to consts so the worklet closes over numbers rather than
-   * an object graph — the same trade `NoteSprite` makes for its four coordinates.
+   * `spawnMs`/`headMs`/`endMs`/`travelMs` are hoisted to consts so the worklet closes over numbers
+   * rather than an object graph.
    */
   const spawnMs = arc.spawnMs;
   const headMs = arc.headMs;
   const endMs = arc.endMs;
+  // The travel a note takes to reach a target — `spawnMs` is exactly `headMs − travelMs`, and the
+  // session already applies the finite guard, so deriving it here cannot disagree with the window.
+  const travelMs = headMs - spawnMs;
+  const centreX = centre.x;
+  const centreY = centre.y;
+  const fromX = from.x;
+  const fromY = from.y;
+  const toX = to.x;
+  const toY = to.y;
 
   const live = useDerivedValue<ArcFrame>(() => {
     const songTimeMs = songTime.value;
-    // The window is `[headMs − travelMs, endMs]` (D7) — the note's own travel, narrowed to its
-    // authored end. A `NaN` song time fails this comparison, so the arc is silent on that frame.
+    // The window is the arc's own life: `[spawnMs, endMs]`, the press end's travel to the release
+    // end's arrival. A `NaN` song time fails this comparison, so the arc is silent on that frame.
     if (!(songTimeMs >= spawnMs && songTimeMs <= endMs)) return HIDDEN_ARC;
 
+    /*
+     * The unfurling shape, and the fill.
+     *
+     * `laneArcSpanAt` is given the centre and the two targets as plain objects — it is a worklet, and
+     * a worklet may take freshly built ones — and returns both moving endpoints plus the control
+     * point it derived from them. `arcProgressPath` then samples that moving curve, so the fill and
+     * the arc share one grid exactly as they did when the curve was static: at fraction 1 it emits
+     * the arc's own polyline character for character, which is why the two calls below cannot
+     * disagree.
+     */
+    const span = laneArcSpanAt({
+      centre: { x: centreX, y: centreY },
+      from: { x: fromX, y: fromY },
+      to: { x: toX, y: toY },
+      headMs,
+      endMs,
+      songTimeMs,
+      travelMs,
+    });
+
+    // At most four arcs, at most 26 points each, only while an arc is on screen:
+    // `ARC_FILL_SEGMENTS` is fixed, so two strings per arc per frame is the whole per-frame cost.
     return {
-      // The only per-frame string in this file: at most four arcs, at most 26 points, only while an
-      // arc is on screen. `ARC_FILL_SEGMENTS` is fixed so that cost is a constant, not a function of
-      // the chart or of the chord's length.
-      path: arcProgressPath(from, control, to, arcFillProgress(headMs, endMs, songTimeMs), ARC_FILL_SEGMENTS),
-      opacity: 1,
+      path: arcProgressPath(span.a, span.control, span.b, 1, ARC_FILL_SEGMENTS),
+      fillPath: arcProgressPath(
+        span.a,
+        span.control,
+        span.b,
+        arcFillProgress(headMs, endMs, songTimeMs),
+        ARC_FILL_SEGMENTS,
+      ),
+      opacity: alphaAt(span.aProgress),
+      /*
+       * The marker rides the **press end**, so it lands on the start target exactly at `headMs` like
+       * any arriving note and says "press here" from there on. The transform order is `NoteSprite`'s
+       * — translate, then scale source px to design px, then rotate about the anchor — which is the
+       * order `spriteBoundsAt` models and the one the marker's canvas assertion sweeps.
+       */
+      markerTransform: [
+        { translateX: span.a.x },
+        { translateY: span.a.y },
+        { scale: NOTE_SOURCE_SCALE },
+        { rotate: (rotationDeg * Math.PI) / 180 },
+      ],
     };
-  }, [songTime, spawnMs, headMs, endMs, from, control, to]);
+  }, [songTime, spawnMs, headMs, endMs, travelMs, centreX, centreY, fromX, fromY, toX, toY, rotationDeg]);
 
   return (
     <Group opacity={select(live, 'opacity')}>
       {/*
-       * The whole arc, drawn once: this string is resolved at mount and never rebuilt, so only the
-       * fill's string costs the UI runtime anything per frame.
+       * The arc itself, rebuilt every frame because both ends move. It is drawn before the fill so
+       * the white core sits over the gold line, and both are under the marker.
        */}
       <Path
-        path={fullPath}
+        path={select(live, 'path')}
         style="stroke"
         strokeWidth={ARC_STROKE_PX}
         strokeCap="round"
@@ -278,27 +350,15 @@ function LaneArcView({
        * the header: a round cap would draw a dot at the start for the whole pre-press window.
        */}
       <Path
-        path={select(live, 'path')}
+        path={select(live, 'fillPath')}
         style="stroke"
         strokeWidth={ARC_STROKE_PX}
         strokeCap="butt"
         color={ARC_FILL_COLOUR}
         opacity={ARC_FILL_OPACITY}
       />
-      {/*
-       * The head marker: the atlas's third column, anchored at the start target, turned by the
-       * chord. The transform order is `NoteSprite`'s — translate, then scale source px to design px,
-       * then rotate about the anchor — which is the order `spriteBoundsAt` models and the one the
-       * marker's canvas assertion in `playfield.test.ts` sweeps.
-       */}
-      <Group
-        transform={[
-          { translateX: from.x },
-          { translateY: from.y },
-          { scale: NOTE_SOURCE_SCALE },
-          { rotate: rotationRad },
-        ]}
-      >
+      {/* The head marker: the atlas's third column, riding the press end. */}
+      <Group transform={select(live, 'markerTransform')}>
         <FrameImage image={image} frame={frame} />
       </Group>
     </Group>

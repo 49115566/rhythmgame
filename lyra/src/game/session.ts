@@ -105,6 +105,7 @@ import {
 import {
   GESTURE_TRAIL_MS,
   HOLD_MIN_SUSTAIN_MS,
+  HOLD_TAIL_GRACE_MS,
   HOLD_TAIL_TOLERANCE_MS,
   MISS_GRACE_MS,
   NOTE_SPEED_DEFAULT,
@@ -257,6 +258,15 @@ export type OpenLaneChange = {
   pointerId: number;
   /** When the press landed, song ms. Carries no verdict — see the type's comment. */
   pressTimeMs: number;
+  /**
+   * Where the press landed. The origin the release's travel is measured from.
+   *
+   * Recorded here rather than read out of the pointer's trail at release, because the trail only
+   * retains `GESTURE_TRAIL_MS` — and an arc's authored span is up to two bars, so by the time the
+   * player releases, the press is long gone from the evidence. A travel test that started at the
+   * trail's oldest sample could never see the crossing it is meant to require.
+   */
+  pressPoint: Point;
 };
 
 /**
@@ -1120,7 +1130,7 @@ export function input(state: GameplayState, sample: PointerSample, wallClockMs?:
       ...withClaim,
       openLaneChanges: {
         ...withClaim.openLaneChanges,
-        [claimed.index]: { pointerId: sample.pointerId, pressTimeMs: sample.timeMs },
+        [claimed.index]: { pointerId: sample.pointerId, pressTimeMs: sample.timeMs, pressPoint: sample.point },
       },
     };
   }
@@ -1345,7 +1355,10 @@ function releasePointer(
     return { ...next, openLaneChanges };
   }
 
-  const release = laneChangeRelease(note, sample, trail, endTarget, { windows: next.config.windows });
+  const release = laneChangeRelease(note, sample, trail, endTarget, {
+    windows: next.config.windows,
+    pressPoint: arc.pressPoint,
+  });
 
   next = resolveNote({ ...next, openLaneChanges }, note, release.judgement, wallClockMs, {
     inputTimeMs: sample.timeMs,
@@ -1480,7 +1493,14 @@ export function advanceTo(
     for (const note of next.notes) {
       if (next.openHolds[note.index] === undefined) continue;
       if (note.endTimeMs === undefined) continue;
-      if (time >= note.endTimeMs) due.push({ at: note.endTimeMs, kind: 'tail', note });
+      /*
+       * Due at `endTimeMs + HOLD_TAIL_GRACE_MS`, **exclusive**, so a release the JS thread delivers
+       * a frame late still decides the tail on its own timestamp. See `HOLD_TAIL_GRACE_MS`: without
+       * the grace the clock wins the race and scores a dropped hold as Perfect. The comparison is
+       * `>` for `isExpired`'s reason — the due instant is the last one the input could still claim.
+       */
+      const dueAt = note.endTimeMs + HOLD_TAIL_GRACE_MS;
+      if (time > dueAt) due.push({ at: dueAt, kind: 'tail', note });
     }
   }
 

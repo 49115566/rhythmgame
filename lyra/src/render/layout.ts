@@ -246,6 +246,64 @@ export function alphaAt(progress: number): number {
   return progress / ALPHA_RAMP_PROGRESS;
 }
 
+/**
+ * Whether a **hold** is drawn at `songTimeMs`: from its spawn instant to its **tail**.
+ *
+ * # Why a hold cannot use the tap cull, and the bug that proved it
+ *
+ * `CULL_MAX_PROGRESS` is a *travel* bound. It exists to let a missed note keep going past its target
+ * for a visibly overshooting distance, and it is derived from how far past the ring a sprite may
+ * travel before its ink reaches the canvas edge — not from anything about how long a note is
+ * supposed to stay on screen.
+ *
+ * A hold's head arrives at progress 1 at `headMs`, and its tail is not due until `endMs`. The
+ * shipped holds are 1379–1715 ms long against a default `travelMs` of 1454.5, so `endMs` sits at
+ * progress 1.95–2.18 — nearly twice the cull bound. The old code called `isNoteVisible(progress)`
+ * for every type, so the whole hold vanished `(1.14 − 1) × travelMs ≈ 204 ms` after its head landed,
+ * while the player was still holding it: the body and its progress fill were on screen for 12–15 % of
+ * the note and then disappeared. That is the reported symptom exactly — "the grey section is only at
+ * the first quarter" — because the fill had only reached its first quarter when the sprite was
+ * culled.
+ *
+ * So a hold's visible span is `[headMs − travelMs, endMs]`: its own travel, extended to its own
+ * tail. It is the same window `LaneChanges` uses for an arc (`[spawnMs, endMs]`), for the same
+ * reason — a type with an authored *duration* is on screen for that duration.
+ *
+ * A `NaN` song time fails the first comparison, so an unanchored clock draws no hold rather than a
+ * hold at `NaN` — `alphaAt`'s posture for the same input. A hold with no `endTimeMs` reaches here as
+ * `endMs === headMs` (see `NoteSprite`), i.e. visible until its head, which is the honest
+ * degradation for a note that names no tail.
+ */
+export function isHoldVisible(
+  headMs: number,
+  endMs: number,
+  songTimeMs: number,
+  travelMs: number,
+): boolean {
+  'worklet';
+  // Written `!(… >= …)` so a `NaN` song time returns false rather than falling through.
+  if (!(songTimeMs >= headMs - travelMs)) return false;
+  return songTimeMs <= endMs;
+}
+
+/**
+ * The progress a hold is **drawn** at: its travelling progress, pinned at the target once its head
+ * lands.
+ *
+ * `songTimeToProgress` is deliberately unclamped, because a note that missed keeps travelling past
+ * its ring. A hold is the exception: once its head is on the target it *stays* there for the rest of
+ * the note, which is what makes its body hang back along the lane and its fill sweep toward the
+ * tail. Without the clamp the head would slide off past the ring while the tail was still arriving,
+ * and the note would read as "gone" long before it is over.
+ *
+ * Unclamped below 1, so the approach is the ordinary one and `alphaAt`'s fade-in still applies.
+ */
+export function holdDrawProgress(headMs: number, songTimeMs: number, travelMs: number): number {
+  'worklet';
+  const progress = 1 - (headMs - songTimeMs) / travelMs;
+  return progress > 1 ? 1 : progress;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Rotation                                                                   */
 /* -------------------------------------------------------------------------- */
@@ -1282,6 +1340,116 @@ export function arcFillProgress(headMs: number, endMs: number, songTimeMs: numbe
   const fraction = (songTimeMs - headMs) / (endMs - headMs);
   if (!(fraction > 0)) return 0;
   return fraction > 1 ? 1 : fraction;
+}
+
+/**
+ * Where a lane-change arc is at `songTimeMs`: its two moving endpoints, its control point, and the
+ * progress each end has made from the playfield's centre toward its own target.
+ *
+ * # Why the arc moves, and what was wrong with it standing still
+ *
+ * Phase 4's D7 drew the whole arc from the instant it spawned, with the marker pinned on the start
+ * target for the arc's entire life. That is a note that does not approach: it appears complete, at
+ * full length, ~1.45 s before it means anything, and gives the player no read on *when* to press or
+ * release. Every other note type arrives along its lane; an arc arriving is the same promise.
+ *
+ * So each end travels from the **playfield centre** to its own target, at note speed:
+ *
+ * - **A** (the press end) leaves at `headMs − travelMs` and lands on `from` exactly at `headMs`;
+ * - **B** (the release end) leaves at `endMs − travelMs` and lands on `to` exactly at `endMs`.
+ *
+ * B therefore appears *later* than A whenever the arc is longer than one travel time, which is the
+ * point: the two ends read as two instants of one gesture rather than as a shape. The arc unfurls
+ * out of the centre, and when both ends have landed it is exactly the chord between the two targets.
+ *
+ * # The control point is derived here, not passed in
+ *
+ * `arcControlPoint` is **plain** (it resolves once per arc, on the JS thread) and a worklet may not
+ * call it. So the bow is recomputed inline from the *moving* endpoints — the same rule
+ * (`ARC_BOW_FRACTION` of the current chord, perpendicular, toward the centre), so the arc's shape is
+ * one rule applied to a moving chord rather than two rules that could disagree. At `endMs` the two
+ * results are identical by construction, which is what makes the arc the player sees at the end
+ * exactly the static arc the placement sweep measures.
+ *
+ * The zero-chord case (both ends still at the centre, or both landed on one point) returns the
+ * midpoint, which draws nothing rather than a `NaN` control point — `arcControlPoint`'s answer for
+ * the same input.
+ *
+ * # The clamps
+ *
+ * `songTimeToProgress` is unclamped, but an endpoint must not overshoot its target: A pinned at
+ * `from` after `headMs` and B pinned at `to` after `endMs` is what makes an arc *stay* on its
+ * targets while its fill runs. A `NaN` song time clamps to 0 at both ends, so an unanchored clock
+ * draws a collapsed arc at the centre — invisible in practice, and never a `NaN` path.
+ *
+ * **A worklet**: both endpoints move, so the layer rebuilds the path from the song time every frame.
+ */
+export function laneArcSpanAt(args: {
+  /** The playfield centre — where both ends start, and the direction the bow pulls toward. */
+  centre: Point;
+  /** The start target: where A lands at `headMs`. */
+  from: Point;
+  /** The end target: where B lands at `endMs`. */
+  to: Point;
+  /** The press instant — A's arrival. */
+  headMs: number;
+  /** The authored end — B's arrival. */
+  endMs: number;
+  songTimeMs: number;
+  travelMs: number;
+}): { a: Point; control: Point; b: Point; aProgress: number; bProgress: number } {
+  'worklet';
+
+  const clamp01 = (value: number): number => {
+    if (!(value > 0)) return 0;
+    return value > 1 ? 1 : value;
+  };
+
+  const aProgress = clamp01(songTimeToProgress(args.headMs, args.songTimeMs, args.travelMs));
+  const bProgress = clamp01(songTimeToProgress(args.endMs, args.songTimeMs, args.travelMs));
+
+  /*
+   * Snapped at both ends rather than computed through the interpolation: at progress 1 an endpoint
+   * **is** its target to the last bit, not to within the arithmetic's rounding. `quadraticPointAt`
+   * makes the same promise for the same reason — it is what lets "the arc lands on the target at
+   * `headMs`" be asserted with strict equality instead of a tolerance that could hide a drift.
+   */
+  const along = (target: Point, progress: number): Point => {
+    if (progress <= 0) return { x: args.centre.x, y: args.centre.y };
+    if (progress >= 1) return { x: target.x, y: target.y };
+    return {
+      x: args.centre.x + (target.x - args.centre.x) * progress,
+      y: args.centre.y + (target.y - args.centre.y) * progress,
+    };
+  };
+
+  const a = along(args.from, aProgress);
+  const b = along(args.to, bProgress);
+
+  // `arcControlPoint`'s arithmetic, inlined for the worklet rule above.
+  const midX = (a.x + b.x) / 2;
+  const midY = (a.y + b.y) / 2;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const chord = Math.sqrt(dx * dx + dy * dy);
+  if (!(chord > 0)) {
+    return { a, control: { x: midX, y: midY }, b, aProgress, bProgress };
+  }
+
+  const perpX = dy / chord;
+  const perpY = -dx / chord;
+  const towardX = args.centre.x - midX;
+  const towardY = args.centre.y - midY;
+  const sign = perpX * towardX + perpY * towardY >= 0 ? 1 : -1;
+  const bow = ARC_BOW_FRACTION * chord;
+
+  return {
+    a,
+    control: { x: midX + sign * perpX * bow, y: midY + sign * perpY * bow },
+    b,
+    aProgress,
+    bProgress,
+  };
 }
 
 /**
