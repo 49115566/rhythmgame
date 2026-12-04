@@ -16,34 +16,34 @@
 // the offline scan over every `.mjs` under `tools/`, and the specifier allowlist (`fs`, `path`,
 // `url`, `crypto`, `zlib`, `child_process`) permits a relative import and no package.
 //
-// # The two mirrors, and where each one is asserted
+// # The mirrors, and where each one is asserted
 //
 // `tools/` cannot import the game's TypeScript. Measured in this worktree on node v24.18:
 //
-//   $ node -e "import('./lyra/src/game/rows.ts')"
+//   $ node -e "import('./lyra/src/game/lanes.ts')"
 //   Error [ERR_MODULE_NOT_FOUND]: Cannot find module '…/lyra/src/game/geometry'
 //
 // Node 24 strips types, but it does not resolve the extensionless relative imports a TypeScript
-// source file is free to use (`rows.ts` imports `./geometry`), and it does not read
+// source file is free to use (`lanes.ts` imports `./geometry`), and it does not read
 // `tsconfig.json`'s `paths`, so `@/assets/types` is unreachable too. A `.mjs` therefore *restates*
 // what it needs, and the repository's answer to a mirror is an assertion:
 //
 //   * `DIFFICULTIES` mirrors `lyra/src/assets/types.ts#DIFFICULTY_IDS`. The assertion belongs in
 //     **milestone 2's `--self-test`**, which runs under `tsx` and can import both:
 //     `Object.keys(BUDGETS)` deep-equals `DIFFICULTY_IDS`, in order.
-//   * `ROW_CHANGE_MIN_SPACING_MS` mirrors `lyra/src/game/rows.ts#ROW_SWIPE_WINDOW_MS` (= 700). Same
-//     home: milestone 2's self-test asserts the equality. The number is not arbitrary — the claim
-//     window *leads* a change (`[change − 700, change]`), so two changes closer than 700 ms could
-//     have overlapping claim windows, which is why the row policy's spacing rule is drawn from it
-//     rather than picked.
+//   * `LANE_SIDES` mirrors `lyra/src/game/lanes.ts#LANE_SIDES` and `LANE_COUNT_MAX` mirrors
+//     `lyra/src/game/geometry.ts#LANE_ORDER.length` (= `2 × LANES_PER_SIDE_MAX`). Both are asserted
+//     twice: **at import below**, which is what `checkLanePolicy` needs before it can answer "are
+//     these two endpoints on one side" (six lanes, three per side), and again in milestone 2's
+//     `--self-test`, the only place that can compare the table against `lanes.ts` itself.
 //   * `ONSET_ATTACK_VOICES` / `ONSET_FX_VOICE` mirror the `voice` values the synth writes. These are
 //     not mirrored from a TS constant — there is none — so `supply.mjs` asserts the *other*
 //     direction at run time: every voice that appears in any `events.json` is exactly one of these
 //     eight. A new voice in the synth therefore fails a command rather than silently becoming
 //     unclassifiable.
 //
-// The plans's own wording names milestone 2 for the cross-check; it is recorded here so it is not
-// forgotten between the two milestones, and it is the one thing no command in milestone 1 proves.
+// The plan's own wording names milestone 2 for the cross-checks it cannot do here; they are recorded
+// beside the constants so they are not forgotten between the two milestones.
 //
 // # Where the numbers come from
 //
@@ -56,6 +56,37 @@
 // music imposes. `lyra/docs/chart-format.md` §6 says so in those words; the stronger reading the
 // phase plan uses ("the note supply sets every difficulty budget") is only true of the Expert
 // ceiling on Bloom Theory.
+//
+// The **type mix** is two numbers per tier since phase 5, because the v3 mechanic makes two
+// different claims that one ceiling was doing double duty for (decision 5):
+//
+//   * `laneChangeShare` — a *band* on the share of a chart's notes that are `laneChange` arcs. The
+//     **count** in `LANE_POLICY` says how many arcs a chart has; the band says how much of the chart
+//     they may be, so a token arc and a chart made of nothing but arcs are both refused. Its
+//     ceiling narrows what a whole-chart arc pattern could claim; its floor is the authoring
+//     throttle the density bands' own floors are (§6's reading), not a supply limit.
+//   * `demandingShareMax` — a *ceiling* over flicks **and** lane changes together, which is exactly
+//     the union `summary.slideFlickShare` has measured since v2. It is what stops the retired
+//     slides being quietly replaced by taps, or by nothing: the arcs' slots come out of this budget.
+//
+// Measured basis, from the sixteen committed charts (denominator = total notes, the denominator
+// `slideFlickShare` already uses):
+//
+//   * **the demanding ceiling** — the demanded share (flicks + slides, which is the union the v3
+//     field measures) is 0 % at Easy, ≈ 3 % at Normal, ≈ 4 % at Hard and 7–14 % at Expert, so
+//     `demandingShareMax` clears every chart with room and binds only when a re-authoring adds
+//     demanding gestures rather than retiring them. That is exactly its job: it is the rule that
+//     refuses "the retired slides became taps, or nothing".
+//   * **the lane-change band** — an arc is one note, so the share a chart *reaches* is its arc count
+//     over its note count: 1.1–1.3 % at Easy (1 arc), 1.5–1.9 % at Normal (2), 1.6–2.1 % at Hard (3)
+//     and 1.9–2.1 % at Expert (4) on the committed note counts. So **the 0.10 floor is above what the
+//     mandated counts produce on a chart of committed density**, and the ceilings are above anything
+//     a legal chart could reach — the floor is an authoring throttle rather than a description of
+//     these charts, and milestones 3–6 must either raise a tier's note count enough to clear it or
+//     stay under it, which is a decision those milestones own and this module only records.
+//
+// Both numbers are what milestones 3–6 author against, so they are stated here as measurement rather
+// than intent: a reader of a failing chart should be able to tell whether the chart or a band moved.
 
 import { assert, describe } from '../lib/assert.mjs';
 
@@ -126,59 +157,120 @@ export const ONSET_STRONG_VOICES = Object.freeze(['kick', 'snare', 'lead', 'voxC
 export const ONSET_FX_VOICE = 'fx';
 
 /* -------------------------------------------------------------------------- */
-/* The row-count policy — decision 6                                          */
+/* The lane vocabulary — as much as "one side" needs, without `lanes.ts`      */
 /* -------------------------------------------------------------------------- */
 
 /**
- * How far apart two row changes must be, in ms.
+ * The six lanes, as `lyra/src/game/geometry.ts#LANE_ORDER.length` — i.e. `2 × LANES_PER_SIDE_MAX`.
  *
- * Mirror of `lyra/src/game/rows.ts#ROW_SWIPE_WINDOW_MS` (700) — asserted in milestone 2's
- * `--self-test`. The claim window leads the change (`[change − 700, change]`), so two changes closer
- * together than the window would have overlapping claim windows: the player would be asked to swipe
- * twice with one gesture's worth of warning.
+ * Mirror, asserted at import below and again in milestone 2's `--self-test` (the only place that can
+ * compare it against the game's own constant). A chart names a *set*, so this is the ceiling on how
+ * many lanes an author may open, and it is the number `supply.mjs` reports as "lanes available".
  */
-export const ROW_CHANGE_MIN_SPACING_MS = 700;
-
-/** An increase in the live row count adds exactly this many rows — one swipe, one row. */
-export const ROW_INCREASE_STEP = 1;
+export const LANE_COUNT_MAX = 6;
 
 /**
- * The row-count policy, one entry per tier — the phase plan's decision 6.
+ * Which half of the playfield each lane sits on — mirror of `lanes.ts#LANE_SIDES`, in its order.
  *
- * The row mechanic is a *second* difficulty axis and a *compression* risk: `rows.ts#compressLane`
- * folds notes the player could not reach onto the middle live lane, and a missed swipe therefore
- * makes a chart **harder**, not easier. The cost is reproduced per chart by `fold.mjs --self-test`:
- * at two rows a chart's worst same-lane gap goes negative, with notes landing inside a ringing hold
- * in their own lane.
- *
- * So the two tiers a first-time player meets ask nothing of the mechanic:
- *
- *   * **easy** — a constant timeline: one change at `timeMs: 0`, never a second one, pinned to the
- *     four corner lanes. A constant entry is still a timeline (`chart.ts` requires the field and
- *     accepts a single change at 0) and starting the run *in* that count is free: `session.start`
- *     seeds the opening count as claimed, so no swipe is ever demanded.
- *   * **normal** — constant too, at the same four, so the tier a tester reaches second still asks
- *     nothing of it.
- *   * **hard** and **expert** — `constant: false`: a hand-authored timeline is *allowed*, subject to
- *     the spacing rule and one row per increase. Allowed, not required: a constant timeline is legal
- *     at these tiers too, and a chart that never asks for a swipe cannot be failed by one.
- *
- * The pinned count is 4 because the four corner lanes are the wireframe's own four, the only
- * symmetric four, and two fewer targets than the full field.
+ * A table rather than a geometric predicate for the reason `lanes.ts` gives: "which side is this lane
+ * on" is a fact about the id, and deriving it from an anchor would make the rule depend on the canvas
+ * width. `checkLanePolicy` needs it for exactly one rule — an arc whose endpoints are on different
+ * sides crosses the centre, which §4.1 forbids — and needs no other part of the lane model.
  */
-export const ROW_POLICY = Object.freeze({
-  easy: Object.freeze({ constant: true, count: 4 }),
-  normal: Object.freeze({ constant: true, count: 4 }),
-  hard: Object.freeze({ constant: false }),
-  expert: Object.freeze({ constant: false }),
+export const LANE_SIDES = Object.freeze({
+  upperLeft: 'left',
+  lowerLeft: 'left',
+  left: 'left',
+  upperRight: 'right',
+  lowerRight: 'right',
+  right: 'right',
 });
+
+// Both halves of the mirror, at import. A table that is short a lane would make every "are these two
+// lanes on one side" answer permissive (an unknown id is `undefined === undefined`), and a side with
+// four lanes would let a three-lane side exist — §4.3's floor is one per side, its ceiling is three.
+{
+  const lanes = Object.keys(LANE_SIDES);
+  assert(
+    lanes.length === LANE_COUNT_MAX,
+    'tools/validate-charts/budget.mjs',
+    `LANE_SIDES names ${lanes.length} lanes but LANE_COUNT_MAX is ${LANE_COUNT_MAX}`,
+  );
+  for (const side of ['left', 'right']) {
+    const onSide = lanes.filter(lane => LANE_SIDES[lane] === side).length;
+    assert(
+      onSide === LANE_COUNT_MAX / 2,
+      'tools/validate-charts/budget.mjs',
+      `LANE_SIDES puts ${onSide} lanes on the ${side}, but the layout is ${LANE_COUNT_MAX / 2} per side`,
+    );
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* The lane-change policy — decision 7                                        */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The lane-change policy, one entry per tier — the phase plan's decision 7.
+ *
+ * The mechanic is now the *only* difficulty axis a chart carries beyond density and type: v3 has no
+ * row timeline, so a `laneChange` arc is how a lane opens or closes, and how many of them a tier asks
+ * for is the tier's own statement about the mechanic. The counts are the plan's decision 4, and they
+ * are a floor *and* a ceiling: §7 says "at the tier's count", and a chart with fewer arcs never
+ * teaches the mechanic while a chart with more has spent notes on it that the type mix did not budget.
+ *
+ * The retired row policy asked a different question — for easy and normal "never perform a swipe",
+ * for hard and expert "allowed, but one row per swipe". In v3 there is no swipe: the opening set is
+ * the four corners on **every** tier (decision 9), and the fifth and sixth lanes are reachable only by
+ * an authored opening arc. So no tier pins a lane count any more and there is nothing left to keep
+ * constant — which is why the policy is four counts and two invariants rather than four shapes.
+ */
+export const LANE_POLICY = Object.freeze({
+  easy: Object.freeze({ count: 1 }),
+  normal: Object.freeze({ count: 2 }),
+  hard: Object.freeze({ count: 3 }),
+  expert: Object.freeze({ count: 4 }),
+});
+
+/**
+ * How many bars apart two consecutive arcs must be — head to tail, per the plan's risk 3.
+ *
+ * Module-level rather than per-tier because it is one rule about one gesture: a per-tier copy could
+ * only ever disagree with itself, and §7 states a single minimum.
+ *
+ * Measured **from the earlier arc's end to the later arc's head**, which is the stricter of the two
+ * readings: §4.4 says a lane settles at the authored end, so an arc is not finished until it settles
+ * and a two-bar arc may not sit on top of the next one. `checkLanePolicy` is where it is applied.
+ */
+export const LANE_CHANGE_MIN_SPACING_BARS = 4;
+
+/**
+ * The two authoring invariants v3 rests on, as policy text — the plan's decision 7.
+ *
+ * They are *stated* here rather than re-derived, and the division of labour matters:
+ *
+ *   * **"no arc crosses the centre"** is checked here, by `checkLanePolicy`, from `LANE_SIDES` alone.
+ *   * **"one open lane per side throughout"** is **not** re-derived here. It is a statement about the
+ *     whole opening/closing sequence, so it needs the lane model: `lanes.ts#laneInvariantFindings`
+ *     implements it and milestone 2 is its first caller. A `.mjs` restating it would be a second
+ *     implementation of the thing the game already asserts.
+ *
+ * Both are kept as text so a validator can quote the rule it enforced in the words the plan uses, and
+ * so the pair is one object a reader can see is complete rather than two prose paragraphs in two
+ * files.
+ */
+export const LANE_POLICY_INVARIANTS = Object.freeze([
+  'one open lane per side throughout',
+  'no arc crosses the centre',
+]);
 
 /* -------------------------------------------------------------------------- */
 /* The budget bands — decision 5                                              */
 /* -------------------------------------------------------------------------- */
 
 /**
- * Per-tier budgets, in eight numbers.
+ * Per-tier budgets, in nine numbers — the phase plan's decision 5 table, plus decision 5's split of
+ * the old single slide+flick ceiling into a lane-change band and a demanding ceiling.
  *
  * A single number cannot express "Easy is easy and Expert is demanding" across four songs of
  * different tempo and supply, so each is a band and the tier *ordering within a song* is itself
@@ -198,14 +290,23 @@ export const ROW_POLICY = Object.freeze({
  *                     (handled nearest-first by `judgement.ts`) but never a gap a finger cannot
  *                     separate; Easy's 380 ms is outside every window including its own 215 ms.
  *   maxConcurrent     overlapping `[timeMs, endMs]` intervals — i.e. sustained holds at once.
- *   holdShareMax / tapShareMin / slideFlickShareMax   the type mix. `tap` is the readable default
- *                     and flicks/slides are the demanding gestures, so the tap floor falls and the
- *                     slide+flick ceiling rises with the tier.
+ *   holdShareMax / tapShareMin   the tap-and-hold half of the type mix. `tap` is the readable
+ *                     default, so its floor falls with the tier while the hold cap rises.
+ *   laneChangeShare   the share of notes that are `laneChange` arcs, as a **band**: the floor stops a
+ *                     tier shipping its mandated arcs as a token, the ceiling stops a chart becoming
+ *                     all arcs. Widens with the tier because the mandated count rises (1 → 4) while
+ *                     the note count rises only ~2.4×. Measured reachability per tier is in the
+ *                     header — the floor is an authoring throttle, not a supply limit.
+ *   demandingShareMax `laneChange` + `flick` together, as a ceiling. This is the one number that
+ *                     refuses "the retired slides became taps, or nothing": an arc's slot comes out
+ *                     of this budget, so the arcs and the flicks compete for one allowance.
  *   breakCount        a range, not a number, because Pixel Heart's whole BREAK section supplies 11
  *                     attack instants: a flat "N breaks" would be unsatisfiable there.
  *
  * `holdShareMax` is 0.25 at both hard and expert on purpose — it is not a difficulty lever above
- * hard, it is a cap on how much of a chart can be sustain.
+ * hard, it is a cap on how much of a chart can be sustain. The same is true of `laneChangeShare.high`
+ * from hard to expert being a smaller step than easy to normal: it tracks the mandated count, not a
+ * judgement about how many arcs a player enjoys.
  */
 export const BUDGETS = Object.freeze({
   easy: Object.freeze({
@@ -215,7 +316,8 @@ export const BUDGETS = Object.freeze({
     maxConcurrent: 2,
     holdShareMax: 0.15,
     tapShareMin: 0.65,
-    slideFlickShareMax: 0.15,
+    laneChangeShare: Object.freeze({ low: 0.1, high: 0.4 }),
+    demandingShareMax: 0.25,
     breakCount: Object.freeze({ low: 2, high: 3 }),
   }),
   normal: Object.freeze({
@@ -225,7 +327,8 @@ export const BUDGETS = Object.freeze({
     maxConcurrent: 2,
     holdShareMax: 0.2,
     tapShareMin: 0.55,
-    slideFlickShareMax: 0.25,
+    laneChangeShare: Object.freeze({ low: 0.1, high: 0.47 }),
+    demandingShareMax: 0.35,
     breakCount: Object.freeze({ low: 2, high: 4 }),
   }),
   hard: Object.freeze({
@@ -235,7 +338,8 @@ export const BUDGETS = Object.freeze({
     maxConcurrent: 3,
     holdShareMax: 0.25,
     tapShareMin: 0.45,
-    slideFlickShareMax: 0.35,
+    laneChangeShare: Object.freeze({ low: 0.1, high: 0.53 }),
+    demandingShareMax: 0.5,
     breakCount: Object.freeze({ low: 3, high: 5 }),
   }),
   expert: Object.freeze({
@@ -245,7 +349,8 @@ export const BUDGETS = Object.freeze({
     maxConcurrent: 3,
     holdShareMax: 0.25,
     tapShareMin: 0.35,
-    slideFlickShareMax: 0.45,
+    laneChangeShare: Object.freeze({ low: 0.1, high: 0.6 }),
+    demandingShareMax: 0.6,
     breakCount: Object.freeze({ low: 3, high: 6 }),
   }),
 });
@@ -263,9 +368,23 @@ export function maxBreakCount() {
  * Prove the policy is internally consistent and monotone across the ladder.
  *
  * Runs at module load, so a one-line edit that inverts the ladder fails at import rather than
- * shipping a table that describes an impossible difficulty curve. The idiom is `rows.ts`'s
- * `ROW_COUNT_MAX !== LANE_ORDER.length` check at the foot of that file: a restated constant is worth
+ * shipping a table that describes an impossible difficulty curve. The idiom is `lanes.ts`'s
+ * foot-of-file assertion that `LANE_SIDES` and the geometry agree: a restated constant is worth
  * nothing unless the thing it must agree with is declared next to it.
+ *
+ * Four things are checked, because the phase's numbers are four kinds of claim:
+ *
+ *   1. **shape** — every tier has both tables, every share is in 0..1, every band is not inverted,
+ *      and each tier's mandated arc count is a *positive integer* (half an arc is not a chart);
+ *   2. **monotonicity across the ladder** — the lane-change share band rises with the tier and the
+ *      demanding ceiling does not fall. Both are `>=`, not `>`: the plan's wording is asymmetric
+ *      ("rises" for the band, "does not fall" for the ceiling) and a plateau is a legal design
+ *      choice here, exactly as `holdShareMax` plateauing at 0.25 above hard already is;
+ *   3. **the two type-mix numbers agree with each other** — a tier whose demanding ceiling is below
+ *      its own lane-change floor would describe a chart that cannot exist, since the demanding share
+ *      contains the lane-change share by construction;
+ *   4. **the policy text is present** — both invariants are non-empty, because they are the half of
+ *      `LANE_POLICY` a validator quotes rather than re-derives.
  *
  * Exported so milestone 2 can call it by name in a test with a clearer message than an import-time
  * throw.
@@ -278,6 +397,23 @@ export function budgetPolicyFindings() {
   if (Object.keys(BUDGETS).length !== DIFFICULTIES.length) {
     findings.push(`BUDGETS has ${Object.keys(BUDGETS).length} tiers, DIFFICULTIES names ${DIFFICULTIES.length}`);
   }
+  if (Object.keys(LANE_POLICY).length !== DIFFICULTIES.length) {
+    findings.push(
+      `LANE_POLICY has ${Object.keys(LANE_POLICY).length} tiers, DIFFICULTIES names ${DIFFICULTIES.length}`,
+    );
+  }
+  if (!(Number.isInteger(LANE_CHANGE_MIN_SPACING_BARS) && LANE_CHANGE_MIN_SPACING_BARS > 0)) {
+    findings.push(
+      `LANE_CHANGE_MIN_SPACING_BARS is ${describe(LANE_CHANGE_MIN_SPACING_BARS)}, expected a positive whole ` +
+        'number of bars',
+    );
+  }
+  for (const invariant of LANE_POLICY_INVARIANTS) {
+    if (typeof invariant !== 'string' || invariant.trim().length === 0) {
+      findings.push(`LANE_POLICY_INVARIANTS has an entry that is ${describe(invariant)}, expected policy text`);
+    }
+  }
+
   for (const difficulty of DIFFICULTIES) {
     const budget = BUDGETS[difficulty];
     if (budget === undefined) {
@@ -296,14 +432,37 @@ export function budgetPolicyFindings() {
           `${describe(budget.breakCount.high)}, which is inverted`,
       );
     }
-    for (const key of ['holdShareMax', 'tapShareMin', 'slideFlickShareMax']) {
-      const value = budget[key];
+    for (const key of ['holdShareMax', 'tapShareMin', 'laneChangeShare.low', 'laneChangeShare.high', 'demandingShareMax']) {
+      const value = key.startsWith('laneChangeShare.') ? budget.laneChangeShare?.[key.slice('laneChangeShare.'.length)] : budget[key];
       if (!(typeof value === 'number' && value >= 0 && value <= 1)) {
         findings.push(`${difficulty}: ${key} is ${describe(value)}, expected a share in 0..1`);
       }
     }
-    if (ROW_POLICY[difficulty] === undefined) {
-      findings.push(`${difficulty}: has no entry in ROW_POLICY`);
+    // The band's two comparisons are guarded rather than assumed: the shape loop above already
+    // reported a missing or non-numeric `laneChangeShare`, and comparing `undefined` here would throw
+    // out of an import-time assertion instead of listing the finding that named the tier.
+    const band = budget.laneChangeShare;
+    if (band !== undefined && !(band.low <= band.high)) {
+      findings.push(
+        `${difficulty}: laneChangeShare band is ${describe(band.low)}–` +
+          `${describe(band.high)}, which is inverted`,
+      );
+    }
+    if (band !== undefined && budget.demandingShareMax < band.low) {
+      findings.push(
+        `${difficulty}: demandingShareMax is ${describe(budget.demandingShareMax)}, below its own ` +
+          `laneChangeShare floor of ${describe(band.low)} — the demanding share contains ` +
+          'the lane-change share, so no chart could sit in both',
+      );
+    }
+    const lanePolicy = LANE_POLICY[difficulty];
+    if (lanePolicy === undefined) {
+      findings.push(`${difficulty}: has no entry in LANE_POLICY`);
+    } else if (!(Number.isInteger(lanePolicy.count) && lanePolicy.count > 0)) {
+      findings.push(
+        `${difficulty}: LANE_POLICY pins ${describe(lanePolicy.count)} lane change(s), expected a positive ` +
+          'whole number of arcs',
+      );
     }
   }
 
@@ -326,9 +485,20 @@ export function budgetPolicyFindings() {
     ascending('peakIn2s', budget => budget.peakIn2s);
     ascending('maxConcurrent', budget => budget.maxConcurrent);
     ascending('holdShareMax', budget => budget.holdShareMax);
-    ascending('slideFlickShareMax', budget => budget.slideFlickShareMax);
+    ascending('laneChangeShare.low', budget => budget.laneChangeShare.low);
+    ascending('laneChangeShare.high', budget => budget.laneChangeShare.high);
+    ascending('demandingShareMax', budget => budget.demandingShareMax);
     ascending('breakCount.low', budget => budget.breakCount.low);
     ascending('breakCount.high', budget => budget.breakCount.high);
+    // The mandated arc count is not in `BUDGETS`, so it is compared here rather than through the
+    // helper above — and it is strictly ascending, because a tier that demanded no more arcs than the
+    // one below it would have no arc count of its own.
+    if (!(LANE_POLICY[upper].count > LANE_POLICY[lower].count)) {
+      findings.push(
+        `${upper}: LANE_POLICY count (${describe(LANE_POLICY[upper].count)}) is not above ${lower}'s ` +
+          `${describe(LANE_POLICY[lower].count)} — a harder tier must ask for more of the mechanic`,
+      );
+    }
     // Descending: the gap floor falls and the tap floor falls.
     if (!(b.minSameLaneGapMs <= a.minSameLaneGapMs)) {
       findings.push(
@@ -370,6 +540,13 @@ function pct(value) {
 
 // Every field `checkBudgets` reads. A caller that omits one gets a finding rather than a `NaN`
 // comparison that silently passes — the failure mode this whole module exists to avoid.
+//
+// `slideFlickShare` and `laneChangeShare` are two measures of overlapping gestures, not duplicates:
+// the first is the **union** (flicks + lane changes) and is the tier's `demandingShareMax`; the
+// second is lane changes alone and is the tier's `laneChangeShare` band. The union keeps its v2 name
+// because that is the name the report and the effect-budget test read — the plan's open question 4
+// leaves the rename to phase 6's sweep, and a second name for the same number is how a chart passes
+// one rule and fails its twin.
 const BUDGET_FIELDS = Object.freeze([
   'noteCount',
   'notesPerSecond',
@@ -379,6 +556,7 @@ const BUDGET_FIELDS = Object.freeze([
   'holdShare',
   'tapShare',
   'slideFlickShare',
+  'laneChangeShare',
   'breakCount',
 ]);
 
@@ -399,9 +577,15 @@ const BUDGET_FIELDS = Object.freeze([
  *     peakIn2s,            // busiest 2 s sliding window
  *     minSameLaneGapMs,    // start-to-start, and after a hold's end — the smaller of the two
  *     maxConcurrent,       // peak overlapping [timeMs, endMs] intervals
- *     holdShare, tapShare, slideFlickShare,
+ *     holdShare, tapShare,
+ *     laneChangeShare,     // laneChange notes / total notes — the band's measure
+ *     slideFlickShare,     // (laneChange + flick) / total notes — the demanding measure
  *     breakCount,          // break notes in the chart
  *   }
+ *
+ * `slideFlickShare` is the demanding measure despite its v2 name: it already sums lane changes and
+ * flicks, which is exactly what `demandingShareMax` is a ceiling on. Its name is phase 6's to change
+ * (the plan's open question 4) and does not change what it measures.
  *
  * @param {object} summary
  * @returns {string[]} one-line findings, empty when the chart is inside its band
@@ -469,10 +653,23 @@ export function checkBudgets(summary) {
         `${pct(budget.tapShareMin)} — too little of the chart is the readable default gesture`,
     );
   }
-  if (summary.slideFlickShare > budget.slideFlickShareMax) {
+  if (summary.laneChangeShare < budget.laneChangeShare.low) {
     findings.push(
-      `${difficulty}: slideFlickShare is ${pct(summary.slideFlickShare)}, above the tier's ceiling ` +
-        `${pct(budget.slideFlickShareMax)} — too much of the chart is a demanding gesture`,
+      `${difficulty}: laneChangeShare is ${pct(summary.laneChangeShare)}, below the tier's floor ` +
+        `${pct(budget.laneChangeShare.low)} — the tier's ${describe(LANE_POLICY[difficulty].count)} arc(s) ` +
+        'are too small a part of the chart to teach the mechanic',
+    );
+  }
+  if (summary.laneChangeShare > budget.laneChangeShare.high) {
+    findings.push(
+      `${difficulty}: laneChangeShare is ${pct(summary.laneChangeShare)}, above the tier's ceiling ` +
+        `${pct(budget.laneChangeShare.high)} — too much of the chart is arcs`,
+    );
+  }
+  if (summary.slideFlickShare > budget.demandingShareMax) {
+    findings.push(
+      `${difficulty}: the demanding-gesture share (lane changes + flicks) is ${pct(summary.slideFlickShare)}, ` +
+        `above the tier's ceiling ${pct(budget.demandingShareMax)} — too much of the chart is a demanding gesture`,
     );
   }
   if (breakCount < budget.breakCount.low || breakCount > budget.breakCount.high) {
@@ -486,85 +683,137 @@ export function checkBudgets(summary) {
 }
 
 /**
- * Every way a chart's row timeline breaks the tier's row-count policy — decision 6.
+ * Every way a chart's arcs break `LANE_POLICY` — the phase plan's decision 7.
  *
- * The format's own rules (opens at 0, strictly increasing, no repeated count, counts inside
- * `ROW_COUNT_MIN…ROW_COUNT_MAX`) are `chart.ts#parseRows`'s and are **not** repeated here: this is
- * the policy on top of the format, so a finding means "legal chart, wrong policy".
+ * This is the pure predicate the policy exists for. The format's own rules (a `laneChange` has a
+ * `toLane`, a duration, and `toLane !== lane`) are `chart.ts#parseChart`'s and are **not** repeated
+ * here: this is the policy on top of the format, so a finding means "legal chart, wrong policy".
  *
- * The rules, and why the asymmetry between them is deliberate:
+ * The rules, each as its own finding:
  *
- *   * an **increase** adds exactly one row, because the gesture is a single up swipe and nothing in
- *     the design says one swipe may add several rows;
- *   * a **decrease** may be any size at a section boundary. That is the reading the placeholder
- *     takes from the design doc, which describes compression on a *missed up slide* and says
- *     nothing about a down one — so contracting in one step invents nothing.
+ *   1. **the tier's arc count** — exactly `LANE_POLICY[difficulty].count`, because §7 says "at the
+ *      tier's count" and the count is a floor *and* a ceiling (see the table). One finding, naming
+ *      both numbers, rather than one per missing arc: "0 of 3" is one fact to fix.
+ *   2. **heads strictly increasing** — a caller's unsorted array is *reported*, not silently sorted,
+ *      because an arc list that reads out of order is a schedule bug worth seeing.
+ *   3. **at least four bars apart, head to tail** — measured from the earlier arc's
+ *      `timeMs + durationMs` (when its lane settles, §4.4) to the later arc's `timeMs`.
+ *   4. **endpoints on one side, and distinct** — §4.1 forbids an arc across the centre, and an arc
+ *      from a lane to itself is not a gesture at all. Both are answered from `LANE_SIDES`.
  *
- * @param {{difficulty: string, rows: Array<{timeMs: number, count: number}>}} summary
- * @returns {string[]} one-line findings, empty when the timeline obeys the policy
+ * **The spacing threshold is rounded on purpose.** Chart times are integer milliseconds
+ * (`round(sample / 44.1)`), but four bars is not an integer number of ms on any of the four songs:
+ * 5714.286 (Neon), 6400.000 (Bloom), 5517.241 (Overclock), 6857.143 (Pixel Heart). An author who
+ * places two arcs *exactly* four bars apart therefore measures 5714 / 6400 / 5517 / 6857 ms, so a
+ * literal `gap >= 4 * barMs` would refuse "exactly four bars" on three of the four songs by a
+ * fraction of a millisecond. `Math.round` is the quantisation of this rule onto the 1 ms grid the
+ * charts are written on, not a loosening of it — do not "simplify" it back.
+ *
+ * That rounding only does its job if `barMs` is the song's **exact** bar length, `4 × 60_000 / bpm` —
+ * which is how the caller derives it from `ChartHeader.bpm` (plan decision 8), never from a rounded
+ * figure. A caller that pre-rounds to whole milliseconds lengthens the threshold by up to 2 ms and
+ * re-introduces the refusal this paragraph exists to prevent.
+ *
+ * The half-bar-to-two-bar arc duration rule is **not** here: it is milestone 2's `laneFindings`,
+ * because it applies to holds too and needs the same song bpm the caller already has (plan decision
+ * 8). Keeping it there means one implementation of one rule.
+ *
+ * @param {{difficulty: string, barMs: number, arcs: Array<{timeMs: number, durationMs: number, lane: string, toLane: string}>}} summary
+ * @returns {string[]} one-line findings, empty when the arcs obey the policy
  */
-export function checkRowPolicy(summary) {
+export function checkLanePolicy(summary) {
   if (summary === null || typeof summary !== 'object') {
-    return [`a row timeline summary is ${describe(summary)}, not an object`];
+    return [`a lane-change summary is ${describe(summary)}, not an object`];
   }
-  const { difficulty, rows } = summary;
+  const { difficulty, barMs, arcs } = summary;
   if (!DIFFICULTIES.includes(difficulty)) {
-    return [`a row timeline summary has difficulty ${describe(difficulty)}, expected one of ${DIFFICULTIES.join(', ')}`];
+    return [`a lane-change summary has difficulty ${describe(difficulty)}, expected one of ${DIFFICULTIES.join(', ')}`];
   }
-  if (!Array.isArray(rows)) {
-    return [`${difficulty}: rows is ${describe(rows)}, not an array`];
+  // `barMs` before anything numeric: a missing one would turn every spacing comparison into a `NaN`
+  // that silently passes, which is the failure mode this module exists to avoid.
+  if (!(typeof barMs === 'number' && Number.isFinite(barMs) && barMs > 0)) {
+    return [`${difficulty}: barMs is ${describe(barMs)}, expected the song's positive bar length in ms`];
+  }
+  if (!Array.isArray(arcs)) {
+    return [`${difficulty}: arcs is ${describe(arcs)}, not an array`];
   }
 
-  const policy = ROW_POLICY[difficulty];
+  // Shape guard, one entry at a time and answering before any rule compares numbers. An arc that is
+  // not an arc is a caller bug, not a policy violation, so it is reported in its own terms.
+  const shape = [];
+  arcs.forEach((arc, index) => {
+    if (arc === null || typeof arc !== 'object') {
+      shape.push(`${difficulty}: arcs[${index}] is ${describe(arc)}, not an arc`);
+      return;
+    }
+    if (!(typeof arc.timeMs === 'number' && Number.isFinite(arc.timeMs))) {
+      shape.push(`${difficulty}: arcs[${index}].timeMs is ${describe(arc.timeMs)}, expected a time in ms`);
+    }
+    if (!(typeof arc.durationMs === 'number' && Number.isFinite(arc.durationMs) && arc.durationMs >= 0)) {
+      shape.push(
+        `${difficulty}: arcs[${index}].durationMs is ${describe(arc.durationMs)}, expected a non-negative ` +
+          'duration — an arc with no duration has no end to measure spacing from',
+      );
+    }
+    for (const key of ['lane', 'toLane']) {
+      const lane = arc[key];
+      if (!(typeof lane === 'string' && Object.hasOwn(LANE_SIDES, lane))) {
+        shape.push(
+          `${difficulty}: arcs[${index}].${key} is ${describe(lane)}, expected one of ` +
+            `${Object.keys(LANE_SIDES).join(', ')}`,
+        );
+      }
+    }
+  });
+  if (shape.length > 0) return shape;
+
   const findings = [];
+  const mandated = LANE_POLICY[difficulty].count;
 
-  if (policy.constant) {
-    if (rows.length !== 1) {
-      findings.push(
-        `${difficulty}: the row timeline has ${rows.length} changes; this tier ships a constant timeline ` +
-          '(exactly one change, at 0 ms) so the mechanic is never demanded',
-      );
-      return findings;
-    }
-    if (rows[0].timeMs !== 0) {
-      findings.push(
-        `${difficulty}: the constant timeline is at ${describe(rows[0].timeMs)} ms; it must open at 0 ms`,
-      );
-    }
-    if (rows[0].count !== policy.count) {
-      findings.push(
-        `${difficulty}: the constant timeline pins ${describe(rows[0].count)} rows, not the policy's ` +
-          `${describe(policy.count)}`,
-      );
-    }
-    return findings;
-  }
-
-  // hard / expert: a timeline is allowed, and if present it must be claimable one step at a time.
-  if (rows.length === 0) {
+  if (arcs.length !== mandated) {
     findings.push(
-      `${difficulty}: rows is empty, which means the default count for the whole song — state the tier's ` +
-        'opening count as one change at 0 ms so the chart says what it means',
+      `${difficulty}: the chart carries ${arcs.length} lane change(s); this tier's policy is ` +
+        `${describe(mandated)} (§7's "at the tier's count" is a floor and a ceiling)`,
     );
-    return findings;
   }
 
-  for (let index = 1; index < rows.length; index += 1) {
-    const previous = rows[index - 1];
-    const change = rows[index];
-    const spacingMs = change.timeMs - previous.timeMs;
-    if (spacingMs < ROW_CHANGE_MIN_SPACING_MS) {
+  for (let index = 0; index < arcs.length; index += 1) {
+    const arc = arcs[index];
+    const from = LANE_SIDES[arc.lane];
+    const to = LANE_SIDES[arc.toLane];
+    if (from !== to) {
       findings.push(
-        `${difficulty}: rows[${index}] is ${describe(spacingMs)} ms after rows[${index - 1}] at ` +
-          `${previous.timeMs} ms; changes must be at least ${ROW_CHANGE_MIN_SPACING_MS} ms apart ` +
-          '(a claim window is 700 ms long and would overlap)',
+        `${difficulty}: arcs[${index}] runs ${arc.lane} → ${arc.toLane}, which crosses the centre ` +
+          `(${from} to ${to}) — "${LANE_POLICY_INVARIANTS[1]}"`,
       );
     }
-    const step = change.count - previous.count;
-    if (step > ROW_INCREASE_STEP) {
+    if (arc.lane === arc.toLane) {
       findings.push(
-        `${difficulty}: rows[${index}] raises the count by ${describe(step)} rows in one change; ` +
-          'an increase is one row per swipe',
+        `${difficulty}: arcs[${index}] starts and ends on ${arc.lane}, which moves nothing`,
+      );
+    }
+  }
+
+  // Spacing and ordering, pairwise: the earlier arc's *end* to the later arc's *head*.
+  const minSpacingMs = Math.round(LANE_CHANGE_MIN_SPACING_BARS * barMs);
+  for (let index = 1; index < arcs.length; index += 1) {
+    const earlier = arcs[index - 1];
+    const later = arcs[index];
+    if (!(later.timeMs > earlier.timeMs)) {
+      findings.push(
+        `${difficulty}: arcs[${index}] is at ${describe(later.timeMs)} ms, not after arcs[${index - 1}] at ` +
+          `${describe(earlier.timeMs)} ms — arcs must be listed in time order`,
+      );
+      continue;
+    }
+    const settlesAt = earlier.timeMs + earlier.durationMs;
+    const gapMs = later.timeMs - settlesAt;
+    if (gapMs < minSpacingMs) {
+      findings.push(
+        `${difficulty}: arcs[${index}] is ${describe(gapMs)} ms after arcs[${index - 1}] settles at ` +
+          `${describe(settlesAt)} ms; lane changes must be at least ${LANE_CHANGE_MIN_SPACING_BARS} bars ` +
+          `(${describe(minSpacingMs)} ms at this song's ${describe(barMs)} ms bar) apart, measured from ` +
+          "the earlier arc's end to the later arc's head",
       );
     }
   }
