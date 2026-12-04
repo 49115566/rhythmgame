@@ -1,11 +1,16 @@
 /**
  * The one-shot SFX policy — phase 9, milestone 5.
  *
- * `project-description.md` §3.3 lists seven SFX, and phase 6 wired four of them: the three tap
- * variations, played under the song by `app/game.tsx`. The other three — `ui-tick`, `stamp-hit`
+ * `project-description.md` §3.3 lists seven SFX, and phase 6 wired four of them: the tap sounds,
+ * played under the song by `app/game.tsx`. The other three — `ui-tick`, `stamp-hit`
  * and `purchase-chime` — existed as assets with no consumer at all, and a fourth (`break-charge`)
  * had a consumer for its *visual* only. This module is the half of their wiring a Node test can
  * reach.
+ *
+ * The tap family has since grown from three rotating files to **five voices, one per note type**
+ * (`noteVoice.ts` owns that mapping). Those are still not one-shots and are still not here — the
+ * four cues below are menu and results sounds — but the count in this header is now nine SFX, not
+ * seven.
  *
  * # Why this half is pure, and why the registry is never imported
  *
@@ -40,7 +45,7 @@
  *   one non-finite rule, and `sfx.test.ts` asserts the two bindings are the same function object.
  * - **The session.** `MenuBgmHost` owns `setAudioModeAsync` and the `doNotMix` session; the SFX
  *   host inherits whatever session exists and must never re-configure it under a playing song.
- * - **The tap sounds.** `settings.tapSounds` gates the three beat-click players
+ * - **The tap sounds.** `settings.tapSounds` gates the five note-voice players
  *   (`app/game.tsx`), not these cues. A menu tick gated on a gameplay toggle would make Settings
  *   silent for a reason a player cannot trace — recorded in `wireframe-mapping.md`'s
  *   cross-cutting notes.
@@ -61,9 +66,9 @@ import type { SfxName } from '@/assets/types';
  * screen, and its test pins the player) — the two players are recorded in
  * `docs/wireframe-mapping.md` so a reader counting two finds the reason.
  *
- * The three tap variations are **not** here: they are not one-shots but a per-note voice, they are
+ * The five note voices are **not** here: they are not one-shots but a per-note voice, they are
  * created per run by `app/game.tsx`, and they are gated by `tapSounds`. Adding them would give the
- * kit a way to play a lane's tap on a menu press.
+ * kit a way to play a note's hit on a menu press.
  */
 export const UI_SFX = Object.freeze(['ui-tick', 'stamp-hit', 'purchase-chime', 'break-charge'] as const);
 

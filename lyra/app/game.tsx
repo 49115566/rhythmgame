@@ -113,12 +113,13 @@
  *   because all sixteen charts ship `offsetMs: 0`. The lane state is not offset at all: the
  *   header's opening set is the model's base set, applied before the first settle.
  * - **Background Brightness** → `Playfield`'s `brightness` prop, frozen at mount beside `runSkin`.
- * - **Tap Sounds** and **SFX Volume** → the three `TAP_VARIATIONS` players this file now owns.
+ * - **Tap Sounds** and **SFX Volume** → the five note-voice players this file now owns.
  *   They are created once per run, released with the run's other teardown, and one plays when a
  *   note is claimed by an *input* — `lastJudgedTiming` is `undefined` for an auto-miss, so the
- *   existing effect that feeds the diagnostics is exactly "a claimed note". The variation is
- *   `noteIndex % TAP_VARIATIONS.length` and there is no pan: both are phase-9 tuning, stated here
- *   rather than half-built.
+ *   existing effect that feeds the diagnostics is exactly "a claimed note". **The note type
+ *   selects the voice** (`audio/noteVoice.ts`), so the sound is feedback about *what* was hit;
+ *   the note index used to pick it by rotation, which told the player nothing. There is still no
+ *   per-lane pan: that is phase-9 tuning, stated here rather than half-built.
  *
  * The fifth is **Haptics** (phase 9, milestone 6), and it is the one that is **read live** rather
  * than frozen — `fireCue` reads `profileSnapshot().settings` at each fire, joining
@@ -184,8 +185,9 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 
-import { BACKGROUNDS, TAP_VARIATIONS } from '@/assets/registry';
-import { DIFFICULTY_IDS, SONG_IDS, type DifficultyId, type SkinId, type SongId } from '@/assets/types';
+import { BACKGROUNDS, NOTE_VOICES } from '@/assets/registry';
+import { DIFFICULTY_IDS, SONG_IDS, type DifficultyId, type SkinId, type SfxName, type SongId } from '@/assets/types';
+import { NOTE_VOICE_TYPES, noteVoiceFor } from '@/audio/noteVoice';
 import { playUiSfx } from '@/audio/SfxHost';
 import { RENDER_BACKEND } from '@/config/renderBackend';
 // Phase 9, milestone 6: the vocabulary is `cues.ts`'s and the device call is `haptics.ts`'s. This
@@ -1010,7 +1012,13 @@ function GameSession({
   }, [state.health, fireCue]);
 
   /*
-   * The tap SFX — three players, one per variation, created once per run.
+   * The note voices — one player per note **type**, created once per run.
+   *
+   * Five players now rather than three, because five note types each get their own voice
+   * (`audio/noteVoice.ts`). The mapping is `NOTE_VOICES` in the registry: a
+   * `Record<NoteType, AssetModule>`, so a sixth type added to `types.ts` is a `typecheck` failure
+   * here rather than a note that plays nothing. `NOTE_VOICE_TYPES` is the iteration order — it is
+   * the same closed tuple, typed, so this loop cannot walk a string key Metro could not resolve.
    *
    * `createAudioPlayer` **never releases itself** (`useSongClock.ts`), so the cleanup is the
    * load-bearing half and it is the same `try/catch` `shop-item.tsx` uses: a native media-services
@@ -1021,15 +1029,20 @@ function GameSession({
    * condition honest rather than to invite a re-run. The run is remounted by `Playable`'s
    * `generation` on a restart, so a restart re-reads the settings, which is decision 6's "once per
    * run" read at its natural boundary. Nothing is created when the player has Tap Sounds off:
-   * three silent native players are three things to release for no sound, and flipping the setting
+   * five silent native players are five things to release for no sound, and flipping the setting
    * on takes a restart anyway.
    *
+   * **A failed `createAudioPlayer` costs one voice, not the set.** The map is keyed by the voice
+   * name and filled per iteration, so a break whose player could not be made leaves the other four
+   * working and the play site finds `undefined` for that one voice. The alternative — an array
+   * index — is what made the old code's failure mode "every later note is silent".
+   *
    * **What this deliberately does not do**, because phase 9 owns it: per-lane pan, latency
-   * compensation, a gain envelope, and any variation policy better than "the note's index picks
-   * one of three". Those are written down in the phase-6 plan's risk list rather than half-built
-   * here, which is the same call `wireframe-mapping.md` records for the game's other tunables.
+   * compensation, and a gain envelope. Those are written down in the phase-6 plan's risk list
+   * rather than half-built here, which is the same call `wireframe-mapping.md` records for the
+   * game's other tunables. The *voice policy* is no longer on that list: the note type decides.
    */
-  const tapPlayers = useRef<AudioPlayer[]>([]);
+  const notePlayers = useRef<Partial<Record<SfxName, AudioPlayer>>>({});
   useEffect(() => {
     if (!runTapSounds) return undefined;
 
@@ -1040,23 +1053,29 @@ function GameSession({
     const sfxVolume = profileSnapshot().settings.sfxVolume;
     const gain = Number.isFinite(sfxVolume) ? Math.min(1, Math.max(0, sfxVolume / 100)) : 0;
 
-    const created: AudioPlayer[] = [];
-    for (const variation of TAP_VARIATIONS) {
+    const created: Partial<Record<SfxName, AudioPlayer>> = {};
+    for (const type of NOTE_VOICE_TYPES) {
+      // Keyed by the **voice**, not the type: the play site asks the policy for a `SfxName` and
+      // indexes with it, so the map's key type has to be that name. Today the mapping is
+      // one-to-one, so the two keyings would behave identically — but pinning the map to the thing
+      // it is indexed by is what keeps them from disagreeing if two types ever share a file.
+      const voice = noteVoiceFor(type);
       try {
-        const player = createAudioPlayer(variation);
+        const player = createAudioPlayer(NOTE_VOICES[type]);
         player.volume = gain;
-        created.push(player);
+        created[voice] = player;
       } catch (error: unknown) {
         // A missing audio session must not cost the run: the notes still draw and judge, they
         // are just silent. The warn is the only trace, and it names what was lost.
-        console.warn('[lyra] tap sound could not be created', error);
+        console.warn(`[lyra] the ${type} note voice (${voice}) could not be created`, error);
       }
     }
-    tapPlayers.current = created;
+    notePlayers.current = created;
 
     return () => {
-      tapPlayers.current = [];
-      for (const player of created) {
+      notePlayers.current = {};
+      for (const player of Object.values(created)) {
+        if (player === undefined) continue;
         try {
           player.remove();
         } catch {
@@ -1067,32 +1086,36 @@ function GameSession({
   }, [runTapSounds]);
 
   /*
-   * One tap sound per **claimed** note.
+   * One voice per **claimed** note, chosen by the note's type.
    *
    * `lastJudgedTiming` is `undefined` after an auto-miss (`session.ts#resolveNote`'s
    * `inputTimeMs` rule), so this effect fires exactly when an input hit a note — which is what
    * "tap sounds" means. It is the same signal the diagnostics effect above reads, so the sound
    * and the timing sample cannot disagree about which note was just played.
    *
-   * `noteIndex % TAP_VARIATIONS.length` is deterministic on purpose: a random variation would
-   * make the same chart sound different on every run, and the note index is already the game's
-   * stable identity for a note. `seekTo(0)` first so a second tap restarts the sample rather than
-   * finding it already at its end; the promise is caught because a failed tap sound must never
-   * cost the judgement that caused it.
+   * **`noteVoiceFor(type)` is the change, and the reason for it.** The old line read
+   * `players[lastJudgedTiming.noteIndex % players.length]`: the pitch a player heard was a
+   * function of how far into the chart the note was, so two taps could sound like two different
+   * notes and a tap and a break could sound identical. Now the type decides, every time — a break
+   * is the low voice in every run of every song, which is what makes the sound a *hint* rather
+   * than decoration. `noteVoiceFor` takes no index, so a rotation cannot be reintroduced here
+   * without changing its signature, and `noteVoice.test.ts` pins that.
+   *
+   * `seekTo(0)` first so a second note restarts the sample rather than finding it already at its
+   * end; the promise is caught because a failed note sound must never cost the judgement that
+   * caused it. A type whose player failed to create has no entry (`undefined`), and that is a
+   * silent note rather than a crash — the same trade as the creation `try/catch` above.
    */
   useEffect(() => {
     if (lastJudgedTiming === undefined) return;
-    const players = tapPlayers.current;
-    if (players.length === 0) return;
-
-    const player = players[lastJudgedTiming.noteIndex % TAP_VARIATIONS.length];
+    const player = notePlayers.current[noteVoiceFor(lastJudgedTiming.type)];
     if (player === undefined) return;
 
     player
       .seekTo(0)
       .then(() => player.play())
       .catch((error: unknown) => {
-        console.warn('[lyra] tap sound did not play', error);
+        console.warn('[lyra] note voice did not play', error);
       });
   }, [lastJudgedTiming]);
 

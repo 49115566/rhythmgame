@@ -1064,13 +1064,15 @@ it back and the tick after it is audible, with no restart in between.
 
 ### Tap-sound latency is deferred to phase 9 (risk 4)
 
-The three `TAP_VARIATIONS` players are created once at run start and released with the run's other
+The five note-voice players are created once at run start and released with the run's other
 teardown, and a claimed note plays one gated by `tapSounds` and scaled by `sfxVolume` — so the
-*function* is real. What is **not** built is latency compensation and any per-lane pan policy. A
-player-initiated player still carries iOS's start-up latency, and phase 6 has no device measurement
-that would justify a tuned offset. The deferral is recorded here rather than half-built, because a
-guessed compensation delay is worse than none: it would be a number that looks authoritative and
-cannot be checked by anything in this repository.
+*function* is real. **The note type selects which voice** (`audio/noteVoice.ts`, one file per type),
+so the pitch is feedback about *what* was hit; the original phase-6 policy was a rotation over the
+note index, which told the player nothing and is gone. What is **not** built is latency compensation
+and any per-lane pan policy. A player-initiated player still carries iOS's start-up latency, and
+phase 6 has no device measurement that would justify a tuned offset. The deferral is recorded here
+rather than half-built, because a guessed compensation delay is worse than none: it would be a
+number that looks authoritative and cannot be checked by anything in this repository.
 
 ### The Results screen's thumbs-up pose exists now (phase 7)
 

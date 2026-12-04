@@ -1322,34 +1322,13 @@
             "sfx": "tap-1",
             "group": "tap",
             "variation": 1,
+            "noteType": "tap",
             "character": "mid pitched click, medium decay, soft noise transient",
             "baseHz": 1320,
             "decayTauMs": 16,
             "noiseMix": 0.4,
             "pan": -0.35,
-            "panPolicy": "file pan is this fixed per-variation offset; at runtime the game adds the lane pan from lanes[] and clamps to [-1, 1]",
-            "lanes": [
-              {
-                "lane": 0,
-                "variation": 1,
-                "pan": -0.6
-              },
-              {
-                "lane": 1,
-                "variation": 2,
-                "pan": -0.2
-              },
-              {
-                "lane": 2,
-                "variation": 3,
-                "pan": 0.2
-              },
-              {
-                "lane": 3,
-                "variation": 1,
-                "pan": 0.6
-              }
-            ],
+            "panPolicy": "file pan is a fixed per-voice placement that helps the ear separate the five; it is not a lane pan. Per-lane pan is still unimplemented in the runtime, and the lane->variation rotation this file used to record is retired: the note type selects the voice now",
             "seed": 2932956448,
             "peakBeforeNormaliseDbfs": -1.13,
             "lengthSamples": 2822,
@@ -1379,34 +1358,13 @@
             "sfx": "tap-2",
             "group": "tap",
             "variation": 2,
+            "noteType": "flick",
             "character": "high pitched click, short decay, bright noise transient",
             "baseHz": 1760,
             "decayTauMs": 11,
             "noiseMix": 0.62,
             "pan": 0,
-            "panPolicy": "file pan is this fixed per-variation offset; at runtime the game adds the lane pan from lanes[] and clamps to [-1, 1]",
-            "lanes": [
-              {
-                "lane": 0,
-                "variation": 1,
-                "pan": -0.6
-              },
-              {
-                "lane": 1,
-                "variation": 2,
-                "pan": -0.2
-              },
-              {
-                "lane": 2,
-                "variation": 3,
-                "pan": 0.2
-              },
-              {
-                "lane": 3,
-                "variation": 1,
-                "pan": 0.6
-              }
-            ],
+            "panPolicy": "file pan is a fixed per-voice placement that helps the ear separate the five; it is not a lane pan. Per-lane pan is still unimplemented in the runtime, and the lane->variation rotation this file used to record is retired: the note type selects the voice now",
             "seed": 2983289305,
             "peakBeforeNormaliseDbfs": -0.92,
             "lengthSamples": 2999,
@@ -1436,34 +1394,13 @@
             "sfx": "tap-3",
             "group": "tap",
             "variation": 3,
+            "noteType": "laneChange",
             "character": "low pitched click, longer decay, almost no noise",
             "baseHz": 988,
             "decayTauMs": 23,
             "noiseMix": 0.1,
             "pan": 0.35,
-            "panPolicy": "file pan is this fixed per-variation offset; at runtime the game adds the lane pan from lanes[] and clamps to [-1, 1]",
-            "lanes": [
-              {
-                "lane": 0,
-                "variation": 1,
-                "pan": -0.6
-              },
-              {
-                "lane": 1,
-                "variation": 2,
-                "pan": -0.2
-              },
-              {
-                "lane": 2,
-                "variation": 3,
-                "pan": 0.2
-              },
-              {
-                "lane": 3,
-                "variation": 1,
-                "pan": 0.6
-              }
-            ],
+            "panPolicy": "file pan is a fixed per-voice placement that helps the ear separate the five; it is not a lane pan. Per-lane pan is still unimplemented in the runtime, and the lane->variation rotation this file used to record is retired: the note type selects the voice now",
             "seed": 2966511686,
             "peakBeforeNormaliseDbfs": -1.25,
             "lengthSamples": 3175,
@@ -1477,6 +1414,78 @@
             "containerDurationMs": 71.995,
             "encodedBytes": 2247,
             "centroidHz": 1169.1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sfx/tap-4",
+      "outputs": [
+        {
+          "path": "audio/sfx/tap-4.m4a",
+          "bytes": 2717,
+          "sha256": "62014727486b82b746e3ced527e500a17507072ef969be43fbdadd0b48d7e3b0",
+          "kind": "sfx",
+          "meta": {
+            "sfx": "tap-4",
+            "group": "tap",
+            "variation": 4,
+            "noteType": "hold",
+            "character": "highest pitched click, long ringing decay, bright noise transient",
+            "baseHz": 3520,
+            "decayTauMs": 30,
+            "noiseMix": 0.6,
+            "pan": -0.6,
+            "panPolicy": "file pan is a fixed per-voice placement that helps the ear separate the five; it is not a lane pan. Per-lane pan is still unimplemented in the runtime, and the lane->variation rotation this file used to record is retired: the note type selects the voice now",
+            "seed": 3016844543,
+            "peakBeforeNormaliseDbfs": 1.82,
+            "lengthSamples": 4234,
+            "lengthMs": 96.009,
+            "sampleRate": 44100,
+            "channels": 2,
+            "bitrate": "128k",
+            "peakDbfs": -3,
+            "encodedPeakDbfs": -3.423,
+            "encodedRmsDbfs": -19.131,
+            "containerDurationMs": 96.009,
+            "encodedBytes": 2717,
+            "centroidHz": 4563.6
+          }
+        }
+      ]
+    },
+    {
+      "id": "sfx/tap-5",
+      "outputs": [
+        {
+          "path": "audio/sfx/tap-5.m4a",
+          "bytes": 2334,
+          "sha256": "f4fa41320b9d7816bf9b31aebe0cbbd9f4592e635d93aad6ed2abc333f8b9f09",
+          "kind": "sfx",
+          "meta": {
+            "sfx": "tap-5",
+            "group": "tap",
+            "variation": 5,
+            "noteType": "break",
+            "character": "lowest pitched click, heavy decay, dark noise transient",
+            "baseHz": 587,
+            "decayTauMs": 26,
+            "noiseMix": 0.3,
+            "pan": 0.6,
+            "panPolicy": "file pan is a fixed per-voice placement that helps the ear separate the five; it is not a lane pan. Per-lane pan is still unimplemented in the runtime, and the lane->variation rotation this file used to record is retired: the note type selects the voice now",
+            "seed": 3000066924,
+            "peakBeforeNormaliseDbfs": -0.65,
+            "lengthSamples": 3881,
+            "lengthMs": 88.005,
+            "sampleRate": 44100,
+            "channels": 2,
+            "bitrate": "128k",
+            "peakDbfs": -3,
+            "encodedPeakDbfs": -2.988,
+            "encodedRmsDbfs": -16.983,
+            "containerDurationMs": 88.005,
+            "encodedBytes": 2334,
+            "centroidHz": 823
           }
         }
       ]

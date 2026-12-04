@@ -1,8 +1,9 @@
 // The SFX set from §3.3, synthesised from first principles.
 //
-// Seven delivered files:
+// Nine delivered files:
 //
-//   tap-1, tap-2, tap-3   short pitched clicks, stereo, one fixed pan each, baked in
+//   tap-1 … tap-5         short pitched clicks, stereo, one fixed pan each, baked in. One
+//                         voice per note type — see `TAP_VARIATIONS` below for the mapping
 //   break-charge          rising noise-plus-sine swell, ~600 ms, mono
 //   ui-tick               soft blip, ~64 ms, mono
 //   purchase-chime        two-note arpeggio, ~450 ms, mono
@@ -21,17 +22,26 @@
 //
 // Why each sound is shaped the way it is:
 //
-//   - Taps must read as "hit" at 60–72 ms and not as a blip. The body is a pitched
+//   - Taps must read as "hit" at 56–96 ms and not as a blip. The body is a pitched
 //     sine whose decay is short enough that the tail is energy, not a note, and the
-//     transient is a noise burst confined to the first few milliseconds. The three
-//     variations differ in *pitch, decay time and noise brightness*, not just in
-//     level, so a player hears three hits rather than the same hit three times; that
-//     difference is what the spectral-centroid assertion in the build measures.
+//     transient is a noise burst confined to the first few milliseconds. The five
+//     voices differ in *pitch, decay time, length and noise brightness*, not just in
+//     level, so a player hears five different hits rather than the same hit five times;
+//     that difference is what the spectral-centroid assertion in the build measures.
+//   - **One voice per note type, and the note type picks it.** This used to be the other
+//     way round: three voices rotated by note index, which told the player nothing. Now
+//     `TAP_VARIATIONS` below names the note type each voice belongs to, the runtime reads
+//     the same mapping from `lyra/src/audio/noteVoice.ts`, and the manifest records it in
+//     each file's `meta.noteType` so the two tables can be cross-checked by a test. Pitch
+//     is a *function of what was hit*, so a low thud is a break and a bright blip is a
+//     lane change every time — which is the whole point of a feedback sound.
 //   - The taps are the only stereo files. §3.3 asks for them "panned per lane", and
 //     the phase plan's format table says mono; the resolution recorded in `meta` is a
-//     fixed per-variation pan baked into the file plus a documented lane→variation
-//     map and lane pan for the runtime. That keeps every file's channel count
-//     declarable and asserted while still authoring the pan into the file.
+//     fixed per-voice pan baked into the file. **The lane half of that is retired**: a
+//     voice now belongs to a note *type*, not to a lane, so a pan baked per voice would
+//     be a lie about where the note came from if it were read as a lane pan. Better to
+//     admit it: the pan below is a per-voice placement that helps the ear separate the
+//     five, and per-lane pan is still unfinished in the runtime.
 //   - Every sound is faded in over ≤ 2 ms and out to exactly zero at the final sample
 //     before peak normalisation. A tail that stops at a non-zero value is a click, and
 //     a click on a 64 ms file is a larger part of the sound than the sound.
@@ -45,17 +55,11 @@ export const SAMPLE_RATE = 44100;
 export const PEAK_DBFS = -3;
 export const PEAK_AMPLITUDE = 10 ** (PEAK_DBFS / 20);
 
-// §3.2's four lanes, left to right. The game picks the variation by lane and pans by
-// lane; both numbers are exported so milestone 6's registry can carry them instead of
-// re-deriving them from a comment.
+// §3.2's four lanes, left to right. Kept because the *runtime* still wants lane pan (it
+// is unimplemented, not withdrawn), and because the number has to live somewhere
+// documented; what no longer exists is the lane→variation rotation that used to sit
+// beneath it, since a voice now belongs to a note type. See this file's header.
 export const LANE_PANS = [-0.6, -0.2, 0.2, 0.6];
-
-// Lane → variation is a rotation rather than a fixed pairing so that adjacent lanes
-// never share a variation; sharing one across neighbouring lanes is what makes a
-// four-lane chord sound like a single click.
-export function laneAssignment() {
-  return LANE_PANS.map((pan, lane) => ({ lane, variation: (lane % 3) + 1, pan }));
-}
 
 export function samplesForMs(ms) {
   return Math.round((SAMPLE_RATE * ms) / 1000);
@@ -170,7 +174,7 @@ function round(value, decimals) {
 }
 
 // ---------------------------------------------------------------------------
-// Spectral centroid — the measurement behind "tap ×3 mutually distinct"
+// Spectral centroid — the measurement behind "the five note voices are mutually distinct"
 // ---------------------------------------------------------------------------
 
 // Iterative radix-2 Cooley–Tukey FFT over a real input. In-place, `size` a power of
@@ -255,13 +259,34 @@ export function spectralCentroid(channels, sampleRate = SAMPLE_RATE) {
 // The individual sounds
 // ---------------------------------------------------------------------------
 
-// Tap variations differ in three dimensions at once — base pitch, body decay and noise
-// brightness — so both the ear and the spectral centroid separate them. The lengths
-// differ slightly too (64/68/72 ms) because three identical durations read as one
-// sound retriggered even when the timbre differs.
+// The five note voices — one per note type, and the note type is what selects one.
+//
+// Each differs in four dimensions at once — base pitch, body decay, length and noise
+// brightness — so both the ear and the spectral centroid separate them; that is the
+// same reasoning the three-voice set used, extended because five types cannot share
+// three sounds without two of them lying about what was hit.
+//
+// # The mapping, and why it is in this file rather than only in the app
+//
+// `noteType` is the runtime's key. `lyra/src/audio/noteVoice.ts` holds the same table on
+// the app side (it cannot import this file: `tools/` is dependency-free ESM, the app is a
+// Metro bundle), and `noteVoice.test.ts` cross-checks the two by reading each file's
+// manifest entry. The mirror is the risk, exactly as `types.ts`'s header says of the ids
+// and for the same reason, so it is asserted rather than trusted.
+//
+//   tap        → tap-1   mid pitch, the baseline hit every other voice is a deviation from
+//   flick      → tap-2   high and short with a bright transient — a swipe is quick and bright
+//   laneChange → tap-3   low-mid and quieter in the top end — a move, not an impact
+//   hold       → tap-4   low, long decay, almost no noise — the one voice that lingers
+//   break      → tap-5   the lowest and fattest — weight is what a break needs
+//
+// The three original specs are unchanged in every audio-relevant field, so `tap-1..3` keep
+// their committed bytes and their measured centroids; only their `meta` grew a `noteType`.
+// Verified by `assets:check` re-rendering and byte-comparing them.
 const TAP_VARIATIONS = [
   {
     variation: 1,
+    noteType: 'tap',
     lengthMs: 64,
     baseHz: 1320, // E6
     decayTau: 0.016,
@@ -274,6 +299,7 @@ const TAP_VARIATIONS = [
   },
   {
     variation: 2,
+    noteType: 'flick',
     lengthMs: 68,
     baseHz: 1760, // A6
     decayTau: 0.011,
@@ -286,6 +312,7 @@ const TAP_VARIATIONS = [
   },
   {
     variation: 3,
+    noteType: 'laneChange',
     lengthMs: 72,
     baseHz: 988, // B5
     decayTau: 0.023,
@@ -295,6 +322,41 @@ const TAP_VARIATIONS = [
     secondHarmonic: 0.12,
     pan: 0.35,
     character: 'low pitched click, longer decay, almost no noise',
+  },
+  {
+    variation: 4,
+    noteType: 'hold',
+    // The brightest voice in the set: a hold is the gesture that *lasts*, so its sound is
+    // the one that rings — highest pitch, longest decay, and the only voice whose transient
+    // is genuinely bright. It sits above `flick` rather than beside it because the set's
+    // pairwise centroid gate needs the gap, and because "rings high" is audible at 200 ms
+    // apart while "100 Hz higher" is not.
+    lengthMs: 96,
+    baseHz: 3520, // A7
+    decayTau: 0.03,
+    noiseMix: 0.6,
+    noiseTau: 0.0035,
+    noiseCutoffHz: 12000,
+    secondHarmonic: 0.3,
+    pan: -0.6,
+    character: 'highest pitched click, long ringing decay, bright noise transient',
+  },
+  {
+    variation: 5,
+    noteType: 'break',
+    // The lowest and fattest voice: mostly fundamental with a broad second harmonic for
+    // weight, and noise dark enough to read as grit rather than as a hiss. A break already
+    // has `break-charge` swelling underneath it, so this voice has to be *impact* —
+    // arriving after the charge, low, short — not another rise.
+    lengthMs: 88,
+    baseHz: 587, // D5
+    decayTau: 0.026,
+    noiseMix: 0.3,
+    noiseTau: 0.0035,
+    noiseCutoffHz: 1400,
+    secondHarmonic: 0.2,
+    pan: 0.6,
+    character: 'lowest pitched click, heavy decay, dark noise transient',
   },
 ];
 
@@ -336,15 +398,18 @@ function renderTap(spec, seed) {
       sfx: `tap-${spec.variation}`,
       group: 'tap',
       variation: spec.variation,
+      // The runtime's key, and the reason this voice exists. Read back by
+      // `lyra/src/audio/noteVoice.test.ts` and compared against the app's own table.
+      noteType: spec.noteType,
       character: spec.character,
       baseHz: spec.baseHz,
       decayTauMs: round(spec.decayTau * 1000, 2),
       noiseMix: spec.noiseMix,
       pan: spec.pan,
       panPolicy:
-        'file pan is this fixed per-variation offset; at runtime the game adds the lane pan ' +
-        'from lanes[] and clamps to [-1, 1]',
-      lanes: laneAssignment(),
+        'file pan is a fixed per-voice placement that helps the ear separate the five; it is not a ' +
+        'lane pan. Per-lane pan is still unimplemented in the runtime, and the lane->variation ' +
+        'rotation this file used to record is retired: the note type selects the voice now',
       seed: stream.seed,
       peakBeforeNormaliseDbfs: round(dbfs(peakBefore), 2),
     },
@@ -616,10 +681,26 @@ export function sfxSteps() {
 // here, next to the variations, rather than duplicated in the orchestrator.
 export const TAP_IDS = TAP_VARIATIONS.map(spec => `sfx/tap-${spec.variation}`);
 
+// The note type each voice belongs to, by `sfx/` step id — the generator's copy of the
+// runtime's `NOTE_VOICE_FOR`. `lyra/src/audio/noteVoice.test.ts` reads the manifest's
+// `meta.noteType` back and compares it against the app's table, so the two copies cannot
+// drift without a red test.
+export const TAP_NOTE_TYPES = Object.freeze(
+  TAP_VARIATIONS.map(spec => Object.freeze({ id: `sfx/tap-${spec.variation}`, noteType: spec.noteType })),
+);
+
+// Every note type the app knows, as this file spells them. A type in `types.ts#NOTE_TYPES`
+// with no voice here is a build-time failure in `noteVoice.test.ts`; a type with no entry
+// in `NOTE_VOICE_FOR` is a `typecheck` failure there.
+export const NOTE_TYPES_WITH_VOICES = Object.freeze(TAP_VARIATIONS.map(spec => spec.noteType));
+
 // Minimum pairwise spectral-centroid separation, as a fraction of the lower centroid.
-// Measured on the encoded files (recorded in `manifest.json`'s `centroidHz`): tap-1
-// 1705 Hz, tap-2 2867 Hz, tap-3 1169 Hz — the closest pair is 45.9% apart. The
-// threshold sits well below that so a codec-version shift in the centroid does not fail
-// the build, while two variations that converge on one timbre (the realistic failure)
-// still do.
+//
+// Measured on the five encoded files (recorded per file in `manifest.json`'s
+// `centroidHz`): tap-1 1705 Hz, tap-2 2867 Hz, tap-3 1169 Hz, tap-4 4564 Hz, tap-5
+// 823 Hz — the closest pair is 42.1% apart (tap-3 vs tap-5), and the full matrix is
+// printed by every build and every `--check`. The threshold stays at the value the
+// three-voice set shipped with so a codec-version shift in the centroid does not fail
+// the build, while two voices that converge on one timbre (the realistic failure, and
+// the one this change risks by adding two voices near an existing pitch) still do.
 export const MIN_TAP_CENTROID_SEPARATION = 0.25;

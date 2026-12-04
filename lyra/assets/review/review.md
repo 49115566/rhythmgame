@@ -9,17 +9,17 @@ Fill the `Verdict` column by hand, then run `--review-check` — see `lyra/docs/
 
 ## What this packet covers
 
-`every manifest output whose kind does not start with "review-"`. That is **46 assets** to judge, and the **14** review
+`every manifest output whose kind does not start with "review-"`. That is **48 assets** to judge, and the **14** review
 figures are the evidence for judging them, so they appear in their own section and carry no verdict:
 a verdict on a spectrogram would only restate the verdict on the song it shows.
 
 | | count | bytes |
 |---|---:|---:|
-| Assets under review | 46 | 9.10 MB |
+| Assets under review | 48 | 9.11 MB |
 | Evidence figures | 14 | 2.15 MB |
-| **Total** | 60 | 11.26 MB |
+| **Total** | 62 | 11.26 MB |
 
-The whole tree is `lyra/assets/` at 11.26 MB across 60 manifest outputs, against the
+The whole tree is `lyra/assets/` at 11.26 MB across 62 manifest outputs, against the
 15 MB budget. The phase-1 spike tone and these two documents are the only committed assets that
 are not pipeline outputs.
 
@@ -41,6 +41,8 @@ viewer respectively judge first.
 | `audio/sfx/tap-1.m4a` | sfx | 64.0 ms | 1965 | peak -3.1 dBFS · RMS -17.2 |  |
 | `audio/sfx/tap-2.m4a` | sfx | 68.0 ms | 2119 | peak -2.8 dBFS · RMS -19.1 |  |
 | `audio/sfx/tap-3.m4a` | sfx | 72.0 ms | 2247 | peak -3.1 dBFS · RMS -16.7 |  |
+| `audio/sfx/tap-4.m4a` | sfx | 96.0 ms | 2717 | peak -3.4 dBFS · RMS -19.1 |  |
+| `audio/sfx/tap-5.m4a` | sfx | 88.0 ms | 2334 | peak -3.0 dBFS · RMS -17.0 |  |
 | `audio/sfx/ui-tick.m4a` | sfx | 64.0 ms | 2111 | peak -3.0 dBFS · RMS -15.0 |  |
 | `audio/songs/bloom-theory.events.json` | song-events | schema 1 · 553 events | 124539 | — |  |
 | `audio/songs/bloom-theory.m4a` | song-audio | 51.20 s | 1094223 | -14.0 LUFS · TP -3.3 dBTP |  |
