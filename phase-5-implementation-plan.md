@@ -1,1011 +1,457 @@
-# Phase 5 — Charts: Implementation Plan
+# Phase 5 — Re-author the sixteen charts
 
-## What this phase delivers
+## What this phase is
 
-The approved description's phase 5 is three sentences:
+The approved description's phase 5 is one paragraph:
 
-> Hand-author all 16 charts against the generated audio, then get `npm run charts:check` fully
-> passing, with its report covering note counts, density, same-lane overlap and onset alignment. Play
-> every chart to confirm the difficulty curve — Easy clearable by a first-time tester, Expert demanding.
+> All 16 schedules rewritten to v3 (§7): header `lanes`, lane-id notes, `laneChange` arcs at the
+> tier's count and spacing, holds at half a bar to two bars, notes re-spaced freely inside the bands.
+> Then `npm run charts:expand` to regenerate every chart JSON. The retired slides' slots are
+> redistributed, not merely deleted.
+>
+> *Exit bar:* `charts:check` reports **16/16 passing**, with the per-tier lane-change count and
+> spacing table and the new fold report; `charts:expand:check` byte-identical. `budget.mjs` carries
+> `LANE_POLICY`, the split type-mix numbers, and the re-derived `maxConcurrent` measurement with its
+> provenance recorded in `chart-format.md` §5.1.
 
-Read as a checklist:
+Read as a checklist, five things have to become true:
 
-1. **Sixteen charts exist**, four songs × four difficulties, hand-authored as data — not derived from
-   a rule over the synth's event list. `project-description.md` §3.4 is explicit: "hand-authored as
-   data (JSON), not algorithmically dumped".
-2. **`npm run charts:check` exists and passes.** It does not exist today: `lyra/package.json` has
-   `charts:placeholder` and `charts:placeholder:check` and nothing else, and `tools/validate-charts/`
-   is absent.
-3. **Its report covers four named things** — note counts, density, same-lane overlap, onset alignment
-   — per chart, and the report is part of "done".
-4. **The difficulty curve is confirmed by play** on the phone: Easy clearable by a first-time tester,
-   Expert demanding.
+1. **Sixteen schedules authored in v3.** Every one of `tools/charts/schedules/<song>.<tier>.mjs`
+   exports `lanes` (the opening set) instead of `rows`, names notes by lane id instead of index,
+   carries `toLane` on each `laneChange`, and carries no `slide` and no `slideDir`.
+2. **The mechanic is in the data at the right dose.** Easy 1 arc, Normal 2, Hard 3, Expert 4, with
+   consecutive arcs at least 4 bars apart, each arc satisfying §4.3's three constraints. The opening
+   set is the four corners on every tier.
+3. **Holds are re-timed** to between half a bar and two bars, typically about one bar — which is the
+   change that makes §2.1's judgement tiers bite, and the reason §11's on-device checklist has a hold
+   fill to look at on a phone at all.
+4. **The retired slides' slots are redistributed.** The 46 `slide` notes across the twelve non-Easy
+   charts do not simply vanish: some become `laneChange` arcs (4 + 8 + 12 + 16 = 40 of the tier's
+   mandated counts come from somewhere), some become flicks or taps so the density bands and the
+   demanding-gesture ceiling both still hold, and the note count of each chart moves deliberately
+   rather than by accident.
+5. **The policy table and the validator report carry the phase's numbers.** `budget.mjs#ROW_POLICY`
+   becomes `LANE_POLICY`; the single `slideFlickShareMax` becomes a per-tier lane-change share band
+   plus a demanding-gesture ceiling; `maxConcurrent` is re-derived from the new charts and its
+   provenance is written into `lyra/docs/chart-format.md` §5.1; and `fold.mjs` measures at each lane
+   set a player can be stuck in rather than at each row count.
 
-No menus (phase 6), no Results/Rewards/economy (phase 7), no telemetry (phase 8), no particles,
-haptics or tuning pass (phase 9). In particular **`lyra/src/game/tuning.ts` is not edited here**: the
-judgement windows, hit radii, health deltas and travel formula are phase 9's. A chart that is merely
-hard to clear is a chart to re-author, not a constant to move.
-
-The phase ends with something the repository does not have today: **sixteen committed chart files
-that every check agrees with, a validator whose report is the evidence, and a play record showing the
-four tiers order themselves on every song.**
+Not in this phase: any further engine work (phase 3 settled the lane model, `lanes.ts` is complete and
+has `laneInvariantFindings` waiting for a caller), any further rendering (phase 4 landed the arc layer,
+the hold fill and the atlas column), the vocabulary sweep through `lyra/src`, `lyra/scripts`, `tools/`
+and the docs listed in §9 (phase 6 — this phase touches `budget.mjs`, `fold.mjs`, `validate-charts.ts`
+and `chart-format.md`, and leaves the rest of the renaming alone), and the written record plus the
+on-device checklist (phase 7). **`lyra/src/game/tuning.ts` is not edited here**: the judgement windows,
+hit radii and travel formula are settled, and a chart that is hard to clear is a chart to re-author.
 
 ## Repository state this plan is written against
 
-Verified in this worktree at `25e6f6e` ("Flip the flick note inward: art, sprite rotation, judgement
-rule"), working tree clean. **This is materially different from the state an earlier draft of this
-plan was written against** — four commits have landed since `3fda32e`, and three of them change the
-chart format. The differences are listed first because every milestone below depends on them.
+Verified in this worktree at `242ce91` ("Build milestone 5 of phase 4: The arc layer: the Bézier, its
+progress fill, the head marker"), working tree clean. Phases 1–4 are landed. The critical fact is that
+**the readers moved and the data did not**:
 
-### What changed since `3fda32e`, and why it matters here
+- `tools/charts/authoring.mjs` already writes **schema v3**. It reads `schedule.lanes`,
+  `schedule.header`, and `schedule.notes` with lane ids, `endBar`/`endBeat` on a hold *and* on a
+  `laneChange`, and `toLane` on a `laneChange`; it serialises the v3 key order (`lanes` where `rows`
+  was) with `LANE_ORDER`-normalised lanes (D7).
+- `lyra/src/game/chart.ts#parseChart` already reads v3 (`CHART_SCHEMA_VERSION = 3`), requires `lanes`
+  of 2–6 with at least one lane per side, rejects `rows`/`slideDir`/`slide`, and type-gates
+  `durationMs` and `toLane`.
+- All sixteen committed charts in `lyra/charts/` are **still v2** — `schemaVersion: 2`, a `rows`
+  timeline, integer lanes, and 46 `slide` notes between them.
 
-- **The layout is six lanes, not four.** `lyra/src/game/geometry.ts` has
-  `LaneId = 'upperLeft' | 'upperRight' | 'lowerLeft' | 'lowerRight' | 'left' | 'right'`,
-  `LaneIndex = 0|1|2|3|4|5`, and
-  `LANE_ORDER = ['upperLeft','upperRight','lowerLeft','lowerRight','left','right']`; the two edge
-  lanes are appended **after** the four corners so `lane: 0–3` keeps meaning the corners.
-  `CORNER_LANE_ORDER` names the first four. `project-description.md` §3.2 and §3.4's rule 2 were
-  updated to "six lanes" and "lanes are 0–5".
-- **The chart schema is v2 and carries a row timeline.** `lyra/src/game/chart.ts` has
-  `CHART_SCHEMA_VERSION = 2`; `ChartHeader` gained a **required** `rows: RowChange[]` (may be empty,
-  meaning "the default count always"); `HEADER_KEYS` includes `'rows'`; and a non-`break` note's valid
-  lane range is now `0 … rowCountAt(rows, note.timeMs) − 1` rather than a fixed `0–5`. A non-empty
-  timeline must open at `timeMs: 0`, be strictly increasing, and never repeat a count.
-- **A new module implements the row mechanic.** `lyra/src/game/rows.ts` (478 lines) exports
-  `ROW_COUNT_MIN = 2`, `ROW_COUNT_MAX = 6`, `ROW_COUNT_DEFAULT = 6`, `ROW_COUNTS`, `RowChange`,
-  `isRowCount`, `rowCountAt`, `activeLaneIndices`, `middleLaneOf`, `compressLane`, `effectiveLane`,
-  `RelaneableNote`, `notesForRowHistory`, `PendingRowChange`, `directionOfChange`,
-  `pendingRowChange`, `directionFor`, `classifyRowSwipe`, `RowSwipeDirection`,
-  `ROW_SWIPE_WINDOW_MS = 700`, `ROW_SWIPE_MIN_SPEED_PX_PER_S = 700`,
-  `ROW_SWIPE_MIN_DISTANCE_PX = 140`, `ROW_SWIPE_AXIS_RATIO = 2`. Its live set at `count` is a
-  **prefix** of `LANE_ORDER`, so a local lane index *is* the canonical `LaneIndex`.
-- **The flick is inward, and judgement matches.** `lyra/src/game/judgement.ts` line ~205:
-  `if (note.type === 'flick') return { x: -outward.x, y: -outward.y };` — a flick's motion axis is the
-  negation of `laneUnitOutward`. `slideDir: 'inward'` negates too; `'outward'` (the default) keeps the
-  lane's own direction. `lyra/docs/wireframe-mapping.md` records the deviation, and
-  `tools/artgen/atlas.mjs` draws the arrow at `−x`.
-- **`session.ts` and the game route already consume the row timeline.** `SessionInit` takes
-  `rowTimeline`; `GameplayState` carries `rowHistory` and `claimedRowChanges`; `start` seeds index 0 as
-  claimed and folds through `notesForRowHistory`. `lyra/app/game.tsx:500` already passes
-  `rowTimeline: song.chart.rows.map(change => ({ timeMs: change.timeMs + song.chart.offsetMs, count: change.count }))`.
-  **No work is needed to wire rows into the app** — only to author charts that use them.
-- **The placeholder chart was regenerated for six lanes and v2.** It is now 116 notes with
-  `rows` = `[{0,2},{8571,3},{22857,4},{24286,5},{25714,6},{45714,2}]`, uses all six lanes
-  (non-break: lane 0 → 31, 1 → 28, 2 → 27, 3 → 11, 4 → 7, 5 → 6), and its minimum same-lane gap fell
-  from 1428 ms to **357 ms** because early sections have only two or three lanes to spread over. A
-  guide landed alongside it: `game-flow-documentation.md` (the designer's own doc, including the row
-  compression quote that `wireframe-mapping.md` §"the row count moves" implements).
+So the tree is currently in a state where every gate that reads chart data is red **by design** (phase
+2's "leaves red" 4), and this phase is what turns it green. Measured, not assumed:
 
-### Code this phase builds on and changes
+- `npm run charts:expand:check` fails all sixteen with `the schedule has no lanes array`.
+- `charts:check` cannot be run at all in this worktree yet: `lyra/node_modules/` is absent, so
+  `tsx` cannot load `tsconfig.json` (which `extends expo/tsconfig.base`), and every `@/…` import fails. The
+  failure message names `npm install`; it is not a code bug. **The first build step is `npm install`
+  in `lyra/`.**
+- `node tools/validate-charts/supply.mjs --quiet` exits 0 today and prints the per-song supply; the
+  bands it checks are still reachable with the row policy in place.
+- `node tools/validate-charts/fold.mjs --self-test` exits 0 and reports a **named skip** for the
+  published fold table, because `lyra/charts/placeholder/` is gone.
 
-- `lyra/src/game/chart.ts` (546 lines) — format and load-time validator. Exports
-  `CHART_SCHEMA_VERSION = 1`→**`2`**, `ChartValidationError` (with `noteIndex`), `parseHeader`,
-  `parseNotes`, `parseChart(value, timing)`, `breakNotesOutsideSection(chart, timing)`, and the
-  `ChartTiming` type (`{lengthMs, breakSection}`). Per note it already enforces: strictly increasing
-  `timeMs` in file order (**no chords — one note per instant**), integer `lane` in
-  `0 … rowCountAt(rows, timeMs) − 1` except on `break` (any integer passes), `durationMs` on holds and
-  only holds (and positive), `slideDir` on slides and only slides, unknown-key rejection, header ids
-  from `SONG_IDS`/`DIFFICULTY_IDS`, a positive `level`/`bpm`, and a hold end inside the song. So **four
-  of §3.4's six rules are parse-time already**; this phase adds same-lane overlap, density/simultaneity
-  and break-section membership, plus onset alignment (which needs the events file).
-- `lyra/src/game/types.ts` — `Chart = ChartHeader & {notes: ChartNote[]}`; `ChartNote`
-  (`timeMs`, `lane`, `type`, `durationMs?`, `slideDir?`); `ChartHeader` (`schemaVersion`, `songId`,
-  `difficulty`, `level`, `levelSuffix?`, `bpm`, `offsetMs`, **`rows`**); `SlideDir =
-  'outward' | 'inward'`; `NoteInstance` carries both the authored `lane` and the folded `geometry`,
-  plus `target`.
-- `lyra/src/game/playable.ts` (159 lines) — `CHART_SOURCES`
-  (`Record<SongId, Partial<Record<DifficultyId, unknown>>>`, holding exactly one entry today:
-  `'neon-skyline': { expert: placeholderNeonSkylineExpert }`), the module-load `CHARTS` parse,
-  `chartFor`, `loadPlayableSong`, `MissingChartError`. **Every chart milestone edits `CHART_SOURCES`.**
-- `lyra/src/game/song.ts` — `resolveSong({meta, chart, travelMs, layout?, rowHistory?})`,
-  `chartTimingOf(meta)`, `LEAD_IN_MS = 1500`, `PlayableSong` with
-  `countdownWindow = {startMs: 0, endMs: max(0, firstNoteMs − 1500)}` and
-  `outroWindow = {startMs: lastEndMs, endMs: lengthMs}`. `rowHistory` defaults to the chart's own
-  timeline — "every change claimed", i.e. the un-compressed chart.
-- `lyra/src/game/countdown.ts` — `COUNTDOWN_WORDS = ['3','2','1','SONG']`, four steps inside the
-  window's **last** `LEAD_IN_MS`, and `countdownStepMs(window)` derived from the span so a short
-  lead-in cannot skip numerals.
-- `lyra/src/game/handoff.ts` — `SONG_LEVELS` (§3.3's medallion table, transcribed) and
-  `levelFor(songId, difficulty): string`. Its comment still reads "Phase 4 replaces this with the
-  chart's own header" — **stale: that swap is this phase's**, and milestone 8 does it.
-- `lyra/src/game/tuning.ts` (415 lines) — `JUDGEMENT_WINDOWS` (easy 70/125/160/215 … expert
-  35/75/110/160), `HIT_RADIUS_DESIGN_PX = 80`, `BREAK_RADIUS_DESIGN_PX = 170`, `HEALTH_DELTA`
-  (miss −8, bad −4, good +0.5, great +1, perfect +1.5; bar 0–100 — **thirteen consecutive misses from
-  full is death**), `NOTE_SPEED_DEFAULT = 11`, `travelMsFor(11) = 1454.5`, `MISS_GRACE_MS = 40`,
-  `FLICK_MIN_SPEED_PX_PER_S = 900`, `SLIDE_MIN_SPEED_PX_PER_S = 250`, `SLIDE_MIN_DURATION_MS = 60`.
-- `lyra/src/game/geometry.ts` (892 lines) — `LANE_ORDER`, `CORNER_LANE_ORDER`, `gameplayLayout(canvasWidth)`,
-  `REFERENCE_LAYOUT`, `LANES`, `PLAYFIELD_CENTRE`, `laneUnitOutward(lane)`, `hitTargetCentre(lane)`,
-  `targetRingRadius(type)` (= the touch radius since phase 4), `notePositionAt(lane, progress)`.
-  **All six lanes have `from`, `anchor`, `to` and a defined outward unit**, so every note type is
-  authorable on every lane — §3.4's "Flicks and Slides only on lanes the geometry supports" is a claim
-  to *verify* in `geometry.test.ts` (Node-runnable), not a restriction to invent.
-- `lyra/src/game/rows.ts` — see above. `ROW_SWIPE_WINDOW_MS = 700` sets how far ahead a change may be
-  claimed, which is the number a **row timeline's spacing** must respect.
-- `lyra/src/assets/types.ts` — `SONG_IDS`, `DIFFICULTY_IDS`, `NOTE_TYPES`
-  (`tap, flick, slide, hold, break`), `SECTION_NAMES`, `SongMeta`, `SongEvents`, `SongEvent`
-  (`index`, `voice`, `sample`, `bar`, `beatInBar`, `section`, `durationSamples`, `gain`, `pan`, and per
-  voice `frequency`).
-- `lyra/charts/placeholder/` — one generated chart plus a `README.md` that is a standing instruction:
-  *"When phase 4 lands the real Neon Skyline Expert chart … delete this directory — the placeholder
-  should not outlive the phase that made it"*, and *"Its `charts:check` must skip `placeholder/`"*.
-- **Tests that read the placeholder by path and assert its exact numbers** — these break the moment it
-  is deleted, so deletion and repointing are one milestone: `lyra/src/game/chart.test.ts` (line 74
-  reads it; asserts 116 notes and the 50/10/30/20/6 distribution, break at `37143` ms, six lanes used,
-  every lane carrying ≥1 note) and `lyra/src/game/session.test.ts` (line 857 in the flawless-run test,
-  line 960 in the card-adds-up test which asserts `noteCount === 116`). `lyra/src/game/countdown.test.ts`
-  does not read the file but names it in comments and hard-codes `[0, 8571 − 1500]`.
-- `lyra/app/select.tsx` (341 lines) — the stand-in Song Select. Uses `chartFor` for availability and
-  `levelFor` for the medallion, and renders a "chart not in this phase yet" card for unavailable pairs.
-  Its own header says "**Phase 5 replaces this file**", and its footer says "phase 5 replaces this
-  screen" — but the **carousel is phase 6's**; what phase 5 owes it is *all sixteen pairs available*
-  and *the level from the chart*.
-- `lyra/app/pause.tsx:116` renders `levelFor(session.songId, session.difficulty)`.
-- `lyra/app/game.tsx` — `DEFAULT_SONG_ID`/`DEFAULT_DIFFICULTY` (lines 160–161) and a comment calling
-  them "the pair this build has a chart for"; it already passes `rowTimeline` (line 500).
-- `lyra/package.json` — scripts `typecheck`, `test` (`tsx --test "src/**/*.test.ts"`), `deps:check`,
-  `doc:check`, `palette:check`, `spike:tone`, `assets:build`, `assets:check`, `assets:clean`,
-  `charts:placeholder`, `charts:placeholder:check`, `bundle:check`. `tsx` is a devDependency.
-- `tools/lib/assert.mjs` — `assert(cond, path, reason)`, `assertEqual`, `assertRange`, `assertOneOf`,
-  `assertClose`, `describe`, `AssetAssertionError`. The pipeline's error idiom.
-- `tools/lib/spectral.mjs` — `makeFft`, `spectralFlux`, `detectOnsets`, `strongestOnsets`,
-  `onsetDensity`, and the pinned detector constants (`ONSET_WINDOW = 1024`, `ONSET_HOP = 64`,
-  `ONSET_LOCAL_MS = 50`, `ONSET_MIN_HZ = 1000`, `ONSET_THRESHOLD_FACTOR = 1.5`).
-  `tools/lib/ffmpeg.mjs` — `decodeToF32`, `probeJson`. Both `ffmpeg` and `ffprobe` are present.
-- `tools/synth/song-checks.mjs` — **the precedent for the onset gate**: `assertOnsetAlignment` requires
-  the 64 strongest detected onsets to each sit within ±5 ms of a declared event (a precision gate),
-  and holds recall to `MIN_TRANSIENT_RECALL = 0.75` rather than 1, because a dense arrangement
-  legitimately produces overlapping transients. `asset-pipeline.md` §6.5 records the result.
-- The self-test idiom this phase follows: `lyra/scripts/check-palette-sync.mjs` (`--self-test` perturbs
-  a copy through each failure mode to prove the checker *can* fail) and
-  `lyra/scripts/check-tuning-doc.mjs` (same).
-- The byte-compare idiom: `tools/charts/placeholder.mjs --check` re-derives the file and compares it
-  byte for byte, printing the first differing line.
+### What the committed charts measure today
 
-### What does not exist
+Counted from the sixteen JSON files, so the redistribution targets below start from facts:
 
-- **`.agent/checks.json`** — so the project declares **no check tiers** and every milestone below is
-  `**Tier:** none`. See Verification.
-- `tools/validate-charts/`, `npm run charts:check`, `tools/charts/authoring.mjs`,
-  `tools/charts/schedules/`, and `lyra/docs/chart-format.md` (`project-description.md` §5.2 names the
-  last as a doc this run writes).
-- `lyra/node_modules/` — so nothing typechecks, tests or bundles until `npm install` runs once.
-  `npm install --dry-run` completed here in 549 ms resolving 52 funding entries, so the registry is
-  reachable.
-
-### The inherited red check, and why it is not this phase's
-
-`npm run doc:check` **exits 1** at `25e6f6e`:
-
-```
-check-tuning-doc: docs/gameplay-tuning.md is INCOMPLETE (1 finding(s)).
-  - 9: the rung is "not chosen" — that is no longer an acceptable answer; name rung (a), (b) or (c)
-```
-
-That is phase 4's owed device session — a *clock* decision, recorded as intended in phase 4's plan and
-in `gameplay-tuning.md`'s own status ("the correct state and not a defect to paper over"). This phase
-must not "fix" it, must not edit that document, and must not report it as a regression it caused.
-`npm run palette:check` exits 0 and `node ../tools/charts/placeholder.mjs --check` exits 0, so the rest
-of the headless gate is green. Note that `check-tuning-doc.mjs` reads exactly one path
-(`docs/gameplay-tuning.md`), so a **new** doc (`docs/chart-format.md`) cannot disturb it.
-
-### The measurements this plan is written from
-
-Taken from the committed `meta.json`/`events.json` in this worktree.
-
-| Song | BPM | Bars | `lengthMs` | Sections (bars) | BREAK window ms | Events | `samplesPerBeat` |
+| chart | notes | notes/s | slide | flick | hold | hold ms | rows |
 |---|---|---|---|---|---|---|---|
-| Neon Skyline | 168 | 36 | 51428.571 | INTRO 6 / A 10 / B 10 / BREAK 6 / OUTRO 4 | 37142.857–45714.286 | 941 | 15750 (integer) |
-| Bloom Theory | 150 | 32 | 51200 | INTRO 4 / A 8 / B 8 / BREAK 6 / OUTRO 6 | 32000–41600 | 553 | 17640 (integer) |
-| Overclock | 174 | 36 | 49655.17 | INTRO 4 / A 10 / B 10 / BREAK 6 / OUTRO 6 | 33103.447–41379.32 | 964 | **15206.8966 (not integer)** |
-| Pixel Heart | 140 | 28 | 48000 | INTRO 4 / A 8 / B 8 / BREAK 4 / OUTRO 4 | 34285.714–41142.857 | 819 | 18900 (integer) |
+| bloom-theory easy | 75 | 1.70 | 0 | 0 | 4 | 800 | 4 |
+| bloom-theory normal | 127 | 2.89 | 2 | 2 | 4 | 400 | 4 |
+| bloom-theory hard | 153 | 3.48 | 3 | 3 | 4 | 400 | 4→5→6 |
+| bloom-theory expert | 196 | 4.45 | 4 | 10 | 4 | 200 | 6 |
+| neon-skyline easy | 91 | 2.16 | 0 | 0 | 4 | 714–715 | 4 |
+| neon-skyline normal | 131 | 3.11 | 2 | 2 | 4 | 357 | 4 |
+| neon-skyline hard | 179 | 4.21 | 4 | 4 | 4 | 357 | 4→5→6 |
+| neon-skyline expert | 199 | 4.68 | 8 | 20 | 4 | 357 | 6 |
+| overclock easy | 92 | 2.15 | 0 | 0 | 4 | 689–690 | 4 |
+| overclock normal | 135 | 3.09 | 2 | 2 | 4 | 345 | 4 |
+| overclock hard | 187 | 4.25 | 4 | 4 | 4 | 345 | 4→5→6 |
+| overclock expert | 207 | 4.71 | 6 | 20 | 3 | 345 | 6 |
+| pixel-heart easy | 75 | 1.86 | 0 | 0 | 4 | 857–858 | 4 |
+| pixel-heart normal | 107 | 2.66 | 2 | 2 | 4 | 429 | 4 |
+| pixel-heart hard | 145 | 3.60 | 3 | 3 | 4 | 429 | 4→5→6 |
+| pixel-heart expert | 193 | 4.79 | 6 | 16 | 4 | 214 | 6 |
 
-**The note supply — the number that sets every difficulty budget.** Counting *distinct attack
-instants* in each song's play window (the first bar of section A through the end of the song),
-excluding `fx` (reverse-cymbal and impact swells, not attacks):
+Three facts from that table drive the whole phase:
 
-| Song | Distinct attack instants | Play-window span | Ceiling if every instant carries a note |
-|---|---|---|---|
-| Neon Skyline | 321 | 42.9 s | **7.49 notes/s** |
-| Bloom Theory | 217 | 44.8 s | **4.84 notes/s** |
-| Overclock | 433 | 44.1 s | **9.81 notes/s** |
-| Pixel Heart | 316 | 41.1 s | **7.68 notes/s** |
+- **Every hold is one beat.** 200–858 ms is `60_000 / bpm` on each song. There is no hold longer than
+  one bar anywhere, and no chart has two holds overlapping: `maxConcurrent` reads **1 on all sixteen**.
+- **Easy has no demanding gesture at all**, which is correct, and is why Easy's mandated one arc is the
+  first thing that tier asks of the mechanic.
+- **The four Hard charts are the only ones that move a lane**, and only upward (4 → 5 → 6). In v3 there
+  is no row timeline at all, so the Hard charts' two changes each must become authored arcs or the tier's
+  count and the retirement of `rows` disagree.
 
-Two consequences the whole plan is shaped by:
+### Measured constraints the authoring has to respect
 
-- **Because `parseChart` forbids two notes at one instant, a chart can never be denser than its song's
-  distinct attack instants.** Bloom Theory binds at 4.84 notes/s, so a single Expert band all four
-  songs satisfy must top out near that, and Bloom's Expert is level **13+** (not 16) — sitting at the
-  bottom of the band is therefore correct rather than a compromise.
-- **Each song's BREAK section bounds its break count.** Distinct attack instants inside the section:
+Run against the committed `events.json` / `meta.json`, because a schedule can only name positions the
+synth wrote:
 
-  | Song | BREAK instants | BREAK bars |
-  |---|---|---|
-  | Neon Skyline | 49 | 6 |
-  | Bloom Theory | 20 | 6 |
-  | Overclock | 36 | 6 |
-  | Pixel Heart | **11** | 4 |
+| song | bpm | bar ms | half-bar source (beat 2 in a bar) | one-bar target exists | two-bar target exists | two bars from a beat-2 head |
+|---|---|---|---|---|---|---|
+| neon-skyline | 168 | 1428.6 | 36 bars | 35 | 34 | 34 |
+| bloom-theory | 150 | 1600.0 | 28 | 31 | 30 | 24 |
+| overclock | 174 | 1379.3 | 33 | 35 | 34 | 31 |
+| pixel-heart | 140 | 1714.3 | 25 | 27 | 26 | 21 |
 
-  So a flat "N breaks per chart" budget would be unsatisfiable on Pixel Heart; break budgets are
-  ranges checked against the section's own supply.
+So: a half-bar hold needs a head on beat 2 with its end on the next bar's beat 0, and beat 2 exists in
+every chartable bar of three songs but only 25 of Bloom Theory's 28. A two-bar hold needs its head's
+bar and the bar two later to both carry the end position, which is available 21–34 times per song
+depending on the shape. **A hold is only authorable where the end position resolves to a real event** —
+`authoring.mjs` asserts exactly that, and a bar whose beats do not include the named end is a refusal
+that lists the beats the bar does have.
 
-Per-section attack supply, for authoring reference (distinct instants / seconds):
+### What a naive re-timing would break
 
-| Song | INTRO | A | B | BREAK | OUTRO |
-|---|---|---|---|---|---|
-| Neon Skyline | 46 / 8.6 s | 110 / 14.3 s | 119 / 14.3 s | 49 / 8.6 s | 43 / 5.7 s |
-| Bloom Theory | 31 / 6.4 s | 72 / 12.8 s | 80 / 12.8 s | **20 / 9.6 s** | 45 / 9.6 s |
-| Overclock | 32 / 5.5 s | 159 / 13.8 s | 161 / 13.8 s | 36 / 8.3 s | 77 / 8.3 s |
-| Pixel Heart | 31 / 6.9 s | 128 / 13.7 s | 127 / 13.7 s | **11 / 6.9 s** | 50 / 6.9 s |
+Replacing every hold with a one-bar hold, without moving anything else, was simulated against the
+committed charts: it leaves **3–4 same-lane gap violations per chart** on twelve of the sixteen (the
+four Expert charts survive because their holds are short and isolated; Pixel Heart Expert still breaks
+with 3). That is the trap this phase must not fall into. A hold occupies its lane until
+`timeMs + durationMs` and §4.3's gap is measured from that end, so a hold lengthened in place eats the
+note behind it in its own lane. **Lengthening a hold is a re-spacing of its lane, not a field edit.**
 
-**Every bar of all four songs has a `beatInBar: 0` event** (verified: 36/36, 32/32, 36/36, 28/28), so
-a bar downbeat is always a legitimate authoring anchor.
+## Decisions this plan takes
 
-**One defect in Overclock's event labels, which the authoring tool must route around.**
-`overclock.events.json` has **20 events whose `beatInBar` is 4 or 6** — outside a 4-beat bar. All 20
-sit in INTRO (8) or BREAK (12), and every one of their samples *also* appears under a correct
-`(bar, beatInBar)` label (20 of 20). Examples: sample `60828` is labelled both `(0, 4)` and `(1, 0)`.
-So an index keyed on `(bar, beatInBar)` has **no collisions** (0 labels map to more than one sample),
-but it *does* contain 20 aliases. The expander must therefore **ignore any event with
-`beatInBar >= beatsPerBar`** and index only canonical labels; a schedule entry at `(0, 4)` must fail
-with a message naming the bar, rather than silently resolving to the alias. Milestone 1 measures this
-and milestone 3 encodes the rule.
+These are choices the description leaves open, or that the description states in one sentence and the
+data makes concrete. Each is recorded here because a Build turn should not have to re-derive it.
 
-## The technical decisions this plan makes
-
-### 1. A chart is authored on the bar/beat grid, and the grid resolves to an *event*, not to arithmetic
-
-`asset-pipeline.md` §6 establishes that Overclock's `samplesPerBeat` is **15206.8966**, not an integer,
-and that the synth places beat *n* at `round(n × samplesPerBeat)`. Any authoring tool that computes a
-note time as `bar × samplesPerBar + beat × samplesPerBeat` in floating point **drifts from the synth by
-the end of the song**, and the drift is invisible until a note lands 30 ms off its own drum hit.
-
-So the authoring resolution is: **a schedule entry names a `(bar, beatInBar)` position, and the
-expander finds the event at that position in the song's own `events.json`.** The note's `timeMs` is
-then `round(sample / 44.1)` for a sample the synth itself wrote — exact by construction, on the
-non-integer tempo too. This is the same rule the placeholder generator uses (`timeMsOf = sample =>
-Math.round(sample / 44.1)`) and the same rule §3.4 and `asset-pipeline.md` §6.5 state.
-
-Three consequences, all of them deliberate:
-
-- If no event sits at the named position, the expander **fails and names the position**. A chart cannot
-  silently land between two transients.
-- Events with `beatInBar >= beatsPerBar` are **excluded from the index** (see the Overclock defect
-  above), so the grid is exactly the song's own 4-beat grid and an out-of-bar position is refused
-  rather than resolved to an alias.
-- Row-change instants resolve the same way. All four songs have a `beatInBar: 0` event in every bar,
-  so a change can always be anchored to a downbeat.
-
-### 2. The authoring source is a hand-written schedule; the expander is a formatter and may not decide anything
-
-Sixteen charts at roughly 90–230 notes is about 2,500 notes. As raw JSON that is ~16,000 lines no
-person can review. As one schedule line per note it is ~2,500 lines — diffable, editable, and what
-"hand-authored" has to mean in practice.
-
-The split follows the repository's own `tools/synth` → `lyra/assets/audio` pattern:
-
-- **`tools/charts/schedules/<song>.<difficulty>.mjs`** — the authored data: a header (`songId`,
-  `difficulty`, `level`, `levelSuffix?`), a `rows` timeline authored as `{bar, beatInBar, count}`
-  entries, and one entry per note naming `{bar, beatInBar, lane, type}`, plus `endBar`/`endBeat` for a
-  hold and `slideDir` for a slide.
-- **`tools/charts/authoring.mjs`** — the expander. It resolves positions to events (decision 1),
-  serialises in the format's key order, and writes `lyra/charts/<song>/<song>.<difficulty>.json`.
-  `--check` re-derives and byte-compares, exactly as `tools/charts/placeholder.mjs --check` does.
-- **`lyra/charts/<song>/<song>.<difficulty>.json`** — the committed deliverable, the file `parseChart`
-  reads and Metro inlines.
-
-**The expander's hard contract, which is what keeps this from being the placeholder generator with
-extra steps:** it may not choose a lane, choose a note type, drop a note, thin a chart to a density, or
-apply any rule over the event list. Its only transformations are (a) position → event → `timeMs`,
-(b) hold end position → `durationMs`, (c) `rows` position → event → `timeMs`, (d) serialise. Every
-decision about *which* beats carry notes and *what* they are is in the schedule, written by hand. That
-is reviewable in one ~150-line file, and it is the property a reviewer should check first. If the build
-turn finds the expander acquiring decision logic, the correct response is to delete it and hand-write
-the JSON.
-
-### 3. `charts:check` lives in `lyra/scripts/` under `tsx`; `tools/validate-charts/` holds the audio-free parts
-
-`project-description.md` §5.2 names `tools/validate-charts/` as "the chart validator against generated
-audio", and `tools/` is dependency-free ESM run by `node`. But the single most valuable thing the
-validator can do is **reuse `parseChart`** rather than grow a second spelling of the format — and
-`chart.ts` imports `SONG_IDS`/`DIFFICULTY_IDS`/`NOTE_TYPES` as *values* from `@/assets/types` and
-`rowCountAt` from `@/game/rows`, an alias Node cannot resolve.
-
-The split is by reachability, which is the idiom `song.ts`/`playable.ts` already establish here:
-
-- **`lyra/scripts/validate-charts.ts`** — the CLI and the whole-chart rules. Runs under `tsx` (already
-  a devDependency, already how `npm test` runs), so `@/game/chart` and `@/game/song` resolve and
-  `parseChart` is reused. `npm run charts:check` is `tsx scripts/validate-charts.ts`. Flags:
-  `--partial` (tolerate not-yet-authored charts, for milestones 2–7), `--chart <song>.<difficulty>`,
-  `--audio` (add the decoded-audio cross-check), `--self-test` (prove each rule refuses a bad chart).
-- **`tools/validate-charts/`** — the parts that must not depend on the app's module graph:
-  `budget.mjs` (per-difficulty budgets, raising through `tools/lib/assert.mjs`), `supply.mjs` (the
-  supply measurement), `align.mjs` (onset alignment against `events.json`, and for `--audio`,
-  `tools/lib/spectral.mjs` + `tools/lib/ffmpeg.mjs`), `fold.mjs` (the missed-row-change cost report).
-
-The one risk is that `tsx` may not apply `tsconfig.json`'s `paths` to a file under `scripts/` — it does
-for `src/**/*.test.ts` today, but that is not the same location. **Milestone 2 proves this first**, and
-the documented fallback is `tsx --tsconfig tsconfig.json scripts/validate-charts.ts`. If neither works,
-the last resort is the thing this decision exists to avoid (a `.mjs` re-implementation of the format
-rules), and that would be a question for the person rather than a silent choice.
-
-### 4. Onset alignment is checked against `events.json`, with an optional decoded-audio cross-check
-
-§3.4 rule 3 says "each tap/hold onset falls within a tolerance window of a real transient in the
-generated audio". The repository already has a machine-proven chain from audio to `events.json`:
-`asset-pipeline.md` §6.5 records phase 2's onset gate — the 64 strongest detected transients within
-±5 ms of a declared event, on all four songs — via `tools/synth/song-checks.mjs#assertOnsetAlignment`.
-Re-decoding four songs on every `charts:check` run would add ffmpeg, detector thresholds and a
-non-deterministic recall figure to a gate that should be exact and fast.
-
-So the default gate is:
-
-- **Hard rule:** every note's `timeMs` equals `round(sample / 44.1)` for at least one event in the
-  song's `events.json`. (The expander guarantees this by construction; the rule catches a hand edit.)
-- **Hard rule:** for `tap` and `hold` — the two types §3.4 names — that event's `voice` is an *attack*
-  voice (`kick`, `snare`, `hat`, `bass`, `lead`, `voxChop`, `chordPad`), never `fx`. An `fx` event is a
-  reverse-cymbal swell or an impact tail; a note on one is a note on nothing.
-- **Report only:** per chart, the share of notes landing on a *strong* transient (`kick`, `snare`,
-  `lead`, `voxChop`) versus a weak one (`hat`, `bass`, `chordPad`), and the minimum distance from any
-  note to a strong transient. A chart entirely on hats plays as if the music had no accents, and this
-  number is how a reviewer sees that.
-- **`--audio`: decode each `.m4a`, run `detectOnsets`, and gate two robust figures** — the **median**
-  nearest-onset distance across the chart's notes is ≤ 10 ms, and at least **80 %** of notes have a
-  detected onset within ±10 ms — reporting the exact rate per chart. Not 100 %, because the detector's
-  own recall floor is `MIN_TRANSIENT_RECALL = 0.75` by design (`asset-pipeline.md` §6.5: "a continuous
-  16th-note arpeggio at 174 BPM has 86 ms between notes and the detector legitimately merges some"),
-  and a gate demanding 100 % would be measuring the detector rather than the charts. The median is the
-  gate that survives a low-recall song: a chart genuinely off the grid moves the median, a merged
-  arpeggio does not.
-
-### 5. The difficulty budget is a band per tier, expressed in six numbers, and monotone within a song
-
-A single number cannot express "Easy is easy and Expert is demanding" across four songs of different
-tempos and supplies. The budgets are therefore bands, and the tier *ordering within each song* is
-itself asserted — which is the machine-checkable half of "confirm the difficulty curve".
-
-**Starting values, for milestone 1 to confirm or revise against the supply table:**
-
-| Budget | easy | normal | hard | expert |
-|---|---|---|---|---|
-| notes/s over the chart's own span | 1.5–2.6 | 2.6–3.6 | 3.4–4.4 | 4.2–5.0 |
-| peak notes in any 2 s window | ≤ 7 | ≤ 10 | ≤ 14 | ≤ 18 |
-| minimum same-lane gap, ms (start-to-start **and** after a hold's end) | ≥ 380 | ≥ 300 | ≥ 240 | ≥ 180 |
-| max concurrent notes (overlapping `[timeMs, endMs]` intervals) | 2 | 2 | 3 | 3 |
-| hold share of notes | ≤ 0.15 | ≤ 0.20 | ≤ 0.25 | ≤ 0.25 |
-| tap share floor | ≥ 0.65 | ≥ 0.55 | ≥ 0.45 | ≥ 0.35 |
-| slide + flick share ceiling | ≤ 0.15 | ≤ 0.25 | ≤ 0.35 | ≤ 0.45 |
-| break notes per chart | 2–3 | 2–4 | 3–5 | 3–6 |
-
-Derivation, so milestone 1 is checking a number rather than inventing one:
-
-- **The Expert ceiling of 5.0 sits under Bloom Theory's 4.84 supply** only if Bloom's own chart lands
-  near 4.5 (≈ 200 notes over 44.8 s). The band is a range and the validator asserts *membership*, not
-  a target, so Bloom's Expert sitting at the bottom is correct and is level 13+ rather than 16. If
-  milestone 1's `supply.mjs` finds that even 4.2 is unreachable on Bloom, the band's floors move and
-  the script says so rather than letting the table describe a chart that cannot exist.
-- **Easy's 1.5–2.6 band gives, at six lanes, ≈ 65–112 notes over a 42.9 s chart.** Against the
-  placeholder's 116 notes at 3.25 notes/s for a *level 15* chart, that is a visible, real drop.
-- **The same-lane floors are comfortably above what the lanes require, so density is bounded by
-  supply rather than by lane count.** With six lanes at 5 notes/s a given lane recurs every
-  `6 / 5 = 1.2 s`, far above Expert's 180 ms floor; even a four-lane Easy chart at 2.6 notes/s recurs
-  every 1.5 s against its 380 ms floor. The floors therefore cannot be what forces a chart to be
-  sparse — only the song's supply can — which is the property that makes a failed density rule a
-  genuine authoring error rather than an arithmetic accident.
-- **Expert's 180 ms floor against a 160 ms Bad window** means two same-lane notes can still have
-  overlapping windows (handled nearest-first by `judgement.ts`) but never a gap a finger cannot
-  separate. Easy's 380 ms is comfortably outside every window, including its own 215 ms.
-- **Monotone assertions, per song:** `notesPerSecond(easy) < notesPerSecond(normal) < … <
-  notesPerSecond(expert)` and `minSameLaneGap(easy) > … > minSameLaneGap(expert)`. This is the
-  strongest claim a machine can make about a difficulty curve, and it is worth failing a build over.
-
-### 6. Each tier pins a row count, and only the top two tiers may move it
-
-The row mechanic is real and already wired (`session.ts`, `game.tsx:500`), but it is also a *second*
-difficulty axis and a *compression* risk: `rows.ts#compressLane` folds notes the player cannot reach
-onto the middle live lane, and the placeholder's own README records what that costs — at two rows its
-worst same-lane gap is **−1053 ms**, with 8 notes landing inside a ringing hold. A chart that asks for
-a swipe the player misses is a chart that gets harder, not easier, and an Easy chart must not do that.
-
-So the policy is fixed here rather than left to each author:
-
-- **Easy** ships a **constant** row timeline — one change at `timeMs: 0`, never a second one. A
-  constant entry is still a timeline (required by v2, `chart.ts` accepts a single change at 0), and
-  starting the run *in* that count is free: `start` seeds the opening count as claimed, so no swipe is
-  ever demanded. **Recommended count: 4** — the four corner lanes, which are the wireframe's own four,
-  the only symmetric four, and two fewer targets than the full field.
-- **Normal** ships a constant timeline too (recommended 4 or 5), so the tier a tester reaches second
-  still asks nothing of the row mechanic.
-- **Hard and Expert may carry a hand-authored timeline**, stepping **one row at a time**, with
-  consecutive changes at least `ROW_SWIPE_WINDOW_MS` (700 ms) apart and, in practice, one per bar or
-  slower. A decrease may be a single change at a section boundary, following the placeholder's own
-  reading that the design doc describes compression on a missed *up* slide and says nothing about a
-  down one.
-- The validator **reports the fold cost** for every chart with a moving timeline (`fold.mjs`, the same
-  measurement the placeholder prints), so "what a missed change costs" is in the phase's evidence and
-  not discovered on the phone.
-
-This is a design decision worth the person's explicit agreement, because it is the one place this plan
-chooses content policy rather than arithmetic. It is open question 3.
-
-### 7. Charts begin in section A, and the first note is at least 3000 ms in
-
-`resolveSong` derives `countdownWindow.endMs = max(0, firstNoteMs − LEAD_IN_MS)` and `countdown.ts`
-draws its four steps over the window's last 1500 ms. A first note before 3000 ms truncates or loses the
-countdown. Charts therefore open in section A — Neon Skyline at 8571 ms, Bloom Theory at 6400,
-Overclock at 5517, Pixel Heart at 6857 — which is also the right musical decision: the intros exist so
-the song has somewhere to go.
-
-The validator asserts `firstNoteMs >= 3000` as a hard rule, so a chart that reaches back into the intro
-fails with a nameable reason instead of producing a gameplay screen whose countdown never appears.
-
-### 8. `offsetMs` ships as 0 on all sixteen charts
-
-`ChartHeader.offsetMs` is a per-chart author's nudge, and there is nothing to nudge it against yet: the
-Offset *setting* is phase 6's, `tuning.ts` holds no offset constant, and `docs/gameplay-tuning.md` §7.7
-records exactly one tap sample (−17.48 ms) with the note that "one tap sample is not a measurement".
-The validator asserts `offsetMs === 0` with a message naming phase 6, so a stray nudge cannot ship as an
-invisible per-chart timing bias.
-
-## Scope guard
-
-**In scope:** the sixteen chart files, the authoring schedules and expander, `npm run charts:check` with
-its rules and its report, the per-difficulty budgets, `lyra/docs/chart-format.md`, retiring the
-placeholder chart and the one-chart world it left in `playable.ts`/`select.tsx`/`pause.tsx`, and the
-play session that records the difficulty curve.
-
-**Out of scope, each for a reason:**
-
-- **Chords** (two notes at one instant). `chart.ts` forbids them deliberately ("two notes at the same
-  instant is unplayable … one judgement per note"), and relaxing it would need `judgement.ts` to claim
-  two notes from one touch and `session.ts`'s counting invariant restated. That is a gameplay change,
-  not a chart-authoring one. Risk 1.
-- **`tuning.ts`.** No judgement window, radius, health delta or travel value moves here.
-- **`rows.ts`, `judgement.ts`, `geometry.ts`, `session.ts`.** The six-lane layout, the row fold and the
-  inward flick are built and tested. This phase authors *data* against them; if a chart needs a
-  mechanic they do not have, that is a question, not an edit.
-- **The Song Select carousel, the pause menu's look, Results, Rewards.** Phases 6 and 7. This phase
-  makes every pair *available* and puts the level in the chart header.
-- **`docs/gameplay-tuning.md` and the red `doc:check`.** Phase 4's owed session, and phase 9's document.
-- **Particles, hit effects, haptics, beat-synced lane glow.** Phases 8/9.
+1. **`maxConcurrent` will move, and the description expects it to.** §8 says the measurement is
+   "re-derived from the new charts and recorded … as a correction if it moves". With one-bar to two-bar
+   holds on four songs, two holds in different lanes *can* now overlap, and `maxConcurrent` becomes the
+   honest count of simultaneously ringing holds rather than a constant 1. The re-derivation is therefore
+   a real measurement with a real expectation of change — milestone 4 records whatever it says, and
+   `chart-format.md` §5.1 states the new number beside the band, as a correction if it moved and as a
+   confirmation if it did not.
+2. **The hold-fill test's two-bar bound becomes reachable, and that test does not change.** 
+   `playfield.test.ts` asserts the fill at `HOLD_MIN_SUSTAIN_MS` through two bars of the fastest song
+   (`TWO_BARS_MS = 2 × 4 × 60_000 / 168 ≈ 2857 ms`), and its comment says no committed chart reaches two
+   bars, which the re-authoring makes false. The test's *assertion* is a bound and stays; its comment
+   is a claim about the data and milestone 5 updates it. Nothing else in that file moves.
+3. **Two committed-chart tests come back, and they are milestone 5's to write.** 
+   `chart.test.ts` has an **empty** `describe('the committed chart — restored in phase 5')` block whose
+   comment names exactly what belongs there: the Neon Skyline Expert file parses against its own song's
+   timing, its header agrees with the meta, its notes are strictly monotone integers, it exercises all
+   five note types with known counts, every break is inside the break section, and no two same-lane
+   notes overlap counting a hold's end as occupancy — plus the alignment suite (every time is some
+   event's `round(sample / 44.1)`, ids are the closed asset ids). This phase fills that block in.
+   `session.test.ts`'s two real-chart runs are the same debt: one plays the Expert chart note for note
+   and asserts it clears, the other plays it with no input and asserts the failure accounting stops
+   early. Both are red today for the documented v2 reason and both come back here.
+4. **The arc count is per tier, and it is a floor *and* a ceiling.** `LANE_POLICY` states Easy 1 /
+   Normal 2 / Hard 3 / Expert 4. §7's "the retired slides' slots are redistributed, not merely deleted"
+   is satisfiable at those counts because the four tiers total 40 arcs against 46 retired slides; the
+   excess six are absorbed as flicks or taps, which is precisely what "the split type-mix numbers"
+   in §8 is for. A chart with *more* arcs than its tier's count is refused, because §7 says "at the
+   tier's count".
+5. **`slideFlickShareMax` becomes two numbers per tier, and the old name goes.** §8 is explicit: "a
+   per-tier band on the lane-change share" **and** "a demanding-gesture ceiling covering flicks + lane
+   changes together". Two fields, each with a floor or ceiling, and both in `budget.mjs#BUDGETS`. The
+   old single field is deleted rather than kept as an alias, because a second name for a stricter rule
+   is a way for a chart to pass one and fail the other.
+6. **`fold.mjs` measures lane sets, not row counts.** §8: "moves from folding at a row count to folding
+   at each lane set a player can be stuck in". The reachable stuck sets are the sets §4.3 permits: each
+   side keeps one to three lanes, so the enumeration is over the block (left, right) sizes. The report
+   keeps its two numbers (worst same-lane gap after folding; how many notes land inside a ringing hold)
+   and stops printing a `2 rows … 6 rows` ladder that has no meaning in v3.
+7. **`LANE_POLICY` owns four things and `checkRowPolicy` is retired with its last driver.** The policy
+   carries the per-tier count, the 4-bar minimum spacing, "at least one open lane per side throughout"
+   and "no arc crosses the centre". The latter two are already implemented in
+   `lanes.ts#laneInvariantFindings`, which has **no caller outside its own tests today** — the
+   validator is the caller it was written for. `checkRowPolicy`, `ROW_POLICY`, `ROW_CHANGE_MIN_SPACING_MS`
+   and `ROW_INCREASE_STEP` in `budget.mjs` go, along with the self-test case and the `supply.mjs` import
+   that read them. Phase 6's sweep then has one fewer thing to chase.
+8. **Half a bar to two bars is checked by the validator, from the song's own bpm.** `barMs = 4 × 60_000 / bpm`
+   is a property of the chart's song (`ChartHeader.bpm`, which the expander copies from `meta.json`), so
+   the rule needs no new constant and no song table. It applies to holds only: §4.1 gives a
+   `laneChange` the same half-bar-to-two-bar range, and the same rule covers it.
+9. **The four corners are the opening set on every tier.** §7 says so ("The opening set is the four
+   corner lanes on every tier"), and it is what makes Easy's and Normal's one and two arcs the first
+   thing those tiers ask. The fifth and sixth lanes become reachable only by an opening arc, which is
+   the mechanic working as §4.1 describes it.
 
 ## Milestones
 
-### 1. The authoring policy, the difficulty budgets, the supply measurement, and the format document
+### 1. `LANE_POLICY` and the split type-mix numbers in `budget.mjs`
 
-Fix the per-tier budgets and the row-count policy as machine-readable modules, prove from the committed
-audio that every band is reachable on all four songs, and write the document that states the format,
-the grid rule, and the budgets.
+Replace `ROW_POLICY` with `LANE_POLICY` — per-tier lane-change count (Easy 1 / Normal 2 / Hard 3 /
+Expert 4), a 4-bar minimum spacing, and the two authoring invariants stated as policy text rather than
+re-derived (one open lane per side throughout, no arc across the centre) — and replace the single
+`slideFlickShareMax` in `BUDGETS` with two fields per tier: a lane-change share **band** and a
+demanding-gesture **ceiling** over flicks + lane changes together. Add `checkLanePolicy`, the pure
+predicate `LANE_POLICY` exists for: per-chart arc count equals the tier's, consecutive arcs are at least
+4 bars apart measured from the earlier arc's *end* to the later arc's *head*, and every arc's endpoints
+are on one side and distinct. Keep `budgetPolicyFindings` and extend it to assert the new numbers are
+monotone (the lane-change share band rises with the tier, the demanding ceiling does not fall) and that
+each tier's count is a positive integer. Delete `ROW_POLICY`, `ROW_CHANGE_MIN_SPACING_MS`,
+`ROW_INCREASE_STEP` and `checkRowPolicy`, and move `supply.mjs`'s two `ROW_POLICY` reads onto
+`LANE_POLICY` (its "how many lanes may an author use" question becomes "six, since a set is named", and
+its pin check disappears because no tier pins a count any more). The module must still load and
+self-assert at import under plain `node`.
 
-**Files:** tools/validate-charts/budget.mjs, tools/validate-charts/supply.mjs, tools/validate-charts/fold.mjs, lyra/docs/chart-format.md
+The numbers themselves, chosen against the committed charts so that a re-authored chart can satisfy
+both the old density bands and the new mix rules: the lane-change share band is **0.10–0.40** at Easy
+and widens to **0.10–0.60** at Expert, and the demanding ceiling is **0.25 / 0.35 / 0.50 / 0.60** for
+easy / normal / hard / expert. At those values the current charts' demanded shares (slides + flicks,
+which the v3 field measures) sit comfortably inside: Easy 0 %, Normal ≈ 3 %, Hard ≈ 4 %, Expert ≈ 7–12 %.
+The band's *floor* is what forces the arcs to exist as more than a token, and its ceiling is what keeps
+a whole chart from becoming arcs.
+
+**Files:** tools/validate-charts/budget.mjs, tools/validate-charts/supply.mjs
 **Tier:** none
 
-`tools/validate-charts/budget.mjs` holds decision 5's band table as one exported record keyed by
-`DifficultyId`, plus the things that are not per-tier: `FIRST_NOTE_MIN_MS = 3000` (decision 7),
-`OFFSET_MS_REQUIRED = 0` (decision 8), `ONSET_STRONG_VOICES` / `ONSET_ATTACK_VOICES` (decision 4), and
-the row-count policy of decision 6 (`CONSTANT_ROWS_MAX_TIER` — easy and normal, and
-`ROW_CHANGE_MIN_SPACING_MS = 700` drawn from `rows.ts#ROW_SWIPE_WINDOW_MS`). It imports
-`assert`/`assertRange` from `tools/lib/assert.mjs` and no other module, so it loads under both the
-`tsx` validator and a plain `node` script. It exports `checkBudgets(summary)` returning an array of
-one-line findings, empty when a chart is inside its band — the shape
-`check-palette-sync.mjs#diffPalette` established, so the rules can be unit-driven by milestone 2's
-self-test before sixteen charts exist.
+### 2. `fold.mjs` reports at lane sets, and `charts:check` prints it
 
-`tools/validate-charts/supply.mjs` is the measurement that justifies the table. It reads the four
-`meta.json` and `events.json` files directly (plain JSON, no alias), computes per song the distinct
-attack instants in the play window, the per-section supply, the BREAK section's own instant count, and
-the achievable note count at each tier's same-lane floor, and prints the table. It **asserts** three
-things so the budgets cannot be aspirational: every song has a non-null `breakSection` supplying at
-least its tier's maximum break count; every song can supply each tier's notes/s floor over its own
-span; and Bloom Theory — the binding song — clears the Expert floor. It also **reports the Overclock
-alias defect** (20 events with `beatInBar >= beatsPerBar`, all with a canonical twin) so the expander's
-exclusion rule has a measured justification rather than a comment.
+Rewrite `fold.mjs`'s measurement around lane sets. The reachable stuck sets are every (left, right)
+pair with one to three lanes per side, enumerated in `LANE_ORDER` order so the report is byte-stable;
+for each, fold every note through the *same* rule the game uses (§3.3's nearest-open-lane-on-the-same-side,
+cross-side only as the unreachable fallback) and report two numbers exactly as today: the worst same-lane
+gap after folding, and how many notes land inside a ringing hold in their own lane. The row-count
+mirrors (`ROW_COUNT_MIN/MAX/DEFAULT`, `middleLaneOf`, `compressLane`, `rowCountAt`) and the placeholder
+oracle go: the chart that oracle described was deleted in phase 3, the self-test has reported a named
+skip ever since, and the replacement oracle is the sixteen charts' own reports, which is what §5.3
+already says. The new module restates `foldLane` and `LANE_SIDES` (a `.mjs` under `tools/` still cannot
+import `lanes.ts`) and carries an algebra self-test for the properties that matter: idempotence, totality,
+"the folded lane is open", and "a fold never moves a note across the centre" — which is the property the
+new rule has that `compressLane` never did.
 
-`tools/validate-charts/fold.mjs` is the missed-change cost measurement lifted from the placeholder
-generator's `foldReport`: given notes and a row timeline, the worst same-lane gap and the count of notes
-landing inside a ringing hold, at every count a player could be stuck at. Pure, no app imports, so both
-the validator and milestone 2's self-test can use it.
+Then wire it in `lyra/scripts/validate-charts.ts`. `rowFindings`' empty slot (the comment at line 430
+is the marker) becomes `laneFindings`: `checkLanePolicy` over the chart's arcs, `laneInvariantFindings`
+over a `laneModelFrom(chart.lanes, arcs)` — this is the first caller that function has ever had — and a
+hold-duration rule (half a bar to two bars from `chart.bpm`) for holds and arcs. The per-chart report
+line gains the lane column that `ChartReport`'s doc says phase 5 adds ("Phase 5's `LANE_POLICY` adds the
+lanes column that replaces them"), the fold block is printed for every chart that moves its lanes, and a
+per-tier table of arc count and minimum spacing is printed once at the foot beside the existing per-tier
+totals. `checkRowPolicy`'s import and its self-test case go; the self-test gains cases for each new
+refusal (an arc one bar after the previous one, an Easy chart with two arcs, an arc whose endpoints are
+on different sides, a hold of three bars).
 
-`lyra/docs/chart-format.md` is the phase's specification document (`project-description.md` §5.2 names
-it). Sections: the JSON shape field by field, including the `break`-`lane` wart and the
-`durationMs`/`slideDir` pairing; **schema v2's `rows` timeline** and the rule that a note's lane range
-is `0 … rowCountAt(rows, timeMs) − 1`; the two ways a note's time is fixed (authored position → event →
-`round(sample/44.1)`, and never float bar arithmetic — with the Overclock tempo as the worked example);
-the budget table with its derivation; the row-count policy from decision 6; the six rules `charts:check`
-enforces and where each is implemented; the report's exact line shape so two runs can be compared; and
-the per-song section map from the measurements table so an author has the grid in front of them.
-Milestone 9 appends the session record to it.
-
-### 2. `npm run charts:check` — the six rules, the report, and a self-test that proves it can fail
-
-Build the validator, wire the command, and make it refuse a bad chart for each of the six reasons §3.4
-names, with a report covering note counts, density, same-lane overlap and onset alignment.
-
-**Files:** lyra/scripts/validate-charts.ts, lyra/package.json, tools/validate-charts/budget.mjs, tools/validate-charts/align.mjs
+**Files:** tools/validate-charts/fold.mjs, lyra/scripts/validate-charts.ts
 **Tier:** none
-**Depends-on:** 1
 
-`lyra/scripts/validate-charts.ts` is the CLI. It reads the song `meta.json`/`events.json` files with
-`readFileSync` (cwd-independent via `import.meta.url`, the way `chart.test.ts` does), builds the
-`ChartTiming` with `chartTimingOf(meta)` from `@/game/song`, and calls `parseChart` from `@/game/chart`
-— so the four parse-time rules come for free and there is exactly one spelling of the format. On top of
-that it adds the rules that need the whole chart:
+### 3. The four Easy schedules, and the first twenty-one arcs of the set
 
-- **Same-lane overlap.** Group non-`break` notes by lane; for consecutive pairs assert
-  `next.timeMs >= previous.timeMs + (previous.durationMs ?? 0) + minGap(difficulty)`. Exempt `break` for
-  the documented reason (`chart.ts`: a break's lane is required and ignored).
-- **Density and simultaneity.** `notesPerSecond` over the chart's own first-to-last span; the peak
-  count in any 2 s sliding window; the peak of overlapping `[timeMs, timeMs + (durationMs ?? 0)]`
-  intervals via the edge-sweep the placeholder's `report()` already uses. All three against
-  `checkBudgets`.
-- **Break section.** `assert(timing.breakSection !== null)`, `breakNotesOutsideSection(chart, timing)`
-  empty, `≥ 1` break note, and the count inside the tier's band.
-- **Row timeline** (decision 6): a constant timeline for easy/normal; for any timeline, changes at least
-  `ROW_CHANGE_MIN_SPACING_MS` apart; and the fold cost from `fold.mjs` printed for every chart that moves.
-- **Header hygiene** (decisions 7 and 8): `firstNoteMs >= 3000`, `offsetMs === 0`, and `level`/
-  `levelSuffix` equal to `handoff.ts#SONG_LEVELS` so §3.3 stays a *checked* fact.
+Re-author `bloom-theory.easy.mjs`, `neon-skyline.easy.mjs`, `overclock.easy.mjs` and
+`pixel-heart.easy.mjs` as v3: export `lanes` (the four corners) instead of `rows`, name every note by
+lane id, give each chart its single `laneChange` with `toLane` and an end position, and re-time the
+existing four holds to between half a bar and two bars. Re-space the notes freely inside Easy's bands
+(1.5–2.6 notes/s, peak ≤ 7 in 2 s, same-lane gap ≥ 380 ms) — a one-bar hold occupies its lane for
+1379–1714 ms, so anything sharing that lane within the floor has to move, and the simulation above says
+3–4 pairs will need it per chart. The single arc is **opening** on Easy (all four corners open, so the
+only thing a first arc can do is open the fifth lane) at around two-thirds through the chart, so a
+first-time player meets it after the chart's shape is established. Then run `npm run charts:expand` to
+write the four JSON files and `npm run charts:check -- --partial` (with `npm install` first) to see the
+four pass their bands.
 
-`tools/validate-charts/align.mjs` does decision 4's onset work: the exact-derivation rule, the
-attack-voice rule, the strong/weak share and the minimum distance to a strong transient. Its `--audio`
-entry point takes a decoded channel array (from `tools/lib/ffmpeg.mjs#decodeToF32`) and returns the
-within-±10 ms rate and the median nearest-onset distance, so the expensive half stays out of the default
-path.
+This milestone exists on its own because Easy is the tier whose re-authoring sets the pattern — the
+lane-id spelling, the hold re-timing discipline, the arc's placement convention and the schedule
+comments that record what was measured — and because four charts is as much as one review can hold.
 
-The report is printed, never written to a second file — the same reasoning `placeholder.mjs`'s `report()`
-gives ("the chart file is the record, and a second copy of these facts in a comment would be a number
-that can drift"). Per chart one line:
-
-```
-neon-skyline   easy    L3    rows 4    92 notes  1.94/s  peak 7/2s  minGap 412ms  sim 2  hold 11%  break 3  strong 88%  first 8571ms  ✓
-```
-
-and a summary block with the per-tier totals, the within-song monotonicity check, and the inventory
-(`16 present, 0 missing, 0 unexpected`). Files under `lyra/charts/placeholder/` are **skipped** until
-milestone 8 deletes that directory — the placeholder README states this requirement, and it is right:
-the placeholder is machine-generated and fails any check that assumes a human authored it.
-
-`--partial` reports not-yet-authored pairs as `missing` in the summary and exits 0 if every present
-chart passes; the plain command exits 1 on any missing pair. Every authoring milestone before 8 uses
-`--partial`; milestone 8's gate is the plain command.
-
-`--self-test` takes one known-good in-memory chart and applies each rule's violation, asserting each is
-refused with the expected message — the idiom `check-palette-sync.mjs --self-test` and
-`check-tuning-doc.mjs --self-test` established, and what makes "the validator can fail" a fact rather
-than a hope before sixteen charts exist to fail on. It must cover, at minimum: a same-lane pair 1 ms
-inside the tier gap; a hold whose body collides with the next note in its lane; a note 1 ms off every
-event time; a tap on an `fx` event; density above the band's ceiling; a break outside the section; a
-first note at 2999 ms; a nonzero `offsetMs`; a lane equal to the row count at its own time; and a
-row change 400 ms after the previous one.
-
-`lyra/package.json` gains `"charts:check": "tsx scripts/validate-charts.ts"` (with
-`--tsconfig tsconfig.json` first if the alias does not resolve — the risk decision 3 names).
-
-### 3. The schedule format, the expander, and Neon Skyline Easy
-
-Build the hand-authoring mechanism with its no-decisions contract, and prove the whole path — schedule →
-expander → JSON → `charts:check` → playable on the phone — on one chart.
-
-**Files:** tools/charts/authoring.mjs, tools/charts/schedules/neon-skyline.easy.mjs, lyra/charts/neon-skyline/neon-skyline.easy.json, lyra/package.json, lyra/src/game/playable.ts
+**Files:** tools/charts/schedules/bloom-theory.easy.mjs, tools/charts/schedules/neon-skyline.easy.mjs, tools/charts/schedules/overclock.easy.mjs, tools/charts/schedules/pixel-heart.easy.mjs, lyra/charts/bloom-theory/bloom-theory.easy.json, lyra/charts/neon-skyline/neon-skyline.easy.json, lyra/charts/overclock/overclock.easy.json, lyra/charts/pixel-heart/pixel-heart.easy.json
 **Tier:** none
-**Depends-on:** 1, 2
 
-`tools/charts/authoring.mjs` is the expander, and its header states decision 2's contract so the next
-reader can hold it to it. A schedule file exports a header (`songId`, `difficulty`, `level`,
-`levelSuffix?`), a `rows` array of `{bar, beatInBar, count}`, and a `notes` array whose entries are
-`{bar, beatInBar, lane, type}` for a tap or flick, `{…, type: 'hold', endBar, endBeat}` for a hold,
-`{…, type: 'slide', slideDir}` for a slide, and `{bar, beatInBar, type: 'break'}` for a break. The
-expander's whole job is:
+### 4. The four Normal schedules, and the slide redistribution begins
 
-1. build an index of the song's events keyed by `(bar, beatInBar)`, **excluding any event with
-   `beatInBar >= meta.schema.beatsPerBar`** (the Overclock alias rule) and excluding `fx` voices for
-   note positions;
-2. for each note entry, find the event at that position and **throw naming `(bar, beatInBar)`** when
-   there is none — and, when several voices sit at one position, take the event whose voice the entry
-   names if it names one, else the first attack voice in a stated voice order, so the choice is a total
-   order and not file order;
-3. `timeMs = Math.round(event.sample / 44.1)` — the only conversion in the file;
-4. for a hold, resolve `endBar`/`endBeat` to its event and set
-   `durationMs = Math.round(endEvent.sample / 44.1) − timeMs`, asserted positive;
-5. for each `rows` entry, resolve `(bar, beatInBar)` to its event and take `round(sample / 44.1)`;
-6. serialise with the explicit key order `chart.ts` accepts (`schemaVersion, songId, difficulty, level,
-   levelSuffix?, bpm, offsetMs, rows, notes`; per note `timeMs, lane, type, durationMs?, slideDir?`),
-   2-space indent, trailing newline — the layout `placeholder.mjs#serialiseChart` already uses, because
-   a formatter whose output depends on insertion order is a formatter that drifts.
+Re-author the four Normal schedules the same way, at two arcs each: one **opening** and one **closing**
+per chart, at least four bars between the first's end and the second's head, so the fifth lane opens
+and then something closes — which is the only way a Normal chart can show the mechanic in both
+directions while keeping at least one lane per side. Redistribute each chart's two retired `slide`
+slots: one becomes an arc slot, the other becomes a flick or a tap, and the schedule's header comment
+says which and why. Re-time the holds and re-space inside Normal's bands (2.6–3.6 notes/s, peak ≤ 10,
+gap ≥ 300 ms). Expand and check.
 
-Before writing it asserts the invariants that make a failed expand a local failure rather than a
-`charts:check` finding far from its cause: strictly increasing `timeMs`, no two notes at one instant,
-every note inside `meta.schema.lengthMs`, every hold end inside it, a `rows` timeline that opens at 0
-and never repeats a count, and **every non-`break` note's `lane` less than the row count at its own
-time** (the same rule `parseChart` applies, asserted here so the message names the schedule line).
-`--check` re-derives and byte-compares against the committed JSON, printing the first differing line —
-so the schedule and the shipped file cannot silently diverge, which is the discipline
-`charts:placeholder:check` and `assets:check` already apply.
-
-`tools/charts/schedules/neon-skyline.easy.mjs` is the first authored chart: level 3, a **constant** row
-timeline at count 4 (decision 6), ≈ 1.9 notes/s, opening on section A's downbeat at 8571 ms, taps on
-kicks and snares, holds over the long bass notes at phrase ends, no slides (a level-3 chart does not
-need a sweep), and two or three breaks inside 37142.857–45714.286 ms. `slideDir` is unused at this tier;
-where a slide does appear later it defaults to `'outward'` and the inward variant is authored
-deliberately.
-
-`lyra/package.json` gains `"charts:expand": "node ../tools/charts/authoring.mjs"` and
-`"charts:expand:check": "node ../tools/charts/authoring.mjs --check"`.
-
-`lyra/src/game/playable.ts` adds `easy: neonSkylineEasy` to `CHART_SOURCES['neon-skyline']`, leaving
-`expert` pointing at the placeholder — they may coexist until milestone 8.
-
-### 4. Easy for the other three songs
-
-Author Easy on Bloom Theory, Overclock and Pixel Heart, and pin the Easy band across all four — the tier
-a first-time tester meets first.
-
-**Files:** tools/charts/schedules/bloom-theory.easy.mjs, tools/charts/schedules/overclock.easy.mjs, tools/charts/schedules/pixel-heart.easy.mjs, lyra/charts/bloom-theory/bloom-theory.easy.json, lyra/charts/overclock/overclock.easy.json, lyra/charts/pixel-heart/pixel-heart.easy.json, lyra/src/game/playable.ts
+**Files:** tools/charts/schedules/bloom-theory.normal.mjs, tools/charts/schedules/neon-skyline.normal.mjs, tools/charts/schedules/overclock.normal.mjs, tools/charts/schedules/pixel-heart.normal.mjs, lyra/charts/bloom-theory/bloom-theory.normal.json, lyra/charts/neon-skyline/neon-skyline.normal.json, lyra/charts/overclock/overclock.normal.json, lyra/charts/pixel-heart/pixel-heart.normal.json
 **Tier:** none
-**Depends-on:** 1, 2, 3
 
-Levels are §3.3's: Bloom Theory 2, Overclock 4, Pixel Heart 1. Each is authored against its own song's
-grid, with the same conservative shape as Neon Skyline Easy: 1.5–2.6 notes/s, ≥ 380 ms same-lane gaps,
-≥ 65 % taps, a constant row timeline at count 4, no slides on Bloom Theory (level 2) and Pixel Heart
-(level 1), and a slide only on Overclock's level 4 if its lead runs make one natural.
+### 5. The four Hard schedules, and the row timeline's two changes become arcs
 
-Pixel Heart deserves the specific care: its BREAK section supplies only **11** attack instants over four
-bars, so its break count must sit at the low end of the band, and its length (48.0 s) means a constant
-density yields more notes than on shorter songs.
+Re-author the four Hard schedules at three arcs each. These are the charts with the most to say: each
+carries a moving row timeline today (4 → 5 → 6 at bars 8–10 and 12–16), and **both of those changes
+have to become authored arcs** or the tier's count and the retired timeline disagree. Re-space the note
+lists, keep every arc's spacing at four bars or more, and re-time the holds inside Hard's bands
+(3.4–4.4 notes/s, peak ≤ 14, gap ≥ 240 ms, hold share ≤ 0.25). The retired slides (3 or 4 per chart) go
+into the arc slots and into flicks and taps, and the schedule's comment records the split. Expand and
+check.
 
-The checkable end is that `npm run charts:check -- --partial` passes with four Easy charts present
-simultaneously, and the report's Easy summary row shows all four inside every band with density and gap
-both printed.
-
-### 5. Normal for all four songs
-
-Author the Normal tier, four charts at levels 7 / 6 / 8 / 5, and get the report to show the Easy→Normal
-step on every song.
-
-**Files:** tools/charts/schedules/neon-skyline.normal.mjs, tools/charts/schedules/bloom-theory.normal.mjs, tools/charts/schedules/overclock.normal.mjs, tools/charts/schedules/pixel-heart.normal.mjs, lyra/charts/neon-skyline/neon-skyline.normal.json, lyra/charts/bloom-theory/bloom-theory.normal.json, lyra/charts/overclock/overclock.normal.json, lyra/charts/pixel-heart/pixel-heart.normal.json, lyra/src/game/playable.ts
+**Files:** tools/charts/schedules/bloom-theory.hard.mjs, tools/charts/schedules/neon-skyline.hard.mjs, tools/charts/schedules/overclock.hard.mjs, tools/charts/schedules/pixel-heart.hard.mjs, lyra/charts/bloom-theory/bloom-theory.hard.json, lyra/charts/neon-skyline/neon-skyline.hard.json, lyra/charts/overclock/overclock.hard.json, lyra/charts/pixel-heart/pixel-heart.hard.json
 **Tier:** none
-**Depends-on:** 1, 2, 3, 4
 
-Normal is where flicks and slides become normal vocabulary: 2.6–3.6 notes/s, ≥ 300 ms same-lane gaps,
-taps ≥ 55 %, slides + flicks ≤ 25 %, holds ≤ 20 %, still a constant row timeline. Every Normal chart
-carries at least one flick and at least one slide, so all five note types are exercised by the tier a
-tester reaches second — and the flick is the **inward** one `judgement.ts` accepts, which is the gesture
-a tester must actually learn here.
+### 6. The four Expert schedules, and the demanding-gesture ceiling under pressure
 
-The checkable end is `charts:check -- --partial` green with eight charts, and the within-song
-monotonicity assertion now running over two tiers per song — the first point at which the difficulty
-curve is a machine-checked claim rather than an intention.
+Re-author the four Expert schedules at four arcs each, inside the tightest bands in the set (4.2–5.0
+notes/s, peak ≤ 18, gap ≥ 180 ms, hold share ≤ 0.25). Expert is where the new ceiling earns its keep:
+these charts carry 16–20 flicks and 4–8 slides today, so flicks + arcs has to stay under the tier's
+demanding ceiling while the note count stays in the band and the four arcs stay four bars apart. Bloom
+Theory Expert is the binding case — its whole supply is 4.84 notes/s against a band ceiling of 5.0, so
+it sits at the bottom of its band and its re-authoring has the least room. Expand and check.
 
-### 6. Hard for all four songs
-
-Author the Hard tier, four charts at levels 11 / 10 / 12 / 9, where the same-lane gap tightens to 240 ms
-and the note count roughly separates adjacent lanes.
-
-**Files:** tools/charts/schedules/neon-skyline.hard.mjs, tools/charts/schedules/bloom-theory.hard.mjs, tools/charts/schedules/overclock.hard.mjs, tools/charts/schedules/pixel-heart.hard.mjs, lyra/charts/neon-skyline/neon-skyline.hard.json, lyra/charts/bloom-theory/bloom-theory.hard.json, lyra/charts/overclock/overclock.hard.json, lyra/charts/pixel-heart/pixel-heart.hard.json, lyra/src/game/playable.ts
+**Files:** tools/charts/schedules/bloom-theory.expert.mjs, tools/charts/schedules/neon-skyline.expert.mjs, tools/charts/schedules/overclock.expert.mjs, tools/charts/schedules/pixel-heart.expert.mjs, lyra/charts/bloom-theory/bloom-theory.expert.json, lyra/charts/neon-skyline/neon-skyline.expert.json, lyra/charts/overclock/overclock.expert.json, lyra/charts/pixel-heart/pixel-heart.expert.json
 **Tier:** none
-**Depends-on:** 1, 2, 3, 4, 5
 
-Hard is the tier that has to *distinguish* the four songs, and the first tier allowed a moving row
-timeline (decision 6). Overclock's 16th-note lead supply (159 and 161 attack instants per 10-bar
-section) affords a genuinely dense Hard chart; Bloom Theory's 4.84 notes/s ceiling forces one built on
-syncopation and holds rather than note count. 3.4–4.4 notes/s, ≥ 240 ms gaps, taps ≥ 45 %, slides +
-flicks ≤ 35 %, concurrency ≤ 3, breaks 3–5.
+### 7. The committed-chart tests come back, and the re-derived measurement is recorded
 
-Where a Hard chart moves its row count, the changes step one row at a time, are ≥ 700 ms apart, and the
-validator prints the fold cost. A chart whose fold cost includes notes inside a ringing hold is
-acceptable (it is the documented penalty) but must be *reported*, and the play session in milestone 9
-is where it is judged.
+Fill in `chart.test.ts`'s empty `describe('the committed chart — restored in phase 5')` block with the
+two suites its own comment names: the Neon Skyline Expert file parses against its own song's timing, its
+header agrees with the meta it names, its notes are strictly monotone integers, it exercises all five
+note types with the counts it actually ships, every break sits inside the break section, and no two
+notes on one lane overlap counting a hold's end as occupancy; plus the alignment suite (every note time
+is some event's `round(sample / 44.1)`, and the ids it claims are the closed asset ids). Then the two
+`session.test.ts` runs: play the real Expert chart note for note and assert it clears with every
+judgement dead on; play it with no input and assert the failure accounting stops at the note that ended
+the run. Both currently carry a "red until phase 5" comment, and both need their pinned `199` brought
+into line with whatever the re-authored chart ships — which is the point at which the Expert chart's
+note count stops being a number two files agree about by luck.
 
-The checkable end is `charts:check -- --partial` green with twelve charts and a three-step monotone
-ladder per song.
+Then run `npm run charts:check` **without `--partial`** across the whole set, and record what it
+measured into `lyra/docs/chart-format.md`: the sixteen-line report into §10.1's shape, the new
+`maxConcurrent` figure into §5.1 beside the band (as a correction if it moved, which decision 1 above
+expects it to), the per-tier lane-change count and spacing table, and the fold report for every chart
+that moves its lanes. §5.2 and §5.3's row-policy prose is replaced by the lane policy it now describes;
+§5.3's "exactly four charts move their timeline" sentence becomes the new count. Also update
+`playfield.test.ts`'s comment that no committed chart reaches two bars (decision 2).
 
-### 7. Expert for all four songs
-
-Author the Expert tier, four charts at levels 15 / 13+ / 16 / 12+, at 4.2–5.0 notes/s with 180 ms
-same-lane gaps — the tier the phase must leave genuinely demanding.
-
-**Files:** tools/charts/schedules/neon-skyline.expert.mjs, tools/charts/schedules/bloom-theory.expert.mjs, tools/charts/schedules/overclock.expert.mjs, tools/charts/schedules/pixel-heart.expert.mjs, lyra/charts/neon-skyline/neon-skyline.expert.json, lyra/charts/bloom-theory/bloom-theory.expert.json, lyra/charts/overclock/overclock.expert.json, lyra/charts/pixel-heart/pixel-heart.expert.json, lyra/src/game/playable.ts
+**Files:** lyra/src/game/chart.test.ts, lyra/src/game/session.test.ts, lyra/src/render/playfield.test.ts, lyra/docs/chart-format.md
 **Tier:** none
-**Depends-on:** 1, 2, 3, 4, 5, 6
 
-Two of the four Expert headers carry a `levelSuffix`: Bloom Theory `13+` and Pixel Heart `12+` per §3.3,
-while Neon Skyline is plain `15` and Overclock plain `16`. This is the first milestone where
-`levelSuffix` is exercised by a real chart — `chart.ts` accepts it and `chart.test.ts` tests it on a
-fixture, but no committed chart has carried one until now.
+## Tests and verification
 
-Bloom Theory's Expert is the one to watch: at 4.84 notes/s of supply it cannot reach Overclock's
-density, so it lands near the bottom of the band and its difficulty comes from *placement* — syncopated
-offbeats, inward flicks on the offbeat hats, holds across chord changes — rather than from rate. That is
-what `13+` is for.
+There are **no declared check tiers** in this repository — `.agent/checks.json` does not exist — so
+`run_checks` would refuse every call and every gate below is a terminal command someone has to run. If
+this project should have tiers, create `.agent/checks.json` with `typecheck`, `test`, `charts:check`,
+`charts:expand:check` and `assets:check` before the build starts; §11 says the same.
 
-The `neon-skyline.expert` entry in `CHART_SOURCES` **still points at the placeholder** at the end of this
-milestone, because the placeholder is deleted in milestone 8 together with the tests that read it. The
-real file lands here; the switch is one line in the next milestone. That is deliberate sequencing.
+Run from `lyra/`, after `npm install` (absent in a fresh worktree; ~539 packages):
 
-The checkable end is sixteen charts on disk and `charts:check -- --partial` passing for all sixteen,
-which means the only things left for the plain command are the inventory switch and the placeholder.
-
-### 8. The placeholder retired, the chart as the level's source, and the one-chart world removed
-
-Delete phase 3's generated chart and every statement that the build has one chart, repoint the tests
-that read it, and make Song Select and Pause read the level from the chart header.
-
-**Files:** lyra/src/game/playable.ts, lyra/src/game/chart.test.ts, lyra/src/game/session.test.ts, lyra/src/game/countdown.test.ts, lyra/src/game/handoff.ts, lyra/src/game/handoff.test.ts, lyra/app/select.tsx, lyra/app/pause.tsx, lyra/app/game.tsx, lyra/package.json, lyra/charts/placeholder/neon-skyline.expert.json, lyra/charts/placeholder/README.md, tools/charts/placeholder.mjs
-**Tier:** none
-**Depends-on:** 1, 2, 3, 4, 5, 6, 7
-
-Five changes, all of them consequences of the charts now existing:
-
-1. **`playable.ts` points `neon-skyline.expert` at the real chart**, and `CHART_SOURCES` is complete for
-   all sixteen pairs. `MissingChartError`'s message stops claiming "Phase 3 ships one placeholder chart
-   (neon-skyline / expert); phase 4 authors the rest" — the record stays `Partial` and the error stays,
-   because a chart file removed by a future refactor should still fail loudly rather than crash a
-   playfield.
-2. **The placeholder is deleted**: `lyra/charts/placeholder/neon-skyline.expert.json`,
-   `lyra/charts/placeholder/README.md`, `tools/charts/placeholder.mjs`, and the `charts:placeholder` /
-   `charts:placeholder:check` scripts. Its README asks for exactly this. `charts:check`'s skip of that
-   directory becomes dead code and is removed with it.
-3. **`chart.test.ts` and `session.test.ts` are repointed** at
-   `../../charts/neon-skyline/neon-skyline.expert.json`, and their assertions move from the
-   placeholder's numbers (116 notes; 50/10/30/20/6; break at 37143 ms; six lanes each with ≥1 note) to
-   the authored chart's. **The properties those tests exist for stay identical** — strictly increasing,
-   integer times, all five types present, no same-lane overlap counting a hold's body, every break
-   inside the section, every time derived from an event, the resolved run's card adding up. Two carry
-   comments worth editing rather than deleting: `chart.test.ts`'s note that the break at 37143 ms passes
-   the section start of 37142.857 by 0.14 ms, and `session.test.ts`'s flawless run through
-   `mapping.ts` samples — **the only test that exercises the input surface against a real chart**, and
-   it already synthesises the inward flick correctly (`awayFromCentre(120)` → target). It must keep
-   passing, not be deleted. Because the authored Expert chart may move its row count, that test also
-   needs the row changes claimed, or it will fold and its "every note perfect" assertion will fail on
-   lanes the run never reached — this is the one substantive test change in the milestone.
-   `countdown.test.ts` does not read the file; its comments name "the placeholder" and should be
-   reworded, and its `[0, 8571 − 1500]` fixture happens to remain true because the authored Expert chart
-   also opens in section A.
-4. **The level comes from the chart.** `handoff.ts` gains `formatLevel(level, levelSuffix?)` (returning
-   `'13+'`, `'15'`); `SONG_LEVELS` stays as §3.3's transcribed table; `levelFor` is removed in favour of
-   reading the chart header from `chartFor(songId, difficulty)`. `select.tsx` and `pause.tsx` render
-   `formatLevel(...)`; `select.tsx`'s "chart not in this phase yet" copy stops saying "phase 3 ships one
-   placeholder" and its stale "phase 5 replaces this screen" footer is corrected to name phase 6, since
-   the **carousel is phase 6's** — phase 5's obligation to this screen is that all sixteen pairs are
-   available and the medallion comes from the chart. `game.tsx`'s comment calling
-   `DEFAULT_SONG_ID`/`DEFAULT_DIFFICULTY` "the pair this build has a chart for" is corrected.
-   `handoff.test.ts` keeps its `SONG_LEVELS` assertions (they are §3.3's wireframe facts) and switches
-   its `levelFor` cases to `formatLevel`.
-5. **The stale "phase 4" attributions for the charts are corrected** in the comments that carry them —
-   `playable.ts`'s header, `chart.ts`'s ("A chart is the authored record phase 4 writes 16 of"),
-   `handoff.ts`'s ("Phase 4 replaces this with the chart's own header"), `select.tsx`'s, and
-   `chart.test.ts`'s — because the charts are this phase's and a reader following the comments would
-   look in the wrong phase.
-
-The checkable end: `npm test` and `npm run typecheck` green with `lyra/charts/placeholder/` gone,
-`npm run charts:check` (no `--partial`) exits 0, and `grep -rn 'placeholder chart' lyra/` returns
-nothing.
-
-### 9. The full gate, the audio cross-check, and the play-every-chart session
-
-Run the phase's real gate, add the decoded-audio onset cross-check, play all sixteen charts, and record
-the difficulty curve with its verdicts.
-
-**Files:** lyra/docs/chart-format.md
-**Tier:** none
-**Depends-on:** 1, 2, 3, 4, 5, 6, 7, 8
-
-`npm run charts:check` with no flag is the phase's gate and its report is the evidence. This milestone
-runs it, then runs `npm run charts:check -- --audio` once and pastes both reports into
-`lyra/docs/chart-format.md` under "The report, as run at phase close" — because §3.4 says "the
-validator's report is part of 'done'", and a report that lives only in a terminal scrollback is not part
-of anything.
-
-Then the play session, on the phone at the default note speed. `docs/gameplay-tuning.md`'s idiom is the
-model — a table a person fills, with a recorded verdict per row — but the record lives in
-`chart-format.md`, **not** in the tuning document, which is phase 4's and phase 9's and is currently
-red for its own reason. The run sheet, per chart:
-
-| Field | What to record |
+| Command | Bar for this phase |
 |---|---|
-| cleared | `yes` / `no` |
-| attempts | tries before the run that cleared it (or `—`) |
-| health left | the bar's value at the clear (from the result's own counts, or the pause HUD) |
-| worst tier | the worst judgement seen in a clearing run |
-| first wrong | the timestamp where it first felt wrong, or `—` |
-| feel | one word, and one sentence |
+| `npm run typecheck` | clean. No `rows`, `slide`, `slideDir`, `rowswatch`/`ROW_SWIPE_*` introduced by new code; the `fold.mjs` and `budget.mjs` imports that changed still typecheck through `allowJs`. |
+| `npm test` | green, including the restored committed-chart suites and the two real-chart session runs. **This is the milestone that finally makes `npm test` literally green** — today three suites are red by design. |
+| `npm run charts:check` | **16/16**, no `--partial`. The report shows the per-tier lane-change count and spacing table, the lanes column, and the fold report for every chart that moves its lanes. |
+| `npm run charts:check -- --self-test` | passes, with the new refusals driven: an Easy chart with two arcs, arcs one bar apart, a cross-centre arc, a three-bar hold. |
+| `npm run charts:expand:check` | byte-identical on all sixteen. |
+| `npm run charts:expand -- --self-test` | passes; the expander's existing refusals (no `lanes` array, an unknown lane id, a `toLane` equal to `lane`, a hold whose end is not after its start) still refuse. |
+| `node tools/validate-charts/supply.mjs --quiet` | exits 0: every band floor is still reachable at the tier's own floor. Expected to pass — the re-authored charts are sparser in *holds*, not in notes. |
+| `node tools/validate-charts/fold.mjs --self-test` | exits 0 with the new algebra properties and **no named skip** — the placeholder oracle is replaced by the lane-set enumeration. |
+| `npm run assets:check` | still passes; this phase touches no art. It is run because `assets:manifest` and the atlas are the neighbour a chart re-authoring must not disturb. |
 
-And the two verdicts the phase names:
+The data-level assertions the phase is actually about, each owned by a milestone:
 
-- **Easy clearable by a first-time tester.** A person who has not played this build clears all four Easy
-  charts, with attempts recorded. This is a *human* claim and cannot be machine-substituted. If no
-  tester is available, the record says so and the claim is written as **"not tested by a first-time
-  tester — cleared on the first attempt by the implementer, machine evidence in the report"**: a stated
-  limitation, not a pass dressed up.
-- **Expert demanding.** Per song, the Expert row shows *more* attempts, *less* health left, or a
-  *worse* worst-tier than the Hard row — and the record asserts the four-tier ladder orders itself on
-  **every** song, which is the play-side counterpart of the machine monotonicity check.
-
-The row mechanic gets its own row in the sheet, because it is the newest thing on the playfield: for
-every chart with a moving timeline, whether the swipes read as anticipated rather than reacted, and what
-the chart felt like after a deliberately missed change. That is the only place the fold is judged by a
-player rather than measured.
-
-**If a chart fails its tier's expectation, the fix is that chart.** Re-author the schedule, re-expand,
-re-run the gate — not a `tuning.ts` edit. The one exception worth naming in advance: if Easy proves
-unclearable because thirteen misses kill before the player finds their feet, that is `HEALTH_DELTA` and
-therefore phase 9's, and the record should say so explicitly rather than moving the number quietly.
-
-## Verification
-
-**This project declares no check tiers.** There is no `.agent/checks.json`, so `run_checks` refuses
-every call and every milestone above is `**Tier:** none`. That means each milestone's gate is a terminal
-command the build turn must choose to run — weaker than a harness gate, and the honest statement of
-this plan's shape. **If this phase's work should be harness-gated — and it is the phase where that pays
-most, because sixteen chart files are only trustworthy if a machine reads them — create
-`.agent/checks.json` with tiers for `typecheck`, `test`, `charts:check` and `charts:expand:check` before
-the build turn starts, then re-issue this plan with real tiers.** `project-description.md` §7 says the
-same thing.
-
-**The headless gate, run at the end of every milestone** (a milestone does not carry a red tree
-forward):
-
-```bash
-cd lyra && npm install                          # once, milestone 1; ~535 packages
-cd lyra && npm run typecheck                    # tsc --noEmit, strict
-cd lyra && npm test                             # tsx --test "src/**/*.test.ts"
-cd lyra && npm run charts:expand:check          # from milestone 3: JSON == expansion of schedule
-cd lyra && npm run charts:check -- --partial    # milestones 2–7
-cd lyra && npm run charts:check                 # milestone 8 onward — the phase's own gate
-cd lyra && npm run charts:check -- --audio      # milestone 9 only
-cd lyra && node ../tools/validate-charts/supply.mjs   # milestone 1 onward: the budgets are reachable
-cd lyra && npm run palette:check                # exits 0 today
-cd lyra && npm run bundle:check                 # every registry asset still resolves
-cd lyra && npx expo export --platform ios --output-dir dist
-```
-
-`npm install` is a real prerequisite and not a formality: with `lyra/node_modules/` absent, `npm test`
-fails with `Cannot find module '@/assets/types'` and nothing typechecks, because `expo/tsconfig.base`
-supplies the `baseUrl` the `@/*` alias resolves against. It also supplies `tsx`, which
-`npm run charts:check` needs.
-
-**`npm run doc:check` is red at the start of this phase and stays red.** It exits 1 on phase 4's owed
-fallback rung in `docs/gameplay-tuning.md` §9 — a decision that needs a device session, not a chart. It
-is listed here so the build turn does not read it as this phase's failure and does not "fix" it by
-editing a tuning document.
-
-**Milestone-specific checks, as facts rather than prose:**
-
-| Milestone | What the gate proves |
-|---|---|
-| 1 | `supply.mjs` exits 0: every song's BREAK section supplies its tier's maximum break count, every song's attack supply clears each tier's notes/s floor, Bloom Theory clears the Expert floor, and the Overclock alias count is printed |
-| 2 | `--self-test` refuses a chart for each rule with the expected message (the ten cases listed); a same-lane pair 1 ms inside the tier gap is refused; a note 1 ms off an event time is refused; a 17th chart file is refused as unexpected; `parseChart`'s four rules are proven to be reached, not bypassed |
-| 3 | `charts:expand:check` is byte-identical; the expander throws on a position with no event, on an Overclock `(0, 4)` alias, on two entries at one instant, and on a hold whose end precedes its start; Neon Skyline Easy is inside the Easy band on every budget row |
-| 4 | Four Easy charts present, all inside the Easy band, density and gap both printed; Pixel Heart's break count is inside its section's 11-instant supply |
-| 5 | Eight charts; the Easy→Normal step is strictly increasing in notes/s and strictly decreasing in min gap **on all four songs**; every Normal chart has ≥1 flick and ≥1 slide |
-| 6 | Twelve charts; the three-step ladder holds on all four songs; each song's Hard chart differs from its Normal in density or gap; fold cost printed for every moving timeline |
-| 7 | Sixteen charts on disk with `--partial` green; Bloom Theory Expert's `levelSuffix` is `+` with `level` 13; Pixel Heart Expert's is `+` with `level` 12 |
-| 8 | `charts:check` with no flag exits 0; `npm test` green with the placeholder deleted and both file-reading tests repointed; `grep -rn 'placeholder chart' lyra/` returns nothing; `select.tsx` and `pause.tsx` render `13+` from the chart header, not from `levelFor` |
-| 9 | `charts:check -- --audio` reports the median nearest-onset distance ≤ 10 ms and ≥ 80 % within ±10 ms on every chart, with the per-chart rate in the record; every chart's play-session row is filled; the four-tier ladder orders itself on all four songs |
-
-**On-device pass conditions, recorded in milestone 9:**
-
-| Check | Pass condition, observed on the phone |
-|---|---|
-| Every pair reachable | All sixteen song × difficulty pairs begin a run — no "chart not in this phase" card anywhere |
-| Countdown | Every chart shows its four-step countdown before the first note; none starts mid-count |
-| Easy | All four Easy charts clear; a first-time tester clears them, or the record says the tester was absent |
-| Ladder | On every song, Expert demands more than Hard, which demands more than Normal, which demands more than Easy |
-| Breaks | Each chart's break notes trigger the BREAK animation, and every chart has at least one |
-| Lanes | An Easy chart's target set is the count its header declares, and all six lanes appear across the sixteen charts |
-| Rows | Every chart with a moving timeline lets its changes be claimed ahead of the beat; a deliberately missed change folds rather than failing the run |
-| Flicks | Every flick is swept inward and lands; no chart's flick is rejected as "outward" |
-| No dead air | No chart has a stretch longer than ~4 s with no note in its own play window |
+- Every chart's arc count equals its tier's `LANE_POLICY` count, and consecutive arcs are at least four
+  bars apart head-to-tail (milestone 1's predicate, driven by milestone 2's validator).
+- No arc crosses the centre; no arc would leave a side empty (`lanes.ts#laneInvariantFindings`, called
+  for the first time in milestone 2).
+- Every hold and every arc's duration is between half a bar and two bars of its own song's bpm.
+- The demanding-gesture share (flicks + arcs) is inside each tier's ceiling and the lane-change share
+  is inside its band.
+- `maxConcurrent` is measured, and the number in `chart-format.md` §5.1 is the one the run printed.
+- A missed arc leaves a chart whose resolved notes are byte-identical to the same chart played with the
+  same miss by a second run, and every note sits on a live lane at its spawn — **already proven** by
+  `session.test.ts`'s phase-3 cases, and driven here against a *real* committed chart rather than a
+  fixture for the first time.
 
 ## Risks and edge cases
 
-1. **The chord ban caps Expert density per song, and Bloom Theory binds.** `parseChart` rejects two
-   notes at one instant, so a chart cannot exceed its song's distinct attack instants: Bloom Theory
-   tops out at 4.84 notes/s. The Expert band (4.2–5.0) accommodates that, and Bloom's Expert is level
-   13+ precisely so it need not match Overclock's 16. **If the play session concludes Bloom Expert feels
-   easier than its neighbours**, the options are: accept it (13+ is not 16), or re-open the chord
-   decision — which means `judgement.ts` claiming two notes from one touch and `session.ts`'s counting
-   invariant restated, i.e. a gameplay change outside this phase. Do not relax `parseChart` in this
-   phase as a density fix.
-
-2. **The expander is this phase's central risk of becoming the placeholder generator again.** If it
-   grows any rule that drops, thins, picks or re-types notes, the sixteen charts stop being
-   hand-authored and the phase's first sentence is false. Mitigations: the no-decisions contract is in
-   the file's header and in `chart-format.md`; the expander is one ~150-line file a reviewer can read in
-   a sitting; and `charts:expand:check` means the committed JSON cannot drift from the reviewed
-   schedule. A reviewer's first question on milestones 3–7 should be "does the diff of the schedule read
-   like a person's decisions?" — irregular lane patterns, deliberate holds on phrase ends, breaks on
-   section boundaries.
-
-3. **Overclock's event labels contain 20 aliases, and they are a trap for any `(bar, beat)` index.**
-   Verified: `beatInBar` values of 4 and 6 exist in INTRO and BREAK, and each aliased sample also
-   appears under a canonical label. So an index that accepts `beatInBar >= beatsPerBar` will resolve
-   some positions twice and others to a label no author would write. Decision 1's exclusion rule is the
-   mitigation, and milestone 2's self-test must include the `(0, 4)` case so the rule is proven rather
-   than assumed. **The specific failure to watch for** is a schedule entry at `beat: 3.5` where the grid
-   only has an event at `beat: 3.25` — the expander must refuse, not round.
-
-4. **Row timelines make charts harder when missed, so an Easy chart must not have one.** The fold is
-   the documented penalty, and the placeholder's own measurement shows how sharp it is: at two rows the
-   worst same-lane gap is −1053 ms with 8 notes landing inside a ringing hold. Decision 6 keeps
-   easy/normal constant and confines moving timelines to hard/expert, and milestone 6 requires the fold
-   cost to be printed. **If a hard/expert chart's fold cost turns out to be playable only on the phone,
-   the fix is fewer row changes in that chart**, not a change to `rows.ts`.
-
-5. **Deleting the placeholder breaks three tests, and they must move in one commit.** `chart.test.ts`
-   reads it at line 74 and asserts 116 notes; `session.test.ts` reads it twice and asserts
-   `noteCount === 116` once; `countdown.test.ts` hard-codes its pre-roll in a fixture and names it in
-   comments. Milestone 8 deletes and repoints together; splitting them leaves a red tree and an
-   ambiguous failure. The flawless-run test additionally needs the authored Expert chart's row changes
-   claimed, or it folds and fails on lanes the run never reached — see milestone 8, change 3.
-
-6. **`--audio` measures the detector as much as the charts.** Overclock's transient recall is low by
-   design (`MIN_TRANSIENT_RECALL = 0.75`), so a 100 % assertion would fail on audio that is provably
-   aligned. The median-plus-80 % gate is the mitigation, the rate is reported per chart, and the failure
-   message must name the resonance: "N notes had no detected onset within 10 ms — either the chart or
-   the detector, and the detector's recall floor is in `asset-pipeline.md` §6.5". `--audio` stays opt-in
-   so the default gate is exact and fast.
-
-7. **Break counts are bounded by each song's own BREAK section, not by a flat number.** Bloom Theory
-   supplies 20 attack instants over its 6-bar BREAK, Pixel Heart only **11** over 4 bars. The tier bands
-   (2–3 easy through 3–6 expert) fit, but a chart that wants a break per bar will fail on Pixel Heart.
-   `supply.mjs` asserts the bound in milestone 1 rather than letting milestone 4 discover it.
-
-8. **Charts must not start before the countdown can be drawn.** `countdownWindow.endMs = max(0,
-   firstNoteMs − 1500)` and the four steps occupy the window's last 1500 ms, so the first note must be
-   ≥ 3000 ms in. Decision 7 makes it a hard rule. The related edge: a chart whose first note is far into
-   the song (Neon Skyline's A section at 8571 ms) has a 7 s pre-roll of intro — correct musically, and
-   worth checking on the phone that it does not read as dead air (the milestone 9 pass-condition row).
-
-9. **Startup cost grows sixteenfold in `playable.ts`.** It parses every committed chart at module load,
-   by documented design (a wrong chart should be a red box naming the note index, not a missing sprite).
-   Sixteen charts of up to ~230 notes each is ~2,500 notes of validation — milliseconds — but it is now
-   measurable, and the file's own comment offers the fix ("a lazy cache keyed on `(songId, difficulty)`").
-   Milestone 8 should note the app-start time before and after rather than assume; if it is visible, the
-   lazy cache is a change to that file alone.
-
-10. **A failed play verdict must not leak into `tuning.ts`.** The temptation when Expert feels unfair is
-    to widen the windows or raise the hit radius. That is phase 9's, from measured figures. The one
-    legitimate tuning question this phase can surface is `HEALTH_DELTA` versus Easy's note count
-    (thirteen misses kill from full), and it should be *recorded* as a question, not applied.
-
-11. **The bundle grows by sixteen JSON modules but `bundle:check` should not change.** `playable.ts`
-    imports the charts, so Metro inlines them into the JS bundle; `check-bundle-assets.mjs` asserts
-    `.json` outputs are *absent* from the asset table by design, and chart JSON is not in the manifest at
-    all. The check should stay green untouched — if it does not, something has changed about how a chart
-    is imported and that is worth understanding before it is worked around.
+1. **The hold re-timing is the phase's one real trap, and it is silent.** A hold lengthened in place
+   produces legal JSON and fails the same-lane rule; the simulation above measured 3–4 violations per
+   chart on twelve of the sixteen. Every hold edit is a lane re-spacing: the note behind it in its own
+   lane must move, or the hold must be shortened, or the lane must change. A Build turn that edits only
+   `endBar`/`endBeat` and expects `charts:check` to tell it what to do next will spend the whole
+   milestone chasing findings one at a time.
+2. **Long holds can make `maxConcurrent` breach the band, and that is an authoring answer, not a
+   constant to move.** If two holds ring across the same instant the sweep counts 2 (or 3), and Easy's
+   band ceiling is 2 while Hard's and Expert's is 3. The fix is to place holds so they do not stack —
+   which the tier's `holdShareMax` already encourages — not to raise the ceiling. Raising it would
+   delete the rule's only teeth.
+3. **The four-bar spacing rule has two readings and the plan picks one.** Measured head-to-tail
+   (the earlier arc's authored end to the later arc's head) it is the stricter, and it is the one that
+   matches §4.4's "the lane settles at the authored end": an arc is not finished until it settles. The
+   looser head-to-head reading would let a two-bar arc sit on top of the next one. If the build finds
+   the head-to-tail rule unsatisfiable on Bloom Theory Expert (the tightest chart), that is a
+   conversation about the tier's arc count, not a reason to loosen the rule silently.
+4. **Expert's demanding ceiling and its arc count pull in opposite directions.** Bloom Theory Expert
+   has 189 required notes from 217 achievable and 10 flicks plus 4 arcs to place. If the ceiling
+   refuses a legal count, the answer is fewer flicks, not more arcs — the arcs are mandated and the
+   flicks are not. Record whichever way it resolves in the schedule's comment.
+5. **The two-bar hold can run out of song.** `parseChart` refuses a gesture that ends past
+   `lengthMs`, and the last available two-bar target is bar 34 of 36 (Neon), 30 of 32 (Bloom), 34 of 36
+   (Overclock) and 26 of 28 (Pixel Heart). A two-bar hold authored near the outro is a refusal at
+   expand time; the chart's tail has room for one bar, not two.
+6. **The opening set of four corners makes the fifth and sixth lanes reachable only by an arc.** That is
+   the design working, but it has a consequence the authoring must respect: an arc that *closes* a
+   corner when only one corner remains on that side is refused by §4.3, so the sequence of arcs on a
+   chart has to be planned as a whole. Three arcs on a side with two lanes open do not have three
+   independent choices. Plan each chart's arc sequence on paper before writing notes.
+7. **`chart.test.ts`'s restored block and `session.test.ts`'s `199` will both need a real number.**
+   They are written as "the counts it actually ships" and "199 notes" respectively, and the second is
+   a literal that the re-authoring will almost certainly falsify. The honest fix is to derive the count
+   from the parsed chart in the test, with the literal kept only as a sanity floor — a hard-coded
+   `199` that a chart edit breaks teaches the next author to edit the test.
+8. **`supply.mjs`'s row-policy read is a live dependency, not dead prose.** It imports `ROW_POLICY` and
+   `ROW_COUNT_MAX` from `fold.mjs` and uses both to print "how many lanes may an author use". Deleting
+   them without moving that report leaves a `node` command that throws on import — a tool nobody runs
+   from the test suite, so it fails silently until someone does.
+9. **`charts:check`'s self-test drives `checkRowPolicy`.** That case is the only caller the rule has
+   (`validate-charts.ts:1075`), and it goes with the rule. Removing the rule without removing the case
+   is a `typecheck` error; removing the case without adding the new ones is a self-test that has lost
+   the four refusals this phase's whole policy rests on.
+10. **No `.agent/checks.json`, so nothing runs any of this automatically.** Every gate above is a
+    command a person chooses to run, and a green `npm test` in a worktree with no `node_modules` is not
+    green at all — it is a load failure that reads like a pass if nobody looks at the exit code.
 
 ## Open questions that need a decision
 
-1. **Should `.agent/checks.json` exist before this phase builds?** Sixteen committed files whose only
-   guarantee is a command a person remembers to run is exactly the case the harness is for. This plan
-   assumes not (every milestone is `**Tier:** none`), which means each gate is a terminal command the
-   build turn must choose to run. If the answer is yes, this plan should be re-issued with real tiers.
-
-2. **Is the schedule-plus-expander design acceptable as "hand-authored", or should the sixteen JSON
-   files be written directly?** The plan's position is that ~2,500 authored schedule lines with a
-   decision-free formatter is the only form in which sixteen charts can be both authored and reviewed,
-   and that the no-decisions contract is what keeps it honest. The alternative reads more literally as
-   "hand-authored JSON" and costs ~16,000 unreviewable lines. The person should confirm which reading
-   they want, because it changes milestones 3–7 substantially.
-
-3. **Does the row-count policy in decision 6 match what the design wants now?** The plan pins easy and
-   normal to a *constant* count (recommended 4 — the four corners) and allows hard and expert a moving
-   timeline. That is a content decision, not arithmetic: it is what stops a first-time tester meeting
-   the compression penalty, and it is also what means the signature up/down mechanic is absent from the
-   two tiers most people will play. The alternative — a small number of row changes on Normal — is
-   defensible and costs an authoring risk. Confirm, or specify a different split.
-
-4. **Is a first-time tester available for milestone 9?** "Easy clearable by a first-time tester" is the
-   phase's own wording and is a human claim. If the session will be run by the implementer alone, the
-   plan records the limitation rather than the claim — but if a tester *is* available, the run sheet
-   should be arranged around them (each Easy chart attempted once, first-attempt result recorded) and
-   the person may want that scheduled as its own pass rather than folded into milestone 9.
-
-5. **Bloom Theory's Expert sits at the bottom of the Expert band because the song supplies 4.84
-   notes/s.** Accept it as level 13+'s honest density, or is a denser Bloom Theory Expert wanted enough
-   to justify the chord change that would allow it? The plan assumes accept.
-
-6. **The `charts:check` location.** The plan puts the CLI in `lyra/scripts/` under `tsx` so it can reuse
-   `parseChart` and `chartTimingOf`, and keeps `tools/validate-charts/` for the budget, supply, fold and
-   audio-free halves. The description names `tools/validate-charts/` as "the chart validator against
-   generated audio", which a reader could take to mean the whole validator. Confirm the split, or
-   overrule it and accept a second spelling of the format rules in dependency-free `.mjs`.
+1. **Is a missed arc's refold visible in a *committed* chart's numbers?** §4.6's refold and §3.3's fold
+   are total, so any chart's notes resolve to *some* lane whatever the player does. The plan asserts
+   the determinism claim against a real chart (milestone 7) but does not assert that a real chart *needs*
+   a refold — no committed chart can, because §4.3 forbids the authoring that would require one. If the
+   phase is expected to demonstrate §4.6 on shipped data, that is a different (and arguably unsound)
+   requirement; say so and the plan will name the fixture it uses instead.
+2. **`maxConcurrent`'s new number and the effect budget.** `lyra/src/render/effects/budget.test.ts`
+   asserts `validatorMaxConcurrent(chart) === 1` for all sixteen charts, with a long comment explaining
+   that the chart field is *not* the basis for `BURST_SLOTS` (24). The re-authoring will move that
+   number to 2 or 3, and that test will fail. The honest fix is to relax the assertion to "at most the
+   tier's band ceiling" and keep the comment's point intact — but it is `lyra/src/render/effects/`, which
+   this phase otherwise does not touch, and the comment's whole purpose is to stop a future reader
+   "tightening" 24 to 2. Decide: relax the assertion in place (recommended, and it keeps the trap
+   documented), or leave it red and hand it to phase 6's sweep.
+3. **The lane-change share band's numbers.** Milestone 1 proposes 0.10–0.40 at Easy widening to
+   0.10–0.60 at Expert, with the demanding ceiling at 0.25/0.35/0.50/0.60. Those are chosen to admit the
+   re-authored charts with headroom, not derived from a measurement of what a chart *should* be. If you
+   have a view on how much of a chart should be lane changes — the description says only that there
+   should be a band — say so before milestone 1, because the charts in milestones 3–6 are authored
+   against it.
+4. **The `slideFlickShare` field name.** `validate-charts.ts#summarise` computes it from `laneChange +
+   flick` today and its comment says "the field keeps its v2 name and `budget.mjs`'s key is phase 5's to
+   rename". Renaming it to `demandingShare` touches the report's shape and the effect-budget test's
+   reading. Rename as part of this phase (recommended, since the field now has two consumers on two
+   names), or leave the name and rename in phase 6's sweep?
+5. **What happens to the four Hard charts' *fold* evidence.** §5.3's table quotes four Hard charts'
+   measured cost of a missed up-swipe. In v3 there is no up-swipe: a missed arc costs one Miss and no
+   lane moves (§4.5), and the fold only applies to notes on a lane the player *cannot* reach. So that
+   table's premise is retired, and its replacement is the new lane-set report whose numbers will be
+   worse in some places and better in others. The plan writes the new numbers into §5.3 and says the old
+   table described a mechanic that no longer exists; if you would rather the old table stay as history,
+   that is a documentation choice to make now.
