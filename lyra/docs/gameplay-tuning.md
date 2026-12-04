@@ -795,8 +795,8 @@ Route A under phase 3's order, and no phase-4 session has happened. So each cell
 was not measured, which is a different claim from `unchanged` — the cell `unchanged` would assert a
 measurement that found the value right, and there is no such measurement. **When the next session runs
 Route B (§2.5 now makes it unconditional), that cell is the one that changes**, per row, on the strength
-of the figure that moved it. §7.7's four rows are outside that sweep and each carries its own reasoning,
-because two of them are not `tuning.ts` gameplay values at all.
+of the figure that moved it. §7.7's eight rows are outside that sweep and each carries its own reasoning,
+because several of them are not `tuning.ts` gameplay values at all.
 
 An easier tier's windows cannot be tuned from an Expert-only session: the session's deltas say nothing
 about how a Normal chart feels. `unchanged — not exercised` is the honest cell for those rows, and it is
@@ -811,6 +811,19 @@ in this file.
 
 `Wireframe fact:` values are not tunable — they come from `wireframes/*.json` or the description, and
 changing one would break a deliverable.
+
+**The Current column was re-derived at `e2722c1` on 2026-12-04 (UTC), and it is not a proofread.** Every
+row's **Current** cell in §7.1–§7.7 was read out of the code and compared to the cell: **46 Current cells
+checked — 38 in §7.1–§7.6 against `src/game/tuning.ts` (a throwaway `tsx` import that printed the
+exports, so the comparison is against the module rather than a second copy of it), and 8 in §7.7 against
+the file each row names. 45 matched, and 1 did not** — §7.7's `Offset setting` row still described the
+setting as "not built yet", and it is built (that row's correction, and the paragraph it contradicted,
+are below). Rows that bundle several constants (`BASE_POINTS`, `COMBO_LADDER`,
+`ACCURACY_WEIGHT_TENTHS`, `GRADE_THRESHOLDS_TENTHS`, `HEALTH_DELTA`) were checked element by element
+rather than as one string, so the unit above is a **Current cell**, not a constant. **No Tuned cell
+moved:** no device session ran, so every one still reads the fourth row of the vocabulary above
+(`unchanged — not exercised (Route B not run, §8)`), and `unchanged` alone would assert a measurement
+that does not exist.
 
 ### 7.1 Judgement windows (`JUDGEMENT_WINDOWS`)
 
@@ -936,7 +949,7 @@ absence, never an invented score.
 | Constant | File | Current | Kind | Tuned |
 |---|---|---|---|---|
 | `TOUCH_TIMESTAMP_OFFSET_MS` | `src/input/GameSurface.tsx` | 0 | measurement (§5) | unchanged — one tap sample (−17.48 ms, §3.6) is not a measurement |
-| Offset setting | not built yet (phase 5/6 settings store) | — | measurement (§5) | unchanged — no measurement exists to apply (§5) |
+| Offset setting | `src/state/settings.ts` (`offsetMs`; `OFFSET_MIN_MS` / `OFFSET_MAX_MS` / `OFFSET_STEP_MS`), applied by `app/game.tsx` as `resolveSong`'s `playerOffsetMs` | default 0, range ±100.0 ms in 0.1 ms steps | measurement (§5) | unchanged — not exercised (Route B not run, §8): the setting exists and applies, but §5's recommended value is still unmeasured |
 | `STALL_PAUSE_MS` | `src/game/countdown.ts` | 1000 | design (see the file) | unchanged — not exercised (Route B not run, §8) |
 | `COUNTDOWN_OVERRUN_MS` | `src/game/countdown.ts` | 2000 | design (see the file) | new — added by the flakiness fix, below |
 | `CLOCK_SYNC_TOLERANCE_MS` | `src/game/clockSync.ts` | 34 | design (see the file) | new — added by the flakiness fix, below |
@@ -988,10 +1001,17 @@ stays 100 and this row stays `unchanged`. Recording 33 here while the game still
 describe a different program than the one that runs, which is precisely what this document exists to
 prevent.
 
-The Offset setting has no home in this build: there is no settings store until phase 6 and `tuning.ts`
-holds no offset constant. Until one exists, §5's recommendation is recorded here and **not applied** —
-applying it would then need a constant in `tuning.ts` and one application point in the resolve path.
-That is a deliberate deferral, stated so it cannot be mistaken for the value having been applied.
+**The Offset setting is built, and that is a correction to this row rather than to the constant.** Until
+phase 6 this paragraph read "the Offset setting has no home in this build: there is no settings store
+until phase 6". There is one now: `src/state/settings.ts` declares `offsetMs` in `Settings`, carries the
+`OFFSET_*` constants and a range of ±100.0 ms in 0.1 steps, `app/settings.tsx` renders the stepper over
+it, and `app/game.tsx` passes it to `loadPlayableSong`'s `playerOffsetMs`, which `resolveSong` sums once
+with the chart's own author offset. So the setting **applies** — the row's File and Current cells above
+were stale, and the phase-7 re-derivation caught them. What has **not** happened is the measurement: §5's
+recommended offset is still `not measured — Route B not run`, so there is no number to type into the row
+even though the row now exists to type it into. That is why its Tuned cell is the fourth row of the
+vocabulary and not `unchanged`: the setting is exercised by nothing yet, and saying `unchanged` would
+claim a measurement this document does not have.
 
 ---
 

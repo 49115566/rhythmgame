@@ -13,10 +13,14 @@ Related: `project-description.md` §5.1 (stack and known risks), §3.6 (art dire
 `phase-1-implementation-plan.md` (the milestone list this document belongs to).
 
 **A later section is not phase 1's:** §10 is phase 7's persistence script ("Persistence across
-restarts"), added by phase 7 milestone 7; §11 is phase 8's one complete session; and §12 and §13 are
-phase 9's — the performance measurement (milestone 9) and the full playthrough (milestone 10).
-Everything in §1–§9 is phase 1's record and is unchanged; a reader who came here for the save-file
-check can go straight to §10, for the telemetry session to §11, and for the playthrough to §13.
+restarts"), added by phase 7 milestone 7; §11 is phase 8's one complete session; §12 and §13 are
+phase 9's — the performance measurement (milestone 9) and the full playthrough (milestone 10); and §14
+is phase 7's other section, the lane mechanic's on-device checklist, added by phase 7's closing
+milestone. Everything in §1–§9 is phase 1's record and is unchanged; a reader who came here for the
+save-file check can go straight to §10, for the telemetry session to §11, for the playthrough to §13,
+and for the lane mechanic's checklist to §14. **Two sections belong to a phase 7** — §10 and §14 — and
+they are different phases' worth of work with the same number, which is why §14's heading says which
+phase 7 it is.
 
 ---
 
@@ -1900,7 +1904,9 @@ Three rules for filling the block in, each of which still stands for a future se
 `src/ui/deviceQa.test.ts` is this section's guard, and it is the reason "every flow" is a list a script can
 check rather than a claim.
 
-**What it enforces.** That §13 exists, names phase 9, and is the document's last numbered section; that every
+**What it enforces.** That §13 exists, names phase 9, and appears exactly once; that whatever follows it is
+phase 7's §14 — dated, naming the lane mechanic, carrying seven items whose every verdict is `NOT-RUN` with
+its reason beside it — rather than an unfinished append; that every
 player route in `app/` is named in it in backticks, enumerated from disk with `readdirSync` so a route added
 tomorrow is covered the day it lands; that `app/`'s subdirectories are exactly the two documented harnesses,
 so a third cannot escape the scan silently; that `_layout.tsx` is the one exemption, in one place, with its
@@ -1916,3 +1922,100 @@ section written and never walked, and the honesty vocabulary it checks for is wo
 also asserts no *figure*: no grade, no timing, no frame rate — a test that demanded one would be the pressure
 to invent it, which is §12.5's rule and does not weaken because this section is longer. The milestone's real
 gate is a person, a phone and §13.18, and this file says so rather than implying otherwise.
+
+---
+
+## 14. The lane mechanic on a phone (this run's phase 7)
+
+Added by phase 7's single milestone. **§10 is the other, earlier phase 7** — "Persistence across
+restarts", added by phase 7 milestone 7 when the phase numbers were first used — and that is why this
+heading names its subject rather than saying a bare "phase 7": two sections of this document belong to
+a phase 7, and a reader who arrives at one by number should not land on the other.
+
+Phase 7 replaced the row timeline with the **lane mechanic**: a chart now names the lanes live at 0 ms,
+and a `laneChange` note opens and closes them over time, so a missed arc does not make the chart easier,
+it makes it harder — the notes on a lane that never opened fold onto a neighbour. Everything about that
+mechanic is checked in data and in `npm test` (`project-description.md` §11 lists the assertions). What
+**cannot** be checked without a phone is whether a person can *read* it: whether a hold's fill looks like
+it is filling, whether an arc is legible against the corner targets it connects, whether a closed lane
+looks closed before it matters.
+
+### 14.1 What this proves, and what it does not
+
+A **pass** means: on the iPhone named in the session's recording row, through Expo Go with Metro
+attached, playing the charts the row names, the seven checks below each held — observed, not inferred,
+with the run's position noted beside the observation.
+
+Six things it explicitly does **not** prove.
+
+- **It does not prove the mechanic is correct.** Correctness is §11's data assertions and the suite:
+  arc counts per tier, spacing, no arc across the centre, the fold leaving every note on a live lane.
+  This section proves only that a person can see and act on what those assertions describe.
+- **It does not prove difficulty.** Whether Expert is demanding and Easy clearable is §13's walk and
+  §11's play session (`chart-format.md` §11), which is recorded there as a stated absence.
+- **It does not prove a frame rate.** §12 owns the frame rate and its caveats; item 7 below asks only
+  whether the arcs *added* a visible stutter, and it points at §12.4 for the figure rather than
+  inventing one.
+- **It is not a release-build observation.** Expo Go with a packager attached is slower than a release
+  build, which makes a smooth result a floor rather than a typical. §12.1's full caveat travels with
+  this one.
+- **It does not cover Android.** Out of scope for the project (§1).
+- **It did not run.** See §14.4.
+
+### 14.2 Prerequisites
+
+1. Walk §3's checklist first — Expo Go current, the phone on Metro's Wi-Fi, ringer off, **Low Power Mode
+   off**. Low Power Mode throttles the GPU, and item 7 is a question about drawing cost.
+2. **`cd lyra && npm run charts:check` exits 0**, and **`npm test` is green**. The lane mechanic's
+   correctness is those two; there is no point looking for an illegible arc on a chart whose data is
+   wrong.
+3. **Play a chart that carries arcs on every tier** — at phase 7's close that is all sixteen (§10.1's
+   report: arcs 1/2/3/4 for easy/normal/hard/expert) — and play at least one **expert** chart long
+   enough to contain four arcs, so item 5 (a deliberately missed arc) has one to miss.
+4. **The diagnostics overlay's gesture is known:** long-press the pause button (`Hud.tsx`,
+   `DIAGNOSTICS_LONG_PRESS_MS`). Item 7 uses it; §12.3 step 2 records the way it is easy to get wrong.
+
+### 14.3 The checklist
+
+One row per item, verdict in the last column. **Every verdict below is `NOT-RUN`**, with the reason in
+the same row, because no session has been held.
+
+| # | What to check | How a pass reads | Verdict |
+| --- | --- | --- | --- |
+| 1 | **The hold's progress fill is visible and reaches the tail exactly when the note is satisfied.** Watch a held note from head to end on one tier. | The fill grows along the hold and its edge meets the tail as the note settles — not before, not after, and not a fill that stops short on a long hold. | NOT-RUN — no device in this environment, no session held |
+| 2 | **The lane-change arc is readable against the lane targets it connects.** Look at an arc while both its start and end lane targets are on screen. | The drawn arc visibly starts at one corner target and ends at the other, so a player can tell which lane will move where without reading a legend. | NOT-RUN — no device in this environment, no session held |
+| 3 | **The ghost endpoint says where a new lane will be, and solidifies at the release.** Watch an arc's far end during the approach. | The endpoint is drawn as a ghost (dimmer or outlined) until the arc is released, then becomes solid at the lane it settles — an open lane, in the state §3.1 defines. | NOT-RUN — no device in this environment, no session held |
+| 4 | **A lane opens and closes at the right beat — the authored end, not the player's release.** Compare the lane's appearance with the music's beat. | The lane changes state on the chart's authored instant, so a release inside the Bad window still settles at the authored time and a release outside it leaves the lane alone. | NOT-RUN — no device in this environment, no session held |
+| 5 | **Deliberately missing an arc folds the following notes onto a live lane, and the run continues.** Let one arc go by unhit, on an expert chart. | The notes that wanted the lane that never opened appear on a live lane and remain hittable; the run does not stall, crash or lose a note; the chart is harder, not broken. | NOT-RUN — no device in this environment, no session held |
+| 6 | **Haptics fire on both a hit and a miss, and are distinguishable.** Play with haptics on, feeling for both. | Both a settled note and a missed one produce a haptic, and the two are different enough to tell apart without looking. | NOT-RUN — no device in this environment, no session held |
+| 7 | **No frame drops from the extra arc drawing.** Play an expert chart with the diagnostics overlay open, reading `frame rate` and `frames` as §12.3 step 3 says. | The overlay's rate holds through the arcs when compared with the same chart's stretches that carry none; the figures go in §14.4's recording block and the rate's caveats are §12.1's. | NOT-RUN — no device in this environment, no session held |
+
+**Why every verdict is the same word, and how it differs from §12's `NOT MEASURED`.** `NOT-RUN` is the
+description's word for a checklist item nobody attempted; `NOT MEASURED` is §12's word for a figure a
+session was supposed to read and did not. The difference is what the absent thing is — an *attempt* here,
+a *number* there — and both sections mean the same honest thing by their own vocabulary: nobody has been
+in the room with this build on a phone.
+
+### 14.4 The recording
+
+**Every cell below is `NOT-RUN`.** This section was written on 2026-12-04 without a phone in the room, so
+the block is the section's shape and not its contents — §12.4's and §13.18's choice, for the third time.
+A plausible observation here would be indistinguishable from a measurement to every reader downstream.
+
+| Field | This session |
+| --- | --- |
+| Date and session | NOT-RUN — no device in this environment, no session held |
+| Device, iOS, Expo Go build | NOT-RUN — no device in this environment, no session held |
+| Metro attached | NOT-RUN — no device in this environment, no session held |
+| Chart and tier played | NOT-RUN — no device in this environment, no session held |
+| Items 1–4 (fill, arc, ghost endpoint, beat) | NOT-RUN — no device in this environment, no session held |
+| Item 5 (a deliberately missed arc) | NOT-RUN — no device in this environment, no session held |
+| Item 6 (haptics, hit and miss) | NOT-RUN — no device in this environment, no session held |
+| Item 7 (frame rate through the arcs) | NOT-RUN — no device in this environment, no session held; nothing read, so §12.4 carries no figure from this run and this section invents none |
+
+**What a failure looks like.** An arc that cannot be told from a decorative curve, a ghost endpoint that
+is already solid, a lane that changes state on the finger rather than the beat, a missed arc that stops
+the run, haptics that are one sensation or none, or a rate that visibly steps down only where arcs are —
+each of those is a finding against this section, not against the chart, and each names the file it
+belongs to: `NoteSprite`/`Playfield` for 1–4, the fold and session for 5, the cues for 6, and the render
+budget for 7.

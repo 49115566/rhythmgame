@@ -22,10 +22,13 @@
  * 1. **The document is substantial** before anything is read out of it, so a truncated file cannot
  *    pass the section searches below (`schemaDoc.test.ts`'s first assertion, and `menuScreens.test.ts`
  *    before it).
- * 2. **The heading exists, names phase 9, and §13 is the last numbered section.** Number *and*
+ * 2. **The heading exists, names phase 9, and §13 is present exactly once.** Number *and*
  *    phase name, because either alone is ambiguous — a §13 titled "the playthrough" could be any
- *    phase's. Last, because a section appended after the full walk is a section that reads as
- *    unfinished.
+ *    phase's. Exactly once, because a duplicated §13 is two records of one walk and the section
+ *    slice below would read only the first. What *follows* §13 is admitted rather than forbidden:
+ *    §10, §11 and §12 were each appended after what was then the last section, so phase 7's own
+ *    checklist is §14 and the rule that §13 is the end of the document became a rule that the
+ *    section after it is this run's — dated, and every verdict `NOT-RUN` (group 8).
  * 3. **Every player route in `app/` is named in §13, in backticks.** Enumerated from disk, not from
  *    a list written here: `telemetryScreens.test.ts`'s total-scan idiom, so a route added tomorrow
  *    is covered the day it lands. Backticks rather than a bare mention, so a route named in passing
@@ -43,7 +46,13 @@
  * 8. **The section says whether the session ran**, so a reader cannot infer a completed phase from an
  *    empty table, and the three phase-9 items this build does not have are named rather than written
  *    around.
- * 9. **`wireframe-mapping.md` still has ten rows**, re-read *after* this milestone edited that
+ * 9. **The section that follows §13 is this run's checklist, and it is honest about not having run.**
+ *    §14 exists, names its subject (the lane mechanic) and the phase it belongs to, is **dated**,
+ *    carries the seven items the description lists, and every verdict in it reads `NOT-RUN` with its
+ *    reason in the same row. This is what replaced "§13 is the last numbered section": the walk is
+ *    the last thing a *tester* does, not the last thing the document records, and an append that
+ *    says `NOT-RUN` and when is a record rather than an unfinished section.
+ * 10. **`wireframe-mapping.md` still has ten rows**, re-read *after* this milestone edited that
  *    document. `budget.test.ts` repeats its predecessors' contracts after editing their file for this
  *    reason: a scan that only ever ran before the edit would miss a regression made by it.
  *
@@ -111,6 +120,23 @@ function section13Of(markdown: string): string {
 }
 
 const SECTION = section13Of(DEVICE_DOC);
+
+/**
+ * `## 14.` up to the next `## <digit>` heading, or `''` when the section is missing.
+ *
+ * The same slice as `section13Of`, for the section phase 7 appended after the walk. Sliced rather
+ * than searched globally for the same reason: a document-wide test for `NOT-RUN` would pass a §14
+ * that never carried a checklist, because §11, §12 and §13 all use the word.
+ */
+function section14Of(markdown: string): string {
+  const start = markdown.indexOf('\n## 14.');
+  if (start === -1) return '';
+  const body = markdown.slice(start);
+  const next = body.slice(1).search(/\n## \d/);
+  return next === -1 ? body : body.slice(0, next + 1);
+}
+
+const LANE_SECTION = section14Of(DEVICE_DOC);
 
 /* -------------------------------------------------------------------------- */
 /* The routes, enumerated from disk                                           */
@@ -197,7 +223,7 @@ describe('device-testing.md is a document, so the section search means something
 /* 2. The heading, and its position in the document                           */
 /* -------------------------------------------------------------------------- */
 
-describe('the playthrough is §13, it names phase 9, and it is last', () => {
+describe('the playthrough is §13, it names phase 9, and it appears once', () => {
   test('there is an "## 13." heading naming phase 9', () => {
     const heading = /^## 13\.\s+(.*)$/m.exec(DEVICE_DOC);
     // `assert.ok` rather than `assert.notEqual`: an `assert` statement narrows the type, a call does
@@ -206,16 +232,18 @@ describe('the playthrough is §13, it names phase 9, and it is last', () => {
     assert.ok(/phase 9/i.test(heading[1]), `§13's heading is "${heading[1]}"; it must name phase 9`);
   });
 
-  test('§13 is the last numbered section, so nothing is appended after the walk', () => {
+  test('§13 appears exactly once', () => {
+    /*
+     * This test used to assert that §13 was the **last** numbered section, on the reasoning that "a
+     * section appended after the full walk is a section that reads as unfinished". Phase 7 is the
+     * counter-example that reasoning did not anticipate: the walk is the *last thing a tester does*,
+     * not the last thing the document records, and every append before this one (§10 phase 7, §11
+     * phase 8, §12 phase 9) had the same shape. The rule now keeps the half that was load-bearing —
+     * a duplicated §13 is two records of one walk, and `section13Of` would read only the first — and
+     * the section that follows it is checked by group 8 below instead of being forbidden.
+     */
     const numbers = [...DEVICE_DOC.matchAll(/^## (\d+)\./gm)].map(match => Number(match[1]));
     assert.ok(numbers.length >= 13, `the document has ${numbers.length} numbered sections; §13 is missing`);
-    assert.equal(
-      numbers[numbers.length - 1],
-      13,
-      `the last numbered section is §${numbers[numbers.length - 1]}; the walk must be the end of the record`,
-    );
-    // And once each: a duplicated §13 is two records of one walk, and the slice above would read
-    // only the first.
     assert.equal(numbers.filter(number => number === 13).length, 1, '§13 appears more than once');
   });
 
@@ -447,6 +475,9 @@ function tablesIn(markdown: string): string[][][] {
 
 const SECTION_TABLES = tablesIn(SECTION);
 
+/** Every table in §14, for the cell and verdict rules of group 8. */
+const LANE_TABLES = tablesIn(LANE_SECTION);
+
 describe('the recording block is a block and it does not lie about itself', () => {
   test('§13 carries tables at all, so the cell rule below is not vacuous', () => {
     // A section with no tables would pass a rule about the cells of its tables. Three is a floor
@@ -567,7 +598,116 @@ describe('the walk records what is absent rather than assuming it is there', () 
 });
 
 /* -------------------------------------------------------------------------- */
-/* 8. The document this milestone also edited, re-read afterwards             */
+/* 8. The section this milestone appended after the walk                      */
+/* -------------------------------------------------------------------------- */
+
+describe('§14 is this run’s checklist, and it is honest about not having run', () => {
+  test('there is an "## 14." heading, it names the lane mechanic, and it says which phase 7', () => {
+    /*
+     * The heading has to disambiguate: `docs/device-testing.md` §10 is *the other* phase 7
+     * ("Persistence across restarts"), so a bare "phase 7" here would land a reader on the wrong
+     * section. The subject and the phase are asserted separately because either alone is ambiguous.
+     */
+    const heading = /^## 14\.\s+(.*)$/m.exec(DEVICE_DOC);
+    assert.ok(heading !== null, 'docs/device-testing.md has no "## 14." heading');
+    assert.ok(/lane/i.test(heading[1]), `§14's heading is "${heading[1]}"; it must name the lane mechanic`);
+    assert.ok(/phase 7/i.test(heading[1]), `§14's heading is "${heading[1]}"; it must name its phase`);
+    assert.ok(
+      /§10/.test(LANE_SECTION),
+      '§14 does not say §10 is the other, earlier phase 7 — two sections of one document belong to a phase 7',
+    );
+  });
+
+  test('it is dated, so a reader can tell how old the absence is', () => {
+    assert.ok(/\b20\d\d-\d\d-\d\d\b/.test(LANE_SECTION), '§14 is not dated');
+  });
+
+  test('it carries the seven items from the description, one row each', () => {
+    /*
+     * The description lists exactly seven on-device checks for the lane mechanic. They are asserted
+     * by phrase rather than by row number, so reordering the checklist is not a failure while
+     * deleting an item is — `device-testing.md` §13's own habit for its subsections.
+     */
+    const checklist = LANE_TABLES.find(table => table[0].some(cell => /verdict/i.test(cell)));
+    assert.ok(checklist !== undefined, '§14 has no checklist table with a Verdict column');
+    assert.equal(
+      checklist.length - 1,
+      7,
+      `§14's checklist has ${checklist.length - 1} item(s); the description names seven`,
+    );
+    const text = LANE_SECTION.toLowerCase();
+    for (const [item, needle] of [
+      ['the hold fill reaching the tail', /hold/],
+      ['the arc readable against the lane targets', /arc/],
+      ['the ghost endpoint', /ghost/],
+      ['the lane opening and closing on the beat', /beat/],
+      ['the fold after a missed arc', /fold/],
+      ['haptics on a hit and a miss', /haptic/],
+      ['no frame drops from the arc drawing', /frame ?(drop|rate)|stutter/],
+    ] as const) {
+      assert.ok(needle.test(text), `§14 never names ${item}`);
+    }
+  });
+
+  test('every verdict is NOT-RUN with its reason in the same row', () => {
+    /*
+     * The description's word for a checklist item nobody attempted, and the reason is required
+     * beside it: `NOT-RUN` alone is a shrug, `NOT-RUN — no device in this environment` is a record.
+     * Every table in the section, not just the checklist, because §14.4's recording block carries
+     * the same vocabulary.
+     */
+    const failures: string[] = [];
+    for (const [tableIndex, table] of LANE_TABLES.entries()) {
+      for (const row of table.slice(1)) {
+        const verdict = clean(row[row.length - 1]);
+        if (!/^NOT-RUN\b/.test(verdict)) {
+          failures.push(`table ${tableIndex + 1}, row "${clean(row[0])}": verdict "${verdict}"`);
+        } else if (verdict.length <= 'NOT-RUN'.length + 3) {
+          failures.push(`table ${tableIndex + 1}, row "${clean(row[0])}": NOT-RUN with no reason beside it`);
+        }
+      }
+    }
+    assert.deepEqual(failures, [], `§14 has a verdict that is not NOT-RUN with a reason:\n  ${failures.join('\n  ')}`);
+  });
+
+  test('no data cell is empty, TBD or "not recorded"', () => {
+    // `check-tuning-doc.mjs`'s rule 1 over this section, exactly as group 6 applies it to §13. An
+    // empty cell is what a careless fill leaves; a stated absence passes.
+    const failures: string[] = [];
+    for (const [tableIndex, table] of LANE_TABLES.entries()) {
+      for (const row of table) {
+        for (const cell of row) {
+          const text = clean(cell);
+          if (text.length === 0) {
+            failures.push(`table ${tableIndex + 1}, row "${clean(row[0])}": an empty cell`);
+            continue;
+          }
+          if (PLACEHOLDERS.has(text.toLowerCase())) {
+            failures.push(`table ${tableIndex + 1}, row "${clean(row[0])}": placeholder "${text}"`);
+          }
+        }
+      }
+    }
+    assert.deepEqual(failures, [], `§14 has unfilled cells:\n  ${failures.join('\n  ')}`);
+  });
+
+  test('it cites §12 for the frame rate, and invents no rate of its own', () => {
+    /*
+     * Two places holding one measurement will disagree — §13's rule, applied to the section that
+     * asks about drawing cost. §12 owns the frame rate; item 7 points there. And a number like
+     * "60 fps" in a section nobody ran is the exact thing §12.5 refuses to invent, so the absence is
+     * asserted rather than trusted.
+     */
+    assert.ok(/§12/.test(LANE_SECTION), '§14 does not reference §12, so the frame rate has two owners or none');
+    assert.ok(
+      !/\b\d+(?:\.\d+)?\s*fps\b/i.test(LANE_SECTION),
+      '§14 quotes a frame rate it cannot have measured — no session held this section',
+    );
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* 9. The document this milestone also edited, re-read afterwards             */
 /* -------------------------------------------------------------------------- */
 
 describe('wireframe-mapping.md is still ten rows after this milestone’s edit', () => {
