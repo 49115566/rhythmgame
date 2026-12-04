@@ -88,6 +88,7 @@ import {
   holdPieces,
   isHoldVisible,
   isNoteVisible,
+  laneArcSpanAt,
   laneChangeRotationDeg,
   noteScaleAt,
   quadraticPointAt,
@@ -1081,6 +1082,175 @@ describe('the lane-change arc — phase 4, milestone 2', () => {
   });
 });
 
+describe('the lane-change arc unfurls from the centre', () => {
+  /*
+   * The reported bug: "the lane change does not approach like all the other notes, it sits on the two
+   * pads with no information regarding timing."
+   *
+   * Phase 4's D7 drew the whole arc from its spawn instant with the marker pinned on the start target,
+   * so the picture was complete ~1.45 s before it meant anything. Now both ends travel out of the
+   * playfield centre at note speed: the press end lands on `from` at `headMs`, the release end on `to`
+   * at `endMs` (so it leaves the centre `endMs − travelMs`, later than the press end whenever the arc
+   * outlives one travel). These tests pin that as arithmetic.
+   */
+  const HEAD_MS = 8000;
+  const END_MS = 10_000;
+  const travelMs = TRAVEL_MS;
+
+  function spanAt(songTimeMs: number): ReturnType<typeof laneArcSpanAt> {
+    const layout = gameplayLayout(1600);
+    const fromLane = layout.lanes[0];
+    const toLane = layout.lanes.find(lane => LANE_SIDES[lane.id] === LANE_SIDES[fromLane.id] && lane.id !== fromLane.id);
+    assert.ok(toLane, 'the layout must have a same-side pair for this fixture');
+    return laneArcSpanAt({
+      centre: layout.centre,
+      from: hitTargetCentre(fromLane),
+      to: hitTargetCentre(toLane),
+      headMs: HEAD_MS,
+      endMs: END_MS,
+      songTimeMs,
+      travelMs,
+    });
+  }
+
+  test('both ends start at the centre and land on their own targets at their own instants', () => {
+    const layout = gameplayLayout(1600);
+    const atSpawn = spanAt(HEAD_MS - travelMs);
+
+    // Both at the centre at the press end's spawn instant — the arc begins as a point, not a shape.
+    approx(atSpawn.a.x, layout.centre.x, 1e-9);
+    approx(atSpawn.a.y, layout.centre.y, 1e-9);
+    approx(atSpawn.b.x, layout.centre.x, 1e-9);
+    approx(atSpawn.b.y, layout.centre.y, 1e-9);
+
+    // The press end lands on `from` exactly at the head, to the last bit.
+    const atHead = spanAt(HEAD_MS);
+    assert.equal(atHead.aProgress, 1);
+    assert.equal(atHead.a.x, hitTargetCentre(layout.lanes[0]).x);
+    assert.equal(atHead.a.y, hitTargetCentre(layout.lanes[0]).y);
+
+    // The release end has not left yet at the head: `endMs − travelMs` is later than `headMs` for
+    // any arc longer than one travel, which every shipped arc is.
+    assert.equal(atHead.bProgress, 0);
+    approx(atHead.b.x, layout.centre.x, 1e-9);
+
+    // And at the end both ends are on their targets: the arc is the chord.
+    const toLane = layout.lanes.find(lane => lane.id !== layout.lanes[0].id && LANE_SIDES[lane.id] === LANE_SIDES[layout.lanes[0].id]);
+    assert.ok(toLane);
+    const endTarget = hitTargetCentre(toLane);
+    const atEnd = spanAt(END_MS);
+    assert.equal(atEnd.aProgress, 1);
+    assert.equal(atEnd.bProgress, 1);
+    assert.equal(atEnd.b.x, endTarget.x);
+    assert.equal(atEnd.b.y, endTarget.y);
+  });
+
+  test('the release end arrives at `endMs`, exactly, and is pinned there after', () => {
+    const layout = gameplayLayout(1600);
+    const toLane = layout.lanes.find(lane => lane.id !== layout.lanes[0].id && LANE_SIDES[lane.id] === LANE_SIDES[layout.lanes[0].id]);
+    assert.ok(toLane);
+    const target = hitTargetCentre(toLane);
+
+    const atEnd = spanAt(END_MS);
+    assert.equal(atEnd.bProgress, 1);
+    assert.equal(atEnd.b.x, target.x, 'the release end must land exactly on its target');
+    assert.equal(atEnd.b.y, target.y);
+
+    // Past the end it stays: the fill keeps running over a chord that no longer moves.
+    for (const after of [END_MS + 1, END_MS + 500, END_MS + travelMs]) {
+      const late = spanAt(after);
+      assert.equal(late.b.x, target.x, `the release end moved after the end, at ${after} ms`);
+      assert.equal(late.b.y, target.y);
+      assert.equal(late.bProgress, 1);
+    }
+  });
+
+  test('the press end leaves before the release end when the arc outlives one travel', () => {
+    // The "B appears later" reading: the two ends are two instants of one gesture. At the instant the
+    // press end has already left, the release end is still on the centre.
+    const layout = gameplayLayout(1600);
+    const mid = spanAt(HEAD_MS + 100);
+    approx(mid.a.x, hitTargetCentre(layout.lanes[0]).x, 1e-9);
+    approx(mid.b.x, layout.centre.x, 1e-9);
+    assert.equal(mid.bProgress, 0, 'the release end must not have started while the press end is landing');
+  });
+
+  test('both ends approach their targets monotonically, with no overshoot', () => {
+    const layout = gameplayLayout(1600);
+    const from = hitTargetCentre(layout.lanes[0]);
+    const distanceTo = (point: { x: number; y: number }, target: { x: number; y: number }) =>
+      Math.hypot(point.x - target.x, point.y - target.y);
+
+    let previous = Number.POSITIVE_INFINITY;
+    for (let step = 0; step <= 200; step += 1) {
+      const songTimeMs = HEAD_MS - travelMs + ((END_MS - (HEAD_MS - travelMs)) * step) / 200;
+      const distance = distanceTo(spanAt(songTimeMs).a, from);
+      assert.ok(distance <= previous + 1e-9, `the press end moved away at ${songTimeMs} ms`);
+      previous = distance;
+    }
+    approx(previous, 0, 1e-9);
+
+    // The release end's progress is monotone non-decreasing and inside [0, 1] throughout.
+    let lastProgress = -1;
+    for (let step = 0; step <= 200; step += 1) {
+      const songTimeMs = HEAD_MS - travelMs + ((END_MS - (HEAD_MS - travelMs)) * step) / 200;
+      const progress = spanAt(songTimeMs).bProgress;
+      assert.ok(progress >= lastProgress, `the release end went backwards at ${songTimeMs} ms`);
+      assert.ok(progress >= 0 && progress <= 1, `the release end left [0, 1]: ${progress}`);
+      lastProgress = progress;
+    }
+  });
+
+  test('a NaN song time collapses to the centre rather than producing a NaN path', () => {
+    const layout = gameplayLayout(1600);
+    const span = spanAt(Number.NaN);
+    assert.equal(span.aProgress, 0);
+    assert.equal(span.bProgress, 0);
+    for (const value of [span.a.x, span.a.y, span.b.x, span.b.y, span.control.x, span.control.y]) {
+      assert.ok(Number.isFinite(value), 'an unanchored clock must not put a NaN in the control point');
+    }
+  });
+
+  test('at the authored end the moving control point is the static one', () => {
+    /*
+     * The property that keeps the arc's *shape* one rule: `laneArcSpanAt` re-derives the bow inline
+     * (a worklet may not call the plain `arcControlPoint`), so at the instant both ends have landed
+     * it must agree with `arcControlPoint` to the last bits — otherwise the arc the player ends up
+     * with is not the arc the placement sweep measures.
+     */
+    const layout = gameplayLayout(1600);
+
+    for (const width of SWEEP_CANVAS_WIDTHS) {
+      const laid = gameplayLayout(width);
+      for (const fromLane of laid.lanes) {
+        for (const toLane of laid.lanes) {
+          if (fromLane.id === toLane.id) continue;
+          if (LANE_SIDES[fromLane.id] !== LANE_SIDES[toLane.id]) continue;
+
+          const from = hitTargetCentre(fromLane);
+          const to = hitTargetCentre(toLane);
+          const span = laneArcSpanAt({
+            centre: laid.centre,
+            from,
+            to,
+            headMs: HEAD_MS,
+            endMs: END_MS,
+            songTimeMs: END_MS,
+            travelMs,
+          });
+          const staticControl = arcControlPoint(from, to, laid.centre);
+
+          approx(span.control.x, staticControl.x, 1e-9);
+          approx(span.control.y, staticControl.y, 1e-9);
+        }
+      }
+    }
+    // The fixture's own layout is one of the swept widths, so the loop is not vacuous about 1600.
+    assert.ok(SWEEP_CANVAS_WIDTHS.includes(1600));
+    assert.ok(layout.lanes.length > 1);
+  });
+});
+
 describe('sprites stay on the canvas', () => {
   test('every frame’s source rect is inside the sheet', () => {
     assert.ok(SHEET_IS_GRID, `the ${ATLAS_SIZE.width}×${ATLAS_SIZE.height} sheet is not a ${CELL_SIZE} px grid`);
@@ -1190,19 +1360,15 @@ describe('sprites stay on the canvas', () => {
       }
 
       /*
-       * A lane change's marker, modelled the way the arc layer draws it — the stationary
-       * counterpart of the sweep, and phase 4's D7 stated as a picture.
+       * A lane change's marker, modelled the way the arc layer draws it: **travelling** from the
+       * playfield centre to the head target, and pinned there once it lands.
        *
-       * The marker sits at the **head** target (the chord's start) for the arc's whole life, turned
-       * by `laneChangeRotationDeg(from, to)`. So the degenerate lane below has `from`, `anchor` and
-       * `to` all equal to the start target — a sprite pinned where the note begins rather than one
-       * travelling — and progress 1 is where `noteScaleAt` is exactly 1, which is the size the
-       * marker is drawn at because it never travels through the perspective ramp.
-       *
-       * Measured margins at that scale: worst 30.2 / 26.1 / 25.3 px inside the playfield at
-       * 1600/2027/2166 and at least 121.5 px inside the canvas, so this is green with room. If
-       * milestone 5 scales the marker by a progress, those numbers need re-checking; the scale-1
-       * picture is what this milestone asserts.
+       * It no longer sits on the head target for the arc's whole life (that was phase 4's D7, and it
+       * is what made the arc give no read on timing), so the old one-placement model is a picture
+       * the renderer can no longer produce. What the sweep has to cover is the whole journey: the
+       * marker at every progress from 0 (the centre) to 1 (the head target), where `noteScaleAt` is
+       * exactly 1. The centre is the innermost point of every lane, so progress 1 is where the ink
+       * is largest and furthest out — but the sweep checks every step rather than trusting that.
        */
       for (const from of layout.lanes) {
         for (const to of layout.lanes) {
@@ -1210,18 +1376,28 @@ describe('sprites stay on the canvas', () => {
           if (LANE_SIDES[from.id] !== LANE_SIDES[to.id]) continue;
 
           const head = hitTargetCentre(from);
-          const markerLane: Lane = { id: from.id, from: head, anchor: head, to: head, inset: 0 };
+          // The marker's own path: centre → head target. `spriteBoundsAt` takes a lane, so this is
+          // one drawn as that segment, which is exactly what `laneArcSpanAt`'s `a` follows.
+          const pathLane: Lane = {
+            id: from.id,
+            from: layout.centre,
+            anchor: layout.centre,
+            to: head,
+            inset: 0,
+          };
           const rotation = (laneChangeRotationDeg(head, hitTargetCentre(to)) * Math.PI) / 180;
 
           for (const skin of SKIN_IDS) {
             const frame = frameFor(skin, 'laneChange');
-            const bounds = spriteBoundsAt(markerLane, 1, frame, SOURCE_SCALE, rotation);
-            assert.ok(
-              rectInsideCanvas(bounds, width),
-              `${width}px canvas: the laneChange marker ${skin} at ${from.id}→${to.id} is off the ` +
-                `canvas: ${JSON.stringify(bounds)}`,
-            );
-            checked += 1;
+            for (const progress of sweepProgresses()) {
+              const bounds = spriteBoundsAt(pathLane, progress, frame, SOURCE_SCALE, rotation);
+              assert.ok(
+                rectInsideCanvas(bounds, width),
+                `${width}px canvas: the laneChange marker ${skin} at ${from.id}→${to.id} is off the ` +
+                  `canvas at progress ${progress}: ${JSON.stringify(bounds)}`,
+              );
+              checked += 1;
+            }
           }
         }
       }
