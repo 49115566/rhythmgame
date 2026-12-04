@@ -585,14 +585,17 @@ How to read a row:
   can point at a number for.
 - **`laneChange`** — one judgement per arc, and it is the **release's**, graded against the authored end
   lane (`src/game/judgement.ts`); the press opens the note and carries no verdict. So a biased lane change
-  points at `LANE_CHANGE_MIN_SPEED_PX_PER_S` / `LANE_CHANGE_MIN_DURATION_MS`, and a `FAIL` with a clean
+  points at `LANE_CHANGE_MIN_TRAVEL_FRACTION` / `LANE_CHANGE_MIN_DURATION_MS`, and a `FAIL` with a clean
   mean is more likely `LANE_CHANGE_MAX_BACKTRACK_PX` or a release that never arrived — a release past
-  `GESTURE_TRAIL_MS` is a miss, not a late hit.
+  the authored end's window is a miss, not a late hit.
 - **`hold`** — a hold yields **one** judgement (plan decision 3): its head is judged like a tap, its
   tail decides whether the tier stands or drops one. The recorded delta is the **head's press**, never
   the tail's resolve instant, so a hold's mean should sit with the taps. A hold mean that is later than
   the taps by any consistent amount is a bug in that attribution, not a tuning finding; a *verdict*
-  failure with a clean mean is the sustain rule (`HOLD_MIN_SUSTAIN_MS`, `HOLD_TAIL_TOLERANCE_MS`).
+  failure with a clean mean is the sustain rule (`HOLD_MIN_SUSTAIN_MS`, `HOLD_TAIL_TOLERANCE_MS`). A
+  held finger's tail is resolved one `HOLD_TAIL_GRACE_MS` past the authored end so a late `up` decides
+  it — if tails are resolving as the clock's rather than the input's, that is the number, and the
+  late-input count in §3.5 is the measurement it was sized from.
 - **`break`** — 3 notes in one section. `FAIL` here with nothing else failing is the section gate
   (`break-outside-section`) or the break radius, not the timing.
 
@@ -873,21 +876,25 @@ worth tuning at all.
 | Constant | Current | Kind | Tuned |
 |---|---|---|---|
 | `FLICK_MIN_SPEED_PX_PER_S` | 900 | tuning choice | unchanged — not exercised (Route B not run, §8) |
-| `LANE_CHANGE_MIN_SPEED_PX_PER_S` | 250 | tuning choice | unchanged — not exercised (Route B not run, §8) |
+| `LANE_CHANGE_MIN_TRAVEL_FRACTION` | 0.5 | tuning choice | **replaced `LANE_CHANGE_MIN_SPEED_PX_PER_S` (250)** — a fraction of the chord from the press, not a speed; not yet measured on device |
 | `LANE_CHANGE_MIN_DURATION_MS` | 60 | tuning choice | unchanged — not exercised (Route B not run, §8) |
 | `LANE_CHANGE_MAX_BACKTRACK_PX` | 6 | tuning choice | unchanged — not exercised (Route B not run, §8) |
-| `GESTURE_SAMPLE_WINDOW_MS` | 120 | tuning choice | unchanged — not exercised (Route B not run, §8) |
+| `GESTURE_SAMPLE_WINDOW_MS` | 120 | tuning choice | unchanged — still the flick's measurement window; the arc's travel no longer reads it |
 | `GESTURE_TRAIL_MS` | 250 | tuning choice | unchanged — not exercised (Route B not run, §8) |
 
-The first four are exactly what a per-gesture bias points at: `flick` late → the velocity threshold;
-`laneChange` failing while its mean is clean → the duration, the backtrack tolerance, or a release that
-never arrived before `GESTURE_TRAIL_MS`.
+`flick` late → the velocity threshold. `laneChange` failing while its mean is clean → the duration,
+the backtrack tolerance, or the fraction — a player who crosses less than half the chord. The speed
+floor that used to sit here is **gone**: it measured the last 120 ms, and 23 of the 40 arcs the
+shipped charts author trace slower than its 250 px/s, so it rejected an honest trace and accepted a
+late flick. If sessions now show arcs failing on travel while the trace looks right, the fraction is
+the number to move, and 0.5 is a starting point rather than a measurement.
 
 ### 7.5 Timing tolerance
 
 | Constant | Current | Kind | Tuned |
 |---|---|---|---|
 | `MISS_GRACE_MS` | 120 | tuning choice | raised from 40 — covers one 80 ms stalled frame plus handler latency; not yet re-measured on device |
+| `HOLD_TAIL_GRACE_MS` | 120 | tuning choice | **new** — the tail resolves one grace past `endTimeMs` so a late `up` decides it, mirroring `MISS_GRACE_MS`; not yet measured on device |
 | `HOLD_TAIL_TOLERANCE_MS` | 160 | tuning choice | unchanged — not exercised (Route B not run, §8) |
 | `HOLD_MIN_SUSTAIN_MS` | 120 | tuning choice | unchanged — not exercised (Route B not run, §8) |
 

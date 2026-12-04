@@ -269,6 +269,17 @@ a repair applied to a chart the player had already been shown. v3 has no repair 
 settled or it did not, and the notes spawn against whatever the model says at their own spawn instant
 (`lanes.ts#resolveSpawnLanes`).
 
+**Recorded consequence — the lane change's arc now arrives, and that is a departure from phase 4's
+D7.** The wireframe draws "a drawn arc between the two targets" and says nothing about how it gets
+there, so the arc's approach is a reading rather than a fact. Phase 4 read it as a stationary shape
+drawn from spawn to its authored end; play-testing found that a stationary arc is a *complete* picture
+about 1.45 s before either end is due, which gives the player no read on timing. It is now unfurled:
+both ends travel out of the playfield centre at note speed, the press end landing on the start target
+at the head and the release end on the end target at the authored end, with the marker riding the
+press end (`layout.ts#laneArcSpanAt`, `LaneChanges.tsx`). This is a picture change, not a data change
+— no chart, no judgement rule and no lane model moved because of it — and the stationary workaround in
+`playfield.test.ts`'s canvas sweep was replaced by a sweep of the marker's whole journey.
+
 **Recorded consequence — the lane change has a static swap, not an animation.** Rails and targets
 appear and disappear on the frame the change takes effect, and the in-flux rail is the same drawing at
 lower weight rather than a transition. Verified rather than assumed: `Playfield.tsx` contains no

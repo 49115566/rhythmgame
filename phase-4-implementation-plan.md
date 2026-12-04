@@ -300,6 +300,16 @@ The alternative — a second, separate line drawn from the start target to the g
 rejected because it would double-draw on top of the faint rail and would be a new geometric object
 with no other caller. Recorded as open question 2 in case the sentence meant something else.
 
+> **SUPERSEDED — the arc unfurls.** The first sentence below ("the arc is stationary… endpoints are
+> the two targets for its whole life") no longer describes the renderer. Play-testing found that a
+> stationary arc gives no read on *when* either end is due: it is a complete picture, at full length,
+> ~1.45 s early. `layout.ts#laneArcSpanAt` now moves both ends out of the playfield centre at note
+> speed — the press end landing on `from` at `headMs`, the release end on `to` at `endMs` — and the
+> marker rides the press end. The window (`[headMs − travelMs, endMs]`), the fill's 0 → 1 ramp over
+> `[headMs, endMs]`, and "nothing is invented about what happens after the end" all still hold, and
+> the stationary workaround in `playfield.test.ts`'s sweep was replaced by a sweep of the marker's
+> whole journey. The rest of D7 is kept as the record of what was decided and why.
+
 **D7 — The arc is stationary, spawns with the note, and is drawn until its authored end.** §6 says
 "a drawn arc between the two targets", not a note travelling down a lane, so the arc's endpoints are
 the two targets for its whole life. Its visibility window is `[headMs − travelMs, endMs]` — the
