@@ -1436,10 +1436,14 @@ function holdOf(durationMs: number, headMs = 0) {
 /**
  * One bar of the fastest shipped song, ms — `neon-skyline` at 168 BPM in 4/4.
  *
- * The longest hold the fill has to survive. No committed chart reaches two bars (the phase plan
- * records that §7's re-authoring is what makes it reachable), which is exactly why the bound is
- * here: the fill is a ratio, and a ratio that only holds for the durations a chart happens to
- * carry today is a bug waiting for the re-authoring.
+ * The longest hold the fill has to survive. **No committed chart reaches two bars, and the
+ * measurement says so rather than the phase plan's prediction:** every hold in all sixteen charts
+ * is authored at exactly one bar of its own song (1379 ms at Overclock's 174 BPM through 1715 ms at
+ * Pixel Heart's 140), and two bars of the *fastest* song is 2857 ms. So the two-bar value below is
+ * headroom the re-authoring made **authorable** — §7 allows a hold up to two bars — rather than a
+ * duration any chart ships, and that is exactly why the bound is here: the fill is a ratio, and a
+ * ratio that only holds for the durations a chart happens to carry today is a bug waiting for the
+ * next re-authoring.
  */
 const BAR_MS = 4 * (60_000 / 168);
 const TWO_BARS_MS = 2 * BAR_MS;
@@ -1570,8 +1574,10 @@ describe('the hold’s body progress fill — phase 4, milestone 3', () => {
     /*
      * The bound that keeps the fill inside the capsule at its own end, swept across the durations
      * that matter: `HOLD_MIN_SUSTAIN_MS` (the shortest thing a chart can author and still call a
-     * hold) up to two bars of the fastest shipped song. No committed chart reaches two bars —
-     * §7's re-authoring is what makes it reachable — and that is why it is in the sweep.
+     * hold) up to two bars of the fastest shipped song. **No committed chart reaches two bars** —
+     * every shipped hold is one bar of its own song (1379–1715 ms against a 2857 ms two-bar bound),
+     * so the top of the sweep is the format's headroom rather than a duration in the data, and that
+     * is why it is in the sweep. See `BAR_MS` above.
      *
      * The failure this catches is a fill derived from the wrong denominator (`endMs − headMs` on
      * one side, `durationMs` on the other), which would overshoot only for some durations.

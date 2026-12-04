@@ -6,11 +6,11 @@
  *
  * 1. **The validator, on hand-built v3 fixtures.** No chart file is read, so these assertions are
  *    about `parseChart` alone and stay true whatever the committed charts contain.
- * 2. **The committed chart — deferred.** The sixteen schedules are still schema v2 until phase 5
- *    re-authors them, so the claims that used to live here cannot be made yet. The section below
- *    names where they return rather than dropping them silently.
+ * 2. **The committed chart — restored in phase 5.** The Neon Skyline Expert file, parsed against its
+ *    own song's timing, plus the same file measured against the song's own event list: what it
+ *    contains, and that every instant in it is one the synth wrote.
  * 3. **The resolver.** `song.ts` against the same v3 fixture, so `resolveSong` coverage survives
- *    the committed chart's absence.
+ *    whatever the committed chart contains.
  * 4. **The expander's round trip.** `tools/charts/authoring.mjs` expands an in-memory v3 schedule,
  *    and the bytes it writes survive `parseChart` and re-serialisation unchanged — the one place both
  *    halves of the format are loaded together.
@@ -38,7 +38,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 
-import { NOTE_TYPES, type SongMeta } from '@/assets/types';
+import { DIFFICULTY_IDS, NOTE_TYPES, SONG_IDS, type NoteType, type SongMeta } from '@/assets/types';
 import {
   CHART_SCHEMA_VERSION,
   ChartValidationError,
@@ -47,7 +47,8 @@ import {
   type ChartTiming,
 } from '@/game/chart';
 import { LANE_ORDER, PLAYFIELD_CENTRE, hitTargetCentre, laneById } from '@/game/geometry';
-import { LEAD_IN_MS, resolveSong } from '@/game/song';
+import { SONG_LEVELS, formatLevel } from '@/game/handoff';
+import { LEAD_IN_MS, chartTimingOf, resolveSong } from '@/game/song';
 
 // The expander that writes the shipped JSON. A `.mjs` tool, imported statically: its CLI guard is
 // inert under `import`, and the file has no top-level `await`, so this works however `tsx` compiles
@@ -328,8 +329,9 @@ describe('parseChart rejects the neighbours of those six rules', () => {
   });
 
   test('a schemaVersion this validator does not understand', () => {
-    // A v2 value is the case that matters: every committed chart is still v2 until phase 5, and the
-    // message says the format moved rather than calling the file malformed.
+    // A v2 value is the case that matters: phase 5's re-authoring moved every committed chart to
+    // v3, so a v2 file in the tree is a schedule someone forgot to expand — and the message says
+    // the format moved rather than calling the file malformed.
     const value = mutated(chart => (chart.schemaVersion = 2));
     expectReject(value, /schemaVersion is 2; this validator reads 3/);
   });
@@ -512,29 +514,230 @@ describe('break notes outside the break section are permitted but reported', () 
 /* 2. The committed chart — phase 5                                           */
 /* -------------------------------------------------------------------------- */
 
-describe('the committed chart — restored in phase 5', () => {
-  /*
-   * Named, not deleted.
+/*
+ * The two suites that live here, restored in phase 5 once the sixteen schedules were re-authored
+ * as v3. They are deliberately **independent**: this one parses the file and states what it
+ * contains, the next one checks it against the song's own event list, and neither imports the
+ * other's helpers. If a chart edit breaks only one of them, which one says what kind of edit it was.
+ */
+
+/**
+ * One committed chart, read once: the Neon Skyline Expert file against its own song's timing.
+ *
+ * The file is read as text and `JSON.parse`d, not imported as a JSON module — the header's reason
+ * for `readFileSync` is the same here: this is the file the app plays.
+ */
+const committedTiming = chartTimingOf(meta);
+const committedChart = parseChart(
+  readJson('../../charts/neon-skyline/neon-skyline.expert.json'),
+  committedTiming,
+);
+
+/**
+ * What the re-authored Expert chart ships, per type. **Measured from the committed file, then
+ * pinned here on purpose.**
+ *
+ * A count is the one property of an authored chart a test can state more strictly than a rule, and
+ * pinning it is what makes the note count stop being a number two files agree about by luck: the
+ * schedule, the expanded JSON, `session.test.ts`'s two real-chart runs and this suite all name the
+ * same total. If a chart edit changes a count, this constant is the single line the edit has to
+ * touch — and the comment states the arithmetic so the next author can check it rather than
+ * reverse-engineer it.
+ *
+ * 160 + 28 + 4 + 4 + 3 = 199.
+ */
+const SHIPPED_TYPE_COUNTS: Readonly<Record<NoteType, number>> = {
+  tap: 160,
+  flick: 28,
+  laneChange: 4,
+  hold: 4,
+  break: 3,
+};
+
+describe('the committed Neon Skyline Expert chart', () => {
+  test('parses against its own song’s timing', () => {
+    // The one assertion the rest of the suite's every line depends on. `chartTimingOf` is the
+    // function the app calls, so the length and break window are the song's rather than a
+    // fixture's.
+    assert.equal(committedChart.schemaVersion, CHART_SCHEMA_VERSION);
+    assert.equal(committedTiming.lengthMs, meta.schema.lengthMs);
+    assert.notEqual(committedTiming.breakSection, null, 'Neon Skyline has a break section');
+    assert.ok(committedChart.notes.length > 0);
+  });
+
+  test('its header agrees with the meta it names', () => {
+    // `meta.song` is `song/neon-skyline`, so the tail after the slash is the id the chart claims.
+    assert.equal(committedChart.songId, meta.song.split('/')[1]);
+    assert.equal(committedChart.bpm, meta.schema.bpm);
+    assert.equal(committedChart.offsetMs, 0, 'the shipped chart applies no author offset');
+
+    // The medallion, cross-checked against §3.3's table rather than a bare literal: a chart that
+    // agreed with a test's copy of the number and not with the design doc would still be wrong.
+    assert.equal(formatLevel(committedChart.level, committedChart.levelSuffix), SONG_LEVELS['neon-skyline'].expert);
+    assert.equal(committedChart.level, 15);
+    assert.equal(committedChart.levelSuffix, undefined);
+
+    // The opening set is the four corners, in `LANE_ORDER`'s own order — §7's "the opening set is
+    // the four corner lanes on every tier", and `parseChart`'s D7 normalisation makes the order a
+    // property of the reader rather than of the file.
+    assert.deepEqual(committedChart.lanes, ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight']);
+    assert.deepEqual(committedChart.lanes, LANE_ORDER.filter(lane => committedChart.lanes.includes(lane)));
+  });
+
+  test('its notes are strictly monotone integers inside the song', () => {
+    const notes = committedChart.notes;
+    assert.ok(notes[0].timeMs >= 0, `the first note is at ${notes[0].timeMs} ms`);
+
+    notes.forEach((note, index) => {
+      assert.ok(Number.isInteger(note.timeMs), `note ${index} has a non-integer timeMs (${note.timeMs})`);
+      if (note.durationMs !== undefined) {
+        assert.ok(
+          Number.isInteger(note.durationMs),
+          `note ${index} has a non-integer durationMs (${note.durationMs})`,
+        );
+      }
+      const end = note.timeMs + (note.durationMs ?? 0);
+      assert.ok(
+        end <= committedTiming.lengthMs,
+        `note ${index} ends at ${end} ms, past the song's ${committedTiming.lengthMs} ms`,
+      );
+      if (index > 0) {
+        assert.ok(
+          note.timeMs > notes[index - 1].timeMs,
+          `note ${index} is at ${note.timeMs} ms, not after note ${index - 1}'s ${notes[index - 1].timeMs} ms`,
+        );
+      }
+    });
+  });
+
+  test('it exercises all five note types, with the counts it actually ships', () => {
+    const counts = {} as Record<NoteType, number>;
+    for (const type of NOTE_TYPES) counts[type] = 0;
+    for (const note of committedChart.notes) counts[note.type] += 1;
+
+    // Every type is represented, which is what "exercises all five" means — a chart of one type
+    // would satisfy the per-type pins below only by having zeros.
+    assert.deepEqual(
+      Object.keys(counts).sort(),
+      [...NOTE_TYPES].sort(),
+      'the tally covers exactly the note types the format names',
+    );
+    for (const type of NOTE_TYPES) {
+      assert.ok(counts[type] > 0, `the chart ships no ${type} notes at all`);
+    }
+
+    assert.deepEqual(counts, SHIPPED_TYPE_COUNTS);
+    const total = Object.values(SHIPPED_TYPE_COUNTS).reduce((sum, count) => sum + count, 0);
+    assert.equal(total, 199);
+    assert.equal(total, committedChart.notes.length, 'the pin and the file disagree — one of them moved');
+  });
+
+  test('every break sits inside the break section', () => {
+    assert.deepEqual(breakNotesOutsideSection(committedChart, committedTiming), []);
+    // And there is more than the report's silence to check: a chart with no breaks reports nothing
+    // too, so the section would be untested if this were the only assertion.
+    assert.equal(SHIPPED_TYPE_COUNTS.break, 3);
+    const breaks = committedChart.notes.filter(note => note.type === 'break');
+    const section = committedTiming.breakSection;
+    // `assert.fail` returns `never`, so this is also what narrows `section` for the loop below —
+    // `assert.notEqual` would assert the same thing and leave the type nullable.
+    if (section === null) assert.fail('Neon Skyline has a break section, so this chart has one');
+    for (const note of breaks) {
+      assert.ok(
+        note.timeMs >= section.startMs && note.timeMs <= section.endMs,
+        `a break at ${note.timeMs} ms is outside ${section.startMs}–${section.endMs} ms`,
+      );
+    }
+  });
+
+  test('no two notes on one lane overlap, counting a hold’s end as occupancy', () => {
+    /*
+     * The validator's rule, mirrored rather than imported (`validate-charts.ts` is a script and this
+     * is the reader's test): a lane holds one target at a time, so the next note on a lane must
+     * start at or after the previous one's **end** — and a hold's end is `timeMs + durationMs`,
+     * which is precisely the case a start-to-start reading would miss.
+     *
+     * Breaks are excluded because they are drawn at `PLAYFIELD_CENTRE` and never travel a lane, so
+     * their `lane` carries no meaning (§2's documented wart). Arcs count on their **head** lane,
+     * the lane they are authored on: their `toLane` is where they arrive, and a note landing on the
+     * arrival lane at the settle instant is the fold's business, not an overlap.
+     */
+    const occupancy = new Map<string, { index: number; start: number; end: number }>();
+    committedChart.notes.forEach((note, index) => {
+      if (note.type === 'break') return;
+      const previous = occupancy.get(note.lane);
+      if (previous !== undefined) {
+        assert.ok(
+          note.timeMs >= previous.end,
+          `notes ${previous.index} and ${index} overlap on "${note.lane}": ` +
+            `${previous.start}–${previous.end} ms, then ${note.timeMs} ms`,
+        );
+      }
+      occupancy.set(note.lane, {
+        index,
+        start: note.timeMs,
+        end: note.timeMs + (note.durationMs ?? 0),
+      });
+    });
+
+    /*
+     * Every one of the six lanes is occupied, which is a stronger statement than the opening set
+     * alone: the chart opens the four corners and its four arcs open `left` and `right`, so notes
+     * authored on those lanes exist and are checked by the loop above. Asserting the exact set
+     * rather than a count says *which* two lanes the mechanic adds — the property §7's "the fifth
+     * and sixth lanes become reachable only by an opening arc" is about.
+     */
+    assert.deepEqual([...occupancy.keys()].sort(), [...LANE_ORDER].sort());
+    for (const lane of committedChart.lanes) {
+      assert.ok(occupancy.has(lane), `the chart opens "${lane}" but never lands a note on it`);
+    }
+  });
+});
+
+describe('the committed chart is aligned to the song’s own events', () => {
+  /**
+   * `align.mjs#SAMPLES_PER_MS`, spelled locally.
    *
-   * Two suites lived here until phase 2, and they return in phase 5, milestone 5:
-   *
-   * - **`the committed Neon Skyline Expert chart`** — that the shipped file parses against its own
-   *   song's timing, that its header agrees with the meta it names, that its notes are strictly
-   *   monotone integers, that it exercises all five note types with known counts, that every break
-   *   sits inside the break section, and that no two notes on one lane overlap (counting a hold's
-   *   end as occupancy).
-   * - **`the committed chart is aligned to the song’s own events`** — that every note time is some
-   *   event's `round(sample / 44.1)` (§6.5), and that the song and difficulty ids it claims are the
-   *   closed asset ids.
-   *
-   * They cannot be made true yet, and faking them would be worse than their absence: all sixteen
-   * committed schedules are still **schema v2**, so `parseChart` refuses every one of them with the
-   * "the format moved" message. Phase 5 re-authors the sixteen schedules and regenerates the JSON;
-   * these assertions come back with it, against the same file. Until then `charts:check` is at
-   * 0/16 by design (see the phase plan's "What this phase deliberately leaves red", item 2).
-   * `song.test.ts`'s sixteen-chart loop and `session.test.ts`'s two real-chart runs are the same
-   * debt, and stay red for the same reason.
+   * The suite is independent of the graph suite above by design and independent of the tools for the
+   * same reason: this is the one arithmetic fact both sides of the build agree on, and importing it
+   * would make the test agree with the expander by construction rather than by measurement.
    */
+  const SAMPLES_PER_MS = 44.1;
+
+  const events = readJson('../../assets/audio/songs/neon-skyline.events.json') as {
+    events: readonly { sample: number }[];
+  };
+
+  test('every note time is some event’s round(sample / 44.1)', () => {
+    // The grid rule (§6.5): a chart may only name instants the synth wrote, and the expander
+    // resolves a bar/beat position to exactly this value. So a note off the set means either the
+    // chart was hand-edited past the expander or the two sides round differently — both of which
+    // are silent in a chart that merely sounds close.
+    const instants = new Set(events.events.map(event => Math.round(event.sample / SAMPLES_PER_MS)));
+    assert.ok(instants.size > 0, 'the events file names no instants');
+
+    const offGrid = committedChart.notes.filter(note => !instants.has(note.timeMs));
+    assert.deepEqual(
+      offGrid.map(note => note.timeMs),
+      [],
+      `${offGrid.length} note(s) are not on an event instant`,
+    );
+  });
+
+  test('the ids it claims are the closed asset ids', () => {
+    assert.ok(
+      (SONG_IDS as readonly string[]).includes(committedChart.songId),
+      `songId "${committedChart.songId}" is not one of ${SONG_IDS.join(', ')}`,
+    );
+    assert.ok(
+      (DIFFICULTY_IDS as readonly string[]).includes(committedChart.difficulty),
+      `difficulty "${committedChart.difficulty}" is not one of ${DIFFICULTY_IDS.join(', ')}`,
+    );
+    // And they are the ids of the *file* — the path the app loads is the header's own claim, so a
+    // chart moved to the wrong directory would name a song it is not.
+    assert.equal(committedChart.songId, 'neon-skyline');
+    assert.equal(committedChart.difficulty, 'expert');
+  });
 });
 
 /* -------------------------------------------------------------------------- */

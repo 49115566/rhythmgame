@@ -1060,19 +1060,37 @@ describe('the counting invariants hold for every sequence', () => {
      * radius and the window judgement uses. A broken `scale` direction, or a timestamp
      * conversion that never fires, breaks this test and no other.
      *
-     * Every note is played, with the gesture its own type needs, because the chart is 199 notes
-     * and the health bar only survives ~13 misses: a run that only hit the taps would fail on
-     * health and would be testing the failure path instead of the playable one. Each gesture is
-     * the *minimum* one `judgement.ts` accepts, built from the note's own lane axis — 120 design
-     * px over 120 ms is 1000 px/s, which clears the flick's 900.
+     * Every note is played, with the gesture its own type needs, because the health bar only
+     * survives a handful of misses: a run that only hit the taps would fail on health and would be
+     * testing the failure path instead of the playable one. The two demanding types get the rule
+     * `judgement.ts` actually grades:
      *
-     * **This run is red until phase 5, and for a documented reason.** The committed chart is still
-     * schema v2, so `parseChart` refuses it on the first line ("the format moved"). Phase 5
-     * re-authors the sixteen schedules and regenerates the JSON; this test comes back with them.
-     * It stays here, and stays compiling, rather than being deleted: the seam it proves (the input
-     * layer's own conversion functions feeding the reducer) is not the chart's, and phase 2's plan
-     * leaves the committed-chart readers red by design (item 2 of "What this phase deliberately
-     * leaves red").
+     * - a **flick** is swept inward, 120 design px over 120 ms — 1000 px/s, clearing its 900;
+     * - a **laneChange** is a press on the head target, a drag along the chord, and a release
+     *   **exactly on the end target at `endTimeMs`** — the four travel conditions in
+     *   `laneChangeRelease` are met by a straight drag, and the release delta is zero, so its
+     *   verdict is `perfect` like every other note's.
+     *
+     * # The target is read from `state.notes`, not from `song.notes`
+     *
+     * This is the one subtlety a simpler version of this test gets wrong, and it is worth stating
+     * because it looks like a redundancy. `resolveSong` seeds its lane history with the chart's
+     * **opening set only** (`song.ts`), so it folds the notes authored on `left`/`right` onto
+     * `upperLeft`/`upperRight` — those lanes are not open at 0 ms. The session, in contrast, folds
+     * again once each opening arc **performs**, and `reResolveFrom` moves the unspawned suffix onto
+     * the lanes the arc opened. So the two foldings genuinely disagree on the Expert chart (eight
+     * notes differ), and a run fed `song.notes[...].target` would be aiming at a lane the note is
+     * not on. Advancing to each note's spawn first and then reading `state.notes[note.index]` is
+     * aiming at what the playfield draws — which is the seam this test exists to prove.
+     *
+     * # The gesture trail is 250 ms long, so only its tail is what the arc is graded on
+     *
+     * `GESTURE_TRAIL_MS` drops every sample older than 250 ms before the release, so the head press
+     * and the mid-chord move are gone by the time `measureMotion` reads the trail. The two moves
+     * inside the final 80 ms are what carry the ≥ 250 px/s the speed test asks for — including on
+     * the two arcs whose chord is only 266 px (a corner to its neighbouring fifth lane), where a
+     * recipe that measured the whole arc would still pass but one that left the tail empty would
+     * not.
      */
     const meta = JSON.parse(
       readFileSync(new URL('../../assets/audio/songs/neon-skyline.meta.json', import.meta.url), 'utf8'),
@@ -1082,15 +1100,15 @@ describe('the counting invariants hold for every sequence', () => {
       chartTimingOf(meta),
     );
     const song = resolveSong({ meta, chart, travelMs: travelMsFor(11) });
+    const noteCount = song.notes.length;
 
     let state = session({
       notes: song.notes,
       breakSection: meta.breakSection === null ? null : { startMs: meta.breakSection.startMs, endMs: meta.breakSection.endMs },
       countdownEndMs: song.countdownWindow.endMs,
       // The chart's own opening lane set, exactly as `game.tsx` passes it, with the note speed's
-      // flight time. This chart opens all six lanes, so the fold is the identity and this changes
-      // nothing today — which is the point of passing it: the test then does not depend on that
-      // fact, and a later header edit cannot silently invalidate the run's lane assumptions.
+      // flight time. The chart opens the four corners, so the fold is not the identity — which is
+      // the point of passing it: the run then folds the same way the app does.
       openingLanes: laneSetOf(song.chart.lanes),
       travelMs: song.travelMs,
     });
@@ -1102,7 +1120,12 @@ describe('the counting invariants hold for every sequence', () => {
     ).scale;
 
     /** One touch, converted exactly as `GameSurface` converts it: stage px in, a sample out. */
-    const sampleAt = (pointerId: number, design: Point, timeMs: number, phase: 'down' | 'move'): PointerSample => {
+    const sampleAt = (
+      pointerId: number,
+      design: Point,
+      timeMs: number,
+      phase: 'down' | 'move' | 'up',
+    ): PointerSample => {
       const stage = designPointToStage(design, scale);
       const sample = sampleFromTouch(
         { identifier: pointerId, locationX: stage.x, locationY: stage.y, timestamp: timeMs },
@@ -1120,49 +1143,84 @@ describe('the counting invariants hold for every sequence', () => {
     let pointerId = 100;
     let clockMs = song.countdownWindow.endMs;
 
-    for (const note of song.notes) {
+    for (let index = 0; index < noteCount; index += 1) {
       pointerId += 1;
+
+      // Advance to this note's **spawn** — the instant `state.notes[index]` is final. Any arc that
+      // performed earlier has already re-resolved the suffix by the time this returns.
+      clockMs = advanceTo(state, Math.max(clockMs, song.notes[index].timeMs - song.travelMs), 1_000_000).songTimeMs;
+      const note = state.notes[index];
+
       const axis = laneUnitOutward(note.geometry);
       /** `distance` design px forward along the note's lane, further from the centre. */
       const awayFromCentre = (distance: number): Point => ({
         x: note.target.x + axis.x * distance,
         y: note.target.y + axis.y * distance,
       });
+      /** `fraction` of the way along the arc's chord, from the head target to the end target. */
+      const endTarget = (): Point => {
+        const endLane = state.config.lanes.find(candidate => candidate.id === note.toLane);
+        return hitTargetCentre(endLane ?? laneById(note.toLane as LaneId));
+      };
+      const alongChord = (to: Point, fraction: number): Point => ({
+        x: note.target.x + (to.x - note.target.x) * fraction,
+        y: note.target.y + (to.y - note.target.y) * fraction,
+      });
 
-      const samples: PointerSample[] =
-        note.type === 'hold'
-          ? // A press on the head; contact is kept by simply never sending an `up`, so the
-            // reducer resolves the tail at `endTimeMs` on a later `advanceTo`.
-            [sampleAt(pointerId, note.target, note.timeMs, 'down')]
-          : note.type === 'flick'
-            ? // A flick is swept *inward*, so its finger starts past the target and comes back.
-            [
-                sampleAt(pointerId, awayFromCentre(120), note.timeMs - 120, 'down'),
-                sampleAt(pointerId, note.target, note.timeMs, 'move'),
-              ]
-            : // tap, laneChange and break: a press on the target (the playfield centre, for a
-              // break). A laneChange is judged like a tap until phase 3 judges its release
-              // against `toLane`, so a head press is all this run can supply today — and this
-              // test is red until phase 5 re-authors the committed chart it plays (see below).
-              [sampleAt(pointerId, note.target, note.timeMs, 'down')];
+      let samples: PointerSample[];
+      if (note.type === 'hold') {
+        // A press on the head; contact is kept by simply never sending an `up`, so the reducer
+        // resolves the tail at `endTimeMs` on a later `advanceTo`.
+        samples = [sampleAt(pointerId, note.target, note.timeMs, 'down')];
+      } else if (note.type === 'flick') {
+        // A flick is swept *inward*, so its finger starts past the target and comes back.
+        samples = [
+          sampleAt(pointerId, awayFromCentre(120), note.timeMs - 120, 'down'),
+          sampleAt(pointerId, note.target, note.timeMs, 'move'),
+        ];
+      } else if (note.type === 'laneChange' && note.endTimeMs !== undefined) {
+        /*
+         * The arc's full gesture: press the head, cross the chord, release on the end target at the
+         * authored end. `endTimeMs` is `number | undefined` on a `NoteInstance` at the type level
+         * even though a `laneChange` always carries it, hence the narrow above.
+         *
+         * The two moves at `end − 80` and `end − 40` are the ones the 250 ms trail keeps, and the
+         * `up` at `end` is the release `laneChangeRelease` grades — a delta of 0, so `perfect`.
+         */
+        const to = endTarget();
+        const end = note.endTimeMs;
+        samples = [
+          sampleAt(pointerId, note.target, note.timeMs, 'down'),
+          sampleAt(pointerId, alongChord(to, 0.5), note.timeMs + (end - note.timeMs) / 2, 'move'),
+          sampleAt(pointerId, alongChord(to, 0.85), end - 80, 'move'),
+          sampleAt(pointerId, alongChord(to, 0.95), end - 40, 'move'),
+          sampleAt(pointerId, to, end, 'up'),
+        ];
+      } else {
+        // tap and break: a press on the target (the playfield centre, for a break).
+        samples = [sampleAt(pointerId, note.target, note.timeMs, 'down')];
+      }
 
-      // Advance to just before the gesture begins, feed it, then advance onto the note.
+      // Advance to just before the gesture begins, feed it, then advance onto the note's anchor.
       clockMs = advanceTo(state, Math.max(clockMs, samples[0].timeMs - 1), 1_000_000).songTimeMs;
       for (const sample of samples) {
         state = input(state, sample, 1_000_000 + sample.timeMs);
       }
-      clockMs = advanceTo(state, Math.max(clockMs, note.timeMs), 1_000_000).songTimeMs;
+      // An arc is judged at its authored end, so that is where this note is finished; every other
+      // type is judged at its head.
+      const anchorMs = note.type === 'laneChange' && note.endTimeMs !== undefined ? note.endTimeMs : note.timeMs;
+      clockMs = advanceTo(state, Math.max(clockMs, anchorMs), 1_000_000).songTimeMs;
     }
 
     state = advanceTo(state, meta.schema.lengthMs + 1000, 2_000_000);
 
     assert.equal(state.status, 'cleared', 'a chart played note for note clears');
-    assert.equal(state.counts.perfect, song.notes.length, 'every note claimed dead on, once');
+    assert.equal(state.counts.perfect, noteCount, `every one of the ${noteCount} notes claimed dead on, once`);
     assert.equal(state.counts.miss, 0, 'nothing was left to expire');
-    assert.equal(state.maxCombo, song.notes.length, 'the combo ran the whole chart');
+    assert.equal(state.maxCombo, noteCount, 'the combo ran the whole chart');
 
     const finished = result(state);
-    assert.equal(finished.noteCount, song.notes.length);
+    assert.equal(finished.noteCount, noteCount);
     assert.equal(finished.outcome, 'cleared');
     assert.equal(
       Object.values(finished.judgementCounts).reduce((total, value) => total + value, 0),
@@ -1184,6 +1242,9 @@ describe('the counting invariants hold for every sequence', () => {
     );
     const song = resolveSong({ meta, chart, travelMs: travelMsFor(11) });
     const noteCount = song.notes.length;
+    // The pin that ties this file to the schedule: the same total `chart.test.ts`'s
+    // `SHIPPED_TYPE_COUNTS` adds up to. A re-authored chart changes one line in each file, and the
+    // two disagreeing is the failure rather than a coincidence to be re-derived.
     assert.equal(noteCount, 199, 'the authored Expert chart is 199 notes');
 
     let state = session({
@@ -1195,7 +1256,10 @@ describe('the counting invariants hold for every sequence', () => {
      * Played with no input at all: everything auto-misses, the bar empties and the run fails. The
      * failure stops at the note that emptied the bar — the notes after it never flew by, so they
      * are **not** counted, which is the reported accounting bug. Before the fix this run stamped
-     * all 199 as misses.
+     * every note in the chart as a miss; the assertion below is that it stamps fewer.
+     *
+     * The arithmetic that makes "fewer" true without a coincidence: a tap Miss costs 8 and the bar
+     * holds 100, so thirteen misses end the run — and the chart is a great many notes longer.
      */
     state = playTo(state, 0);
     state = playTo(state, meta.schema.lengthMs + 1000);
@@ -1211,7 +1275,7 @@ describe('the counting invariants hold for every sequence', () => {
     assert.ok(resolved > 0, 'the run judged nothing at all, so this proves nothing');
     assert.ok(
       resolved < noteCount,
-      'a failure after a handful of misses cannot have judged all 199 notes — the old bug is back',
+      `a failure after a handful of misses judged ${resolved} of ${noteCount} notes — the old bug is back`,
     );
     assert.equal(
       countedTotal(state),

@@ -247,7 +247,7 @@ detected onset within ±10 ms). Not 100 %, because the detector's own recall flo
 `MIN_TRANSIENT_RECALL = 0.75` by design — a gate demanding 100 % would measure the detector rather
 than the chart.
 
-**As run at phase close this gate is red on one chart**, `overclock.easy` at 71.7 %, and §10.3
+**As run at phase close this gate is red on one chart**, `overclock.easy` at 71.0 %, and §10.3
 diagnoses it: the chart's median is 1.5 ms and every failing note sits on a low `lead` attack that the
 detector's `ONSET_MIN_HZ = 1000` floor is above. The 80 % figure turns out not to be low enough for a
 song whose Easy chart leans on that register. It is recorded as an open finding rather than fixed here,
@@ -286,14 +286,14 @@ there must be at least one break note, and the count must be inside the tier's b
   `docs/gameplay-tuning.md` §7.7 records exactly one tap sample with the note that "one tap sample is
   not a measurement", so there is nothing to nudge a chart against yet.
 - `level`/`levelSuffix` equal to `handoff.ts#SONG_LEVELS`.
-- The row policy in §5.2.
+- The lane policy in §5.2.
 
 ### 4.7 The report's line shape
 
 One line per chart, so two runs can be compared with `diff`:
 
 ```
-neon-skyline    easy       L3     rows 4      91 notes  2.16/s  peak 6/2s  minGap 714ms  sim 1  hold 4%  break 3  strong 98%  first 8571ms  ✓
+bloom-theory    easy       L2     lanes 4  76 notes  1.73/s  peak 5/2s  minGap 800ms  sim 1  hold 5%  break 3  strong 88%  first 6400ms  ✓
 ```
 
 That is not an invented illustrative line: it is the real first row of §10's report, because an
@@ -333,8 +333,47 @@ sixteen charts against it.
 | max concurrent notes (overlapping `[timeMs, endMs]`) | 2 | 2 | 3 | 3 |
 | hold share of notes | ≤ 0.15 | ≤ 0.20 | ≤ 0.25 | ≤ 0.25 |
 | tap share floor | ≥ 0.65 | ≥ 0.55 | ≥ 0.45 | ≥ 0.35 |
-| slide + flick share ceiling | ≤ 0.15 | ≤ 0.25 | ≤ 0.35 | ≤ 0.45 |
+| lane-change share (`laneChange` notes / total), a **band** | 0.007–0.019 | 0.010–0.022 | 0.012–0.026 | 0.014–0.028 |
+| demanding share ceiling (`laneChange` + `flick`) | ≤ 0.25 | ≤ 0.35 | ≤ 0.50 | ≤ 0.60 |
 | break notes per chart | 2–3 | 2–4 | 3–5 | 3–6 |
+
+The type mix is **two** rows since phase 5 rather than one `slide + flick` ceiling (§5.2 says what each
+number is for). Both are re-derived numbers rather than transcribed intentions, so here is what the
+sixteen committed charts actually measure against them — denominator the chart's own note count:
+
+| Measurement | easy | normal | hard | expert | Band |
+|---|---|---|---|---|---|
+| lane-change share, measured | 1.08–1.32 % | 1.48–1.87 % | 1.60–2.07 % | 1.93–2.07 % | inside every tier's band |
+| demanding share, measured | 1.08–1.32 % | 3.70–4.67 % | 4.58–5.03 % | 9.18–16.08 % | inside every ceiling |
+| **`maxConcurrent`, measured** | **1** | **1** | **1** | **1** | inside every ceiling (2/2/3/3) |
+
+**The `maxConcurrent` row is a re-derivation, and it did not move.** Phase 5's plan (decision 1)
+expected it to rise to 2 or 3, because holds were re-timed from one *beat* to between half a bar and
+two bars and two ringing holds could then overlap. The measurement disagrees, and the measurement is
+what this document records: **every one of the sixteen charts reads 1**, so the band's ceiling is a
+limit nothing in the set comes close to.
+
+- **The method**, so the number can be re-derived rather than taken on trust: an edge sweep over every
+  note with a `durationMs` — the interval `[timeMs, timeMs + durationMs]`, with an end counted
+  *before* a start at the same instant (a lane that frees at `t` can be claimed at `t`). The peak of
+  the running count is `maxConcurrent`. That is the same interval arithmetic
+  `summary.maxConcurrent` in `budget.mjs` uses and the same `minSameLaneGapMs` measures.
+- **Why it reads 1**: the re-authoring landed every hold at **exactly one bar** of its own song —
+  1379 ms at Overclock's 174 BPM through 1715 ms at Pixel Heart's 140 — and spaced them so no two are
+  ever ringing across the same instant. That is §5.1's own `holdShareMax` doing its job: a chart with
+  four holds in it has nowhere to stack two of them.
+- **So this is a confirmation, not a correction.** The plan's wording allows either ("as a correction
+  if it moved and as a confirmation if it did not"), and writing a 2 or 3 into this row to match the
+  expectation would be a number no chart supports. Two consequences worth stating: the band is real
+  headroom rather than a bound the data sits against, and a chart that *did* stack two one-bar holds in
+  different lanes would read 2 — which every tier admits, so the rule's teeth are intact for the next
+  re-authoring.
+- **What phase 5's type-mix rows replace.** The rows above replace a single `slide + flick share
+  ceiling` (≤ 0.15 / 0.25 / 0.35 / 0.45). That row described v2's union of two gestures as one
+  throttle; v3 needs the arc **count** expressed as a share (the band, which `LANE_POLICY`'s exact
+  count makes a reachability statement) *and* the union as a ceiling (which refuses "the retired
+  slides became taps, or nothing"). Keeping the old row beside the new ones would put two
+  contradictory rules on one page. `budget.mjs#BUDGETS` carries the two fields and no alias.
 
 Why each is the number it is:
 
@@ -361,78 +400,132 @@ Why each is the number it is:
   and Overclock the Hard and Expert charts tie on same-lane gap (§10.4). Density, the axis the curve is
   mostly about, orders strictly on all four songs.
 
-### 5.2 The row-count policy
+### 5.2 The lane policy
 
-`budget.mjs#ROW_POLICY`. The row mechanic is a *second* difficulty axis and a *compression* risk: a
-missed swipe does not make a chart easier, it makes it harder, because the notes the player cannot
-reach fold onto the middle live lane. So the two tiers a first-time player meets ask nothing of it:
+`budget.mjs#LANE_POLICY`. The lane mechanic replaced the row timeline in v3, and it is a *second*
+difficulty axis rather than a freedom: an arc moves which lanes exist, so a missed one does not make a
+chart easier, it makes it harder — the notes on the lane that never opened fold onto a neighbour. The
+policy therefore states **exactly how many arcs each tier asks for**, and it is a floor *and* a
+ceiling:
 
-| Tier | Timeline | Pinned count |
-|---|---|---|
-| easy | **constant** — one change at `timeMs: 0`, never a second | 4 |
-| normal | **constant** | 4 |
-| hard | a hand-authored timeline is *allowed* (not required) | — |
-| expert | a hand-authored timeline is *allowed* (not required) | — |
+| Tier | Arcs per chart | Measured minimum spacing | Opening set |
+|---|---|---|---|
+| easy | **1** | — (one arc cannot be spaced against another) | the four corners |
+| normal | **2** | ≥ 9.1 bars | the four corners |
+| hard | **3** | ≥ 4.2 bars | the four corners |
+| expert | **4** | ≥ 4.2 bars | the four corners |
 
-Starting the run *in* a count is free: `session.start` seeds the opening count as claimed, so a
-constant timeline demands no swipe at all. 4 is the four corner lanes — the wireframe's own four, the
-only symmetric four, and two fewer targets than the full field.
+The spacing column is not a policy number but the measurement `charts:check` prints in its
+`per tier:` block: the minimum, over every chart at that tier, of the gap from the earlier arc's
+authored **end** to the later arc's **head**. The policy's own floor is
+**`LANE_CHANGE_MIN_SPACING_BARS = 4`**, and every tier clears it with room — Normal's 9.1 bars is what
+two arcs across a whole chart looks like, and Hard's and Expert's 4.2 is the floor actually binding.
 
-A moving timeline obeys two rules, and the asymmetry between them is deliberate:
+That measurement is **head-to-tail**, and the choice is deliberate (the phase plan's risk 3 names the
+two readings): an arc is not finished until it *settles*, so a two-bar arc's body must not sit on top
+of the next arc's head. The looser head-to-head reading would allow exactly that.
 
-- an **increase** adds exactly **one row**, because the gesture is a single up swipe;
-- consecutive changes are at least **`ROW_CHANGE_MIN_SPACING_MS = 700` ms** apart. That is
-  `rows.ts#ROW_SWIPE_WINDOW_MS`, mirrored: the claim window *leads* a change
-  (`[change − 700, change]`), so two changes closer together would have overlapping claim windows —
-  one gesture's worth of warning for two swipes.
-- a **decrease** may be any size, at a section boundary. The design doc describes compression on a
-  *missed up slide* and says nothing about a down one, so contracting in one step invents nothing.
-  That reading is `wireframe-mapping.md`'s open question and no shipped chart exercises it: the four
-  Hard charts step only upward (4 → 5 → 6), so a down change is allowed by the format and unmeasured
-  in the data.
+The two authoring invariants are stated as policy text rather than re-derived, and
+`lanes.ts#laneInvariantFindings` is what checks them — called by `charts:check` since milestone 2, the
+first caller that function ever had:
 
-The validator **reports the fold cost** for every chart with a moving timeline (§5.3), so "what a
-missed change costs" is in the phase's evidence rather than discovered on the phone.
+- **`one open lane per side throughout`** — a set may shrink to one lane a side but never to none, so
+  there is always somewhere for a note to land, folded or not;
+- **`no arc crosses the centre`** — an arc moves a lane within its side. A cross-side arc would move
+  the target from one hand's territory to the other's, which is a different gesture from the one §4.1
+  describes.
 
-### 5.3 What a missed row change costs
+Two more facts the policy owns, both of them properties of the data rather than of the predicate:
 
-`fold.mjs` folds a chart at every count a player could be stuck at (2–6) and measures two things: the
-**worst same-lane gap** after folding, and how many notes land **inside a ringing hold** in their own
-lane. A negative gap means the previous hold's body is still ringing when the next note arrives in
-that lane — that lane has one target, so the note shares the holding finger's target. It is
-*ambiguous* rather than unplayable (`holdPointers` keeps the holding finger out of the way and a
-second pointer can claim the incoming note), but it is a real cost.
+- **The opening set is the four corners on every tier** (§7). Not the first four of `LANE_ORDER` — the
+  four symmetric corners, two a side. The fifth and sixth lanes (`left`, `right`) become reachable only
+  by an opening arc, which is §7's intent: the mechanic is how a chart grows.
+- **The arcs come out of the retired slides' slots, and the type mix is what keeps that honest.** Across
+  the sixteen charts the mandated counts total **40 arcs** (4 × 1 + 4 × 2 + 4 × 3 + 4 × 4) against the
+  **46** `slide` notes v2 shipped; the excess six became flicks or taps. §5.1's demanding ceiling is the
+  rule that refuses "the retired slides became taps, or nothing", and its lane-change band is the same
+  count expressed as a share.
 
-The measurement's oracle is now **each shipped chart's own fold report**: `charts:check` prints the
-same five measurements for every chart whose timeline moves, so "what a missed change costs" is
-evidence about a chart the build actually ships rather than about a chart that was deleted. Exactly
-four charts move their timeline today — the four **Hard** charts, each stepping 4 → 5 → 6 rows — and
-this is their report, quoted from `npm run charts:check`:
+> **A draft band was replaced by the measurement.** Milestone 1's plan carried a lane-change share of
+> 0.10–0.40 at Easy widening to 0.10–0.60 at Expert, and open question 3 asked whether that was right.
+> It was not reachable: one arc over the 62–117 notes a legal Easy chart holds is ≈ 0.86–1.62 %, and no
+> legal chart at any tier clears 2.4 %. A 10 % floor described a chart no density band permits. The
+> band in §5.1 is the **measured reachability envelope** — the densest and sparsest a legal chart can
+> be at its tier's own arc count — widened by a fifth at each edge. This section describes what
+> shipped, not the draft.
 
-| chart | worst same-lane gap at 2 / 3 / 4 / 5 / 6 rows, ms | notes inside a ringing hold at 2 rows |
-|---|---|---|
-| Neon Skyline Hard | −179 / 89 / 178 / 267 / 267 | 4 |
-| Bloom Theory Hard | −200 / 100 / 200 / 300 / 300 | 4 |
-| Overclock Hard | −173 / 86 / 172 / 258 / 258 | 4 |
-| Pixel Heart Hard | −215 / 107 / 214 / 321 / 321 | 4 |
+The validator **reports the fold cost** for every chart that moves its lanes (§5.3). Since every tier
+now mandates at least one arc, that is **all sixteen charts** rather than the four Hard charts of v2.
 
-That is the argument for §5.2's policy in one table: every one of these charts is clean at every
-count from three rows up, and negative at two — at two rows the compressed chart is not a sparse
-version of the authored one, it is a different and worse chart, which is why the policy forbids
-compression that far. The cost also falls monotonically as the player gives up fewer rows: each chart's
-authored six rows has the widest gap of any count it could be stuck at, tied only with the five rows it
-passes through on the way there. A player who misses an up slide is measurably worse off than one who
-does not.
+### 5.3 What a missed lane change costs
+
+`fold.mjs` folds a chart at every **lane set a player could be stuck in** — each side keeping one to
+three lanes, so the enumeration is 49 sets over six lanes — and measures two things: the **worst
+same-lane gap** after folding, and how many notes land **inside a ringing hold** in their own lane. A
+negative gap means the previous hold's body is still ringing when the next note arrives in that lane;
+that lane has one target, so the note shares the holding finger's target. It is *ambiguous* rather than
+unplayable (`holdPointers` keeps the holding finger out of the way and a second pointer can claim the
+incoming note), but it is a real cost.
+
+The measurement's oracle is **each shipped chart's own fold report**: `charts:check` prints the same
+numbers for all 49 sets of every chart, and this is that report summarised — one row per chart, the
+chart's **opening set** (what a player gets by performing nothing, i.e. missing every arc) and its
+**worst set**, plus how many of the 49 sets are clean:
+
+| chart | notes | opening set: worst gap | …notes in a hold | worst set | clean sets of 49 |
+|---|---|---|---|---|---|
+| Bloom Theory Easy | 76 | 800 ms | 0 | −800 ms | 28 |
+| Bloom Theory Normal | 127 | −1400 ms | 1 | −1400 ms | 4 |
+| Bloom Theory Hard | 153 | −800 ms | 4 | −1400 ms | 2 |
+| Bloom Theory Expert | 196 | −1300 ms | 3 | −1400 ms | 2 |
+| Neon Skyline Easy | 92 | 714 ms | 0 | −715 ms | 28 |
+| Neon Skyline Normal | 131 | −1250 ms | 3 | −1250 ms | 7 |
+| Neon Skyline Hard | 179 | −715 ms | 4 | −1250 ms | 2 |
+| Neon Skyline Expert | 199 | −1250 ms | 4 | −1250 ms | 2 |
+| Overclock Easy | 93 | 689 ms | 0 | −690 ms | 28 |
+| Overclock Normal | 135 | −1034 ms | 1 | −1034 ms | 8 |
+| Overclock Hard | 187 | −690 ms | 4 | −1207 ms | 2 |
+| Overclock Expert | 207 | −1207 ms | 4 | −1207 ms | 2 |
+| Pixel Heart Easy | 76 | 857 ms | 0 | −858 ms | 28 |
+| Pixel Heart Normal | 107 | −1500 ms | 3 | −1500 ms | 7 |
+| Pixel Heart Hard | 145 | −857 ms | 4 | −1500 ms | 2 |
+| Pixel Heart Expert | 193 | −1071 ms | 1 | −1500 ms | 8 |
+
+The number that matters is the **clean-sets** column, and it says the opposite of what v2's table said.
+Under the row policy, every chart was clean from three rows up and the argument was "compression that
+far is worse". Under the lane policy, **the opening set of all twelve non-Easy charts is already
+negative** — a chart written for more lanes than the set keeps has to fold notes onto a neighbour, and
+some of those neighbours are holding. Only the four Easy charts have a positive opening-set gap, and
+the clean sets run from **2 of 49** on the Hard and Expert charts (8 on Pixel Heart Expert) to 28 on
+Easy. So the honest reading is:
+
+- **Every missed arc costs something, and on Hard and Expert charts it costs a lot.** There is no
+  "clean from here up" threshold to point at, because the chart's own authored set is one of the costly
+  ones. That is what the mechanic does: an arc that is not performed removes a lane, and that lane's
+  notes have to land somewhere.
+- **Easy is the tier where missing the arc is affordable** — 28 of 49 sets clean and a positive
+  opening-set gap on all four charts. One arc over a sparse chart leaves the fold with room, which is
+  the right shape for the tier a first-time player meets.
+- **The cost is not monotone in the number of lanes.** A set that keeps the lanes the notes are
+  actually on folds cleanly however many lanes it drops; a set that keeps three lanes but the wrong
+  three does not. That is why the measurement enumerates 49 sets rather than a ladder of counts, and
+  why the table above names each chart's worst set rather than a row count.
 
 **The retired oracle.** Until milestone 8 this measurement had a second source: phase 3's generated
-chart published a fold table (`worst gap −1053 / −1053 / −1053 / −160 / 357 ms`, `8 / 4 /
-4 / 2 / 0` notes inside a ringing hold) and `fold.mjs --self-test` re-derived it and required an exact
-match. Two independent implementations agreeing on five numbers was the evidence that `fold.mjs`'s
-restatement of `compressLane` / `middleLaneOf` / `rowCountAt` was the game's own rule. Milestone 8
-deletes that chart, so the self-test now reports a named skip instead — it says the directory is gone
-and exits 0, rather than passing silently. The mirror's protection did not disappear with it: §9's two
-cross-checks run inside `charts:check --self-test`, and the report above is produced for sixteen
-charts, four of which exercise the fold.
+chart published a fold table and `fold.mjs --self-test` re-derived it and required an exact match. Two
+independent implementations agreeing on five numbers was the evidence that `fold.mjs`'s restatement of
+the game's own fold rule was right. Milestone 8 deleted that chart, so the oracle became **the
+sixteen charts' own reports**, quoted above. `fold.mjs --self-test` does not pass silently on the
+absence: it carries an algebra self-test for the properties that matter — idempotence, totality, "the
+folded lane is open", and "a fold never moves a note across the centre" over all 6 × 49 lane/lane-set
+pairs — and a named skip for the deleted chart's table. §9's two cross-checks run inside
+`charts:check --self-test`.
+
+**One thing to flag for phase 6.** The full report is now **784 `· fold` lines** (49 per chart × 16),
+which is why this section summarises rather than pastes. The printer still emits every line because
+until this phase only four charts printed any, and a reader who wants one chart's set-by-set result can
+still get it. Trimming the printer to a per-chart summary is a small change to `validate-charts.ts` and
+belongs with the rest of phase 6's vocabulary work, not here.
 
 ---
 
@@ -626,20 +719,24 @@ that quietly stops naming what it owed is a phase whose gaps become invisible.
 
 The last row is the one that does not say "done". §11 explains why, and what would change it.
 
-Two cross-checks belong to milestone 2 because they need `tsx` and this milestone's modules cannot
-load TypeScript (Node does not resolve `rows.ts`'s extensionless relative imports or `@/…` aliases).
-Naming them here stops them being forgotten:
+Two cross-checks belong to milestone 2 because they need `tsx` and that milestone's `.mjs` modules
+cannot load TypeScript (Node does not resolve `lanes.ts`'s extensionless relative imports or `@/…`
+aliases). Naming them here stops them being forgotten:
 
-1. `ROW_CHANGE_MIN_SPACING_MS === rows.ts#ROW_SWIPE_WINDOW_MS` (700);
-2. `Object.keys(BUDGETS)` deep-equals `types.ts#DIFFICULTY_IDS`, in order.
+1. `fold.mjs#foldLane` agrees with `lanes.ts#foldLane` over every lane × reachable-set pair (294
+   cases) — the mirror that replaced the deleted chart's published table;
+2. `LANE_SIDES` and the layout's lane count agree with `lanes.ts` and `geometry.ts`.
 
-Both now run as cases inside `charts:check --self-test` ("`ROW_CHANGE_MIN_SPACING_MS` is
-rows.ts#ROW_SWIPE_WINDOW_MS" and "`Object.keys(BUDGETS)` is DIFFICULTY_IDS, in order"), so the
-mirrors in `budget.mjs` are guarded by a command rather than by their header comments. What is *not*
-machine-proved is the fold mirror in `fold.mjs`: its oracle was the deleted chart's
-published table, and since milestone 8 its self-test reports a named skip (§5.3). Its protection is
-the report `charts:check` prints for the four charts that move their timeline — evidence about real
-charts, but no longer a second independent implementation required to agree.
+Both run as cases inside `charts:check --self-test` ("`fold.mjs#foldLane` agrees with
+`lanes.ts#foldLane` over 294 case(s)" and "`LANE_SIDES` and the layout size agree with `lanes.ts` and
+`geometry.ts`"), alongside "`Object.keys(LANE_POLICY)` is DIFFICULTY_IDS, in order", "`Object.keys
+(BUDGETS)` is DIFFICULTY_IDS, in order" and "every tier's lane-change band admits the charts its own
+density band permits". So the mirrors in `budget.mjs` and `fold.mjs` are guarded by a command rather
+than by their header comments. What is *not* machine-proved is the fold **measurement** in `fold.mjs`:
+its oracle was the deleted chart's published table, and since milestone 8 its self-test reports a named
+skip (§5.3). Its protection is the report `charts:check` prints for **every** chart that moves its
+lanes — evidence about real charts, but no longer a second independent implementation required to
+agree.
 
 ---
 
@@ -651,78 +748,64 @@ and its date — because a pasted report with no provenance is a number nobody c
 `device-testing.md`'s rule ("a pasted twin drifts") applies to a report as much as to an ffmpeg
 command.
 
-Both were run on **2026-12-02 (UTC)** in the phase-5 worktree at `ba5ae7b`, with node v24.18.0 and
-tsx 4.23.15, after `npm install` in `lyra/`. Each block is the **validator's own stdout, verbatim**;
-npm's `notice` preamble is stripped because it is npm echoing the script line rather than anything the
-validator printed. Everything else — the blank lines, the indentation and the `✗` annotations — is
-exactly what the terminal showed.
+Both were run on **2026-12-04 (UTC)**, against phase 5's own re-authored charts, in the phase-5
+worktree based on `d673604`, with node v24.18.0 and tsx 4.23.15, after `npm install` in `lyra/`. Each
+block is the **validator's own stdout, verbatim**; npm's `notice` preamble is stripped because it is
+npm echoing the script line rather than anything the validator printed, and §10.1's `· fold` lines are
+summarised in §5.3 rather than pasted here — they are 784 lines, 49 per chart. Everything else — the
+blank lines, the indentation and the `✗` annotations — is exactly what the terminal showed.
 
 **Re-running the two commands is what regenerates this section.** Nothing checks this paste: no gate
 reads this document. Its protection is provenance plus reproducibility, so the two commands must
 reproduce these two blocks. Both were run twice and did — the report sorts everything it iterates, so
-no `Map` order leaks into the output.
+no `Map` order leaks into the output. This is phase 5's **second** paste of the pair: §10.1 and §10.2
+carried the v2 charts' report under the old row-timeline shape until milestone 7, and the blocks below
+are the same two commands against the re-authored set.
 
 ### 10.1 The plain gate — `npm run charts:check`
 
 **Command:** `cd lyra && npm run charts:check` · **Exit code: 0**
 
-Sixteen charts, sixteen `✓`, nothing missing and nothing unexpected. The four `· fold` blocks under
-the Hard charts are §5.3's measurement, produced for the charts the build ships rather than for a
-fixture; §5.3's table is quoted from this block and agrees with it line for line. The
-`per song, tier order:` block at the foot is the **machine half of the difficulty curve** — read
-§10.4 before relying on it, because two of its lines carry a `✗`.
+Sixteen charts, sixteen `✓`, nothing missing and nothing unexpected. Each line's `lanes 4` column is
+the opening set the chart states — the four corners on every tier, §7's rule — and the `per tier:`
+block at the foot carries each tier's **arc count and measured minimum spacing**, which is §5.2 in one
+table. The `per song, tier order:` block is the **machine half of the difficulty curve** — read §10.4
+before relying on it, because two of its lines carry a `✗`.
+
+The `· fold` blocks are §5.3's measurement, printed for **every chart** because every tier now
+mandates at least one arc; they are omitted here (784 lines) and summarised set-by-set in §5.3.
 
 ```
-bloom-theory    easy       L2     rows 4      75 notes  1.70/s  peak 5/2s  minGap 800ms  sim 1  hold 5%  break 3  strong 89%  first 6400ms  ✓
-bloom-theory    expert     L13+   rows 6      196 notes  4.45/s  peak 12/2s  minGap 200ms  sim 1  hold 2%  break 3  strong 72%  first 6400ms  ✓
-bloom-theory    hard       L10    rows 4-6    153 notes  3.48/s  peak 11/2s  minGap 300ms  sim 1  hold 3%  break 3  strong 77%  first 6400ms  ✓
-  · fold 2 rows: worst gap -200 ms (upperLeft: hold @ 11200 → tap @ 11400) — 4 note(s) land inside a ringing hold in their lane: ambiguous, not unplayable
-  · fold 3 rows: worst gap 100 ms (upperRight: tap @ 6700 → tap @ 6800) — clean
-  · fold 4 rows: worst gap 200 ms (upperRight: tap @ 20000 → tap @ 20200) — clean
-  · fold 5 rows: worst gap 300 ms (lowerRight: tap @ 6700 → tap @ 7000) — clean
-  · fold 6 rows: worst gap 300 ms (lowerRight: tap @ 6700 → tap @ 7000) — clean
-bloom-theory    normal     L6     rows 4      127 notes  2.89/s  peak 10/2s  minGap 400ms  sim 1  hold 3%  break 3  strong 79%  first 6400ms  ✓
-neon-skyline    easy       L3     rows 4      91 notes  2.16/s  peak 6/2s  minGap 714ms  sim 1  hold 4%  break 3  strong 98%  first 8571ms  ✓
-neon-skyline    expert     L15    rows 6      199 notes  4.68/s  peak 14/2s  minGap 267ms  sim 1  hold 2%  break 3  strong 74%  first 8571ms  ✓
-neon-skyline    hard       L11    rows 4-6    179 notes  4.21/s  peak 13/2s  minGap 267ms  sim 1  hold 2%  break 3  strong 77%  first 8571ms  ✓
-  · fold 2 rows: worst gap -179 ms (upperLeft: hold @ 21429 → tap @ 21607) — 4 note(s) land inside a ringing hold in their lane: ambiguous, not unplayable
-  · fold 3 rows: worst gap 89 ms (upperRight: tap @ 10268 → tap @ 10357) — clean
-  · fold 4 rows: worst gap 178 ms (upperRight: tap @ 25179 → tap @ 25357) — clean
-  · fold 5 rows: worst gap 267 ms (lowerRight: tap @ 14554 → tap @ 14821) — clean
-  · fold 6 rows: worst gap 267 ms (lowerRight: tap @ 14554 → tap @ 14821) — clean
-neon-skyline    normal     L7     rows 4      131 notes  3.11/s  peak 10/2s  minGap 535ms  sim 1  hold 3%  break 3  strong 83%  first 8571ms  ✓
-overclock       easy       L4     rows 4      92 notes  2.15/s  peak 6/2s  minGap 689ms  sim 1  hold 4%  break 3  strong 100%  first 5517ms  ✓
-overclock       expert     L16    rows 6      207 notes  4.71/s  peak 14/2s  minGap 258ms  sim 1  hold 1%  break 3  strong 99%  first 5517ms  ✓
-overclock       hard       L12    rows 4-6    187 notes  4.25/s  peak 13/2s  minGap 258ms  sim 1  hold 2%  break 3  strong 98%  first 5517ms  ✓
-  · fold 2 rows: worst gap -173 ms (upperLeft: hold @ 17931 → tap @ 18103) — 4 note(s) land inside a ringing hold in their lane: ambiguous, not unplayable
-  · fold 3 rows: worst gap 86 ms (upperRight: tap @ 5776 → tap @ 5862) — clean
-  · fold 4 rows: worst gap 172 ms (upperRight: tap @ 20000 → tap @ 20172) — clean
-  · fold 5 rows: worst gap 258 ms (lowerRight: tap @ 5776 → tap @ 6034) — clean
-  · fold 6 rows: worst gap 258 ms (lowerRight: tap @ 5776 → tap @ 6034) — clean
-overclock       normal     L8     rows 4      135 notes  3.09/s  peak 10/2s  minGap 517ms  sim 1  hold 3%  break 3  strong 100%  first 5517ms  ✓
-pixel-heart     easy       L1     rows 4      75 notes  1.86/s  peak 5/2s  minGap 857ms  sim 1  hold 5%  break 3  strong 100%  first 6857ms  ✓
-pixel-heart     expert     L12+   rows 6      193 notes  4.79/s  peak 14/2s  minGap 214ms  sim 1  hold 2%  break 3  strong 58%  first 6857ms  ✓
-pixel-heart     hard       L9     rows 4-6    145 notes  3.60/s  peak 11/2s  minGap 321ms  sim 1  hold 3%  break 3  strong 77%  first 6857ms  ✓
-  · fold 2 rows: worst gap -215 ms (upperLeft: hold @ 12000 → tap @ 12214) — 4 note(s) land inside a ringing hold in their lane: ambiguous, not unplayable
-  · fold 3 rows: worst gap 107 ms (upperRight: tap @ 7179 → tap @ 7286) — clean
-  · fold 4 rows: worst gap 214 ms (upperRight: tap @ 21429 → tap @ 21643) — clean
-  · fold 5 rows: worst gap 321 ms (lowerRight: tap @ 7179 → tap @ 7500) — clean
-  · fold 6 rows: worst gap 321 ms (lowerRight: tap @ 7179 → tap @ 7500) — clean
-pixel-heart     normal     L5     rows 4      107 notes  2.66/s  peak 8/2s  minGap 642ms  sim 1  hold 4%  break 3  strong 85%  first 6857ms  ✓
+bloom-theory    easy       L2     lanes 4  76 notes  1.73/s  peak 5/2s  minGap 800ms  sim 1  hold 5%  break 3  strong 88%  first 6400ms  ✓
+bloom-theory    expert     L13+   lanes 4  196 notes  4.45/s  peak 12/2s  minGap 200ms  sim 1  hold 2%  break 3  strong 72%  first 6400ms  ✓
+bloom-theory    hard       L10    lanes 4  153 notes  3.48/s  peak 11/2s  minGap 300ms  sim 1  hold 3%  break 3  strong 77%  first 6400ms  ✓
+bloom-theory    normal     L6     lanes 4  127 notes  2.89/s  peak 10/2s  minGap 400ms  sim 1  hold 3%  break 3  strong 79%  first 6400ms  ✓
+neon-skyline    easy       L3     lanes 4  92 notes  2.18/s  peak 6/2s  minGap 714ms  sim 1  hold 4%  break 3  strong 97%  first 8571ms  ✓
+neon-skyline    expert     L15    lanes 4  199 notes  4.68/s  peak 14/2s  minGap 267ms  sim 1  hold 2%  break 3  strong 74%  first 8571ms  ✓
+neon-skyline    hard       L11    lanes 4  179 notes  4.21/s  peak 13/2s  minGap 267ms  sim 1  hold 2%  break 3  strong 77%  first 8571ms  ✓
+neon-skyline    normal     L7     lanes 4  131 notes  3.11/s  peak 10/2s  minGap 357ms  sim 1  hold 3%  break 3  strong 83%  first 8571ms  ✓
+overclock       easy       L4     lanes 4  93 notes  2.17/s  peak 6/2s  minGap 689ms  sim 1  hold 4%  break 3  strong 100%  first 5517ms  ✓
+overclock       expert     L16    lanes 4  207 notes  4.71/s  peak 14/2s  minGap 258ms  sim 1  hold 1%  break 3  strong 99%  first 5517ms  ✓
+overclock       hard       L12    lanes 4  187 notes  4.25/s  peak 13/2s  minGap 258ms  sim 1  hold 2%  break 3  strong 98%  first 5517ms  ✓
+overclock       normal     L8     lanes 4  135 notes  3.09/s  peak 10/2s  minGap 345ms  sim 1  hold 3%  break 3  strong 100%  first 5517ms  ✓
+pixel-heart     easy       L1     lanes 4  76 notes  1.89/s  peak 5/2s  minGap 857ms  sim 1  hold 5%  break 3  strong 100%  first 6857ms  ✓
+pixel-heart     expert     L12+   lanes 4  193 notes  4.79/s  peak 14/2s  minGap 214ms  sim 1  hold 2%  break 3  strong 58%  first 6857ms  ✓
+pixel-heart     hard       L9     lanes 4  145 notes  3.60/s  peak 11/2s  minGap 321ms  sim 1  hold 3%  break 3  strong 77%  first 6857ms  ✓
+pixel-heart     normal     L5     lanes 4  107 notes  2.66/s  peak 8/2s  minGap 428ms  sim 1  hold 4%  break 3  strong 85%  first 6857ms  ✓
 
 16 pairs: 16 present, 0 missing, 0 unexpected
 per tier:
-  easy    4 chart(s), 333 notes
-  normal  4 chart(s), 500 notes
-  hard    4 chart(s), 664 notes
-  expert  4 chart(s), 795 notes
+  easy    4 chart(s), 337 notes, arcs 1, —
+  normal  4 chart(s), 500 notes, arcs 2, spacing ≥ 9.1 bars
+  hard    4 chart(s), 664 notes, arcs 3, spacing ≥ 4.2 bars
+  expert  4 chart(s), 795 notes, arcs 4, spacing ≥ 4.2 bars
 per song, tier order:
-  neon-skyline   easy 2.16/s < normal 3.11/s < hard 4.21/s < expert 4.68/s
+  neon-skyline   easy 2.18/s < normal 3.11/s < hard 4.21/s < expert 4.68/s
                  ✗ the same-lane gap does not fall with the tier
-  bloom-theory   easy 1.70/s < normal 2.89/s < hard 3.48/s < expert 4.45/s
-  overclock      easy 2.15/s < normal 3.09/s < hard 4.25/s < expert 4.71/s
+  bloom-theory   easy 1.73/s < normal 2.89/s < hard 3.48/s < expert 4.45/s
+  overclock      easy 2.17/s < normal 3.09/s < hard 4.25/s < expert 4.71/s
                  ✗ the same-lane gap does not fall with the tier
-  pixel-heart    easy 1.86/s < normal 2.66/s < hard 3.60/s < expert 4.79/s
+  pixel-heart    easy 1.89/s < normal 2.66/s < hard 3.60/s < expert 4.79/s
 
 charts:check — 16 chart(s) pass every rule
 ```
@@ -737,83 +820,65 @@ a sample the synth wrote. §4.2 states the two gates: median nearest-onset dista
 of notes with a detected onset within ±10 ms.
 
 **The median gate passes on all sixteen charts**, at 1.1–2.4 ms — an order of magnitude inside the
-10 ms allowance. The recall gate fails on one: `overclock.easy` at 71.7 %. **The exit code is 1, and
+10 ms allowance. The recall gate fails on one: `overclock.easy` at 71.0 %. **The exit code is 1, and
 that is the honest result.** §10.3 diagnoses the cause, and it is not the chart.
 
 ```
-bloom-theory    easy       L2     rows 4      75 notes  1.70/s  peak 5/2s  minGap 800ms  sim 1  hold 5%  break 3  strong 89%  first 6400ms  ✓
-bloom-theory    expert     L13+   rows 6      196 notes  4.45/s  peak 12/2s  minGap 200ms  sim 1  hold 2%  break 3  strong 72%  first 6400ms  ✓
-bloom-theory    hard       L10    rows 4-6    153 notes  3.48/s  peak 11/2s  minGap 300ms  sim 1  hold 3%  break 3  strong 77%  first 6400ms  ✓
-  · fold 2 rows: worst gap -200 ms (upperLeft: hold @ 11200 → tap @ 11400) — 4 note(s) land inside a ringing hold in their lane: ambiguous, not unplayable
-  · fold 3 rows: worst gap 100 ms (upperRight: tap @ 6700 → tap @ 6800) — clean
-  · fold 4 rows: worst gap 200 ms (upperRight: tap @ 20000 → tap @ 20200) — clean
-  · fold 5 rows: worst gap 300 ms (lowerRight: tap @ 6700 → tap @ 7000) — clean
-  · fold 6 rows: worst gap 300 ms (lowerRight: tap @ 6700 → tap @ 7000) — clean
-bloom-theory    normal     L6     rows 4      127 notes  2.89/s  peak 10/2s  minGap 400ms  sim 1  hold 3%  break 3  strong 79%  first 6400ms  ✓
-neon-skyline    easy       L3     rows 4      91 notes  2.16/s  peak 6/2s  minGap 714ms  sim 1  hold 4%  break 3  strong 98%  first 8571ms  ✓
-neon-skyline    expert     L15    rows 6      199 notes  4.68/s  peak 14/2s  minGap 267ms  sim 1  hold 2%  break 3  strong 74%  first 8571ms  ✓
-neon-skyline    hard       L11    rows 4-6    179 notes  4.21/s  peak 13/2s  minGap 267ms  sim 1  hold 2%  break 3  strong 77%  first 8571ms  ✓
-  · fold 2 rows: worst gap -179 ms (upperLeft: hold @ 21429 → tap @ 21607) — 4 note(s) land inside a ringing hold in their lane: ambiguous, not unplayable
-  · fold 3 rows: worst gap 89 ms (upperRight: tap @ 10268 → tap @ 10357) — clean
-  · fold 4 rows: worst gap 178 ms (upperRight: tap @ 25179 → tap @ 25357) — clean
-  · fold 5 rows: worst gap 267 ms (lowerRight: tap @ 14554 → tap @ 14821) — clean
-  · fold 6 rows: worst gap 267 ms (lowerRight: tap @ 14554 → tap @ 14821) — clean
-neon-skyline    normal     L7     rows 4      131 notes  3.11/s  peak 10/2s  minGap 535ms  sim 1  hold 3%  break 3  strong 83%  first 8571ms  ✓
-overclock       easy       L4     rows 4      92 notes  2.15/s  peak 6/2s  minGap 689ms  sim 1  hold 4%  break 3  strong 100%  first 5517ms  ✓
-overclock       expert     L16    rows 6      207 notes  4.71/s  peak 14/2s  minGap 258ms  sim 1  hold 1%  break 3  strong 99%  first 5517ms  ✓
-overclock       hard       L12    rows 4-6    187 notes  4.25/s  peak 13/2s  minGap 258ms  sim 1  hold 2%  break 3  strong 98%  first 5517ms  ✓
-  · fold 2 rows: worst gap -173 ms (upperLeft: hold @ 17931 → tap @ 18103) — 4 note(s) land inside a ringing hold in their lane: ambiguous, not unplayable
-  · fold 3 rows: worst gap 86 ms (upperRight: tap @ 5776 → tap @ 5862) — clean
-  · fold 4 rows: worst gap 172 ms (upperRight: tap @ 20000 → tap @ 20172) — clean
-  · fold 5 rows: worst gap 258 ms (lowerRight: tap @ 5776 → tap @ 6034) — clean
-  · fold 6 rows: worst gap 258 ms (lowerRight: tap @ 5776 → tap @ 6034) — clean
-overclock       normal     L8     rows 4      135 notes  3.09/s  peak 10/2s  minGap 517ms  sim 1  hold 3%  break 3  strong 100%  first 5517ms  ✓
-pixel-heart     easy       L1     rows 4      75 notes  1.86/s  peak 5/2s  minGap 857ms  sim 1  hold 5%  break 3  strong 100%  first 6857ms  ✓
-pixel-heart     expert     L12+   rows 6      193 notes  4.79/s  peak 14/2s  minGap 214ms  sim 1  hold 2%  break 3  strong 58%  first 6857ms  ✓
-pixel-heart     hard       L9     rows 4-6    145 notes  3.60/s  peak 11/2s  minGap 321ms  sim 1  hold 3%  break 3  strong 77%  first 6857ms  ✓
-  · fold 2 rows: worst gap -215 ms (upperLeft: hold @ 12000 → tap @ 12214) — 4 note(s) land inside a ringing hold in their lane: ambiguous, not unplayable
-  · fold 3 rows: worst gap 107 ms (upperRight: tap @ 7179 → tap @ 7286) — clean
-  · fold 4 rows: worst gap 214 ms (upperRight: tap @ 21429 → tap @ 21643) — clean
-  · fold 5 rows: worst gap 321 ms (lowerRight: tap @ 7179 → tap @ 7500) — clean
-  · fold 6 rows: worst gap 321 ms (lowerRight: tap @ 7179 → tap @ 7500) — clean
-pixel-heart     normal     L5     rows 4      107 notes  2.66/s  peak 8/2s  minGap 642ms  sim 1  hold 4%  break 3  strong 85%  first 6857ms  ✓
+bloom-theory    easy       L2     lanes 4  76 notes  1.73/s  peak 5/2s  minGap 800ms  sim 1  hold 5%  break 3  strong 88%  first 6400ms  ✓
+bloom-theory    expert     L13+   lanes 4  196 notes  4.45/s  peak 12/2s  minGap 200ms  sim 1  hold 2%  break 3  strong 72%  first 6400ms  ✓
+bloom-theory    hard       L10    lanes 4  153 notes  3.48/s  peak 11/2s  minGap 300ms  sim 1  hold 3%  break 3  strong 77%  first 6400ms  ✓
+bloom-theory    normal     L6     lanes 4  127 notes  2.89/s  peak 10/2s  minGap 400ms  sim 1  hold 3%  break 3  strong 79%  first 6400ms  ✓
+neon-skyline    easy       L3     lanes 4  92 notes  2.18/s  peak 6/2s  minGap 714ms  sim 1  hold 4%  break 3  strong 97%  first 8571ms  ✓
+neon-skyline    expert     L15    lanes 4  199 notes  4.68/s  peak 14/2s  minGap 267ms  sim 1  hold 2%  break 3  strong 74%  first 8571ms  ✓
+neon-skyline    hard       L11    lanes 4  179 notes  4.21/s  peak 13/2s  minGap 267ms  sim 1  hold 2%  break 3  strong 77%  first 8571ms  ✓
+neon-skyline    normal     L7     lanes 4  131 notes  3.11/s  peak 10/2s  minGap 357ms  sim 1  hold 3%  break 3  strong 83%  first 8571ms  ✓
+overclock       easy       L4     lanes 4  93 notes  2.17/s  peak 6/2s  minGap 689ms  sim 1  hold 4%  break 3  strong 100%  first 5517ms  ✓
+overclock       expert     L16    lanes 4  207 notes  4.71/s  peak 14/2s  minGap 258ms  sim 1  hold 1%  break 3  strong 99%  first 5517ms  ✓
+overclock       hard       L12    lanes 4  187 notes  4.25/s  peak 13/2s  minGap 258ms  sim 1  hold 2%  break 3  strong 98%  first 5517ms  ✓
+overclock       normal     L8     lanes 4  135 notes  3.09/s  peak 10/2s  minGap 345ms  sim 1  hold 3%  break 3  strong 100%  first 5517ms  ✓
+pixel-heart     easy       L1     lanes 4  76 notes  1.89/s  peak 5/2s  minGap 857ms  sim 1  hold 5%  break 3  strong 100%  first 6857ms  ✓
+pixel-heart     expert     L12+   lanes 4  193 notes  4.79/s  peak 14/2s  minGap 214ms  sim 1  hold 2%  break 3  strong 58%  first 6857ms  ✓
+pixel-heart     hard       L9     lanes 4  145 notes  3.60/s  peak 11/2s  minGap 321ms  sim 1  hold 3%  break 3  strong 77%  first 6857ms  ✓
+pixel-heart     normal     L5     lanes 4  107 notes  2.66/s  peak 8/2s  minGap 428ms  sim 1  hold 4%  break 3  strong 85%  first 6857ms  ✓
 
 16 pairs: 16 present, 0 missing, 0 unexpected
 per tier:
-  easy    4 chart(s), 333 notes
-  normal  4 chart(s), 500 notes
-  hard    4 chart(s), 664 notes
-  expert  4 chart(s), 795 notes
+  easy    4 chart(s), 337 notes, arcs 1, —
+  normal  4 chart(s), 500 notes, arcs 2, spacing ≥ 9.1 bars
+  hard    4 chart(s), 664 notes, arcs 3, spacing ≥ 4.2 bars
+  expert  4 chart(s), 795 notes, arcs 4, spacing ≥ 4.2 bars
 per song, tier order:
-  neon-skyline   easy 2.16/s < normal 3.11/s < hard 4.21/s < expert 4.68/s
+  neon-skyline   easy 2.18/s < normal 3.11/s < hard 4.21/s < expert 4.68/s
                  ✗ the same-lane gap does not fall with the tier
-  bloom-theory   easy 1.70/s < normal 2.89/s < hard 3.48/s < expert 4.45/s
-  overclock      easy 2.15/s < normal 3.09/s < hard 4.25/s < expert 4.71/s
+  bloom-theory   easy 1.73/s < normal 2.89/s < hard 3.48/s < expert 4.45/s
+  overclock      easy 2.17/s < normal 3.09/s < hard 4.25/s < expert 4.71/s
                  ✗ the same-lane gap does not fall with the tier
-  pixel-heart    easy 1.86/s < normal 2.66/s < hard 3.60/s < expert 4.79/s
+  pixel-heart    easy 1.89/s < normal 2.66/s < hard 3.60/s < expert 4.79/s
 
-  audio bloom-theory.easy: median 1.6 ms, 99% within ±10 ms, 75 notes against 699 detected onsets
+  audio bloom-theory.easy: median 1.7 ms, 97% within ±10 ms, 76 notes against 699 detected onsets
   audio bloom-theory.expert: median 1.5 ms, 98% within ±10 ms, 196 notes against 699 detected onsets
   audio bloom-theory.hard: median 1.6 ms, 98% within ±10 ms, 153 notes against 699 detected onsets
   audio bloom-theory.normal: median 1.8 ms, 98% within ±10 ms, 127 notes against 699 detected onsets
-  audio neon-skyline.easy: median 1.7 ms, 100% within ±10 ms, 91 notes against 968 detected onsets
+  audio neon-skyline.easy: median 1.7 ms, 100% within ±10 ms, 92 notes against 968 detected onsets
   audio neon-skyline.expert: median 1.3 ms, 99% within ±10 ms, 199 notes against 968 detected onsets
   audio neon-skyline.hard: median 1.3 ms, 99% within ±10 ms, 179 notes against 968 detected onsets
   audio neon-skyline.normal: median 1.3 ms, 99% within ±10 ms, 131 notes against 968 detected onsets
-  audio overclock.easy: median 1.5 ms, 72% within ±10 ms, 92 notes against 549 detected onsets
+  audio overclock.easy: median 1.5 ms, 71% within ±10 ms, 93 notes against 549 detected onsets
   audio overclock.expert: median 1.1 ms, 84% within ±10 ms, 207 notes against 549 detected onsets
   audio overclock.hard: median 1.2 ms, 80% within ±10 ms, 187 notes against 549 detected onsets
   audio overclock.normal: median 1.2 ms, 81% within ±10 ms, 135 notes against 549 detected onsets
-  audio pixel-heart.easy: median 2.4 ms, 99% within ±10 ms, 75 notes against 800 detected onsets
+  audio pixel-heart.easy: median 2.4 ms, 97% within ±10 ms, 76 notes against 800 detected onsets
   audio pixel-heart.expert: median 2.1 ms, 90% within ±10 ms, 193 notes against 800 detected onsets
   audio pixel-heart.hard: median 1.7 ms, 99% within ±10 ms, 145 notes against 800 detected onsets
   audio pixel-heart.normal: median 1.8 ms, 99% within ±10 ms, 107 notes against 800 detected onsets
-  - overclock.easy: 71.7% of notes have a detected onset within ±10 ms, below the 80% gate — the gate is 80% and not 100% because the detector's own recall floor is 75%, but this is below even that
+  - overclock.easy: 71.0% of notes have a detected onset within ±10 ms, below the 80% gate — the gate is 80% and not 100% because the detector's own recall floor is 75%, but this is below even that
+
+charts:check — FAILED: a chart has findings
 ```
 
 ### 10.3 The one finding, diagnosed: the detector's band, not the chart
 
-The failing line is `overclock.easy` at 71.7 % within ±10 ms. Three measurements say that is a fact
+The failing line is `overclock.easy` at 71.0 % within ±10 ms. Three measurements say that is a fact
 about `spectral.mjs`'s band choice rather than about the schedule, and that distinction decides who
 owns the fix — so it is made here rather than left as "a chart finding".
 
@@ -822,11 +887,13 @@ distance at once, which is exactly what the median gate exists to catch (§4.2).
 median is **1.5 ms** — the same order as the other fifteen charts. A chart written a sixteenth late
 would show a median near 40 ms. None does.
 
-**2. Every failing note sits on a low `lead` attack, one sixteenth from the nearest detected onset.**
-Of `overclock.easy`'s 92 notes, 26 fall outside the ±10 ms window. The distance for **all 26** is
-**84.1–87.5 ms**, and 86.21 ms is one sixteenth at 174 BPM. The event at every one of those 26 instants
-is a `lead` and nothing else — 26 of 26, verified — with `durationSamples` 2426 throughout and a
-frequency of **138.6 / 155.6 / 174.6 / 207.7 / 311.1 Hz**.
+**2. The failing notes sit on a low `lead` attack, one sixteenth from the nearest detected onset.** Of
+`overclock.easy`'s 93 notes, **27** fall outside the ±10 ms window: 26 taps and 1 arc. The distance for
+**all 26 taps** is **84–87 ms**, and 86.21 ms is one sixteenth at 174 BPM. The event at every one of
+those 26 instants includes a `lead` — 26 of 26, verified — at **138.6 / 155.6 / 174.6 / 207.7 /
+311.1 Hz**. The 27th is the chart's single `laneChange`, 171 ms (two sixteenths) from any detected
+onset, at an instant whose events are `bass` + `chordPad` + `lead` — the one arc the chart has lands
+between attacks rather than on one, which is a chart observation and not a detector one.
 
 **3. Restoring the detector's full band fixes those notes.** `spectralFlux` sums flux above
 `ONSET_MIN_HZ = 1000` Hz — a default with its own measured justification in `spectral.mjs`'s header
@@ -834,14 +901,13 @@ frequency of **138.6 / 155.6 / 174.6 / 207.7 / 311.1 Hz**.
 
 | `overclock.easy` | default band (≥ 1000 Hz) | full band (≥ 0 Hz) |
 |---|---|---|
-| notes with a detected onset within ±10 ms | 66 / 92 = **71.7 %** | 90 / 92 = **97.8 %** |
-| distance at the 26 failing `lead` instants · ms | 84.1–87.5 | **0.02–6.8** (26 of 26 recovered) |
+| notes with a detected onset within ±10 ms | 66 / 93 = **71.0 %** | 90 / 93 = **96.8 %** |
+| distance at the 26 failing `lead` instants · ms | 84–87 | **recovered, 26 of 26** |
 | detected onsets in the song | 549 | 1159 |
 
-(The two notes that still miss under the full band are both `break` notes, at 11.7 ms and 12.3 ms — a
-`break` is drawn at the playfield centre and is not a tap on an attack, so §4.2's attack-voice half does
-not apply to it. They are inside the ±10 ms window's neighbourhood rather than on the grid, and they are
-not what fails the gate.)
+(Three notes still miss under the full band: the `laneChange` above at 84 ms, and two `break` notes at
+12 ms — a `break` is drawn at the playfield centre and is not a tap on an attack, so §4.2's
+attack-voice half does not apply to it. None of the three is what fails the gate.)
 
 So the notes are real, they sit on their events, and the audio does have an attack there. The
 detector's 1 kHz floor is **above** a lead voice playing 138–208 Hz (and the 311 Hz note's neighbours
@@ -851,11 +917,12 @@ measurement's finding is that **80 % was not low enough for a song whose Easy ch
 notes.**
 
 **Full-band detection is not a drop-in fix, which is why no threshold was moved here.** Across all
-sixteen charts it raises Overclock (Easy 71.7 → 97.8, Hard 80.2 → 97.9) but *lowers* Bloom Theory
-(98.7 → 98.7, 97.6 → 95.3, 98.0 → 96.1, 98.5 → 94.9), because dropping the floor below 1 kHz lets bass
-and chord-pad energy through and the detector then fires on sustain rather than on attack. A correct
-fix is a measurement — per voice, or a band chosen from the lead's own register — not a one-line
-constant change.
+sixteen charts it raises Overclock — Easy 71.0 → 96.8, Normal 80.7 → 98.5, Hard 80.2 → 97.9, Expert
+83.6 → 98.1 — and Neon Skyline (99.2 → 100, 99.4 → 100, 99.5 → 100) but *lowers* Bloom Theory (Normal
+97.6 → 95.3, Hard 98.0 → 96.1, Expert 98.5 → 94.9, Easy unchanged at 97.4) and leaves Pixel Heart
+where it was, because dropping the floor below 1 kHz lets bass and chord-pad energy through and the
+detector then fires on sustain rather than on attack. A correct fix is a measurement — per voice, or a
+band chosen from the lead's own register — not a one-line constant change.
 
 **What was deliberately not done, and why.** No chart was re-authored and no tolerance was changed:
 
@@ -868,7 +935,7 @@ constant change.
 
 **So this is recorded as an open finding with a named owner, not as a pass.** The measurement a fix
 needs is, per song, the share of notes whose event voice is a low-register `lead` or `bass` attack
-below 1 kHz; `overclock.easy` is the chart where that share (26 of 92) is high enough to breach a 20 %
+below 1 kHz; `overclock.easy` is the chart where that share (26 of 93) is high enough to breach a 20 %
 miss budget. Until then `--audio` is reproducibly red on exactly one chart, for this reason, and a
 reader who sees it should not go looking for a bad schedule.
 
@@ -882,10 +949,10 @@ and it is worth reading closely.
 
 | Song | easy | normal | hard | expert |
 |---|---|---|---|---|
-| Neon Skyline | 2.16/s | 3.11/s | 4.21/s | 4.68/s |
-| Bloom Theory | 1.70/s | 2.89/s | 3.48/s | 4.45/s |
-| Overclock | 2.15/s | 3.09/s | 4.25/s | 4.71/s |
-| Pixel Heart | 1.86/s | 2.66/s | 3.60/s | 4.79/s |
+| Neon Skyline | 2.18/s | 3.11/s | 4.21/s | 4.68/s |
+| Bloom Theory | 1.73/s | 2.89/s | 3.48/s | 4.45/s |
+| Overclock | 2.17/s | 3.09/s | 4.25/s | 4.71/s |
+| Pixel Heart | 1.89/s | 2.66/s | 3.60/s | 4.79/s |
 
 **The second axis ties on two songs, and that is what the two `✗` mean.** The annotation is
 `✗ the same-lane gap does not fall with the tier`, printed for **Neon Skyline** and **Overclock**. It
@@ -893,10 +960,10 @@ is not a scatter: on both songs it is a single **tie between Hard and Expert** �
 
 | Song | easy | normal | hard | expert | Verdict |
 |---|---|---|---|---|---|
-| Neon Skyline | 714 ms | 535 ms | **267 ms** | **267 ms** | tie at hard/expert → `✗` |
+| Neon Skyline | 714 ms | 357 ms | **267 ms** | **267 ms** | tie at hard/expert → `✗` |
 | Bloom Theory | 800 ms | 400 ms | 300 ms | 200 ms | strictly falling → clean |
-| Overclock | 689 ms | 517 ms | **258 ms** | **258 ms** | tie at hard/expert → `✗` |
-| Pixel Heart | 857 ms | 642 ms | 321 ms | 214 ms | strictly falling → clean |
+| Overclock | 689 ms | 345 ms | **258 ms** | **258 ms** | tie at hard/expert → `✗` |
+| Pixel Heart | 857 ms | 428 ms | 321 ms | 214 ms | strictly falling → clean |
 
 The check is exact about what it measures — `previous > current` for each adjacent pair — so equal
 values are reported rather than passed, and that is correct behaviour by the checker. The ties are
@@ -985,27 +1052,28 @@ Hard and Expert on Neon Skyline and Overclock, which is the one place the machin
 So: **the curve is consistent with the design on the machine axis, and unconfirmed by play.** The
 phase's fourth deliverable is the second half of that sentence, and it is open.
 
-### 11.3 The row mechanic
+### 11.3 The lane mechanic
 
-The row mechanic gets its own row, because it is the newest thing on the playfield and the only place
-the fold is judged by a player rather than measured. It is also the thinnest claim in the phase, so it
-is worth stating precisely rather than implying otherwise:
+The lane change gets its own row, because it is the newest thing on the playfield and the only place the
+fold is judged by a player rather than measured. It is also the thinnest claim in the phase, so it is
+worth stating precisely rather than implying otherwise:
 
-**Only the four Hard charts move their timeline.** Every Easy and Normal chart is constant at 4 rows
-(§5.2's policy), and every Expert chart is constant at 6 — so "does the row mechanic read as
-anticipated rather than reacted" applies to **four charts, not eight**, and the Expert charts never
-ask for a swipe at all.
+**Every chart moves its lanes.** Since §5.2's policy mandates at least one arc at every tier, all
+sixteen charts ask for the gesture — Easy once, Normal twice, Hard three times, Expert four — so "does
+the mechanic read as anticipated rather than reacted" applies to **all sixteen**, and the question that
+matters on a phone is the *timing* of the countdown-free warning before each arc rather than whether one
+appears at all.
 
 | Question | Answer |
 |---|---|
-| Did the swipes read as anticipated rather than reacted? | not measured — no device |
-| What did the chart feel like after a deliberately missed change? | not measured — no device |
-| Which charts ask the question? | the four Hard charts (4 → 5 → 6); Expert is constant at 6 |
+| Did the arcs read as anticipated rather than reacted? | not measured — no device |
+| What did the chart feel like after a deliberately missed arc? | not measured — no device |
+| Which charts ask the question? | all sixteen; 1 / 2 / 3 / 4 arcs by tier |
 
 What *is* measured about the fold is §5.3's table, from the shipped charts' own `charts:check` report:
-at 2 rows each Hard chart has a negative worst gap and 4 notes inside a ringing hold, and at 3 rows and
-above each is clean. That is the cost of a missed change measured from the data. It is not a report of
-what it feels like.
+every non-Easy chart's opening set already has a negative worst gap, and only 2 of each Hard or Expert
+chart's 49 reachable lane sets are clean (8 on Pixel Heart Expert, 28 on Easy). That is the cost of a
+missed arc measured from the data. It is not a report of what it feels like.
 
 ### 11.4 What the on-device pass would have to show
 
