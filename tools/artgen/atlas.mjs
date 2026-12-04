@@ -36,6 +36,13 @@
 // chain ending in a star, a purple capsule with a white star cap, and an outlined star with a
 // rainbow inner star.
 //
+// **The third column is no longer the legend's slide.** Schema v3 renamed the note type to
+// `laneChange`, and phase 4 milestone 1 redrew that column in place as the lane-change *marker*:
+// the head of §6's arc, pointing along the chord (+x, design decision D2) rather than the way a
+// slide pointed. The cell's grid, the column's order and the other four columns are untouched,
+// which is what "in place" means here; the legend's gold is kept as the marker's colour, so the
+// column still sits on the same hue.
+//
 // Primary is the second skin §3.5 requires — "at minimum the Default skin … plus one alternate
 // (Primary, three-colour) that is visually distinct in play, so the Shop has a visible payoff".
 // It is not the same five silhouettes recoloured: a recolour measures an RMSE of exactly 0.000
@@ -43,20 +50,21 @@
 // Primary note is rebuilt with a *different shape family*, so it reads at speed and on a small
 // phone screen where hue alone is unreliable:
 //
-//   tap    donut (annulus + core)        → rounded-square frame + diamond core
-//   flick  ring with an inward arrow      → solid inward-pointing triangle
-//   slide  vertical chevron column        → horizontal chevron run + square terminal
-//   hold   thick capsule, star head       → thin capsule, diamond head
-//   break  five-point star                → six-point star
+//   tap         donut (annulus + core)        → rounded-square frame + diamond core
+//   flick       ring with an inward arrow     → solid inward-pointing triangle
+//   laneChange  vertical chevron chain        → two overlapping solid +x triangles,
+//                                               blue trail, red head
+//   hold        thick capsule, star head      → thin capsule, diamond head
+//   break       five-point star               → six-point star
 //
 // Pastel and Tropical are the two skins `07_shop.json` sells (5,000 each) and
 // `10_customization_menu.json` draws beside the first two. Each is one *family* rather than five
 // unrelated answers, because a player has to recognise the skin itself at a glance in play:
 //
-//   Pastel     round and organic — rosette tap, tapered comet flick, leaf slide, wand hold,
-//              filled scalloped twelve-point break. Almost no straight edge.
-//   Tropical   saturated and directional — twin-bar tap, paired arrowheads, diagonal chevron
-//              run, capsule-with-sparkle hold, four-point sparkle break. Every answer points.
+//   Pastel     round and organic — rosette tap, tapered comet flick, lens-in-lens marker,
+//              wand hold, filled scalloped twelve-point break. Almost no straight edge.
+//   Tropical   saturated and directional — twin-bar tap, paired arrowheads, tripled arrowhead
+//              marker, capsule-with-sparkle hold, four-point sparkle break. Every answer points.
 //
 // The load-bearing constraint is the one the gates measure rather than the brief: **no pair of
 // the four may share a silhouette or a hue**, on any note type. The two holds were the sharpest
@@ -166,28 +174,43 @@ function defaultFlick(p) {
   ];
 }
 
-// "A vertical chain of gold/amber upward chevrons ending in a gold star. The chevrons point in
-// the direction of the slide; the star marks the start of the slide." So: star on top, chevrons
-// marching upward below it.
-function defaultSlide(p) {
+// **The lane-change marker points +x** (design decision D2): the art's own forward direction is
+// the direction of travel along §6's arc, so `laneChangeRotationDeg(from, to)` can be the chord's
+// angle and the marker's nose lands on the destination. This column is the one place in the atlas
+// whose direction is *not* the lane's inward axis, which is why the four markers below all point
+// right and the flicks all point left.
+//
+// The old vertical chevron chain is gone with its vocabulary; the marker is the arc's head, not
+// its body, so each skin draws a compact *arrow* rather than a run of marks. The four are four
+// shape families, because four rotations of one arrow would pass the hue gate and fail the
+// silhouette one — a 64×64 normalised signature sees "wedge with a bar along +x" four times.
+function defaultLaneChange(p) {
+  // The legend's own vocabulary as an arrow: a shaft of three gold chevrons (the old chain's
+  // rhythm, now marching along +x) and a solid head. Default's family is *geometric*, so the
+  // shaft is a stroked polyline with mitred ends and the head is a plain triangle — no curve
+  // anywhere, which is what separates it from Pastel's lens.
   const chain = chevronChain({
-    x: CENTRE,
-    y: 196,
+    x: 37,
+    y: CENTRE,
     count: 3,
-    spacing: 44,
-    length: 34,
-    spread: 32,
-    direction: -Math.PI / 2,
+    spacing: 36,
+    length: 24,
+    spread: 24,
+    direction: 0,
   });
   return [
     svgPath(chain, {
       fill: 'none',
-      stroke: p.chevron,
-      'stroke-width': 17,
-      'stroke-linecap': 'round',
-      'stroke-linejoin': 'round',
+      stroke: p.trail,
+      'stroke-width': 16,
+      'stroke-linecap': 'square',
+      'stroke-linejoin': 'miter',
     }),
-    svgPath(starPath({ cx: CENTRE, cy: 62, points: 5, outer: 36, inner: 16 }), { fill: p.terminal }),
+    // The head's apex is at 231 rather than the cell edge: the ink box then straddles the cell
+    // centre (128), which is where the other three markers sit and where the old column's art
+    // sat. A marker drawn 3 px left of the cell's centre reads as a misaligned row in the
+    // review sheet even though the anchor it ships with is its own frame's centre.
+    svgPath(polygonPath([[231, CENTRE], [153, 72], [153, 184]]), { fill: p.head }),
   ];
 }
 
@@ -243,26 +266,23 @@ function primaryFlick(p) {
   ];
 }
 
-// Default's slide is a tall column; this is a wide row. Orientation alone separates them.
-function primarySlide(p) {
-  const chain = chevronChain({
-    x: 34,
-    y: CENTRE,
-    count: 3,
-    spacing: 44,
-    length: 34,
-    spread: 32,
-    direction: 0,
-  });
+// Primary's family is *flat and primary-coloured*: two solid triangles, the trail one broad and
+// blunt and the head one narrower and further forward, overlapping so the drawing is one dense
+// form rather than a chevron and a dot. Flat fill and no stroke at all is what separates it from
+// Default's stroked mitred shaft, and the overlap is what separates it from Tropical's three
+// separated wedges.
+//
+// The shape is also this column's only hue-ratio constraint. The two colours are far apart on the
+// wheel, so the *blue share of the ink* is what puts this column's mean hue where the hue gate
+// wants it — 0.579 of it here, which lands the measured mean on 0.748, the value this column had
+// before the redraw. A narrower head shifts the mean toward blue (0.60 share → 0.735); a wider one
+// toward red, and a share under 0.50 measures ~0.80, which walks into the hue floor against
+// Pastel's pink. The build prints the measured mean on every run, so this is a number rather than
+// a guess; `palettes.mjs` records the same band beside the colours.
+function primaryLaneChange(p) {
   return [
-    svgPath(chain, {
-      fill: 'none',
-      stroke: p.chevron,
-      'stroke-width': 17,
-      'stroke-linecap': 'round',
-      'stroke-linejoin': 'round',
-    }),
-    rect(178, 96, 62, 64, { rx: 10, fill: p.terminal }),
+    svgPath(polygonPath([[29, 62], [29, 194], [153, CENTRE]]), { fill: p.trail }),
+    svgPath(polygonPath([[131, 68], [131, 188], [227, CENTRE]]), { fill: p.head }),
   ];
 }
 
@@ -291,13 +311,14 @@ function primaryBreak(p, id) {
   ];
 }
 
-// A pointed lens, for a leaf: two quadratic curves through the same two tips. Written here
-// rather than as a lib helper because it is one shape in one place, and `polygonPath`/
-// `ellipse` would give a rounded blob with no point at either end — the point is what makes a
-// slide read as directional.
-function leafPath({ cx, cy, rx, ry }) {
+// A pointed lens, for a leaf. Two quadratic curves through the same two tips. It is the pastel
+// skin's word for a smooth form with a point at each end — `polygonPath`/`ellipse` would give a
+// rounded blob with no point at either end, and the point is what makes a shape read as
+// directional. This lens points **+x** (`rx` along the direction of travel), because the only
+// shape that still uses it is the lane-change marker, whose forward direction is the arc's.
+function lensPath({ cx, cy, rx, ry }) {
   return (
-    `M${cx} ${cy - ry} Q${cx + rx} ${cy} ${cx} ${cy + ry} ` + `Q${cx - rx} ${cy} ${cx} ${cy - ry} Z`
+    `M${cx - rx} ${cy} Q${cx} ${cy - ry} ${cx + rx} ${cy} ` + `Q${cx} ${cy + ry} ${cx - rx} ${cy} Z`
   );
 }
 
@@ -342,15 +363,20 @@ function pastelFlick(p) {
   ];
 }
 
-// A leaf: a vertical lens with a pointed tip at each end, and a narrower lens inside in the
-// terminal colour. The slide's own vocabulary is "a chain ending in a star"; a bought skin's
-// licence is to say the same thing in its own shapes, and a leaf is the pastel skin's word for
-// direction. Filled where Default's chevrons are sparse, which is why the silhouette gate
-// separates them by a wide margin rather than by a wobble.
-function pastelSlide(p) {
+// A lens pointing **+x** with a pointed tip at each end, and a narrower lens inside in the head
+// colour: the pastel skin's word for a smooth form that still has a direction. Two curves and no
+// straight edge at all, which is the family Pastel's header claims; the silhouette gate separates
+// it from Default's mitred chevrons by construction rather than by a wobble. `rx` runs along the
+// direction of travel, so the tips are the arc's two ends.
+//
+// The inner lens is narrower at every x than the outer one, so the head can never poke out of the
+// trail and change the silhouette's outline for a reason nobody drew. That containment is a
+// property of the two radii, not an accident of them: at a shared x the inner lens is both
+// shorter and thinner than the outer.
+function pastelLaneChange(p) {
   return [
-    svgPath(leafPath({ cx: CENTRE, cy: CENTRE, rx: 46, ry: 94 }), { fill: p.chevron }),
-    svgPath(leafPath({ cx: CENTRE, cy: CENTRE, rx: 19, ry: 60 }), { fill: p.terminal }),
+    svgPath(lensPath({ cx: CENTRE, cy: CENTRE, rx: 104, ry: 52 }), { fill: p.trail }),
+    svgPath(lensPath({ cx: CENTRE, cy: CENTRE, rx: 62, ry: 27 }), { fill: p.head }),
   ];
 }
 
@@ -409,29 +435,19 @@ function tropicalFlick(p) {
   ];
 }
 
-// A diagonal run of chevrons climbing to the right, ending in a solid spike. Default's run is
-// vertical and Primary's is horizontal, so this is the third orientation rather than a rotation
-// of one of theirs — and the thick stroke and the spike are what keep it from reading as
-// either.
-function tropicalSlide(p) {
-  const chain = chevronChain({
-    x: 30,
-    y: 214,
-    count: 3,
-    spacing: 54,
-    length: 40,
-    spread: 34,
-    direction: -Math.PI / 4,
-  });
+// Three solid arrowheads marching **+x**, each larger and further forward than the last — the
+// "«" idea of this skin's flick, tripled and pointed the other way. Saturated and directional is
+// the family Tropical's header claims, and three dense wedges are the densest silhouette in the
+// atlas, which is what keeps it apart from Default's sparse mitred chevrons on the same axis and
+// in the same colour family.
+//
+// The trailing pair carry `trail` and the leading head carries `head`. Both teals are 0.001 apart
+// on the wheel, so the ratio is free: the shape is what this column has to get right, not the hue.
+function tropicalLaneChange(p) {
   return [
-    svgPath(chain, {
-      fill: 'none',
-      stroke: p.chevron,
-      'stroke-width': 26,
-      'stroke-linecap': 'round',
-      'stroke-linejoin': 'round',
-    }),
-    svgPath(polygonPath([[226, 30], [146, 68], [188, 110]]), { fill: p.terminal }),
+    svgPath(polygonPath([[30, 40], [30, 216], [108, CENTRE]]), { fill: p.trail }),
+    svgPath(polygonPath([[96, 54], [96, 202], [166, CENTRE]]), { fill: p.trail }),
+    svgPath(polygonPath([[156, 68], [156, 188], [226, CENTRE]]), { fill: p.head }),
   ];
 }
 
@@ -472,37 +488,37 @@ function tropicalBreak(p, id) {
 // Which silhouette function draws which note, per skin. A missing entry is a build error
 // naming the pair, not a blank cell discovered by measurement.
 //
-// The `laneChange` entry still draws the slide's chevron chain in schema v3: the format renamed
-// the third column (§6, "replaced in place … so no atlas geometry moves") and phase 4 replaces the
-// *drawing* with the arc. So the pixels here are deliberately the old slide's, and the function
-// names keep the old word for the same reason — renaming them would be four lines of diff with no
-// pixel change, and phase 4 rewrites the bodies.
+// The third entry is the lane-change **marker** as of phase 4 milestone 1: schema v3 renamed the
+// column (§6, "replaced in place … so no atlas geometry moves") and this milestone replaced the
+// drawing, so the function names say `LaneChange` and the bodies draw an arrow pointing **+x** —
+// the direction of travel along §6's arc, D2. The old slide's chevron chain and its star are gone
+// from this column; nothing above or below it moved.
 const SILHOUETTES = Object.freeze({
   default: Object.freeze({
     tap: defaultTap,
     flick: defaultFlick,
-    laneChange: defaultSlide,
+    laneChange: defaultLaneChange,
     hold: defaultHold,
     break: defaultBreak,
   }),
   primary: Object.freeze({
     tap: primaryTap,
     flick: primaryFlick,
-    laneChange: primarySlide,
+    laneChange: primaryLaneChange,
     hold: primaryHold,
     break: primaryBreak,
   }),
   pastel: Object.freeze({
     tap: pastelTap,
     flick: pastelFlick,
-    laneChange: pastelSlide,
+    laneChange: pastelLaneChange,
     hold: pastelHold,
     break: pastelBreak,
   }),
   tropical: Object.freeze({
     tap: tropicalTap,
     flick: tropicalFlick,
-    laneChange: tropicalSlide,
+    laneChange: tropicalLaneChange,
     hold: tropicalHold,
     break: tropicalBreak,
   }),
