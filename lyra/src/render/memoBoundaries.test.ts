@@ -255,19 +255,28 @@ describe('the render memo boundaries hold', () => {
   test('NoteSprite actually consults the cull, and returns nothing when it fires', () => {
     const live = liveCodeOf('./NoteSprite.tsx');
 
+    // Both culls are present: the travel bound for a tapping note, and the duration bound for a
+    // hold (`layout.ts#isHoldVisible`). The second one exists because the first culled a hold about
+    // 204 ms after its head landed — see `playfield.test.ts`'s hold-visibility case.
     assert.match(
       live,
-      /isNoteVisible\(progress\)/,
+      /isNoteVisible\(travelProgress\)/,
       'NoteSprite must call `isNoteVisible`. Without it every note in the chart is drawn at opacity ' +
         '0 — a full scene-graph entry and a fresh transform array per frame per note — which is the ' +
         'per-frame cost that scales with chart length rather than with what is on screen.',
+    );
+    assert.match(
+      live,
+      /isHoldVisible\(noteTimeMs, holdEndMs, songTime\.value, travelMs\)/,
+      'a hold must be culled by its own span, not by the travel bound: its tail is due up to twice ' +
+        '`travelMs` after its head, so the travel bound hides it while the player is still holding it.',
     );
 
     // The cull has to be *in front of* the allocation, not merely present: an early return after
     // the transform is built would allocate exactly as before and save nothing. The search starts
     // *after* the cull, because `HIDDEN_NOTE`'s own (shared, allocation-free) transform is declared
     // above the component and would otherwise be the first match.
-    const cull = live.indexOf('isNoteVisible(progress)');
+    const cull = live.indexOf('if (!visible) return HIDDEN_NOTE;');
     assert.ok(cull !== -1, 'the cull call was not found');
     const allocation = live.indexOf('transform: [', cull);
     assert.ok(allocation !== -1, 'the visible branch’s transform array was not found after the cull');

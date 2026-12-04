@@ -82,9 +82,11 @@ import {
   diamondVertexTicks,
   holdBodyGeometry,
   holdBodyLengthPx,
+  holdDrawProgress,
   holdFillSourcePx,
   holdPieceScale,
   holdPieces,
+  isHoldVisible,
   isNoteVisible,
   laneChangeRotationDeg,
   noteScaleAt,
@@ -241,6 +243,93 @@ describe('notes past their time', () => {
     assert.equal(alphaAt(-0.001), 0);
     assert.equal(alphaAt(CULL_MIN_PROGRESS - 0.5), 0);
     assert.ok(!isNoteVisible(-0.5));
+  });
+});
+
+describe('a hold stays drawn for its whole length', () => {
+  /*
+   * The reported bug, stated as arithmetic.
+   *
+   * `CULL_MAX_PROGRESS` (1.14) is a *travel* bound — how far past its ring a **missed** note may go
+   * before its ink reaches the canvas edge. It says nothing about how long a note is supposed to
+   * stay on screen, and for a hold it is much too short: the shipped holds are 1379–1715 ms against
+   * a 1454.5 ms travel, so a hold's tail is due at progress 1.95–2.18. Culling on the travel bound
+   * hid the entire sprite `(1.14 − 1) × travelMs ≈ 204 ms` after the head landed — with the fill at
+   * about a quarter — which is exactly "the grey section is only at the first quarter when I
+   * release".
+   */
+  const HEAD_MS = 5000;
+  const HOLD_MS = 1500;
+
+  test('is drawn at every instant from spawn to tail, unlike a note culled by travel', () => {
+    const endMs = HEAD_MS + HOLD_MS;
+
+    for (let step = 0; step <= 100; step += 1) {
+      const songTimeMs = HEAD_MS - TRAVEL_MS + ((HOLD_MS + TRAVEL_MS) * step) / 100;
+      assert.ok(
+        isHoldVisible(HEAD_MS, endMs, songTimeMs, TRAVEL_MS),
+        `a ${HOLD_MS} ms hold is culled at ${Math.round(songTimeMs - HEAD_MS)} ms from its head, ` +
+          'while the player is still holding it',
+      );
+    }
+
+    // The two instants the old rule got wrong, named: the fill's midpoint and its last frame.
+    assert.ok(isHoldVisible(HEAD_MS, endMs, HEAD_MS + HOLD_MS / 2, TRAVEL_MS), 'culled at half the hold');
+    assert.ok(isHoldVisible(HEAD_MS, endMs, endMs, TRAVEL_MS), 'culled on the tail itself');
+
+    // And the same instant under the travel bound, which is what the renderer used to ask: the
+    // divergence is the bug, so pinning it here means a regression cannot be blamed on the window.
+    assert.ok(
+      songTimeToProgress(HEAD_MS, HEAD_MS + HOLD_MS / 2, TRAVEL_MS) > CULL_MAX_PROGRESS,
+      'the fixture must be long enough for the travel bound to cull it; otherwise this proves nothing',
+    );
+  });
+
+  test('is culled one instant past its tail, and before its own spawn', () => {
+    const endMs = HEAD_MS + HOLD_MS;
+    assert.ok(!isHoldVisible(HEAD_MS, endMs, endMs + 1, TRAVEL_MS));
+    assert.ok(!isHoldVisible(HEAD_MS, endMs, HEAD_MS - TRAVEL_MS - 1, TRAVEL_MS));
+    // A `NaN` song time — the clock before its first anchor — draws nothing.
+    assert.ok(!isHoldVisible(HEAD_MS, endMs, Number.NaN, TRAVEL_MS));
+  });
+
+  test('a zero-duration hold degrades to visible-until-its-head rather than forever', () => {
+    // A hold with no `endTimeMs` reaches the sprite as `endMs === headMs`; it must not be drawn
+    // forever, so the window has to close at the head when the note names no tail.
+    assert.ok(isHoldVisible(HEAD_MS, HEAD_MS, HEAD_MS, TRAVEL_MS));
+    assert.ok(!isHoldVisible(HEAD_MS, HEAD_MS, HEAD_MS + 1, TRAVEL_MS));
+  });
+
+  test('the head is pinned on its target for the whole hold, not slid past the ring', () => {
+    // `songTimeToProgress` is unclamped on purpose — a missed tap keeps travelling. A hold is the
+    // exception: its head lands and stays, so its body hangs back along the lane and the fill sweeps
+    // toward the tail. Without this the head would sail past the ring while the tail was still
+    // arriving.
+    const endMs = HEAD_MS + HOLD_MS;
+
+    for (let step = 0; step <= 100; step += 1) {
+      const songTimeMs = HEAD_MS + (HOLD_MS * step) / 100;
+      assert.equal(holdDrawProgress(HEAD_MS, songTimeMs, TRAVEL_MS), 1, `head moved at step ${step}`);
+    }
+    // After the tail it is still pinned: the sprite is culled by `isHoldVisible`, not moved.
+    assert.equal(holdDrawProgress(HEAD_MS, endMs + TRAVEL_MS, TRAVEL_MS), 1);
+
+    // The approach is untouched, so the fade-in and the perspective ramp are the ordinary ones.
+    approx(holdDrawProgress(HEAD_MS, HEAD_MS - TRAVEL_MS, TRAVEL_MS), 0);
+    approx(holdDrawProgress(HEAD_MS, HEAD_MS - TRAVEL_MS / 2, TRAVEL_MS), 0.5);
+    // And it agrees with the unclamped formula wherever the clamp does not bite.
+    for (let step = 0; step <= 20; step += 1) {
+      const songTimeMs = HEAD_MS - TRAVEL_MS + (TRAVEL_MS * step) / 20;
+      approx(holdDrawProgress(HEAD_MS, songTimeMs, TRAVEL_MS), songTimeToProgress(HEAD_MS, songTimeMs, TRAVEL_MS));
+    }
+  });
+
+  test('a non-hold keeps the travel bound, so a missed tap still overshoots visibly', () => {
+    // The hold's window is not a replacement for the cull: everything that travels still uses it,
+    // and `CULL_MAX_PROGRESS` must stay past the target so a missed note is seen to miss.
+    assert.ok(CULL_MAX_PROGRESS > 1);
+    assert.ok(isNoteVisible(1.05));
+    assert.ok(!isNoteVisible(CULL_MAX_PROGRESS + 0.01));
   });
 });
 
