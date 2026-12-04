@@ -46,8 +46,12 @@
  *   6. at least one BREAK section, breaks in it  `breakFindings` here + `chart.ts#breakNotesOutsideSection`
  *
  * Plus the two decisions that are not one of the six: header hygiene (`FIRST_NOTE_MIN_MS`,
- * `OFFSET_MS_REQUIRED`, the level against `handoff.ts#SONG_LEVELS`) and the row-count policy
- * (`budget.mjs#checkRowPolicy`), with the fold cost printed for any chart that moves its timeline.
+ * `OFFSET_MS_REQUIRED`, the level against `handoff.ts#SONG_LEVELS`) and the **lane policy**
+ * (`budget.mjs#checkLanePolicy`, `lanes.ts#laneInvariantFindings` and the half-bar-to-two-bars hold
+ * rule, all three in `laneFindings`), with the **lane-set fold** printed for any chart that moves its
+ * lanes — `fold.mjs#foldReport` over the 49 reachable sets. The row-count policy and its fold block
+ * are gone: schema v3 has no row timeline, and phase 5 milestone 1 retired `checkRowPolicy` with its
+ * last driver.
  *
  * Rule 4 and the `minSameLaneGapMs` budget are the same measurement seen twice — the plan and
  * `chart-format.md` both put it in the band table *and* give it a rule — so a violation is reported
@@ -81,8 +85,9 @@ import { fileURLToPath } from 'node:url';
 
 import { DIFFICULTY_IDS, SONG_IDS, type DifficultyId, type SongEvents, type SongId, type SongMeta } from '@/assets/types';
 import { ChartValidationError, breakNotesOutsideSection, parseChart, type ChartTiming } from '@/game/chart';
-import { LANE_ORDER, type LaneId } from '@/game/geometry';
+import { LANE_ORDER, LANES, type LaneId } from '@/game/geometry';
 import { SONG_LEVELS } from '@/game/handoff';
+import { foldLane, laneInvariantFindings, laneModelFrom, type LaneChangeSpec } from '@/game/lanes';
 import { chartTimingOf } from '@/game/song';
 import type { Chart, ChartNote } from '@/game/types';
 
@@ -115,11 +120,21 @@ import {
   BUDGETS,
   DIFFICULTIES,
   FIRST_NOTE_MIN_MS,
+  LANE_CHANGE_MIN_SPACING_BARS,
+  LANE_POLICY,
   OFFSET_MS_REQUIRED,
   budgetPolicyFindings,
   checkBudgets,
-  checkRowPolicy,
+  checkLanePolicy,
 } from '../../tools/validate-charts/budget.mjs';
+
+import {
+  LANE_SET_COUNT,
+  describeFold,
+  foldLane as foldLaneMirror,
+  foldReport,
+  reachableLaneSets,
+} from '../../tools/validate-charts/fold.mjs';
 
 /* -------------------------------------------------------------------------- */
 /* Where things are                                                           */
@@ -227,6 +242,7 @@ export type ChartSummary = {
   holdShare: number;
   tapShare: number;
   slideFlickShare: number;
+  laneChangeShare: number;
   breakCount: number;
   firstNoteMs: number;
   /** How many same-lane pairs the gap was measured over; 0 means `minSameLaneGapMs` is `null`. */
@@ -309,6 +325,11 @@ export function summarise(notes: readonly ChartNote[]): ChartSummary {
     // its tier meaning) plus the flick. Reading `counts.slide` here would now always be 0 and would
     // silently exempt every lane change from the band that exists to bound it.
     slideFlickShare: ((counts.laneChange ?? 0) + (counts.flick ?? 0)) / total,
+    // The split's other half: the lane-change share on its own, which phase 5 milestone 1 put in
+    // `BUDGETS` as a per-tier band and `checkBudgets` now demands. It is the same numerator as
+    // `slideFlickShare` with the flicks left out, because the two fields answer different questions
+    // — "how much of this chart is the mechanic" and "how much of it is any demanding gesture".
+    laneChangeShare: (counts.laneChange ?? 0) / total,
     breakCount: counts.break ?? 0,
     firstNoteMs,
     sameLanePairs,
@@ -386,6 +407,7 @@ export function budgetFindings(summary: ChartSummary, difficulty: DifficultyId):
     holdShare: summary.holdShare,
     tapShare: summary.tapShare,
     slideFlickShare: summary.slideFlickShare,
+    laneChangeShare: summary.laneChangeShare,
     breakCount: summary.breakCount,
   };
   return checkBudgets(measured) as string[];
@@ -426,17 +448,153 @@ export function breakFindings(chart: Chart, timing: ChartTiming): string[] {
   return findings;
 }
 
-/*
- * `rowFindings` used to live here: `checkRowPolicy`'s verdict over `chart.rows`, plus the fold print
- * `fold.mjs` produced from the same timeline. Schema v3 removed `ChartHeader.rows`, so there is
- * nothing left to measure that way, and this is the one place phase 2 deliberately goes **red**
- * (leaves-red 4) rather than inventing a v3 stopgap. Phase 5 restores the measurement as
- * `LANE_POLICY` and the new fold report.
+/**
+ * One bar in ms at `bpm` — the unit the lane and hold rules are expressed in.
  *
- * `checkRowPolicy` itself is **not** orphaned and is still imported: `--self-test` drives the
- * row-spacing rule with it, and `budget.mjs` survives to phase 5, so deleting the rule and its only
- * driver together would have been the drift this note exists to prevent.
+ * Local rather than imported because `budget.mjs#checkLanePolicy` **takes** `barMs` as an argument
+ * instead of exporting the conversion: the policy is a function of the song's bar and not of a
+ * constant, so the one place that knows both the chart and the policy is this file. `4 × 60_000 / bpm`
+ * is the same expression `LANE_CHANGE_MIN_SPACING_BARS`' doc gives, and it is the *exact* bar length,
+ * never a rounded one — the policy rounds the threshold itself.
  */
+function barMsOf(bpm: number): number {
+  return (4 * 60_000) / bpm;
+}
+
+/**
+ * The lane-change policy's three lists — phase 5's replacement for `rowFindings`.
+ *
+ * `rowFindings` used to live here: `checkRowPolicy`'s verdict over `chart.rows`, plus the fold print
+ * `fold.mjs` produced from the same timeline. Schema v3 deleted the row timeline, and phase 5
+ * milestone 1 retires `checkRowPolicy`, `ROW_POLICY` and their constants with it — that rule's last
+ * driver was this file's `--self-test`, so the rule and the driver go together rather than leaving a
+ * policy nothing reads.
+ *
+ * Three lists, because the three things they check fail independently:
+ *
+ *   1. **`checkLanePolicy`** — the per-tier arc count, the 4-bar head-to-tail spacing, and the two
+ *      per-arc endpoint rules. It sees only what one arc and its predecessor can tell it.
+ *   2. **`laneInvariantFindings` over `laneModelFrom(chart.lanes, arcs)`** — §4.3's two set-level
+ *      invariants, one to three open lanes a side and no arc across the centre, accumulated over the
+ *      model. This is the **first production caller** that function has ever had: it was written for
+ *      this validator in phase 3 and tested only by its own suite until now, which is why the caller
+ *      is what turns it from a library function into a rule.
+ *   3. **the hold duration rule** — half a bar to two bars, from the chart's own bpm (§4.1, decision
+ *      8). It covers `hold` **and** `laneChange`: both carry a `durationMs`, both are a gesture that
+ *      lasts, and §4.1 gives the arc the same range. It is not in `budget.mjs` because it needs no
+ *      tier — the bound is a function of the song, not of the difficulty.
+ *
+ * @param chart a parsed chart
+ * @returns {string[]} one finding per violation, in the three lists' order
+ */
+export function laneFindings(chart: Chart): string[] {
+  const findings: string[] = [];
+  const arcs = chart.notes.filter(note => note.type === 'laneChange');
+  const barMs = barMsOf(chart.bpm);
+
+  const policyFindings = checkLanePolicy({
+    difficulty: chart.difficulty,
+    // `parseChart` refuses a `laneChange` without a `durationMs` or a `toLane`, so the defaults
+    // below are unreachable for a parsed chart; they are here because `ChartNote`'s fields are
+    // optional for the two note types that carry them, and a rule that reads an optional field
+    // must not become the thing that throws on it.
+    arcs: arcs.map(note => ({
+      timeMs: note.timeMs,
+      durationMs: note.durationMs ?? 0,
+      lane: note.lane,
+      toLane: note.toLane ?? note.lane,
+    })),
+    barMs,
+  }) as string[];
+
+  const specs: LaneChangeSpec[] = arcs.map(note => ({
+    lane: note.lane,
+    toLane: note.toLane ?? note.lane,
+    timeMs: note.timeMs,
+    durationMs: note.durationMs ?? 0,
+  }));
+  const invariantFindings = laneInvariantFindings(laneModelFrom(chart.lanes, specs), LANES);
+
+  // The two per-arc rules the two lists share are reported **once**, by the policy. `checkLanePolicy`
+  // and `laneInvariantFindings` both see §4.3.1 (no arc across the centre) and both see an arc from a
+  // lane to itself, because a per-arc pass and an accumulated pass genuinely both have the fact; two
+  // lines for one broken arc read like two bugs. The policy's wording wins because it names both
+  // sides, and the invariant check keeps everything only it can see — the set accumulation, a closing
+  // arc on a side's last lane, and an endpoint the layout does not draw.
+  findings.push(
+    ...policyFindings,
+    ...invariantFindings.filter(finding => !policyAlreadySaid(finding, policyFindings)),
+  );
+
+  // Half a bar to two bars, with ±1 ms of slack. The slack is not cosmetic: at 168 bpm one bar is
+  // 1428.571 ms, so a legal half-bar hold is 714 ms while half of that bar is 714.286 — a strict
+  // comparison refuses the first legal hold any phase-5 author writes. One millisecond is the size
+  // of a chart's own time resolution (every time is `round(sample / 44.1)`), so it cannot admit a
+  // hold a reader would call half a bar short.
+  const minMs = barMs / 2 - HOLD_DURATION_SLACK_MS;
+  const maxMs = barMs * 2 + HOLD_DURATION_SLACK_MS;
+  chart.notes.forEach((note, index) => {
+    if (note.type !== 'hold' && note.type !== 'laneChange') return;
+    const durationMs = note.durationMs ?? 0;
+    if (durationMs >= minMs && durationMs <= maxMs) return;
+    findings.push(
+      `note ${index} is a ${note.type} lasting ${durationMs} ms; a ${note.type} lasts between half a ` +
+        `bar and two bars — ${Math.round(minMs)}–${Math.round(maxMs)} ms at ${chart.bpm} bpm ` +
+        `(§4.1, and ${Math.round(barMs)} ms is one bar)`,
+    );
+  });
+
+  return findings;
+}
+
+/**
+ * The arc index a per-arc finding names, in either module's spelling — `null` when it names none.
+ *
+ * The two lists label an arc differently and both spellings are load-bearing: `lanes.ts` writes
+ * `change 3 (…)`, carried over from the lane model's own `changes` indexes, while `budget.mjs` writes
+ * `${difficulty}: arcs[3]`. Recognising only one of them would leave the dedupe below blind to the
+ * other module's findings — the duplication would come back as two lines for one broken arc, and the
+ * self-test would still pass, because it only asserts the dedupe's happy path.
+ */
+function arcIndexOf(finding: string): number | null {
+  const change = /^change (\d+) \(/.exec(finding);
+  if (change !== null) return Number(change[1]);
+  const indexed = /: arcs\[(\d+)\]/.exec(finding);
+  return indexed === null ? null : Number(indexed[1]);
+}
+
+/**
+ * The two per-arc rules both lists check, recognised by the phrase each uses for it.
+ *
+ * A phrase rather than a rule id because neither module exports one — these are two independent
+ * readings of §4.3, and the point is that they agree about the arc, not that they share a vocabulary.
+ */
+const SHARED_ARC_PHRASES = ['crosses the centre', 'starts and ends on'];
+
+/**
+ * Whether a finding from `laneInvariantFindings` is one `checkLanePolicy` has already reported.
+ *
+ * Only the two shared per-arc rules qualify: an arc across the centre and an arc from a lane to
+ * itself. Both modules see each of those, and printing both would report one broken arc as two
+ * findings — the noise this validator's findings list exists to avoid. Everything else the invariant
+ * check says (a side emptied, a closing arc on its last lane, a lane the layout does not draw) is
+ * uniquely its own and always survives.
+ */
+function policyAlreadySaid(invariantFinding: string, policyFindings: readonly string[]): boolean {
+  const index = arcIndexOf(invariantFinding);
+  if (index === null) return false;
+  const phrase = SHARED_ARC_PHRASES.find(candidate => invariantFinding.includes(candidate));
+  if (phrase === undefined) return false;
+  return policyFindings.some(finding => arcIndexOf(finding) === index && finding.includes(phrase));
+}
+
+/**
+ * The milliseconds of slack the half-bar and two-bar bounds allow — see `laneFindings`.
+ *
+ * Exported so the self-test can build a hold that is 1 ms outside the bound rather than one that is
+ * 1 ms outside a locally recomputed copy of it.
+ */
+export const HOLD_DURATION_SLACK_MS = 1;
 
 /**
  * Header hygiene — decisions 7 and 8 of the phase plan, plus §3.3's level as a checked fact.
@@ -486,15 +644,25 @@ export function headerFindings(chart: Chart): string[] {
 /**
  * What the report prints beyond the findings, all derived once.
  *
- * There is no `rows` label and no fold block any more: both printed schema v2's row timeline, which
- * v3's header does not carry (leaves-red 4). Phase 5's `LANE_POLICY` adds the lanes column that
- * replaces them — it belongs with the policy that gives it a meaning, not here.
+ * `laneCount` is the lane column phase 5 adds: `ChartReport`'s doc used to apologise for its absence
+ * because schema v3's header has no row timeline to print. The column says how many lanes the chart
+ * opens with, in the slot v2's `rows 4` / `rows 4-6` used — it is the same question ("how much of the
+ * field is this chart asking about") asked of the thing that replaced it.
+ *
+ * `arcCount` and `minArcSpacingBars` are the tier table's two numbers. Spacing is measured
+ * **head-to-tail** — the earlier arc's authored end to the later arc's head — which is the
+ * comparison `LANE_CHANGE_MIN_SPACING_BARS` states, so the report and the rule cannot disagree.
+ * `minArcSpacingBars` is `null` below two arcs, because there is no pair to measure and a `0` would
+ * read as "two arcs on one instant".
  */
 export type ChartReport = {
   chart: Chart;
   summary: ChartSummary;
   onsets: ReturnType<typeof onsetReport>;
   levelLabel: string;
+  laneCount: number;
+  arcCount: number;
+  minArcSpacingBars: number | null;
 };
 
 /** Everything a chart's verdict depends on besides the chart itself. */
@@ -547,8 +715,18 @@ export function validateChartValue(
     ...budgetFindings(summary, chart.difficulty),
     ...breakFindings(chart, context.timing),
     ...headerFindings(chart),
+    ...laneFindings(chart),
     ...(checkOnsets(chart.notes, context.index, context.eventsLabel) as string[]),
   );
+
+  const arcsMs = chart.notes
+    .filter(note => note.type === 'laneChange')
+    .map(note => ({ timeMs: note.timeMs, endMs: note.timeMs + (note.durationMs ?? 0) }));
+  let minArcSpacingMs: number | null = null;
+  for (let index_ = 1; index_ < arcsMs.length; index_ += 1) {
+    const gap = arcsMs[index_].timeMs - arcsMs[index_ - 1].endMs;
+    if (minArcSpacingMs === null || gap < minArcSpacingMs) minArcSpacingMs = gap;
+  }
 
   return {
     findings,
@@ -557,6 +735,9 @@ export function validateChartValue(
       summary,
       onsets,
       levelLabel: `${chart.level}${chart.levelSuffix ?? ''}`,
+      laneCount: chart.lanes.length,
+      arcCount: arcsMs.length,
+      minArcSpacingBars: minArcSpacingMs === null ? null : minArcSpacingMs / barMsOf(chart.bpm),
     },
   };
 }
@@ -576,6 +757,9 @@ function percent(share: number): string {
  * Fixed-width columns and two-space separators, so two runs diff cleanly and a column can be read
  * down the block. Nothing here rounds a verdict: `minGap` is the measured integer, and a chart with
  * no same-lane pair prints `—` rather than a number nobody measured.
+ *
+ * `lanes N` sits between the level and the note count — phase 5's replacement for v2's `rows 4` /
+ * `rows 4-6` column, and the same slot, because it answers the same question about the header.
  */
 export function reportLine(songId: string, difficulty: string, report: ChartReport): string {
   const { summary, onsets } = report;
@@ -584,6 +768,7 @@ export function reportLine(songId: string, difficulty: string, report: ChartRepo
     songId.padEnd(14),
     difficulty.padEnd(9),
     `L${report.levelLabel}`.padEnd(5),
+    `lanes ${report.laneCount}`,
     `${summary.noteCount} notes`,
     `${summary.notesPerSecond.toFixed(2)}/s`,
     `peak ${summary.peakIn2s}/2s`,
@@ -795,6 +980,36 @@ async function audioSection(
 const FIXTURE_LANES = ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight'] as const;
 
 /**
+ * A layer that re-types fixture notes before they are sorted — how the arc and hold cases are built.
+ *
+ * Keyed by the note's position in the **tap list** rather than by time, so a case says "the eleventh
+ * tap becomes this arc" and every rule sees a chart whose times are still real event instants. That
+ * matters: `checkOnsets` requires every note to sit on an instant the synth wrote, and an arc or a
+ * hold at an invented timestamp would be refused by rule 3 instead of by the rule under test.
+ */
+type FixtureLayer = {
+  /** Tap index → the fields to overlay on that note. */
+  replacements?: Readonly<Record<number, Record<string, unknown>>>;
+};
+
+/**
+ * The fixture's one legal arc, in place of the eleventh tap.
+ *
+ * `lowerLeft → left` is an **opening** arc at the four-corner opening set — the one shape Easy's
+ * single mandated arc takes — and its length is one bar at Neon Skyline's 168 bpm, which is inside
+ * §4.1's half-a-bar-to-two-bars range. The four corners stay the opening set, so this is a chart
+ * that differs from a bare tap pattern only by the gesture the tier requires.
+ */
+function fixtureArc(record: SongRecord): Record<string, unknown> {
+  return {
+    type: 'laneChange',
+    lane: 'lowerLeft',
+    toLane: 'left',
+    durationMs: Math.round(barMsOf(record.meta.schema.bpm)),
+  };
+}
+
+/**
  * The known-good fixture, built from **the committed `neon-skyline.events.json`**.
  *
  * It has to be built from real events, because rule 3's first half is exact: no invented timestamp
@@ -805,23 +1020,26 @@ const FIXTURE_LANES = ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight'] as 
  *
  *   83 notes over 42.3 s = 1.96 notes/s (band 1.5–2.6), peak 5 in 2 s (≤ 7),
  *   smallest same-lane gap 2142 ms (≥ 380), 3 breaks inside the BREAK window (2–3),
- *   first note 8571 ms, `lanes` = the four corners, `level: 3`.
+ *   first note 8571 ms, `lanes` = the four corners, `level: 3`, one opening arc of one bar.
  *
  * **Schema v3 as of phase 2 milestone 2.** The value carries `schemaVersion: 3` and a `lanes` header
- * instead of `rows`, and every note names a `LaneId`. Nothing else about it moved: the same taps at
- * the same instants on the same four (now named) lanes, so every band above is unchanged. Phase 5
- * re-authors the committed charts and will touch this again, but a self-test whose "known-good
- * fixture passes" case throws is worse than no self-test — that is why the fixture moves here rather
- * than with the charts.
+ * instead of `rows`, and every note names a `LaneId`.
+ *
+ * **Phase 5 milestone 2 gives it an arc.** Easy's lane policy mandates exactly one, so a fixture
+ * without one is no longer a legal Easy chart and the "known-good fixture passes" case below would
+ * fail on the count rule — the count is a floor *and* a ceiling (`budget.mjs#LANE_POLICY`), which is
+ * the whole reason the passing case is worth keeping: it is the only case that proves a *legal* arc
+ * clears the policy through the real path, rather than only that an illegal one is caught.
  *
  * `--self-test` asserts it passes **first**, before any mutation: otherwise "every mutation is
  * refused" would read as a working gate while a green run was impossible — the reason
  * `check-palette-sync.mjs#selfTest` leads with the passing case too.
  *
  * The spacing is a parameter so the density mutation can rebuild the same fixture denser without
- * inventing a second fixture that no rule has vetted.
+ * inventing a second fixture that no rule has vetted, and `layer` re-types individual notes so the
+ * arc and hold cases do the same.
  */
-function fixtureChart(record: SongRecord, spacingMs: number): Record<string, unknown> {
+function fixtureChart(record: SongRecord, spacingMs: number, layer: FixtureLayer = {}): Record<string, unknown> {
   const breakSection = record.timing.breakSection;
   if (breakSection === null) throw new CouldNotRead('neon-skyline has no BREAK section, so no fixture can be built');
 
@@ -847,8 +1065,14 @@ function fixtureChart(record: SongRecord, spacingMs: number): Record<string, unk
   }
   const breaks = [0, 1, 2].map(index => availableForBreaks[Math.floor((index * availableForBreaks.length) / 3)]);
 
+  const replacements = layer.replacements ?? {};
   const notes: Record<string, unknown>[] = [
-    ...taps.map((timeMs, index) => ({ timeMs, lane: FIXTURE_LANES[index % FIXTURE_LANES.length], type: 'tap' })),
+    ...taps.map((timeMs, index) => ({
+      timeMs,
+      lane: FIXTURE_LANES[index % FIXTURE_LANES.length],
+      type: 'tap',
+      ...(replacements[index] ?? {}),
+    })),
     // A break's lane is required by the format and carries no meaning (`types.ts#ChartNote`). One
     // corner is named, which keeps the fixture's lanes inside its own header — `parseChart` checks
     // that every authored lane is an id the layout draws, for breaks too.
@@ -867,6 +1091,16 @@ function fixtureChart(record: SongRecord, spacingMs: number): Record<string, unk
   };
 }
 
+/**
+ * The tap index the fixture's default arc replaces, and the index a case adds its own gesture at.
+ *
+ * Beyond the first two taps on purpose: cases 1, 2 and 12 mutate `notes[0]`/`notes[1]` to build a
+ * same-lane collision and a stray `durationMs`, and an arc sitting there would make those mutations
+ * legal or already-refused for the wrong reason.
+ */
+const FIXTURE_ARC_INDEX = 10;
+const FIXTURE_SECOND_INDEX = 40;
+
 type SelfTestCase = {
   name: string;
   /** The chart value to validate; may be a mutation of the baseline. */
@@ -884,7 +1118,16 @@ function runSelfTest(records: SongRecord[]): number {
   const record = records.find(candidate => candidate.songId === 'neon-skyline');
   if (record === undefined) throw new CouldNotRead('neon-skyline is not among the loaded songs');
 
-  const baseline = fixtureChart(record, 500);
+  const baseline = fixtureChart(record, 500, {
+    replacements: {
+      [FIXTURE_ARC_INDEX]: fixtureArc(record),
+      // Exactly half a bar, rounded down — the `HOLD_DURATION_SLACK_MS` case. At 168 bpm half a bar is
+      // 714.2857 ms, so the shortest legal hold anyone can write is 714 ms, and a strict comparison
+      // against `barMs / 2` would refuse it. Putting it in the baseline rather than in a case of its own
+      // makes "the known-good fixture passes every rule" above the assertion that the slack is enough.
+      [FIXTURE_SECOND_INDEX]: { type: 'hold', durationMs: Math.floor(barMsOf(record.meta.schema.bpm) / 2) },
+    },
+  });
   const context: ChartContext = {
     songId: 'neon-skyline',
     difficulty: 'easy',
@@ -1043,6 +1286,47 @@ function runSelfTest(records: SongRecord[]): number {
     });
   }
 
+  // 13. Easy with two arcs — the count rule, driven through `validateChartValue` so it is proved
+  //     through the real path. The second arc sits head-to-tail clear of the first by more than four
+  //     bars, so the count is the only thing wrong: a case that failed on two rules would not prove
+  //     the count rule ran.
+  {
+    const value = fixtureChart(record, 500, {
+      replacements: {
+        [FIXTURE_ARC_INDEX]: fixtureArc(record),
+        [FIXTURE_SECOND_INDEX]: { type: 'laneChange', lane: 'left', toLane: 'lowerLeft', durationMs: Math.round(barMsOf(record.meta.schema.bpm)) },
+      },
+    });
+    cases.push({ name: 'an easy chart with two arcs is refused', value, expect: 'this tier\'s policy is 1' });
+  }
+
+  // 14. An arc whose endpoints are on different sides — §4.3.1, through `laneInvariantFindings`.
+  //     Reported by both the policy and the model check, which is deliberate: the per-arc pass and
+  //     the accumulated pass see the same §4.3.1, so either finding is a correct answer and the case
+  //     asserts the invariant's own words.
+  {
+    const value = fixtureChart(record, 500, {
+      replacements: {
+        [FIXTURE_ARC_INDEX]: { ...fixtureArc(record), lane: 'upperLeft', toLane: 'right' },
+      },
+    });
+    cases.push({ name: 'an arc whose endpoints are on different sides is refused', value, expect: 'crosses the centre' });
+  }
+
+  // 15. A hold of three bars — §4.1's two-bar ceiling. Easy's bars are 1428.571 ms, so 3 bars is
+  //     4285 ms; the tap it replaces keeps its real event instant, so the duration rule is the only
+  //     thing the note breaks.
+  {
+    const barMs = barMsOf(record.meta.schema.bpm);
+    const value = fixtureChart(record, 500, {
+      replacements: {
+        [FIXTURE_ARC_INDEX]: fixtureArc(record),
+        [FIXTURE_SECOND_INDEX]: { type: 'hold', durationMs: Math.round(barMs * 3) },
+      },
+    });
+    cases.push({ name: 'a hold of three bars is refused', value, expect: 'lasts between half a bar and two bars' });
+  }
+
   const results: { name: string; ok: boolean; detail: string[] }[] = [];
 
   for (const testCase of cases) {
@@ -1068,19 +1352,78 @@ function runSelfTest(records: SongRecord[]): number {
     }
   }
 
-  // The row-spacing rule on its own, because the easy fixture cannot reach it: a constant tier is
-  // refused by the constant rule before spacing is examined. `checkRowPolicy` is the rule, and
+  // The lane-change policy, driven directly, because the Easy fixture cannot reach the spacing rule
+  // past its own one-arc count: two hand-written arcs one bar apart, at a tier whose count is 4 so
+  // the count finding is not what this case is about. `checkLanePolicy` is the rule, and
   // `budget.mjs`'s header names this self-test as the place it is driven.
   {
-    const findings = checkRowPolicy({
+    const barMs = barMsOf(record.meta.schema.bpm);
+    const findings = checkLanePolicy({
       difficulty: 'expert',
-      rows: [
-        { timeMs: 0, count: 4 },
-        { timeMs: 400, count: 5 },
+      barMs,
+      arcs: [
+        { timeMs: 10_000, durationMs: Math.round(barMs), lane: 'upperLeft', toLane: 'lowerLeft' },
+        { timeMs: 10_000 + Math.round(barMs), durationMs: Math.round(barMs), lane: 'lowerLeft', toLane: 'upperLeft' },
       ],
     }) as string[];
-    const matched = findings.some(finding => finding.includes('ms apart'));
-    results.push({ name: 'a row change 400 ms after the previous one is refused', ok: matched, detail: matched ? [] : findings });
+    const matched = findings.some(finding => finding.includes('lane changes must be at least'));
+    results.push({
+      name: 'an arc one bar after the previous one ends is refused',
+      ok: matched,
+      detail: matched ? [] : findings,
+    });
+  }
+
+  // The lane-set fold's mirror, cross-checked against the game's own fold — the one thing that can
+  // catch a tuning edit moving `targetInset` in `geometry.ts` (and so the game's fold) without moving
+  // `fold.mjs`'s restated targets. This is the cross-check `budget.mjs`'s header and
+  // `chart-format.md` §9 assign to this milestone, and the reason it lives here is that this file
+  // is the only caller under `tsx` that can import both sides.
+  {
+    const sets = reachableLaneSets();
+    const mismatched: string[] = [];
+    for (const authored of LANE_ORDER) {
+      for (const live of sets) {
+        // `reachableLaneSets()` is JavaScript, so its rows infer as `string[]`; the cross-check's
+        // whole subject is that those strings are `geometry.ts`'s lane ids, and a set holding
+        // anything else would make `foldLane` fall back rather than fold — so narrowing here rather
+        // than casting is what keeps that claim asserted.
+        const asLaneSet = live.filter((id): id is LaneId => (LANE_ORDER as readonly string[]).includes(id));
+        if (asLaneSet.length !== live.length) {
+          mismatched.push(`fold.mjs enumerated ${live.join('+')}, which contains a lane geometry.ts does not draw`);
+          continue;
+        }
+        const mirror = foldLaneMirror(authored, live);
+        const game = foldLane(authored, asLaneSet, LANES);
+        if (mirror !== game) mismatched.push(`${authored} into ${live.join('+')}: fold.mjs ${mirror}, lanes.ts ${game}`);
+      }
+    }
+    const expectedCases = LANE_ORDER.length * LANE_SET_COUNT;
+    results.push({
+      name: `fold.mjs#foldLane agrees with lanes.ts#foldLane over ${expectedCases} case(s)`,
+      ok: mismatched.length === 0 && sets.length === LANE_SET_COUNT,
+      detail:
+        mismatched.length === 0
+          ? []
+          : [
+              ...mismatched.slice(0, 5),
+              `${mismatched.length} disagreement(s) — fold.mjs's REFERENCE_TARGETS no longer stands in the same ` +
+                'order as geometry.ts\'s targets',
+            ],
+    });
+  }
+
+  // The lane policy's own table, read through the same `DIFFICULTY_IDS` order: `LANE_POLICY` is keyed
+  // by tier, and a tier added to one list and not the other would make `checkLanePolicy` refuse every
+  // chart at that tier with `undefined` as the count.
+  {
+    const names = Object.keys(LANE_POLICY);
+    const same = names.length === DIFFICULTY_IDS.length && names.every((name, index) => name === DIFFICULTY_IDS[index]);
+    results.push({
+      name: 'Object.keys(LANE_POLICY) is DIFFICULTY_IDS, in order',
+      ok: same,
+      detail: same ? [] : [`LANE_POLICY has ${describe(names)}, DIFFICULTY_IDS has ${describe([...DIFFICULTY_IDS])}`],
+    });
   }
 
   // The one cross-check `budget.mjs`'s header and `chart-format.md` §9 assign to this milestone,
@@ -1141,6 +1484,15 @@ function printReport(
     const verdict = findings.length === 0 ? '✓' : '✗';
     console.log(`${reportLine(pair.songId, pair.difficulty, report)}  ${verdict}`);
     for (const finding of findings) console.log(`  - ${finding}`);
+    // The fold block, for every chart that moves its lanes. That is the chart-level evidence §5.3
+    // describes: a chart with no arc has nothing folded, so it prints nothing rather than 49 rows of
+    // "no two notes share a lane after folding" — the absence of an arc is already on the line above,
+    // as `laneChange 0` in the type mix and `lanes N` in the header column.
+    if (report.arcCount > 0) {
+      for (const entry of foldReport(report.chart.notes)) {
+        console.log(`  · fold ${describeFold(entry)}`);
+      }
+    }
   }
 
   if (rows.length > 0) console.log('');
@@ -1153,12 +1505,24 @@ function printReport(
   for (const pair of inventoryResult.missing) console.log(`  missing     ${pairKey(pair)}`);
   for (const file of inventoryResult.unexpected) console.log(`  unexpected  ${file}`);
 
-  // Per-tier totals over what is present.
+  // Per-tier totals over what is present, with phase 5's two lane numbers beside them. The arc count
+  // prints as a single number only when every present chart at the tier agrees — from milestone 3 each
+  // tier pins one count, so a disagreement is a fact worth seeing rather than an average. Spacing is
+  // the **minimum** across the tier's charts, because that is the number the 4-bar rule bounds.
   const tiers: string[] = [];
   for (const difficulty of DIFFICULTIES) {
     const inTier = rows.filter(row => row.pair.difficulty === difficulty);
     const notes = inTier.reduce((sum, row) => sum + row.report.summary.noteCount, 0);
-    tiers.push(`  ${String(difficulty).padEnd(7)} ${inTier.length} chart(s), ${notes} notes`);
+    const arcCounts = [...new Set(inTier.map(row => row.report.arcCount))].sort((a, b) => a - b);
+    const counted = inTier.length === 0 ? '—' : arcCounts.length === 1 ? `${arcCounts[0]}` : arcCounts.join('/');
+    const spacings = inTier
+      .map(row => row.report.minArcSpacingBars)
+      .filter((bars): bars is number => bars !== null);
+    const spacing = spacings.length === 0 ? '—' : `spacing ≥ ${Math.min(...spacings).toFixed(1)} bars`;
+    tiers.push(
+      `  ${String(difficulty).padEnd(7)} ${inTier.length} chart(s), ${notes} notes, ` +
+        `arcs ${counted}, ${spacing}`,
+    );
   }
   console.log('per tier:');
   for (const line of tiers) console.log(line);
