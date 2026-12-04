@@ -56,7 +56,10 @@ import {
   CULL_MAX_PROGRESS,
   CULL_MIN_PROGRESS,
   DIAMOND_TICK_PX,
+  GHOST_TARGET_OPACITY,
+  IN_FLUX_RAY_OPACITY,
   LANE_RAY_END_FRACTION,
+  LANE_RAY_OPACITY,
   NOTE_CELL_DESIGN_PX,
   NOTE_SCALE_AT_SPAWN,
   NOTE_SCALE_AT_TARGET,
@@ -66,6 +69,8 @@ import {
   RAIL_CORE_PX,
   RAIL_GLOW_MULTIPLE,
   RAIL_HALO_MULTIPLE,
+  TARGET_BRACKET_OPACITY,
+  TARGET_RING_OPACITY,
   alphaAt,
   arcBounds,
   arcControlPoint,
@@ -1956,6 +1961,42 @@ describe('the playfield’s static surface — phase 4, milestone 5', () => {
     assert.notEqual(RAIL_CORE_PX, PLAYFIELD_STROKE_PX);
   });
 
+  test('the in-flux rail is fainter than a live one, and a ghost target fainter than a solid one', () => {
+    /*
+     * Phase 4, milestone 4's two new opacities, asserted as **relations** rather than as values: an
+     * in-flux lane's rail is the same picture at lower weight (D6), and a ghost target is a promise
+     * rather than a target (D5).
+     *
+     * The multiplications are written out because that is what `Playfield` does: `LANE_RAY_OPACITY`
+     * once around the three bands, times `IN_FLUX_RAY_OPACITY` for a lane in flux. A test that only
+     * checked `IN_FLUX_RAY_OPACITY < 1` would stay green if the component multiplied instead of
+     * scaling, or forgot to apply it to the group the bands hang from.
+     */
+    assert.ok(IN_FLUX_RAY_OPACITY > 0, 'a zero in-flux opacity would hide a lane a note is still flying at');
+    assert.ok(IN_FLUX_RAY_OPACITY < 1, 'at 1 an in-flux lane would be indistinguishable from a live one');
+
+    const inFlux = LANE_RAY_OPACITY * IN_FLUX_RAY_OPACITY;
+    assert.ok(inFlux < LANE_RAY_OPACITY, 'an in-flux rail must be strictly fainter than a live one');
+    assert.ok(inFlux > 0, 'and still visible — §3.1 says the lane is still drawn and still hittable');
+
+    // A ghost is a ring with no bracket, at a lower opacity than either mark of a solid target: the
+    // absence of the bracket is the primary signal and this is the second one.
+    assert.ok(GHOST_TARGET_OPACITY > 0, 'a ghost at zero would be a promise nobody can see');
+    assert.ok(
+      GHOST_TARGET_OPACITY < TARGET_RING_OPACITY,
+      `a ghost (${GHOST_TARGET_OPACITY}) must be fainter than a solid ring (${TARGET_RING_OPACITY})`,
+    );
+    assert.ok(
+      GHOST_TARGET_OPACITY < TARGET_BRACKET_OPACITY,
+      `a ghost (${GHOST_TARGET_OPACITY}) must be fainter than a solid target's bracket (${TARGET_BRACKET_OPACITY})`,
+    );
+
+    // And the solid pair keeps phase 3's values, so the numbers above are a naming rather than a
+    // retune. Asserted here because a silent opacity change is invisible in every other test.
+    assert.equal(TARGET_RING_OPACITY, 0.75);
+    assert.equal(TARGET_BRACKET_OPACITY, 0.6);
+  });
+
   test('the playfield rectangle keeps the wireframe’s corner radius and stroke', () => {
     // `Wireframe fact:`, asserted as one so a reader can tell fidelity from invention: these are
     // `01_gameplay_screen.json`'s `corner_radius_px: 12` and `stroke_width_px: 3`.
@@ -2055,5 +2096,37 @@ describe('the playfield’s static surface — phase 4, milestone 5', () => {
 
     // The guard on the guard: two files of real code were actually read.
     assert.ok(liveLines > 50, `the scope scan saw only ${liveLines} live lines across ${files.length} files`);
+  });
+
+  /*
+   * The prefix bug cannot come back through a rename.
+   *
+   * Phase 3's `Playfield` took a lane **count** and drew `layout.lanes.slice(0, rowCount)`, which
+   * was only correct while a lane set was a prefix of `LANE_ORDER` — and an arc closing one lane
+   * while another opens makes a set that is not. Milestone 4 replaced the count with the set, and
+   * this is the guard that the replacement is not undone by a new prop with the old arithmetic
+   * inside it: a reviewer who reads "the set is not a prefix" and adds a `prefixLanes` prop slicing
+   * `layout.lanes` would get a green typecheck and this red test.
+   *
+   * Both patterns are scanned in **comment-stripped** live code, and that is load-bearing rather
+   * than tidy: `Playfield.tsx`'s own comments explain that there is no `slice(0, rowCount)` any
+   * more, so a naive scan would fail on the explanation of the fix.
+   */
+  test('Playfield’s live code assumes no lane prefix', () => {
+    const live = liveCodeOf(readFileSync(fileURLToPath(new URL('./Playfield.tsx', import.meta.url)), 'utf8'));
+
+    assert.equal(
+      /\browCount\b/.test(live),
+      false,
+      'Playfield.tsx mentions `rowCount` in live code. The lane prop is a **set** (`liveLanes`); a ' +
+        'count can only be sliced into a prefix of `layout.lanes`, which draws the wrong lanes as ' +
+        'soon as one arc closes a lane while another opens one.',
+    );
+    assert.equal(
+      /slice\(0,/.test(live),
+      false,
+      'Playfield.tsx slices a lane array in live code. There is no prefix to slice: `liveLanes` is ' +
+        'the session’s drawn set, in `LANE_ORDER` order, and mapping it is the whole drawing.',
+    );
   });
 });

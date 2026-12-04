@@ -50,13 +50,14 @@ import {
   endSession,
   input,
   judgedCount,
+  lanePictureOf,
+  laneSignatureOf,
   laneTargetStates,
   pause,
   pendingCount,
   restart,
   result,
   resume,
-  rowCount,
   start,
   type GameplayState,
   type SessionInit,
@@ -1690,11 +1691,21 @@ describe('the lane model a run holds', () => {
   const modelSession = (notes: readonly NoteInstance[], openingLanes: LaneId[] = OPENING) =>
     session({ notes, openingLanes: laneSetOf(openingLanes) });
 
-  test('a run opens in the header’s lane set — the model’s opening, the count and the indices', () => {
+  /**
+   * The live lanes' ids, in `LANE_ORDER` order — the set the picture hands the renderer.
+   *
+   * The picture orders its lanes by `LANE_ORDER` rather than by the authored header, so comparisons
+   * go through `laneSetOf`-normalised expectations. That is not an accident of the derivation: the
+   * renderer maps the array straight to geometry, and a stable order means the props' identity can
+   * be compared without the array's order churning.
+   */
+  const liveIdsOf = (state: GameplayState): readonly LaneId[] => lanePictureOf(state).live.map(lane => lane.id);
+
+  test('a run opens in the header’s lane set — the model’s opening and its indices', () => {
     const state = modelSession([OPENING_ARC]);
 
     assert.deepEqual(state.laneModel.opening, laneSetOf(OPENING));
-    assert.equal(rowCount(state), 3);
+    assert.deepEqual(liveIdsOf(state), laneSetOf(OPENING), 'the drawn set is the header’s, not a prefix of six');
     assert.deepEqual(activeLaneIndicesFor(state), [0, 1, 2], 'LANE_ORDER order, as membership');
     assert.deepEqual(state.config.openingLanes, laneSetOf(OPENING));
   });
@@ -1707,7 +1718,8 @@ describe('the lane model a run holds', () => {
 
     assert.deepEqual(state.laneModel.changes, []);
     assert.deepEqual(state.laneModel.opening, laneSetOf([...LANE_ORDER]));
-    assert.equal(rowCount(state), LANES.length);
+    assert.deepEqual(liveIdsOf(state), [...LANE_ORDER], 'all six drawn, in `LANE_ORDER` order');
+    assert.equal(activeLaneIndicesFor(state).length, LANES.length);
     for (const resolved of state.notes) {
       assert.equal(resolved.geometry, laneById(resolved.lane), `note ${resolved.index} must not have moved`);
     }
@@ -1731,38 +1743,65 @@ describe('the lane model a run holds', () => {
     assert.equal(state.laneModel.changes[0].performed, false, 'nothing has performed it');
   });
 
-  test('the drawn count follows §3.1: not before spawn, drawn in flux, gone after an unperformed settle', () => {
+  test('the drawn set follows §3.1: not before spawn, drawn in flux, gone after an unperformed settle', () => {
     /*
-     * The count is derived from the model at the run's own instant, so it moves at an arc's **spawn**
+     * The set is derived from the model at the run's own instant, so it moves at an arc's **spawn**
      * and at its authored **end** — twice per arc, and never at a swipe. In flux counts as drawn
-     * (§3.1: the lane is still drawn and still hittable), which is why the middle window reads 4.
+     * (§3.1: the lane is still drawn and still hittable), which is why `left` is in the set and in
+     * `flux` in the middle window.
+     *
+     * Asserted as a set rather than a count because that is the claim: a count could only be sliced
+     * into a prefix by the renderer, and `left` is not `layout.lanes[3]`'s prefix position. The
+     * signature is checked too, since it is what the route memoises on and it must move with the
+     * set.
      */
     const travelMs = travelMsFor(NOTE_SPEED_DEFAULT);
     const spawnMs = ARC_TIME_MS - travelMs;
     let state = modelSession([OPENING_ARC]);
 
-    assert.equal(rowCount(state), 3, 'before the arc spawns, `left` does not exist');
-    assert.equal(rowCount(playTo(state, spawnMs - 1)), 3);
+    const before = lanePictureOf(state);
+    assert.deepEqual(
+      before.live.map(lane => lane.id),
+      laneSetOf(OPENING),
+      'before the arc spawns, `left` does not exist',
+    );
+    assert.deepEqual(before.flux, [], 'and nothing is in flux');
+    assert.deepEqual(lanePictureOf(playTo(state, spawnMs - 1)).live.map(lane => lane.id), laneSetOf(OPENING));
 
     state = playTo(state, spawnMs + 1);
-    assert.equal(rowCount(state), 4, 'in flux, the lane is drawn even though it is not routable');
-    assert.equal(rowCount(playTo(state, ARC_TIME_MS + ARC_DURATION_MS - 1)), 4);
+    const spawned = lanePictureOf(state);
+    assert.ok(liveIdsOf(state).includes('left'), 'in flux, the lane is drawn even though it is not routable');
+    assert.deepEqual(
+      spawned.flux.map(lane => lane.id),
+      ['left'],
+      'and it is the in-flux list that makes its rail faint',
+    );
+    assert.equal(spawned.live.length, 4);
+    assert.ok(liveIdsOf(playTo(state, ARC_TIME_MS + ARC_DURATION_MS - 1)).includes('left'));
 
     state = playTo(state, ARC_TIME_MS + ARC_DURATION_MS);
-    assert.equal(rowCount(state), 3, 'an unperformed arc never settles, so `left` never arrives');
+    assert.deepEqual(
+      liveIdsOf(state),
+      laneSetOf(OPENING),
+      'an unperformed arc never settles, so `left` never arrives',
+    );
+    assert.equal(lanePictureOf(state).flux.length, 0, 'and nothing is left in flux');
     assert.deepEqual(state.laneModel.changes[0].performed, false);
+    assert.notEqual(laneSignatureOf(state), spawned.signature, 'the signature moved with the picture');
   });
 
   test('a non-prefix opening set reports membership, not a prefix', () => {
     /*
-     * `{upperLeft, upperRight, lowerLeft, right}` is not a prefix of `LANE_ORDER`, and the accessor
-     * says so: indices `[0, 1, 2, 5]`, skipping `lowerRight` and `left`. This is the honest model.
-     * `Playfield`'s `slice(0, rowCount)` still assumes a prefix — a picture bug phase 4 fixes, and
-     * one this milestone makes reachable rather than creates.
+     * `{upperLeft, upperRight, lowerLeft, right}` is not a prefix of `LANE_ORDER`, and the picture
+     * says so: indices `[0, 1, 2, 5]`, skipping `lowerRight` and `left`. This is the honest model,
+     * and it is why the renderer takes a set: `Playfield` maps exactly this list, so `right` draws
+     * at its own target rather than `lowerRight`'s — the picture bug phase 3's count made
+     * unreachable and phase 4 retires.
      */
-    const state = modelSession([OPENING_ARC], ['upperLeft', 'upperRight', 'lowerLeft', 'right']);
+    const set: LaneId[] = ['upperLeft', 'upperRight', 'lowerLeft', 'right'];
+    const state = modelSession([OPENING_ARC], set);
 
-    assert.equal(rowCount(state), 4);
+    assert.deepEqual(liveIdsOf(state), [...LANE_ORDER].filter(id => set.includes(id)));
     assert.deepEqual(activeLaneIndicesFor(state), [0, 1, 2, 5]);
   });
 
@@ -1852,7 +1891,7 @@ describe('the lane model a run holds', () => {
     assert.deepEqual(restarted.laneModel, fresh.laneModel);
     assert.equal(JSON.stringify(restarted.notes), JSON.stringify(fresh.notes));
     assert.equal(restarted.songTimeMs, 0);
-    assert.equal(rowCount(restarted), 3);
+    assert.deepEqual(activeLaneIndicesFor(restarted), [0, 1, 2], 'back to the header’s set, as membership');
   });
 
   test('resolving re-lanes but never adds, drops or renumbers a note', () => {
@@ -1978,6 +2017,53 @@ describe('the arc gesture in the reducer', () => {
     // `LANE_ORDER.indexOf` is a number only because `Array#indexOf` is; the lane is from `LANE_ORDER`,
     // so it is that lane's index exactly.
     return activeLaneIndicesFor(state).includes(LANE_ORDER.indexOf(lane) as LaneIndex);
+  }
+
+  /**
+   * A closing arc with a hold in flight across its settle — **in chart order**.
+   *
+   * The hold is index 0 and the arc index 1, because that is the only order the two can be
+   * authored in: `index` and array position never diverge, and a chart's times are strictly
+   * increasing. So the hold's head at 9 000 precedes the arc's at 10 000, which is exactly what
+   * puts its spawn (7 545) before the arc's window opens (8 545) and therefore draws it on `left`,
+   * the lane the arc is about to close. It stays in flight until its tail at 14 000.
+   *
+   * The hold is the honest fixture and not a convenience: a tap's flight is exactly `travelMs`, so
+   * it always lands before an arc's authored end can pass it, and only a sustained note can still
+   * be in the air when a lane settles.
+   *
+   * Hoisted out of `the ghost target’s lifetime` in phase 4's milestone 4 so that the lane-picture
+   * suite below can use the same run: it is the one fixture in which a `solid` target outlives its
+   * rail, which is the clause the picture's split exists for. A move, not a behaviour change.
+   */
+  function closingArcWithHoldInFlight() {
+    const hold = note(0, { type: 'hold', lane: 'left', timeMs: 9_000, durationMs: 5_000 });
+    const arcNote = note(1, {
+      timeMs: ARC_HEAD_MS,
+      lane: 'left',
+      type: 'laneChange',
+      toLane: 'lowerLeft',
+      durationMs: ARC_DURATION_MS,
+    });
+    const fresh = playTo(session({ notes: [hold, arcNote] }), 0);
+
+    const arc = fresh.notes[1];
+    assert.equal(arc.type, 'laneChange');
+    assert.equal(
+      fresh.notes[0].geometry.id,
+      'left',
+      'the hold spawned before the arc’s window, so it is drawn on `left`',
+    );
+
+    /** Press the hold on pointer 3, perform the arc on pointer 1, and land at `ARC_END_MS + 1`. */
+    function play(): GameplayState {
+      let state = input(fresh, down(fresh.notes[0].target, 9_000, 3));
+      state = input(state, down(arc.target, ARC_HEAD_MS));
+      state = feed(state, dragTravel(arc.target, hitTargetCentre(laneById(arc.toLane as LaneId)), ARC_END_MS - 100));
+      return playTo(state, ARC_END_MS + 1);
+    }
+
+    return { fresh, hold, arc, play };
   }
 
   test('an early release inside the Bad window settles the lane at the authored end', () => {
@@ -2389,49 +2475,6 @@ describe('the arc gesture in the reducer', () => {
       assert.equal(targetOf(gap, 'left'), 'ghost', 'only a final Miss hides an opening arc’s ghost');
     });
 
-    /**
-     * A closing arc with a hold in flight across its settle — **in chart order**.
-     *
-     * The hold is index 0 and the arc index 1, because that is the only order the two can be
-     * authored in: `index` and array position never diverge, and a chart's times are strictly
-     * increasing. So the hold's head at 9 000 precedes the arc's at 10 000, which is exactly what
-     * puts its spawn (7 545) before the arc's window opens (8 545) and therefore draws it on `left`,
-     * the lane the arc is about to close. It stays in flight until its tail at 14 000.
-     *
-     * The hold is the honest fixture and not a convenience: a tap's flight is exactly `travelMs`, so
-     * it always lands before an arc's authored end can pass it, and only a sustained note can still
-     * be in the air when a lane settles.
-     */
-    function closingArcWithHoldInFlight() {
-      const hold = note(0, { type: 'hold', lane: 'left', timeMs: 9_000, durationMs: 5_000 });
-      const arcNote = note(1, {
-        timeMs: ARC_HEAD_MS,
-        lane: 'left',
-        type: 'laneChange',
-        toLane: 'lowerLeft',
-        durationMs: ARC_DURATION_MS,
-      });
-      const fresh = playTo(session({ notes: [hold, arcNote] }), 0);
-
-      const arc = fresh.notes[1];
-      assert.equal(arc.type, 'laneChange');
-      assert.equal(
-        fresh.notes[0].geometry.id,
-        'left',
-        'the hold spawned before the arc’s window, so it is drawn on `left`',
-      );
-
-      /** Press the hold on pointer 3, perform the arc on pointer 1, and land at `ARC_END_MS + 1`. */
-      function play(): GameplayState {
-        let state = input(fresh, down(fresh.notes[0].target, 9_000, 3));
-        state = input(state, down(arc.target, ARC_HEAD_MS));
-        state = feed(state, dragTravel(arc.target, hitTargetCentre(laneById(arc.toLane as LaneId)), ARC_END_MS - 100));
-        return playTo(state, ARC_END_MS + 1);
-      }
-
-      return { fresh, hold, arc, play };
-    }
-
     test('a closed lane keeps a solid target while a note in flight is still on it', () => {
       /*
        * §4.4's closing clause, and the milestone's second sentence: "Their target stays drawn until
@@ -2493,6 +2536,148 @@ describe('the arc gesture in the reducer', () => {
           );
         }
       }
+    });
+  });
+
+  /* ------------------------------------------------------------------------ */
+  /* The lane picture the route is handed — phase 4, milestone 4             */
+  /* ------------------------------------------------------------------------ */
+
+  /**
+   * `session.ts#lanePictureOf` and `laneSignatureOf`, as the route uses them.
+   *
+   * The route hands `Playfield` three props — the live lane array, the in-flux subset and the six
+   * target states — and memoises them on the signature. Three claims make that arrangement correct
+   * rather than merely working, and each is checked here:
+   *
+   * 1. **Agreement.** Two derivations of one instant give one answer, and the picture's own
+   *    `signature` is what `laneSignatureOf` reports. The memo key and the value it caches cannot
+   *    drift apart.
+   * 2. **Where the signature moves.** An arc's spawn and its authored settle, and nowhere in
+   *    between — which is §4.4's claim that a lane changes at two instants and never at the swipe.
+   * 3. **A `solid` target outlives its rail.** §4.4's closing clause, and the reason rails and
+   *    targets are two derivations (D5): a renderer that drew targets only over the live lanes would
+   *    lose this, and no other test in the phase could see it.
+   */
+  describe('the lane picture the route is handed', () => {
+    /** The arc's spawn: `timeMs − travelMs`, the instant a lane first appears in flux (§4.4). */
+    const ARC_SPAWN_MS = ARC_HEAD_MS - travelMs;
+
+    /** The ids of the picture's rails, in the order the renderer maps them. */
+    const idsOf = (state: GameplayState): readonly LaneId[] => lanePictureOf(state).live.map(lane => lane.id);
+
+    /** One lane's drawn state, the way `flux` reports it: drawn and not yet settled. */
+    const inFlux = (state: GameplayState, lane: LaneId): boolean =>
+      lanePictureOf(state).flux.some(candidate => candidate.id === lane);
+
+    test('two derivations of one instant agree, and the picture carries the signature it was keyed on', () => {
+      // A run built twice from the same chart and played to the same instant, compared by value: the
+      // picture is a function of the state, not of how that state was reached.
+      const build = () => playTo(rig([openingArc()], THREE_LANES).state, ARC_HEAD_MS);
+      const first = lanePictureOf(build());
+      const second = lanePictureOf(build());
+
+      assert.deepEqual(first.signature, second.signature, 'same instant, same signature');
+      assert.deepEqual(first.targets, second.targets);
+      assert.deepEqual(idsOf(build()), idsOf(build()));
+
+      // And the picture's own signature is what the route memoises on: the key and the value it
+      // caches cannot describe different pictures.
+      const state = build();
+      assert.equal(lanePictureOf(state).signature, laneSignatureOf(state));
+
+      // Repeated calls on one state are equal in value and independent as objects — the derivation is
+      // pure, so a caller may keep one while asking again.
+      const one = lanePictureOf(state);
+      const two = lanePictureOf(state);
+      assert.deepEqual(one, two);
+      assert.notEqual(one, two);
+      assert.notEqual(one.live, two.live, 'a fresh array each call, so nothing can mutate a held one');
+    });
+
+    test('the signature moves at the arc’s spawn and its settle, and nowhere in between', () => {
+      /*
+       * An **unperformed** opening arc, sampled across its whole life. The signature is what the
+       * route memoises the picture on, so "it changes exactly when the picture does" is the claim
+       * that keeps six rails off the per-frame path: a signature that moved every sample would
+       * rebuild the playfield sixty times a second, and one that never moved would freeze it.
+       *
+       * Sampled every 50 ms rather than at three instants, because "nowhere in between" is a claim
+       * about a window and not about two endpoints. The third instant — the arc's final Miss at
+       * `end + bad + grace` — is recorded because it *does* move the signature: "nowhere in
+       * between" is about this window, not about there being only two changes ever.
+       */
+      const { state: fresh } = rig([openingArc()], THREE_LANES);
+
+      const at = (timeMs: number) => laneSignatureOf(playTo(fresh, timeMs));
+      const before = at(ARC_SPAWN_MS - 200);
+      const spawned = at(ARC_SPAWN_MS);
+      const settled = at(ARC_END_MS);
+
+      assert.notEqual(spawned, before, 'the spawn puts the lane in the picture, so the signature moves');
+      assert.notEqual(settled, spawned, 'the settle takes it out again, so the signature moves again');
+
+      for (let timeMs = ARC_SPAWN_MS; timeMs < ARC_END_MS; timeMs += 50) {
+        assert.equal(
+          at(timeMs),
+          spawned,
+          `the signature moved inside the arc's window at ${timeMs} ms — a per-frame rebuild of the ` +
+            'playfield follows from exactly that',
+        );
+        const picture = lanePictureOf(playTo(fresh, timeMs));
+        assert.deepEqual(
+          picture.flux.map(lane => lane.id),
+          ['left'],
+          `${timeMs} ms: the lane is in flux for the whole window, and nothing else is`,
+        );
+        // `flux ⊆ live` by construction, asserted at every sample so a later refactor cannot split
+        // the two derivations the picture is built from.
+        for (const lane of picture.flux) {
+          assert.ok(
+            picture.live.some(candidate => candidate.id === lane.id),
+            `${timeMs} ms: ${lane.id} is in flux but not drawn`,
+          );
+        }
+      }
+
+      // And the Miss does move it: the ghost goes with the verdict, a `bad + grace` past the end.
+      const missed = at(ARC_END_MS + judgementWindowsFor('expert').bad + MISS_GRACE_MS + 1);
+      assert.notEqual(missed, settled, 'the final Miss hides the ghost, so the signature moves once more');
+    });
+
+    test('a solid target outlives its rail — the clause the two derivations exist for', () => {
+      /*
+       * §4.4's closing clause in the picture's own terms, and the case a **flattened** renderer would
+       * lose: the closing arc takes `left`'s rail away at the authored end, and the hold still in
+       * flight on it keeps the target `solid` until its tail at 14 000.
+       *
+       * Read off `lanePictureOf` rather than `laneTargetStates` alone, because this is exactly what
+       * `Playfield` is handed: `targets.left === 'solid'` **and** `left` absent from both `live` and
+       * `flux` is a picture a renderer drawing targets over the live set cannot produce.
+       */
+      const { hold, arc, play } = closingArcWithHoldInFlight();
+      const closed = play();
+      const picture = lanePictureOf(closed);
+
+      assert.equal(closed.judgements[arc.index], 'good', 'the arc performed');
+      assert.equal(picture.targets.left, 'solid', 'the target is still there');
+      assert.ok(!idsOf(closed).includes('left'), 'while its rail has gone');
+      assert.ok(!inFlux(closed, 'left'), 'and it is not in flux either — it is closed, and only its target remains');
+      // The signature names the target state, not only the lane state: two lanes both `closed` can
+      // carry different characters, which is what lets the memo see a rail-less target change.
+      assert.equal(
+        laneSignatureOf(closed).charAt(LANE_ORDER.indexOf('left')),
+        'c',
+        'the signature’s `left` character is "closed, solid" — the pair, not the lane alone',
+      );
+
+      // The last note lands, and with it the target: the picture returns to a lane with neither rail
+      // nor target, which is the same signature a lane that never had one has.
+      const landed = playTo(closed, 14_000);
+      assert.equal(landed.judgements[hold.index], 'perfect', 'the tail is the landing');
+      assert.equal(lanePictureOf(landed).targets.left, 'hidden', 'the last note landed, so the target disappears');
+      assert.notEqual(laneSignatureOf(landed), laneSignatureOf(closed), 'and the route would redraw');
+      assert.ok(!idsOf(landed).includes('left'));
     });
   });
 });

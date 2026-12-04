@@ -210,7 +210,17 @@ import { formatScore } from '@/game/handoff';
 import { appStateOf, interruptionFor, type InterruptionAppState, type PauseReason } from '@/game/interruptions';
 import { laneSetOf } from '@/game/lanes';
 import { loadPlayableSong, MissingChartError, type LoadedSong } from '@/game/playable';
-import { advanceTo, endSession, input, pause, resume, rowCount, start, type GameplayState } from '@/game/session';
+import {
+  advanceTo,
+  endSession,
+  input,
+  lanePictureOf,
+  laneSignatureOf,
+  pause,
+  resume,
+  start,
+  type GameplayState,
+} from '@/game/session';
 import { beginRun, clearRun, pending, publish, recordResult, recordReward, subscribe, take } from '@/game/sessionStore';
 import { NOTE_SPEED_DEFAULT, judgementWindowsFor, travelMsFor } from '@/game/tuning';
 import type { Judgement, NoteInstance } from '@/game/types';
@@ -743,6 +753,30 @@ function GameSession({
       centre: layout.centre,
     }),
   );
+
+  /**
+   * The lane picture the playfield is drawn from — phase 4, milestone 4.
+   *
+   * Three props' worth of one derivation, memoised on `laneSignatureOf(state)`: the signature is a
+   * complete description of the picture, so it changes exactly when the picture does — at an arc's
+   * spawn, its release and its settle, at an arc's final Miss, and at a note's spawn and landing
+   * (a lane's target becomes `solid` when a note is on its way) — and not on the ~60 frames a
+   * second in between.
+   *
+   * That memo is **not** cosmetic. `state` moves every frame, so `lanePictureOf(state)` returns
+   * three fresh values every frame, and `Playfield`'s own `memo` would then never bail out: six
+   * rails × three strokes, the diamond and the six targets would be rebuilt sixty times a second,
+   * which is the per-frame cost phase 9 removed. Passing this memo's fields is what keeps that
+   * removed; `memoBoundaries.test.ts` asserts the call site passes them by identity so a defeat is
+   * a red test rather than measured jank.
+   *
+   * `state` itself is deliberately not a dependency: it changes on every frame and would defeat the
+   * memo entirely. That is safe precisely because the signature covers everything the picture is
+   * built from — the lane model, the notes and the judgements — and `lanePictureOf` closes over the
+   * state this render is drawing. `state.config` **is** a dependency because a restart reuses the
+   * same object but a different run's lanes could otherwise be served stale.
+   */
+  const picture = useMemo(() => lanePictureOf(state), [laneSignatureOf(state), state.config]);
 
   /** Why the run cannot proceed for a reason that is not a pause. */
   const [playbackFailed, setPlaybackFailed] = useState(false);
@@ -2038,11 +2072,21 @@ function GameSession({
             brightness={runBrightness}
             layout={layout}
             /*
-             * The player's row count, from the session — not the chart's. These differ exactly
-             * when a slide was missed, and the picture must show the lanes the player actually
-             * has, because those are the lanes the judge will test a touch against.
+             * The player's lane **set** and its target states, from the session — not the chart's.
+             * These differ exactly when an arc was missed or has not settled yet, and the picture
+             * must show the lanes the player actually has, because those are the lanes the judge
+             * will test a touch against.
+             *
+             * A set rather than a count: a lane set is not a prefix of `LANE_ORDER` as soon as one
+             * arc closes a lane while another opens one, so a count could only be sliced into a
+             * prefix and would draw the wrong lanes. `targets` is the *second* derivation and is
+             * drawn over all six lanes, because §4.4 keeps a target alive after its rail is gone.
+             *
+             * All three come off `picture`, memoised on the signature — see its declaration.
              */
-            rowCount={rowCount(state)}
+            liveLanes={picture.live}
+            fluxLanes={picture.flux}
+            targets={picture.targets}
             palette={SONG_PALETTE[song.songId]}
           />
           {/*

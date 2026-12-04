@@ -641,6 +641,54 @@ export const PLAYFIELD_STROKE_PX = 3;
 export const LANE_RAY_OPACITY = 0.28;
 
 /**
+ * What an in-flux lane's rail is multiplied by — §6's "faint ray", phase 4's milestone 4.
+ *
+ * A lane an opening arc is heading for is already drawn (it is `inFlux`, which is drawn — §3.1), so
+ * the picture does not need a second line saying "this lane is coming"; it needs to say that the
+ * lane is **not yet the player's**. Faintness is that statement, and it is one number rather than a
+ * second geometric object with no other caller.
+ *
+ * A **multiplier**, applied once around the `Group` `LANE_RAY_OPACITY` is already applied to, so the
+ * three bands keep their ratios (`RAIL_BAND_OPACITY` still carries the weighting *within* a lane)
+ * and an in-flux rail is the same picture, quieter. Applied per band instead, the bands would drift
+ * against each other as this dial moved — the same argument `LANE_RAY_OPACITY`'s own doc makes.
+ *
+ * 0.4 is a `Tuning choice:` in the sense `LANE_RAY_OPACITY` is: it is below half, so the faint rail
+ * reads as provisional beside a live one at a glance, and well above zero, so a lane with a ghost on
+ * it is never mistaken for one that has gone. `playfield.test.ts` asserts both relations rather than
+ * the value.
+ */
+export const IN_FLUX_RAY_OPACITY = 0.4;
+
+/**
+ * How strongly a target ring is drawn when the lane is **there to be hit** — the `solid` state.
+ *
+ * Named here, and its bracket's companion below, because milestone 4 draws two kinds of target and
+ * the difference between them is an opacity: "a ghost is fainter than a target you can hit" is a
+ * claim worth a test, and a claim about two literals inside a component is not one. The value is
+ * phase 3's, unchanged: this is a naming, not a tuning change.
+ */
+export const TARGET_RING_OPACITY = 0.75;
+
+/** The corner bracket's opacity on a `solid` target — phase 3's value, named for the same reason. */
+export const TARGET_BRACKET_OPACITY = 0.6;
+
+/**
+ * A **ghost** target's ring, and the one thing the ghost does not get.
+ *
+ * §6's "ghost endpoint" is the lane an opening arc is promising, so the picture is the same ring at
+ * the same radius — the ring *is* the hit boundary, and a lane a note can be released on is a lane
+ * to show — drawn quieter, with **no bracket**: the bracket says "this is a target you can hit",
+ * which is the one thing a ghost is not. The difference is the bracket's absence first and the
+ * opacity second, and `playfield.test.ts` asserts the ordering of all three numbers so neither can
+ * silently cross the other.
+ *
+ * `Tuning choice:` below both of the others (0.35 against 0.75 and 0.6): a ghost has to be legible
+ * as a promise on the faint in-flux rail and subordinate to every ring the player can act on.
+ */
+export const GHOST_TARGET_OPACITY = 0.35;
+
+/**
  * `Tuning choice:` how far along each lane its rail is drawn — unchanged from phase 3.
  *
  * The lane runs from the spawn box's edge to the inset corner target, which is where a note
