@@ -1038,6 +1038,28 @@ export function bracketArc(args: {
  */
 export const ARC_BOW_FRACTION = 0.25;
 
+/**
+ * How many straight segments the arc's **progress fill** is sampled at.
+ *
+ * A fixed number rather than a function of the chord's length, and that is the whole decision: the
+ * fill is rebuilt on the UI runtime every frame while an arc is on screen, so a segment count that
+ * followed the chart (or the canvas width) would make the per-frame cost a property of the data. At
+ * a constant 24, each arc costs one path string of at most 26 points per frame, at most four arcs,
+ * only inside a visibility window — the plan's "one string per arc per frame".
+ *
+ * ≥ `BRACKET_SEGMENTS` on purpose. `arcBounds` boxes the polyline, and the placement assertion
+ * compares that box against an 80 px margin; the polyline's own flattening against the true curve is
+ * measured at ≤ 0.101 px at 16 segments and ≤ 0.034 px at 24, so 24 keeps the drawn path finer than
+ * the box anything is asserted from. It is also the count the *full* arc is drawn with, so the fill
+ * and the arc share one sampling grid and the fill can never appear to wander off the line it is
+ * filling (see `arcProgressPath`).
+ *
+ * The count is here rather than in `LaneChanges.tsx` for `layout.ts`'s standing reason: a component
+ * that imports Skia cannot be loaded by `node --test`, and the number decides a string a test can
+ * read. It is not a tuning knob — nothing about difficulty changes with it.
+ */
+export const ARC_FILL_SEGMENTS = 24;
+
 /** The three points that define a lane-change arc: its two ends and its control point. */
 export type ArcGeometry = {
   from: Point;

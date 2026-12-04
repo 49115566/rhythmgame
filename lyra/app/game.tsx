@@ -175,7 +175,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, router, useIsFocused, type ErrorBoundaryProps } from 'expo-router';
-import { Canvas, Group } from '@shopify/react-native-skia';
+import { Canvas, Group, type SkImage } from '@shopify/react-native-skia';
 import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
 import { useKeepAwake } from 'expo-keep-awake';
 import Animated, {
@@ -185,6 +185,7 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 
+import { frameFor } from '@/assets/atlas';
 import { BACKGROUNDS, NOTE_VOICES } from '@/assets/registry';
 import { DIFFICULTY_IDS, SONG_IDS, type DifficultyId, type SkinId, type SfxName, type SongId } from '@/assets/types';
 import { NOTE_VOICE_TYPES, noteVoiceFor } from '@/audio/noteVoice';
@@ -233,6 +234,7 @@ import { EffectsLayer, useBreakStar, useBursts } from '@/render/effects/EffectsL
 import { activeBreakWindow, breakNoteTimesMs, breakStarAnchor } from '@/render/effects/breakStar';
 import { burstFor } from '@/render/effects/bursts';
 import { Hud, type HudState } from '@/render/Hud';
+import { LaneChanges } from '@/render/LaneChanges';
 import { NoteSprite, useNoteSkinImage } from '@/render/NoteSprite';
 import { Playfield } from '@/render/Playfield';
 import { SONG_PALETTE } from '@/render/songPalette';
@@ -648,6 +650,29 @@ function GameSession({
    * here (`state/store.ts` prescribes exactly this alias).
    */
   const [runSkin] = useState(() => profileSnapshot().profile.equipped.skin);
+
+  /*
+   * The note-skin sheet, decoded **once** for the whole run — phase 4, milestone 5.
+   *
+   * It used to be decoded inside `NoteLayer`, which was correct while the notes were the only
+   * thing drawing from it. The arc's head marker draws from the same sheet, and `useImage` starts
+   * a decode per call, so a second call in `LaneChanges` would decode the same 1280×1024 PNG again
+   * for at most four marks. Hoisted here so both layers take one decode's result.
+   *
+   * `null` until the decode completes; both layers draw nothing for those first frames.
+   */
+  const atlasImage = useNoteSkinImage();
+
+  /*
+   * The lane-change marker's frame, for the run's skin — a module-table object from `atlas.ts`.
+   *
+   * Memoised on the skin only because `frameFor` is a table read: the value it returns is
+   * deep-frozen at module load, so this is the same object for the run's life and the arc layer's
+   * `memo` costs nothing. Passing the **frame** rather than the skin id is deliberate — see
+   * `LaneChanges.tsx`'s header: `skin={runSkin}` appears exactly once in this file, because one
+   * place decides a run's skin (`noteSkin.test.ts` asserts the count).
+   */
+  const laneChangeFrame = useMemo(() => frameFor(runSkin, 'laneChange'), [runSkin]);
 
   /*
    * Background Brightness and Tap Sounds, frozen at mount — the same idiom, for the same reason.
@@ -2119,9 +2144,30 @@ function GameSession({
            */}
           {calibrating ? null : (
             <>
+              {/*
+               * The lane-change arcs — phase 4, milestone 5 — **between** the playfield and the
+               * notes, which is also the picture's z-order: an arc is playfield furniture and a note
+               * flies over it.
+               *
+               * A sibling of `<Playfield>` rather than a prop into it, for `<EffectsLayer>`'s reason:
+               * that file's scope guard forbids a clock read inside the static art. In this branch
+               * with the notes for their reason too — a calibration pass has no chart, so there is no
+               * arc to draw. `arcs` is the memoised picture's own field, so the layer's `memo` holds
+               * across the route's ~60 renders a second; the frame is the atlas's frozen entry for
+               * the run's skin (`frameFor` returns the same object every time), which is why the run's
+               * skin is not passed here as a second `skin=` — see the layer's header.
+               */}
+              <LaneChanges
+                arcs={picture.arcs}
+                image={atlasImage}
+                songTime={clock.songTime}
+                frame={laneChangeFrame}
+                centre={layout.centre}
+              />
               <NoteLayer
                 song={runSong}
                 notes={state.notes}
+                image={atlasImage}
                 songTime={clock.songTime}
                 skin={runSkin}
               />
@@ -2322,20 +2368,29 @@ function GameSession({
 /**
  * The note layer.
  *
- * `useNoteSkinImage` is called **once** here rather than per sprite: `useImage` starts a decode
- * per call, and every note in the chart draws from one 1280×1024 sheet.
+ * The decoded sheet arrives as an `image` **prop**, decoded once by the route — phase 4 milestone 5
+ * hoisted the `useNoteSkinImage()` call out of here because the arc layer's head marker draws from
+ * the same sheet, and `useImage` starts a decode per call. See the route's comment beside
+ * `atlasImage`: one 1280×1024 PNG, one decode, two layers.
  *
  * `songTime` is threaded down from `GameSession`'s single `useSongClock` call rather than read
  * from a second hook. Decision 2 is one anchor and two readers — the worklet-driven renderer and
  * the JS-thread judge — so a second `useSongClock` here would create a second player and a
  * second clock, which is exactly the thing that rule forbids.
  *
- * Every sprite in the chart is mounted and the invisible ones are drawn at opacity 0. That is
- * one per note, so the count is the tier the player chose: Neon Skyline Expert is 199, Easy is
- * around a third of that, and a few are on screen at any moment (a few notes a second × 1455 ms
- * of travel). Deliberately the simple version — a measured frame-rate number is what would
- * justify Skia's `Atlas` batching, and pooling before there is a measurement would be
- * optimising a guess.
+ * # A lane change is not here any more
+ *
+ * Phase 4's D7: a lane change stopped travelling a lane, so it has no sprite to fly. It is drawn by
+ * `LaneChanges.tsx` as a stationary arc with a marker at its head target, and this layer skips those
+ * notes. The filter keeps `note.index` as the key and the session's order intact — it removes
+ * entries, it never renumbers them, because `note.index` is the key a judgement is filed under (a
+ * renumbering filter would be a silent scoring bug rather than a picture bug).
+ *
+ * Every *other* sprite in the chart is mounted and the invisible ones are drawn at opacity 0. That is
+ * one per note, so the count is the tier the player chose: Neon Skyline Expert is 199 notes, of which
+ * a handful are lane changes, and a few are on screen at any moment (a few notes a second × 1455 ms
+ * of travel). Deliberately the simple version — a measured frame-rate number is what would justify
+ * Skia's `Atlas` batching, and pooling before there is a measurement would be optimising a guess.
  *
  * # Why this is memoised
  *
@@ -2343,18 +2398,21 @@ function GameSession({
  * `GameplayState` is a new object ~60 times a second and the HUD has to redraw. Without the two
  * `memo` wrappers, every one of those renders would walk every `<NoteSprite>` and build a
  * derived value for each — JS-thread work for a picture that is already being animated on the UI
- * runtime from the shared value. `note` and `song` are stable for the run's life and `songTime`
- * is a shared value's identity, so the memo holds and the sprite tree mounts once.
+ * runtime from the shared value. `note`, `image` and `song` are stable for the run's life and
+ * `songTime` is a shared value's identity, so the memo holds and the sprite tree mounts once.
  */
 const NoteLayer = memo(function NoteLayer({
   song,
   notes,
+  image,
   songTime,
   skin,
 }: {
   song: LoadedSong;
   /** The run's folded notes — `state.notes`, not `song.notes`. See the header. */
   notes: readonly NoteInstance[];
+  /** The decoded sheet, from the route's one `useNoteSkinImage`. */
+  image: SkImage | null;
   songTime: SharedValue<number>;
   /**
    * The atlas row this run draws with — the equipped skin, frozen by `GameSession` at mount.
@@ -2364,8 +2422,6 @@ const NoteLayer = memo(function NoteLayer({
    */
   skin: SkinId;
 }) {
-  const image = useNoteSkinImage();
-
   /*
    * `notes` is the **session's** list, not `song.notes`, and that is load-bearing since schema v2:
    * a missed row change folds each affected note onto the middle live lane, and the judge tests a
@@ -2375,20 +2431,22 @@ const NoteLayer = memo(function NoteLayer({
    *
    * The two lists have the same length and order (`rows.ts#notesForRowHistory` re-lanes a note
    * without adding, dropping or renumbering one), so `note.index` is still the key the session
-   * files judgements under.
+   * files judgements under — which is why the lane changes are **filtered out**, not renumbered.
    */
   return (
     <>
-      {notes.map(note => (
-        <MemoNoteSprite
-          key={note.index}
-          note={note}
-          image={image}
-          songTime={songTime}
-          travelMs={song.travelMs}
-          skin={skin}
-        />
-      ))}
+      {notes
+        .filter(note => note.type !== 'laneChange')
+        .map(note => (
+          <MemoNoteSprite
+            key={note.index}
+            note={note}
+            image={image}
+            songTime={songTime}
+            travelMs={song.travelMs}
+            skin={skin}
+          />
+        ))}
     </>
   );
 });

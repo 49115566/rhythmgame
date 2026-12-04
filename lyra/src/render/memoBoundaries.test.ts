@@ -193,6 +193,53 @@ describe('the render memo boundaries hold', () => {
   });
 
   /*
+   * The arc layer's props — phase 4, milestone 5, and the same argument one sibling over.
+   *
+   * `LaneChanges` is `memo`-wrapped like `Playfield`, and its props are the picture's own `arcs`
+   * array, the route's single decoded sheet, one atlas frame and the memoised layout's centre. All of
+   * those keep their identity across the ~60 renders a second, so the memo holds and the layer mounts
+   * once per run — the fill and the window then animate entirely on the UI runtime from `songTime`.
+   *
+   * The failure this catches is the quiet one: `arcs={lanePictureOf(state).arcs}` or
+   * `centre={{ x: …, y: … }}` in the element is a fresh value every frame, so `memo` never bails out
+   * and every arc's `useDerivedValue` is rebuilt sixty times a second — JS-thread work for a picture
+   * already being animated elsewhere. Invisible to `typecheck`, and the only symptom is jank.
+   */
+  test('the arc layer’s props are passed by identity, never rebuilt at the call site', () => {
+    const live = liveCodeOf(GAME_ROUTE);
+
+    const element = /<LaneChanges\b[\s\S]*?\/>/.exec(live);
+    assert.ok(element !== null, 'the <LaneChanges … /> element was not found in app/game.tsx');
+    const body = element[0];
+
+    for (const prop of ['arcs', 'image', 'frame', 'centre', 'songTime']) {
+      assert.ok(
+        new RegExp(`\\b${prop}=\\{`).test(body),
+        `${prop} must be passed to <LaneChanges />; the layer draws nothing without it`,
+      );
+      // An identifier or a member expression — `picture.arcs`, `layout.centre` — never a literal, a
+      // call, or an inline object. `lanePictureOf(state)` here would be the same defect as `.map`.
+      assert.match(
+        body,
+        new RegExp(`\\b${prop}=\\{[\\w$.]+\\}`),
+        `${prop} must be an identifier or a member expression, not an expression the route ` +
+          're-evaluates every frame — a fresh value defeats the layer’s memo.',
+      );
+    }
+
+    // The layer is memoised at all, and the route did not resolve a second skin for it: one place
+    // decides a run's skin (`noteSkin.test.ts` asserts that count), so the marker's frame is passed.
+    assert.match(liveCodeOf('./LaneChanges.tsx'), /export const LaneChanges = memo\(/, 'LaneChanges must be memo-wrapped');
+    assert.ok(!/\bskin=\{/.test(body), 'the arc layer takes the marker’s frame, not a second `skin=`');
+    assert.match(
+      live,
+      /const laneChangeFrame = useMemo\(\(\) => frameFor\(runSkin, 'laneChange'\), \[runSkin\]\)/,
+      'the marker’s frame must be resolved once from the run’s skin (`frameFor` is a frozen table ' +
+        'read), not per render',
+    );
+  });
+
+  /*
    * The note cull, which existed for four milestones without being called.
    *
    * `layout.ts#isNoteVisible` was written and tested in milestone 5 and then never used: every note
