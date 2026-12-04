@@ -78,12 +78,26 @@
 //     demanding gestures rather than retiring them. That is exactly its job: it is the rule that
 //     refuses "the retired slides became taps, or nothing".
 //   * **the lane-change band** — an arc is one note, so the share a chart *reaches* is its arc count
-//     over its note count: 1.1–1.3 % at Easy (1 arc), 1.5–1.9 % at Normal (2), 1.6–2.1 % at Hard (3)
-//     and 1.9–2.1 % at Expert (4) on the committed note counts. So **the 0.10 floor is above what the
-//     mandated counts produce on a chart of committed density**, and the ceilings are above anything
-//     a legal chart could reach — the floor is an authoring throttle rather than a description of
-//     these charts, and milestones 3–6 must either raise a tier's note count enough to clear it or
-//     stay under it, which is a decision those milestones own and this module only records.
+//     over its note count, and `LANE_POLICY` pins that count **exactly**. The band is therefore a
+//     **reachability statement in the share domain**, not a second throttle: at a tier's count, the
+//     densest legal chart (density `high` over the longest play window) reaches the smallest share,
+//     and the sparsest (density `low` over the shortest) the largest. Both edges are measured from
+//     the four songs' own section-A-to-outro windows, which is the span all sixteen committed charts
+//     use and the one milestones 3–6 re-author over, then widened by a fifth at each end so an
+//     authored chart has room rather than a hairline. `validate-charts.ts`'s `--self-test`
+//     recomputes the envelope from the songs and asserts the band covers it, so a tier's count, a
+//     density band or a song's length cannot quietly make the band unsatisfiable again.
+//
+//     Measured envelope (densest → sparsest a legal chart can be): Easy 0.86–1.62 %, Normal
+//     1.24–1.87 %, Hard 1.52–2.15 %, Expert 1.79–2.32 %. The bands below sit outside those.
+//
+//     This replaces the 0.10 floor an earlier draft carried, which was unreachable by roughly 5–10×
+//     at every tier: one Easy arc over the 62–117 notes a legal Easy chart holds is ≈0.86–1.62 %, and
+//     no legal chart at any tier clears 2.4 %. A 10 % floor therefore described a chart no density
+//     band permits rather than throttling a sparse one, and would have been unsatisfiable for
+//     milestones 3–6 to author against. While the count stays exact the ceiling is likewise nearly
+//     vacuous — a chart cannot become "all arcs" — so both edges now only bite if a future tier asks
+//     for more arcs than its own density can carry, which is exactly when they should.
 //
 // Both numbers are what milestones 3–6 author against, so they are stated here as measurement rather
 // than intent: a reader of a failing chart should be able to tell whether the chart or a band moved.
@@ -292,11 +306,12 @@ export const LANE_POLICY_INVARIANTS = Object.freeze([
  *   maxConcurrent     overlapping `[timeMs, endMs]` intervals — i.e. sustained holds at once.
  *   holdShareMax / tapShareMin   the tap-and-hold half of the type mix. `tap` is the readable
  *                     default, so its floor falls with the tier while the hold cap rises.
- *   laneChangeShare   the share of notes that are `laneChange` arcs, as a **band**: the floor stops a
- *                     tier shipping its mandated arcs as a token, the ceiling stops a chart becoming
- *                     all arcs. Widens with the tier because the mandated count rises (1 → 4) while
- *                     the note count rises only ~2.4×. Measured reachability per tier is in the
- *                     header — the floor is an authoring throttle, not a supply limit.
+ *   laneChangeShare   the share of notes that are `laneChange` arcs, as a **band**. Because
+ *                     `LANE_POLICY` pins the count exactly, this is the arc count expressed in the
+ *                     share domain: the floor is the densest a legal chart can be at that count and
+ *                     the ceiling the sparsest, each with a fifth of room. Widens with the tier
+ *                     because the count rises (1 → 4) while the note count rises only ~2.4×. The
+ *                     measured envelope and the self-test that re-derives it are in the header.
  *   demandingShareMax `laneChange` + `flick` together, as a ceiling. This is the one number that
  *                     refuses "the retired slides became taps, or nothing": an arc's slot comes out
  *                     of this budget, so the arcs and the flicks compete for one allowance.
@@ -316,7 +331,7 @@ export const BUDGETS = Object.freeze({
     maxConcurrent: 2,
     holdShareMax: 0.15,
     tapShareMin: 0.65,
-    laneChangeShare: Object.freeze({ low: 0.1, high: 0.4 }),
+    laneChangeShare: Object.freeze({ low: 0.007, high: 0.019 }),
     demandingShareMax: 0.25,
     breakCount: Object.freeze({ low: 2, high: 3 }),
   }),
@@ -327,7 +342,7 @@ export const BUDGETS = Object.freeze({
     maxConcurrent: 2,
     holdShareMax: 0.2,
     tapShareMin: 0.55,
-    laneChangeShare: Object.freeze({ low: 0.1, high: 0.47 }),
+    laneChangeShare: Object.freeze({ low: 0.01, high: 0.022 }),
     demandingShareMax: 0.35,
     breakCount: Object.freeze({ low: 2, high: 4 }),
   }),
@@ -338,7 +353,7 @@ export const BUDGETS = Object.freeze({
     maxConcurrent: 3,
     holdShareMax: 0.25,
     tapShareMin: 0.45,
-    laneChangeShare: Object.freeze({ low: 0.1, high: 0.53 }),
+    laneChangeShare: Object.freeze({ low: 0.012, high: 0.026 }),
     demandingShareMax: 0.5,
     breakCount: Object.freeze({ low: 3, high: 5 }),
   }),
@@ -349,7 +364,7 @@ export const BUDGETS = Object.freeze({
     maxConcurrent: 3,
     holdShareMax: 0.25,
     tapShareMin: 0.35,
-    laneChangeShare: Object.freeze({ low: 0.1, high: 0.6 }),
+    laneChangeShare: Object.freeze({ low: 0.014, high: 0.028 }),
     demandingShareMax: 0.6,
     breakCount: Object.freeze({ low: 3, high: 6 }),
   }),

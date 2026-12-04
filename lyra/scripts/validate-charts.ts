@@ -1490,6 +1490,63 @@ function runSelfTest(records: SongRecord[]): number {
     const findings = budgetPolicyFindings() as string[];
     results.push({ name: 'the budget policy is internally consistent', ok: findings.length === 0, detail: findings });
   }
+
+  // The lane-change band's reachability, recomputed from the songs rather than trusted.
+  //
+  // An arc is one note and `LANE_POLICY` pins the count exactly, so a tier's share is nothing but
+  // `count / noteCount`. That makes the band easy to set to a number no legal chart can reach: the
+  // 0.10 floor an earlier draft carried was, by roughly 5–10× at every tier, which turned the
+  // known-good fixture red and would have been unsatisfiable for milestones 3–6 to author against.
+  //
+  // The **floor** bound below is rigorous and assumption-free: a chart inside its density band holds
+  // at most `notesPerSecond.high × span` notes, and no span exceeds a song's play window, so its
+  // share cannot fall below `count / (high × the longest window)`. The **ceiling** bound is the
+  // matching statement at the sparsest density and *does* carry an assumption — that a chart plays
+  // most of its song. That is true of all sixteen committed charts and of what milestones 3–6
+  // re-author, and it is stated here rather than hidden, because a future chart deliberately
+  // confined to one section would sit above it and would be a legal chart the ceiling refused.
+  {
+    const windowsMs = records.map(record => {
+      const sectionA = record.meta.sections.find(section => section.name === 'A');
+      if (sectionA === undefined) {
+        throw new CouldNotRead(`${record.songId} has no section A, so no play window can bound the lane-change share`);
+      }
+      return timeMsOfSample(record.meta.schema.lengthSamples) - timeMsOfSample(sectionA.startSample);
+    });
+    const longestWindowSeconds = Math.max(...windowsMs) / 1000;
+    const shortestWindowSeconds = Math.min(...windowsMs) / 1000;
+
+    const unreachable: string[] = [];
+    // `DIFFICULTY_IDS`, not the `.mjs`'s `DIFFICULTIES`: the latter infers as `readonly string[]`
+    // across the module boundary, so indexing `LANE_POLICY`/`BUDGETS` with it is an implicit `any`.
+    for (const difficulty of DIFFICULTY_IDS) {
+      const count = LANE_POLICY[difficulty].count;
+      const band = BUDGETS[difficulty].laneChangeShare;
+      const densityHigh = BUDGETS[difficulty].notesPerSecond.high;
+      const densityLow = BUDGETS[difficulty].notesPerSecond.low;
+      const smallestReachable = count / (densityHigh * longestWindowSeconds);
+      const largestReachable = count / (densityLow * shortestWindowSeconds);
+      if (band.low > smallestReachable) {
+        unreachable.push(
+          `${difficulty}: the band's floor ${(band.low * 100).toFixed(2)}% is above the smallest share a legal chart ` +
+            `can reach (${(smallestReachable * 100).toFixed(2)}% — ${count} arc(s) over ${densityHigh} notes/s across ` +
+            `the longest ${longestWindowSeconds.toFixed(1)} s window), so no chart at this tier could clear it`,
+        );
+      }
+      if (band.high < largestReachable) {
+        unreachable.push(
+          `${difficulty}: the band's ceiling ${(band.high * 100).toFixed(2)}% is below the largest share a legal chart ` +
+            `can reach (${(largestReachable * 100).toFixed(2)}% — ${count} arc(s) over ${densityLow} notes/s across ` +
+            `the shortest ${shortestWindowSeconds.toFixed(1)} s window)`,
+        );
+      }
+    }
+    results.push({
+      name: "every tier's lane-change band admits the charts its own density band permits",
+      ok: unreachable.length === 0,
+      detail: unreachable,
+    });
+  }
   {
     const parsed = parseArgs(['--nope']);
     results.push({
