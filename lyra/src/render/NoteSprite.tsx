@@ -43,7 +43,17 @@
  * anchor**. One `scale` converts them to design px and one `rotate` turns them onto the
  * lane, so every rect below is the frame's own measured pixels — the numbers
  * `tools/artgen/atlas.mjs` wrote — rather than pre-multiplied design-px values that would
- * drift if `NOTE_CELL_DESIGN_PX` moved.
+ * drift if `NOTE_CELL_DESIGN_PX` moved. That conversion, the anchor-relative box and the
+ * clipped-cell blit live in `./AtlasFrame` since phase 4 milestone 5, because the
+ * lane-change arc's head marker draws from the same sheet and a second copy of the blit
+ * would drift.
+ *
+ * # What is not drawn here
+ *
+ * A **lane change** is not a sprite. Since phase 4's D7 it is a stationary arc with a marker
+ * at its head target, drawn by `LaneChanges.tsx`; `NoteLayer` skips those notes. This file
+ * keeps `frameFor(skin, 'laneChange')` reachable through its `skin` prop — the marker's layer
+ * resolves the same frame — but its own `map` never runs for one.
  *
  * # Driven by the clock, not by React
  *
@@ -80,8 +90,8 @@ import { NOTE_SKIN_ATLAS } from '@/assets/registry';
 import type { SkinId } from '@/assets/types';
 import { laneAngleDeg, laneLength } from '@/game/geometry';
 import type { NoteInstance } from '@/game/types';
+import { FrameImage, NOTE_SOURCE_SCALE, type Frame } from './AtlasFrame';
 import {
-  NOTE_CELL_DESIGN_PX,
   alphaAt,
   holdBodyGeometry,
   holdFillSourcePx,
@@ -93,9 +103,6 @@ import {
   type HoldBodyGeometry,
   type HoldPiece as HoldPieceShape,
 } from './layout';
-
-/** Design px per source px at the hit target, for one atlas cell. */
-export const NOTE_SOURCE_SCALE = NOTE_CELL_DESIGN_PX / ATLAS_MAP.cellSize;
 
 /**
  * How much of a hold's body the progress fill covers, by colour and opacity — and how far it is
@@ -325,59 +332,6 @@ export function NoteSprite({ note, image, songTime, travelMs, skin }: NoteSprite
       ) : (
         <HoldBody image={image} frame={frame} hold={hold} live={live} />
       )}
-    </Group>
-  );
-}
-
-/* -------------------------------------------------------------------------- */
-/* One rect out of the sheet                                                  */
-/* -------------------------------------------------------------------------- */
-
-/** A frame's numbers, as `frameFor` returns them. A hold's `nineSlice` is validated present. */
-type Frame = ReturnType<typeof frameFor>;
-
-/**
- * The frame's ink box, in frame-local source px, with the anchor at the origin.
- *
- * `left`/`top` are where the frame's own top-left sits relative to the anchor — negative
- * when the anchor is inside the frame, which it always is: `atlas.ts` refuses an anchor
- * outside its own frame, and that check is why this arithmetic is safe.
- */
-function frameBox(frame: Frame): { left: number; top: number } {
-  return { left: -frame.anchorX, top: -frame.anchorY };
-}
-
-/**
- * The whole sheet as an `Image` rect, positioned so source pixel `(sourceX, sourceY)` lands
- * at frame-local `(destLeft, destTop)` at 1:1.
- *
- * `fit="fill"` maps the sheet's own (0,0) to the rect's corner with no letterboxing, so the
- * sheet pixel lands exactly where it is asked to. The size is the sheet's own, which makes this
- * a 1:1 blit rather than a stretch — the *clip* is what selects a region, and the scale group
- * above converts source px to design px.
- */
-function sheetImageRect(sourceX: number, sourceY: number, destLeft: number, destTop: number) {
-  return {
-    x: destLeft - sourceX,
-    y: destTop - sourceY,
-    width: ATLAS_MAP.width,
-    height: ATLAS_MAP.height,
-    fit: 'fill' as const,
-  };
-}
-
-/**
- * One clipped frame — every type except a hold.
- *
- * The clip is the frame's ink box and the image is the whole sheet offset so the frame's first
- * pixel sits on it, which draws exactly the frame and nothing around it.
- */
-function FrameImage({ image, frame }: { image: SkImage; frame: Frame }) {
-  const box = frameBox(frame);
-
-  return (
-    <Group clip={{ x: box.left, y: box.top, width: frame.w, height: frame.h }}>
-      <Image image={image} {...sheetImageRect(frame.x, frame.y, box.left, box.top)} />
     </Group>
   );
 }

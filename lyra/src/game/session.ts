@@ -120,6 +120,7 @@ import {
   markPerformed,
   refoldChange,
   resolveSpawnLanes,
+  type LaneChangeKind,
   type LaneChangeSpec,
   type LaneModel,
   type LaneSet,
@@ -1841,6 +1842,100 @@ export function laneTargetStates(state: GameplayState): LaneTargetStates {
 /* -------------------------------------------------------------------------- */
 
 /**
+ * One planned lane-change arc, as the arc layer draws it — phase 4, milestone 5.
+ *
+ * Every field is **resolved**: `from`/`to` are the run's own targets, not the reference layout's,
+ * and `startLane`/`endLane` are the lanes the note was folded onto. That is the whole point of the
+ * picture carrying them (phase 3's D5, drawn): a renderer that read `config.notes` would draw the
+ * authored pair, and one that read `laneById` would put the arc on the targets of the **reference**
+ * layout — right at 1600 px and ~40 px wrong at 2027.
+ *
+ * `headMs` is the note's `timeMs` (the press) and `endMs` its authored end (the release), so the
+ * fill's fraction is `arcFillProgress(headMs, endMs, songTime)` and nothing here has to know what
+ * that means. `spawnMs` is the head less the run's `travelMs` — the instant the arc appears, which
+ * the layer culls on.
+ */
+export type LaneArc = {
+  /** The note's index, so a caller can name the arc a judgement is filed under. */
+  readonly index: number;
+  /** The **resolved** start lane — the note's folded `geometry.id`. */
+  readonly startLane: LaneId;
+  /** The **resolved** end lane — `note.toLane`, already the refolded end. */
+  readonly endLane: LaneId;
+  /** The start target: `hitTargetCentre` of the resolved start lane. */
+  readonly from: Point;
+  /** The end target, resolved from `config.lanes` exactly as `endTargetFor` does. */
+  readonly to: Point;
+  /** When the arc appears: `headMs − travelMs`, with `hasSpawned`'s finite guard. */
+  readonly spawnMs: number;
+  /** The press instant — the fill starts here. */
+  readonly headMs: number;
+  /** The authored end — the fill is full here, and the arc is drawn until then. */
+  readonly endMs: number;
+  /** The kind the chart intended, repaired against the run (`refoldChange`). */
+  readonly kind: LaneChangeKind;
+};
+
+/**
+ * Every planned arc, in chart order, as the layer draws it — **unfiltered by time**.
+ *
+ * Deliberately not narrowed to a visibility window here. An array of 1–4 arcs keeps its identity for
+ * the whole run, which is what lets the route's memo hand it to a `memo`ed layer and have the memo
+ * hold; the layer culls per frame from `spawnMs`/`endMs`, where a number costs nothing. Filtering
+ * here would allocate a fresh array on every spawn and every settle — twice per arc, on the JS
+ * thread — to save the layer an `if`.
+ *
+ * # The pairing, and why it is positional
+ *
+ * `state.laneModel.changes[i]` is the i-th arc, because `start` builds the model from exactly the
+ * notes `plannedArcs` accepts, in chart order, with no filtering between them — the same invariant
+ * `laneTargetStates` and `releasePointer` already rely on. A note `plannedArcs` would skip (a
+ * `laneChange` with no `endTimeMs` or no `toLane`, unreachable for a parsed chart) is skipped here
+ * too, and skipped *before* the index advances, which is what keeps the pairing exact.
+ *
+ * # The end target is `endTargetFor`'s, not `laneById`'s
+ *
+ * `endTargetFor` resolves the end lane against the **run's** `config.lanes` and falls back to the
+ * reference layout only for an id the run does not carry. Re-spelling that lookup here would be a
+ * second copy of a rule that decides where a release is judged to land — and the wrong source
+ * (`laneById`) is invisible at 1600 px, which is the width every fixture used before phase 4.
+ */
+function arcsOf(state: GameplayState): LaneArc[] {
+  const config = state.config;
+  const arcs: LaneArc[] = [];
+
+  let changeIndex = 0;
+  for (const note of state.notes) {
+    if (note.type !== 'laneChange') continue;
+    if (note.endTimeMs === undefined || note.toLane === undefined) continue;
+
+    const change = state.laneModel.changes[changeIndex];
+    changeIndex += 1;
+    if (change === undefined) continue;
+
+    const to = endTargetFor(state, note);
+    if (to === undefined) continue;
+
+    arcs.push({
+      index: note.index,
+      startLane: note.geometry.id,
+      endLane: note.toLane,
+      from: note.target,
+      to,
+      // `lanes.ts#windowStartMs`'s finite guard, mirrored here for `hasSpawned`'s reason: a hand-built
+      // fixture with a non-finite `travelMs` collapses onto the head rather than opening a window the
+      // ghost never sees.
+      spawnMs: Number.isFinite(config.travelMs) ? note.timeMs - config.travelMs : note.timeMs,
+      headMs: note.timeMs,
+      endMs: note.endTimeMs,
+      kind: refoldChange(change.spec, state.laneModel, config.lanes).kind,
+    });
+  }
+
+  return arcs;
+}
+
+/**
  * One character per (lane state, target state) pair — `signatureOf`'s alphabet.
  *
  * Nine combinations, nine distinct characters, so a signature reads lane by lane and positionally:
@@ -1867,9 +1962,28 @@ const ONE_CHAR_PER_LANE: Record<LaneState, Record<LaneTargetState, string>> = {
 };
 
 /**
- * The signature of one instant: one character per `LANE_ORDER` lane, in that order.
+ * One character per lane **id**, in `LANE_ORDER` order — the arc characters' alphabet.
  *
- * Built from the exactly two derivations the picture is built from, so the string cannot describe a
+ * A digit rather than a letter, so an arc's three-character group in a signature reads as
+ * `"23c"` (lane 2 → lane 3, closing) and cannot be confused with a lane's own state character.
+ * Total over `LaneId` by construction, which is what lets `signatureOf` index it.
+ */
+const ONE_CHAR_PER_LANE_ID: Record<LaneId, string> = LANE_ORDER.reduce(
+  (table, id, index) => {
+    table[id] = String(index);
+    return table;
+  },
+  {} as Record<LaneId, string>,
+);
+
+/** One character per arc kind — the third character of an arc's group in the signature. */
+const ONE_CHAR_PER_ARC_KIND: Record<LaneChangeKind, string> = { opening: 'o', closing: 'c' };
+
+/**
+ * The signature of one instant: one character per `LANE_ORDER` lane, in that order, then three per
+ * planned arc.
+ *
+ * Built from exactly the derivations the picture is built from, so the string cannot describe a
  * picture the run is not drawing.
  *
  * # Anything the picture gains belongs in here
@@ -1881,21 +1995,36 @@ const ONE_CHAR_PER_LANE: Record<LaneState, Record<LaneTargetState, string>> = {
  * string that has to be kept total — and `lanePictureOf(state).signature` is this same string, so a
  * caller can always ask the picture what it was built from.
  *
+ * # Why an arc's characters name its lanes and not just its kind
+ *
+ * Phase 4 milestone 5 appends **three** characters per arc: start lane id, end lane id, kind. The
+ * kind alone would miss the case the memo key exists for — a refold can re-pick an arc's endpoints
+ * while its kind stays `opening` (an opening arc whose destination lane was taken by an earlier
+ * missed arc is still an opening arc), and a route keyed on the kind would then go on drawing the
+ * arc to the lane it used to end on. The lane **ids** are what the drawing is a function of.
+ *
+ * The lane characters alone would miss it too: `arcs` is a fourth field of the picture whose
+ * contents change without any lane's state changing, since a re-resolve moves endpoints that sit on
+ * lanes which are already `inFlux` either way.
+ *
  * # Cost
  *
- * One `laneStatesAt` here plus one inside `laneTargetStates` (plus its O(notes) note walk), which is
- * one more `laneStatesAt` than the deleted `rowCount` spent per frame. That is deliberate and not an
- * oversight: it is what keeps `arcs`, the targets and the two lane sets agreeing, and re-deriving
- * them separately would be more work, not less. Do not "optimise" `laneTargetStates`' rule-3 walk
- * out to pay for it — the last note landing is what makes a rail-less target disappear.
- *
- * Milestone 5 appends the arc characters and the `arcs` field at the marked seam below. The
- * milestone-4 tests deliberately assert no exact length, so that append does not edit them.
+ * One `laneStatesAt` here plus one inside `laneTargetStates` (plus its O(notes) note walk), and then
+ * one walk over the notes for the arcs plus one `refoldChange` per arc (1–4). That is a third
+ * O(notes) pass per frame — the deleted `rowCount` spent one `laneStatesAt` and no walk — and it is
+ * deliberate: it is what keeps `arcs`, the targets and the two lane sets agreeing, and re-deriving
+ * them separately would be more work, not less. Do not "optimise" `laneTargetStates`' rule-3 walk or
+ * `arcsOf` out to pay for it — the last note landing is what makes a rail-less target disappear, and
+ * the resolved pair is what makes a refolded arc draw where it is judged.
  */
-function signatureOf(states: LaneStates, targets: LaneTargetStates): string {
+function signatureOf(states: LaneStates, targets: LaneTargetStates, arcs: readonly LaneArc[]): string {
   let signature = '';
   for (const id of LANE_ORDER) signature += ONE_CHAR_PER_LANE[states[id]][targets[id]];
-  // Milestone 5: one character per planned arc's lifecycle goes here.
+  for (const arc of arcs) {
+    signature += ONE_CHAR_PER_LANE_ID[arc.startLane];
+    signature += ONE_CHAR_PER_LANE_ID[arc.endLane];
+    signature += ONE_CHAR_PER_ARC_KIND[arc.kind];
+  }
   return signature;
 }
 
@@ -1911,7 +2040,7 @@ function signatureOf(states: LaneStates, targets: LaneTargetStates): string {
  */
 export function laneSignatureOf(state: GameplayState): string {
   const states = laneStatesAt(state.laneModel, state.songTimeMs, state.config.travelMs);
-  return signatureOf(states, laneTargetStates(state));
+  return signatureOf(states, laneTargetStates(state), arcsOf(state));
 }
 
 /**
@@ -1927,11 +2056,13 @@ export function laneSignatureOf(state: GameplayState): string {
  * follow the drawn set, targets follow the target states, and a `solid` target therefore survives
  * its rail on the last note's clock (§4.4's closing clause). Flattening the two would lose that.
  *
- * `signature` is `laneSignatureOf(state)`'s own string, computed here from the same two derivations
- * rather than by a second call, so the memo key and the picture cannot disagree.
+ * `signature` is `laneSignatureOf(state)`'s own string, computed here from the same three
+ * derivations rather than by a second call, so the memo key and the picture cannot disagree.
  *
- * Milestone 5 adds `arcs` — each planned arc's resolved pair, `headMs`, `endMs` and `kind` — and
- * appends its lifecycle characters at the seam `signatureOf` marks.
+ * `arcs` is phase 4 milestone 5's: each planned arc's **resolved** endpoints, its spawn instant, its
+ * authored span and its kind — everything the arc layer draws from and nothing it has to derive. The
+ * array is unfiltered by time on purpose (`arcsOf` says why): one identity for the run, culled per
+ * frame inside the layer.
  */
 export type LanePicture = {
   /** The lanes whose rails are drawn, `LANE_ORDER` order, from the run's `config.lanes`. */
@@ -1940,6 +2071,8 @@ export type LanePicture = {
   flux: readonly Lane[];
   /** What to draw **at** each lane, all six: `solid` ring and bracket, `ghost` ring only, else none. */
   targets: LaneTargetStates;
+  /** Every planned arc in chart order, resolved — see `LaneArc`. */
+  arcs: readonly LaneArc[];
   /** The `useMemo` key: a complete description of this picture at this instant. */
   signature: string;
 };
@@ -1956,6 +2089,7 @@ export function lanePictureOf(state: GameplayState): LanePicture {
   const config = state.config;
   const states = laneStatesAt(state.laneModel, state.songTimeMs, config.travelMs);
   const targets = laneTargetStates(state);
+  const arcs = arcsOf(state);
 
   const lanes = config.lanes;
   const live: Lane[] = [];
@@ -1967,7 +2101,7 @@ export function lanePictureOf(state: GameplayState): LanePicture {
     if (state_ === 'inFlux') flux.push(lane);
   }
 
-  return { live, flux, targets, signature: signatureOf(states, targets) };
+  return { live, flux, targets, arcs, signature: signatureOf(states, targets, arcs) };
 }
 
 /**

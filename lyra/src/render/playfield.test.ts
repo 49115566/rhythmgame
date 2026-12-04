@@ -52,6 +52,7 @@ import { LANE_SIDES } from '@/game/lanes';
 import {
   ALPHA_RAMP_PROGRESS,
   ARC_BOW_FRACTION,
+  ARC_FILL_SEGMENTS,
   BRACKET_SEGMENTS,
   CULL_MAX_PROGRESS,
   CULL_MIN_PROGRESS,
@@ -809,6 +810,72 @@ describe('the lane-change arc — phase 4, milestone 2', () => {
     // A degenerate segment count is clamped up to one rather than producing an empty path.
     const oneSegment = arcProgressPath(a, control, b, 1, 0);
     assert.deepEqual(pointsOf(oneSegment), [a, b]);
+  });
+
+  test('the fill is sampled at a fixed count, and its points lie on the full arc’s own grid', () => {
+    /*
+     * `ARC_FILL_SEGMENTS` is the phase's only new number, and both halves of it are asserted here
+     * because both are the reason it is a constant:
+     *
+     * 1. **It is a constant**, not a function of the chord's length or of the canvas width. The fill
+     *    is rebuilt on the UI runtime every frame while an arc is on screen, so a segment count that
+     *    followed the geometry would make the per-frame cost a property of the chart.
+     * 2. **The full arc and the fill are drawn with it**, so they share one sampling grid: at
+     *    fraction 1 the two strings are byte-equal, and every interior point of a fractional fill is
+     *    one of the full path's points. That is what stops the fill from appearing to wander off the
+     *    line it is filling.
+     */
+    assert.equal(ARC_FILL_SEGMENTS, 24, 'the fill’s segment count is a fixed 24');
+
+    for (const width of ARC_WIDTHS) {
+      const layout = gameplayLayout(width);
+
+      for (const [from, to] of sameSidePairs(layout)) {
+        const a = hitTargetCentre(from);
+        const b = hitTargetCentre(to);
+        const control = arcControlPoint(a, b, layout.centre);
+        const label = `${width}px canvas: the arc ${from.id}→${to.id}`;
+
+        // The full arc, at the count the fill is drawn at, *is* the fraction-1 fill — byte for byte,
+        // which is a statement `assert.equal` can make and a tolerance cannot.
+        const full = arcPath(a, control, b, ARC_FILL_SEGMENTS);
+        assert.equal(arcProgressPath(a, control, b, 1, ARC_FILL_SEGMENTS), full, `${label}: full ≠ fill@1`);
+
+        // And the same statement one step removed: `arcPath` at the default `BRACKET_SEGMENTS` is a
+        // *different* string, so the equality above is about the count rather than about `arcPath`
+        // ignoring its argument.
+        assert.notEqual(full, arcPath(a, control, b, BRACKET_SEGMENTS), `${label}: 24 segments must differ from 16`);
+
+        // `24 + 1` grid points, no more: the cost is the count, not the chord.
+        const fullPoints = pointsOf(full);
+        assert.equal(fullPoints.length, ARC_FILL_SEGMENTS + 1, `${label}: ${fullPoints.length} points for 24 segments`);
+
+        // Every point of a fractional fill is on that same 24-grid, in order, with the point count
+        // monotone in the fraction — the prefix property, at this count.
+        let previous = 0;
+        for (let step = 0; step <= 12; step += 1) {
+          const fraction = step / 12;
+          const points = pointsOf(arcProgressPath(a, control, b, fraction, ARC_FILL_SEGMENTS));
+          assert.ok(
+            points.length >= previous,
+            `${label}: the fill shrank from ${previous} to ${points.length} points at fraction ${fraction}`,
+          );
+          previous = points.length;
+
+          for (const [index, point] of points.entries()) {
+            const expected = fullPoints[index];
+            assert.ok(expected, `${label}: fraction ${fraction} has more points than the full arc`);
+            // The last point may be the exact point at a fraction between grid steps; every other
+            // one is a grid point of the full path.
+            if (index < points.length - 1) {
+              approx(point.x, expected.x, 1e-9);
+              approx(point.y, expected.y, 1e-9);
+            }
+          }
+        }
+        assert.equal(previous, fullPoints.length, `${label}: the fill at 1 is not the whole grid`);
+      }
+    }
   });
 
   test('the fill fraction clamps at both ends, is monotone, and a zero-length arc is full', () => {

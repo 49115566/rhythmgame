@@ -36,6 +36,7 @@ import {
   LANES,
   LANE_ORDER,
   PLAYFIELD_CENTRE,
+  gameplayLayout,
   hitTargetCentre,
   laneById,
   laneUnitOutward,
@@ -2678,6 +2679,255 @@ describe('the arc gesture in the reducer', () => {
       assert.equal(lanePictureOf(landed).targets.left, 'hidden', 'the last note landed, so the target disappears');
       assert.notEqual(laneSignatureOf(landed), laneSignatureOf(closed), 'and the route would redraw');
       assert.ok(!idsOf(landed).includes('left'));
+    });
+  });
+
+  /* ------------------------------------------------------------------------ */
+  /* The arcs the picture hands the arc layer — phase 4, milestone 5          */
+  /* ------------------------------------------------------------------------ */
+
+  /**
+   * `LanePicture.arcs` — each planned arc's **resolved** pair, its window and its kind.
+   *
+   * Four claims, and the first is the one the plan's "Tests and verification" section names as worth
+   * carrying: the end target comes from the **run's** `config.lanes` rather than from `laneById`, the
+   * reference layout. The wrong source is invisible at 1600 px — where every fixture before phase 4
+   * lived — and ~59 px wrong at 2027, which is the width a device actually draws.
+   *
+   * The other three are the shape of the array: one entry per planned arc in chart order, the
+   * resolved endpoints rather than the authored ones, and a signature that encodes the endpoints and
+   * not only the kind — because a refold can re-pick an arc's lanes while its kind stays the same,
+   * and that is exactly the stale-memo case the signature exists to prevent.
+   */
+  describe('the arcs the picture hands the arc layer', () => {
+    /** The device-width layout the vacuity guard is about: 2027 is the width `geometry.test.ts` pins. */
+    const wide = gameplayLayout(2027);
+
+    test('the end target is the layout’s, not the reference layout’s', () => {
+      /*
+       * A closing arc `left → lowerLeft`, played on a **2027-wide** layout: `start` is given the
+       * run's own `lanes` and `centre`, as `app/game.tsx` does, so every resolved target is the
+       * device layout's.
+       *
+       * Then the assertion that matters is the pair of them: `to` **is** the run layout's target and
+       * is **not** `laneById`'s. The `notDeepEqual` is not decoration — it is the vacuity guard.
+       * Without it, an implementation that re-spelled `hitTargetCentre(laneById(endLane))` would be
+       * green here at 1600 (where the two layouts agree) and wrong on every device, which is the
+       * precise bug the plan says phase 4's drawing must not inherit.
+       */
+      const state = playTo(
+        session({
+          notes: [closingArc()],
+          lanes: wide.lanes,
+          centre: wide.centre,
+        }),
+        0,
+      );
+
+      const [arc] = lanePictureOf(state).arcs;
+      assert.ok(arc, 'the run planned no arc to check');
+
+      /*
+       * Both endpoints are read through the **run's** lane table, by the id the arc names, and each
+       * is asserted to differ from the reference layout's same id. The `notDeepEqual`s are not
+       * decoration — they are the vacuity guard. An implementation that re-spelled
+       * `hitTargetCentre(laneById(endLane))` would be green at 1600 (where the two layouts agree)
+       * and wrong on every device, which is the precise bug the plan says phase 4 must not inherit.
+       *
+       * The start is read from `arc.startLane`, not from the authored `left`: a **closing** arc's
+       * start lane is in flux from its own spawn (§4.4 — traffic stops arriving at a lane that is
+       * about to disappear), so `resolveSpawnLanes` folds its head onto the nearest open lane at
+       * that instant. That is phase 3's documented behaviour, and the drawn arc must follow it.
+       */
+      const endLane = wide.lanes.find(candidate => candidate.id === arc.endLane);
+      const startLane = wide.lanes.find(candidate => candidate.id === arc.startLane);
+      assert.ok(endLane, `the run layout carries no ${arc.endLane}`);
+      assert.ok(startLane, `the run layout carries no ${arc.startLane}`);
+
+      assert.equal(arc.endLane, 'lowerLeft', 'the authored end holds, so the arc ends there');
+      assert.deepEqual(arc.to, hitTargetCentre(endLane), 'the arc ends on the run layout’s target');
+      assert.notDeepEqual(
+        arc.to,
+        hitTargetCentre(laneById('lowerLeft')),
+        'the arc ends on the reference layout’s target — the wrong source, invisible at 1600 px',
+      );
+
+      // The start target is the note's own hoisted `target`, which is how the sprite and the judge
+      // both read it: one hoisted value, never a second lookup.
+      const resolved = state.notes[0];
+      assert.deepEqual(arc.from, resolved.target, 'the start is the note’s own target');
+      assert.deepEqual(arc.from, hitTargetCentre(startLane), 'and the run layout’s target for that lane');
+      assert.notDeepEqual(
+        arc.from,
+        hitTargetCentre(laneById(arc.startLane)),
+        'and it is not the reference layout’s, either',
+      );
+      assert.equal(arc.startLane, resolved.geometry.id, 'the resolved, folded start lane');
+      assert.notEqual(arc.startLane, state.config.notes[0].lane, 'which is not the authored `left`');
+
+      // The window and the kind, from the resolved note and the repaired change.
+      assert.equal(arc.headMs, ARC_HEAD_MS);
+      assert.equal(arc.endMs, ARC_END_MS);
+      assert.equal(arc.spawnMs, ARC_HEAD_MS - travelMs, 'the spawn is the head less the run’s travel');
+      assert.equal(arc.kind, 'closing');
+      // A closing arc's resolved start, named: §4.4 stops traffic arriving at a lane about to
+      // disappear, so its head folds onto the nearest lane that is still open at its spawn.
+      assert.equal(arc.startLane, 'upperLeft');
+      assert.equal(arc.endLane, 'lowerLeft');
+    });
+
+    test('one arc per planned arc, in chart order, with the resolved endpoints', () => {
+      /*
+       * Three notes, two of them lanes changes, on a three-lane opening set — so both arcs are
+       * planned and the tap between them is not. The picture's array is exactly the arcs, in chart
+       * order, and each carries the **resolved** pair: `startLane` is the note's folded
+       * `geometry.id`, which `resolveSpawnLanes` moves, never the authored `lane`.
+       */
+      const tapNote = note(2, { timeMs: 20_000, lane: 'upperLeft' });
+      // The two arcs get distinct indices: `closingArc()` is also index 0, and `note.index` is the
+      // key a judgement is filed under, so two notes sharing one would be a fixture bug rather than a
+      // session one.
+      const opening = { ...openingArc(), index: 0 };
+      const closing = { ...closingArc(), index: 1 };
+      const state = playTo(
+        session({ notes: [opening, closing, tapNote], openingLanes: laneSetOf(THREE_LANES) }),
+        0,
+      );
+
+      const { arcs } = lanePictureOf(state);
+      assert.equal(arcs.length, 2, 'one entry per planned arc and none for the tap');
+      assert.deepEqual(
+        arcs.map(arc => arc.index),
+        [0, 1],
+        'chart order, indexed by the note a judgement is filed under',
+      );
+
+      for (const arc of arcs) {
+        const resolved = state.notes[arc.index];
+        assert.equal(arc.startLane, resolved.geometry.id, `arc ${arc.index}: the resolved start lane`);
+        assert.equal(arc.endLane, resolved.toLane, `arc ${arc.index}: the resolved (refolded) end lane`);
+        assert.deepEqual(arc.from, resolved.target, `arc ${arc.index}: the start is the note’s target`);
+        assert.equal(arc.headMs, resolved.timeMs);
+        assert.equal(arc.endMs, resolved.endTimeMs);
+        // The kind is `refoldChange`'s — the chart's intent repaired against the run — which is the
+        // same call `laneTargetStates` makes, so the drawn arc and the ghost cannot disagree.
+        assert.equal(
+          arc.kind,
+          refoldChange(state.laneModel.changes[arc.index].spec, state.laneModel, state.config.lanes).kind,
+        );
+      }
+
+      // The first is an opening arc on the three-lane set (`left` arrives if it is performed); the
+      // second is a closing one. Asserted as a pair so the order is the chart's, not a sort's.
+      assert.deepEqual(
+        arcs.map(arc => arc.kind),
+        ['opening', 'closing'],
+      );
+    });
+
+    test('a refolded arc names the lane it is really drawn between, not the authored pair', () => {
+      /*
+       * Phase 3's D5, drawn: `left → upperLeft` against `{upperLeft, lowerLeft, upperRight}` has no
+       * kind as authored, so §4.6 repairs both endpoints. The resolved note carries the repaired
+       * pair (`upperLeft → lowerLeft`) and the authored one stays on `config.notes` — and the arc the
+       * player sees is the repaired one, on the repaired lanes.
+       *
+       * This is also the case a renderer reading `config.notes` would get silently wrong: it would
+       * draw a chord between two lanes one of which is not even open.
+       */
+      const crossed = note(0, {
+        timeMs: ARC_HEAD_MS,
+        lane: 'left',
+        type: 'laneChange',
+        toLane: 'upperLeft',
+        durationMs: ARC_DURATION_MS,
+      });
+      const state = playTo(session({ notes: [crossed], openingLanes: laneSetOf(THREE_LANES) }), 0);
+
+      const [arc] = lanePictureOf(state).arcs;
+      assert.ok(arc);
+      assert.equal(arc.startLane, 'upperLeft', 'the repaired start, not the authored `left`');
+      assert.equal(arc.endLane, 'lowerLeft', 'the repaired end, not the authored `upperLeft`');
+      assert.notEqual(arc.startLane, state.config.notes[0].lane, 'the authored pair is untouched on the config');
+      assert.notEqual(arc.endLane, state.config.notes[0].toLane);
+      assert.equal(arc.kind, 'closing');
+      // And the picture's own endpoints are those lanes' targets, so the drawing and the judgement
+      // agree by construction rather than by two files agreeing on an id.
+      assert.deepEqual(arc.from, hitTargetCentre(laneById('upperLeft')));
+      assert.deepEqual(arc.to, hitTargetCentre(laneById('lowerLeft')));
+    });
+
+    test('the signature moves when a re-resolve changes an arc’s endpoints, at the same kind', () => {
+      /*
+       * The stale-memo case the arc characters exist for, and it needs a fixture where the **kind**
+       * does not change: two closing arcs of `left → lowerLeft`, the first performed (closing `left`)
+       * and the second authored against the lane the first took away. Once the first has settled,
+       * the second's authored pair no longer holds — its start folds and its end is re-picked — but
+       * it is still a closing arc. A signature that encoded the kind alone would be identical before
+       * and after, and the route's memo would go on drawing the arc between its old endpoints.
+       *
+       * The fixture is also the reason the signature names lane **ids**: the lanes' own state
+       * characters can be equal while the arc's endpoints differ, because both endpoints sit on lanes
+       * that are open (or in flux) either way.
+       */
+      const arcA = note(0, {
+        timeMs: ARC_HEAD_MS,
+        lane: 'left',
+        type: 'laneChange',
+        toLane: 'lowerLeft',
+        durationMs: ARC_DURATION_MS,
+      });
+      const arcB = note(1, {
+        timeMs: 20_000,
+        lane: 'left',
+        type: 'laneChange',
+        toLane: 'lowerLeft',
+        durationMs: ARC_DURATION_MS,
+      });
+
+      const fresh = playTo(session({ notes: [arcA, arcB] }), 0);
+      const missed = playTo(fresh, ARC_END_MS + 1);
+
+      // Perform the first arc: press its head, drag the chord, release on its end target.
+      const from = fresh.notes[0].target;
+      const to = hitTargetCentre(laneById(fresh.notes[0].toLane as LaneId));
+      const fractions = [0.5, 0.62, 0.74, 0.86, 0.94];
+      const samples: PointerSample[] = [down(from, ARC_HEAD_MS)];
+      fractions.forEach((fraction, index) => {
+        samples.push(
+          move(
+            { x: from.x + (to.x - from.x) * fraction, y: from.y + (to.y - from.y) * fraction },
+            ARC_END_MS - 100 - (fractions.length - index) * 40,
+          ),
+        );
+      });
+      samples.push(up(to, ARC_END_MS - 100));
+      const performed = playTo(feed(fresh, samples), ARC_END_MS + 1);
+
+      assert.equal(performed.judgements[0], 'good', 'the first arc performed');
+      assert.equal(performed.laneModel.changes[0].performed, true);
+
+      const performedArcs = lanePictureOf(performed).arcs;
+      const missedArcs = lanePictureOf(missed).arcs;
+      assert.equal(performedArcs[1].kind, 'closing', 'the second arc is still a closing arc');
+      assert.equal(missedArcs[1].kind, 'closing', 'in both runs');
+
+      // The endpoints differ, and that difference is the whole assertion: the second arc's start
+      // moved off `left`, which the performed first arc took away.
+      assert.notEqual(performedArcs[1].startLane, missedArcs[1].startLane, 'the re-resolve moved the start lane');
+      assert.deepEqual(missedArcs[1].startLane, 'left', 'unperformed, it keeps its authored start');
+      assert.equal(performedArcs[1].startLane, 'upperLeft', 'performed, it folds onto the lane that is still open');
+
+      // And the signature sees it — the lanes' own characters differ too here (one lane's state
+      // moved), so the claim is about the whole string, which is what the route keys its memo on.
+      assert.notEqual(laneSignatureOf(performed), laneSignatureOf(missed), 'the memo key moved with the picture');
+
+      // The arc group itself: three characters per arc, appended after the six lane characters. The
+      // milestone-4 tests deliberately assert no exact length, so only the tail is asserted here.
+      const suffix = (state: GameplayState) => laneSignatureOf(state).slice(LANE_ORDER.length);
+      assert.equal(suffix(performed).length, 6, 'two arcs, three characters each');
+      assert.equal(suffix(missed).length, 6);
+      assert.notEqual(suffix(performed).slice(3), suffix(missed).slice(3), 'the second arc’s own group moved');
     });
   });
 });
