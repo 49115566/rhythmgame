@@ -1,4 +1,4 @@
-// Neon Skyline — Expert. A hand-authored chart, phase 5, milestone 7.
+// Neon Skyline — Expert. A hand-authored chart, phase 5, milestone 6.
 //
 //   npm run charts:expand          # → lyra/charts/neon-skyline/neon-skyline.expert.json
 //   npm run charts:expand:check    # re-derive and byte-compare
@@ -10,102 +10,129 @@
 // the synth wrote at that position, takes `round(sample / 44.1)` for the time, and serialises. So a
 // change here is a change to the chart, and a change to the JSON alone fails `charts:expand:check`.
 //
-// # The shape, and why it is this shape
+// # v3: `lanes`, lane ids, and eight slides that are gone
 //
-// Level 15, and the **reference chart of the Expert tier**. All four Expert charts share one
-// vocabulary — a dense slot figure over A and B, a three-bar lane rotation that reaches all six lanes
-// in every bar, one inward flick per bar on the accent, slides on the phrase markers, holds on
-// phrase-end bars, three break markers and a thinned outro — laid on each song's own grid. The slot
-// *count* is the one thing the grid sets rather than the vocabulary: nine slots a bar on Neon,
-// Overclock and Bloom Theory, and eleven on Pixel Heart, whose 140 BPM bar is long enough that nine
-// would fall under Expert's density floor (that chart's header carries the measurement).
+// `lanes` replaces `rows`, every note names a lane id, every arc carries a `toLane` and an end
+// position, and no `slide` and no `slideDir` survive. The v2 index → id mapping is
+// `laneSetForCount(6)`'s (`LANE_ORDER` order): `0 → upperLeft`, `1 → upperRight`, `2 → lowerLeft`,
+// `3 → lowerRight`, `4 → left`, `5 → right`. v2's `rows` was `[{0, 6}]` — six lanes from the downbeat
+// — so `left` and `right` were live from bar 6 and carry 64 of this chart's 199 notes. v3 closes both
+// at 0 ms, and the four arcs below are what re-open them.
 //
-// Neon's A bars (6–15) carry `0, 0.5, 0.75, 1, 1.5, 2, 2.5, 2.75, 3, 3.25, 3.5` and its B bars (16–25)
-// add `3.75`. The figure uses nine of those: `0, 0.5, 0.75, 1, 1.5, 2, 2.5, 3, 3.5` — the eighth slot
-// Hard already plays, plus beat 3.5 — in **all twenty** bars of A and B, hold bars included.
+// # This is the chart with the most slides in the set, and the redistribution is the widest
 //
-// **Nine slots is the tier's shape and ten is over the ceiling, measured.** Twenty bars at nine slots
-// plus three break markers and a sixteen-note outro is **199 notes at 4.68 notes/s**, inside Expert's
-// 4.2–5.0 band with 20 notes over the floor (179) and 13 under the ceiling (212). A tenth slot on every
-// A and B bar measures **219 notes at 5.15 notes/s — above the 5.0 ceiling**, so the tenth slot is not
-// available on this song at this figure; eight slots measures 179 notes at 4.21, which is Hard's chart
-// again. Both neighbours are printed by the measurement, not guessed: the same harness that produced
-// this chart's row added and removed one slot per A and B bar and re-expanded.
+// Eight `slide` notes — more than any other chart — and in v3 the type does not exist. §7 says the
+// slots are redistributed rather than deleted, and this chart spends them on **flicks**: all eight
+// become flick gestures on their own lanes at their own instants, so the demanding vocabulary the tier
+// is named for survives the retirement instead of being quietly replaced by taps:
 //
-// # The same-lane gap cannot tighten below Hard's, and that is arithmetic rather than a choice
+//   bar 9  beat 1  `lowerRight`, outward  → a flick     bar 10 beat 3  `upperRight`, inward → a flick
+//   bar 13 beat 1  `right`,      outward  → a flick     bar 14 beat 3  `lowerRight`, inward → a flick
+//   bar 17 beat 1  `upperRight`, outward  → a flick     bar 18 beat 3  `right`,      inward → a flick
+//   bar 21 beat 1  `lowerRight`, outward  → a flick     bar 22 beat 3  `upperRight`, inward → a flick
 //
-// At 168 BPM a beat is 357 ms, so the grid quantises the gap upwards:
+// The four **arc heads** come from the other side of the ledger: each is a slot v2 played as a tap
+// (bars 8:0, 13:0, 18:0 and 24:0), so they cost no note either. The split is net zero —
+// 164 taps / 4 holds / 20 flicks / 8 slides / 3 breaks becomes 160 taps / 4 holds / 28 flicks /
+// 4 arcs / 3 breaks, and **199 notes either way**.
 //
-//   0.5 beat = 178 ms  — **below Expert's 180 ms floor**, so illegal
-//   0.75 beat = 267 ms — the smallest legal same-lane gap on this song
+// The count is preserved on purpose: `session.test.ts`'s two real-chart runs pin **199**, this chart
+// is the one `chart.test.ts`'s restored block names, and `budget.test.ts` requires it to be *among*
+// the charts reaching the nominal 420 ms peak of 4. Every note time below is the instant v2 played,
+// so all three stay true without any of them being edited.
 //
-// Hard's chart is already at 267 ms (its `0.75 → 1.5` pair). So Neon Skyline's Expert *cannot* post a
-// tighter gap than its Hard, and `charts:check`'s per-song ladder prints
-// `✗ the same-lane gap does not fall with the tier` for this song. That line is **reported, never
-// failed**, and it is expected here: on this song the Expert tier's difficulty comes from density
-// (199 notes at 4.68/s against Hard's 179 at 4.21), from the six-lane rotation covering every lane in
-// every bar, and from the gesture share — not from lane spacing. The rotation deliberately contains
-// **one** 0.75-beat same-lane pair per bar, so the measured `minGap` is 267 ms rather than the 535 ms a
-// looser rotation would give: the chart sits on the floor the tempo allows instead of idling above it.
+// # Four arcs, and the kinds are forced rather than chosen
 //
-// **The rotation, and why it is three bars long.** Each bar's nine slots take distinct lanes except one
-// pair 0.75 of a beat apart, and each bar's last lane differs from the next bar's first two. The three
-// variants are one pattern shifted by two lanes, cycling `v1, v2, v3` — so the figure walks the whole
-// field rather than repeating one bar twenty times, and every lane is used in every bar:
+// The opening set is the four corners (decision 9), so `left` and `right` are closed at 0 ms and
+// reachable only by an authored opening arc. After the opening set each side has two open lanes and
+// one closed, so arcs one and two **must** be openings; after them no side has a closed lane, so arcs
+// three and four **must** be closings. Any legal four-arc sequence is exactly two openings and two
+// closings:
 //
-//   v1 = 0 2 1 3 1 4 2 5 3   (lane 1 at 0.75 and 1.5 → 267 ms; the chart's minGap)
-//   v2 = 2 4 3 5 3 0 4 1 5   (lane 3 at 0.75 and 1.5 → 267 ms)
-//   v3 = 4 0 5 1 5 2 0 3 1   (lane 5 at 0.75 and 1.5 → 267 ms)
+//   bar 8  beat 0 → bar 8  beat 3   `upperLeft`  → `left`        opening   11429 → 12500 ms  (1071 ms)
+//   bar 13 beat 0 → bar 13 beat 3   `upperRight` → `right`       opening   18571 → 19643 ms  (1072 ms)
+//   bar 18 beat 0 → bar 18 beat 3   `upperLeft`  → `lowerLeft`   closing   25714 → 26786 ms  (1072 ms)
+//   bar 24 beat 0 → bar 24 beat 3   `upperRight` → `lowerRight`  closing   34286 → 35357 ms  (1071 ms)
 //
-// Using one pattern per bar and shifting it by two lanes keeps the within-bar property exactly (a shift
-// is a bijection on lanes) and moves which lane each slot takes, which is what makes the three bars read
-// as three bars instead of one. The measured distinct same-lane spacings are `0.75, 1.25, 1.5, 2, 2.5`
-// beats and up — no pair closer than 0.75 of a beat anywhere in the chart.
+// The two closings hand back the **corner** lanes rather than the two the openings added — the choice
+// this file takes on the plan's open question 1 — so `left` and `right` stay open through the outro
+// rather than folding its last twenty-odd notes. `left` carries 27 notes and `right` 22, so both are
+// lanes the chart plays rather than gestures it performs and forgets.
 //
-// # The three places care is needed, all measured
+// # Each arc's spacing, measured head to tail
 //
-// **The one-beat holds sit on bar downbeats of the four phrase ends** (bars 11, 15, 19 and 23), and the
-// downbeat is the only slot a hold can take: the 0.75-beat pair means slots 0.75 and 1.5 share a lane,
-// so a hold anywhere else in the bar would ring into the next note in its own lane. A downbeat hold ends
-// on beat 1, and the next note in its lane is **1786 ms later** — five beats, because the rotation's only
-// 0.75-beat pair is between slots 1 and 4 and neither is a hold — which is the same
-// one-beat-on-the-downbeat reading the four Hard charts take, with far more room here.
+// `LANE_CHANGE_MIN_SPACING_BARS` is 4, measured from the earlier arc's *end* to the later arc's head:
 //
-// **Bars 26–31 are the BREAK, and its grid has no lane for the A/B figure's 0.75 slot.** Its beats are
-// `0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5`, so the figure stops at bar 25 and the break is three markers at bars
-// 26, 28 and 30 on the downbeat, exactly as Easy, Normal and Hard place them. All three resolve inside
-// `[37142.857, 45714.286]`; bar 26's downbeat is `breakSection.startMs` itself and the comparison is
-// inclusive at both ends.
+//   bar 13's head 18571 − bar 8's settle  12500 =  6071 ms = **4.25 bars** ✓
+//   bar 18's head 25714 − bar 13's settle 19643 =  6071 ms = **4.25 bars** ✓
+//   bar 24's head 34286 − bar 18's settle 26786 =  7500 ms = **5.25 bars** ✓
 //
-// **The outro at bars 32–35 keeps four of its many slots** — beats 0, 1, 2 and 3 — on a lane cycle that
-// walks all six: `0,1,2,3` / `4,5,0,1` / `2,3,4,5` / `0,1,2,3`. That is Hard's landing shape, and it is
-// kept because the outro is where the song decrescendos: filling it would buy density this chart does
-// not need and would cost the peak window.
+// **All four arcs fit on downbeats before the break, unlike Bloom and Pixel, because Neon's A+B is
+// twenty bars rather than sixteen.** The first head is bar 8 and the last is bar 24, inside the last
+// full-grid sixteenth bar of the section before the BREAK — so this chart's fourth arc needs neither a
+// returned bar nor an off-downbeat head, and it is the only Expert of the four that can say so. The
+// three gaps measure 4.25 / 4.25 / 5.25 bars.
+//
+// # The new lanes are played inside their real windows
+//
+// An opened lane is routable only once its arc settles and a note routes at `arrival − travelMs`, so
+// the first playable instant is `settle + 1454` (16000 / 11 at the default note speed):
+//
+//   `left`  opens at 12500; playable from 13955 ms; first note bar 10 beat 0.5 at 14464 ms ✓
+//   `right` opens at 19643; playable from 21098 ms; first note bar 15 beat 3 at 22500 ms ✓
+//
+// A closing lane is in flux from `head − 1454` = 24259 ms (bar 18), and `upperLeft`'s last note before
+// that is bar 16's 23571 ms, which spawns at 22116 ✓. `upperRight`'s last note is bar 22's 32321 ms,
+// spawning at 30866 — before the fourth arc's flux window opens at 32831, so the close is visible
+// rather than a surprise at the last bar.
+//
+// # The holds: one bar each, and each one is a lane re-spacing
+//
+// v2's holds were **one beat** (357 ms) on the downbeat of bars 11, 15, 19 and 23 — far below §4.1's
+// half-a-bar floor of 713 ms at this tempo. Each is now **one bar** (1428–1429 ms), on a downbeat,
+// ending on the next bar's downbeat:
+//
+//   bar 11 beat 0 → bar 12 beat 0   1429 ms   `left`
+//   bar 15 beat 0 → bar 16 beat 0   1428 ms   `upperLeft`
+//   bar 19 beat 0 → bar 20 beat 0   1428 ms   `lowerLeft`
+//   bar 22 beat 0 → bar 23 beat 0   1428 ms   `lowerLeft`
+//
+// Lengthening a hold is a **lane re-spacing, not a field edit** (the phase plan's risk 1): a hold
+// occupies its lane until `timeMs + durationMs` and the gap is measured from that end, so the notes
+// behind each hold in its own lane had to move. Two of the four holds land on `left` and `upperLeft`,
+// which are the arc lanes — the bar-11 hold is on the lane the first arc opens, which is why `left`'s
+// first note after that arc settles is a hold rather than a tap. **No hold overlaps a gesture**: the
+// holds sit on bars 11, 15, 19 and 22, the arcs on bars 8, 13, 18 and 24, and the hold at bar 22 ends
+// two bars before the fourth arc's flux window opens. `sim` therefore reads 1, which
+// `budget.test.ts` asserts for all sixteen charts.
 //
 // # What this chart measures (Expert's band, `budget.mjs#BUDGETS`)
 //
-//   199 notes, 4.68 notes/s over its own span, peak 14 in any 2 s, min same-lane gap 267 ms,
-//   max 1 concurrent, holds 2 %, taps 82 %, slides+flicks 14 %, 3 breaks, first note 8571 ms,
-//   rows 6 constant, offsetMs 0, level 15.
+//   199 notes, 4.682 notes/s over its own span, peak 14 in any 2 s, min same-lane gap 267 ms,
+//   max 1 concurrent, holds 2.0 %, taps 80.4 %, laneChange 2.01 %, demanding 16.1 %, 3 breaks,
+//   74 % of notes on a strong transient, first note 8571 ms, lanes 4, 4 arcs (2 open, 2 close),
+//   offsetMs 0, level 15.
 //
 // Those are `npm run charts:check -- --chart neon-skyline.expert`'s own numbers, pasted rather than
 // predicted. The chart file is the record; this is a reading of it.
 //
-//   199 notes / 4.68 s⁻¹  inside 4.2–5.0 ✓      peak 14/2 s    inside ≤ 18 ✓
-//   minGap 267 ms         inside ≥ 180 ✓        hold 2 %       inside ≤ 25 % ✓
-//   tap 82 %              inside ≥ 35 % ✓       slide+flick 14 % inside ≤ 45 % ✓
-//   break 3               inside 3–6 ✓          first 8571 ms  inside ≥ 3000 ✓
+//   199 notes / 4.682 s⁻¹ inside 4.2–5.0 ✓     peak 14/2 s    inside ≤ 18 ✓
+//   minGap 267 ms         inside ≥ 180 ✓       hold 2.0 %     inside ≤ 25 % ✓
+//   tap 80.4 %            inside ≥ 35 % ✓      laneChange 2.01 % inside 1.4–2.8 % ✓
+//   demanding 16.1 %      inside ≤ 60 % ✓      break 3        inside 3–6 ✓
+//   first 8571 ms         inside ≥ 3000 ✓      arcs 4         LANE_POLICY.expert ✓
+//   spacing ≥ 4.25 bars   inside ≥ 4 ✓
 //
-// **The Hard→Expert step this chart exists to show**, measured off the same report:
-//   density   hard 4.21/s  <  expert 4.68/s ✓
-//   minGap    hard 267 ms  =  expert 267 ms ✗ — the tempo's floor; see the gap section above
+// **The demanding ceiling does not bind here either, and that is worth stating because this is the
+// chart with the most demanding gestures in the set.** Eight retired slides kept as flicks, twenty v2
+// flicks and four arcs is 32 of 199 notes — **16.1 %** against a ceiling of 60 %, the highest measured
+// share of the four Experts and still 3.7× under the cap. The constraint that actually shapes this
+// chart is the four-corner opening set and the 12.75-bar ladder, not the ceiling.
 //
-// **The row timeline is constant, at six.** `budget.mjs#ROW_POLICY.expert` is `constant: false`, which
-// makes a timeline *allowed* rather than required. This chart takes the constant six because lanes 4 and
-// 5 are in the figure from bar 6, so there is no widening to gate them behind — and because a missed
-// swipe is a fold, which is a second difficulty axis on top of a chart that is already the densest in
-// the song. Hard is the tier that exercises the mechanic, moving 4 → 5 → 6; Expert spends its budget on
-// density instead, and a constant timeline has no fold cost to report.
+// **The 420 ms burst peak is 4 and this chart must stay among the charts that reach it**, which
+// `budget.test.ts` asserts by filename. Every note time here is the instant v2 played — only lanes and
+// types moved — so the peak is preserved by construction, and the pessimistic bound the same test pins
+// at 7 on `pixel-heart.expert` cannot move either.
 
 /**
  * The chart's own header.
@@ -124,272 +151,277 @@ export const header = {
 };
 
 /**
- * The row timeline: six rows, constant.
+ * The opening lane set: the four corners, as ids — §7's set on every tier (decision 9).
  *
- * One change at the song's own downbeat (`timeMs: 0`), which `chart.ts#parseRows` accepts and
- * `session.start` seeds as claimed — so this chart never asks for a swipe. See the header for why Expert
- * takes the constant option the policy allows.
+ * In `LANE_ORDER` order, which is what the expander normalises to (D7). `left` and `right` are not
+ * here: the fifth and sixth lanes are reachable only through the two opening arcs at bars 8 and 13,
+ * and the two closings at bars 18 and 24 hand back `upperLeft` and `upperRight`.
  */
-export const rows = [{ bar: 0, beatInBar: 0, count: 6 }];
+export const lanes = ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight'];
 
 /**
- * The notes, in time order.
+ * The notes, in time order. A (bars 6–13), B (14–25), BREAK (26–31), OUTRO (32–35).
  *
- * Grouped by section so the shape is legible: A (bars 6–15), B (16–25), BREAK (26–31), OUTRO (32–35).
- * Every entry is `{bar, beatInBar, lane, type}`, plus `endBar`/`endBeat` on a hold and `slideDir` on a
- * slide. The nine slots are `0, 0.5, 0.75, 1, 1.5, 2, 2.5, 3, 3.5`; the lane rotation cycles
- * `v1, v2, v3` from bar 6 (see the header for the three rows and the 267 ms pair in each).
+ * Every entry is `{bar, beatInBar, lane, type}`, plus `endBar`/`endBeat` on a hold and on a
+ * `laneChange`, and `toLane` on a `laneChange`. The nine slots a bar are v2's own
+ * (`0, 0.5, 0.75, 1, 1.5, 2, 2.5, 3, 3.5` on bars 6–15, plus the sixteenth pair `2.75`/`3.25` on
+ * bars 6–15 and `3.75` on 16–25); every note time in this file is the instant v2 played, and only the
+ * lane, the type and the four holds' spans moved. The header above names where each of those is forced.
  */
 export const notes = [
-  // bar 6 — v1
-  { bar: 6, beatInBar: 0, lane: 0, type: 'tap' },
-  { bar: 6, beatInBar: 0.5, lane: 2, type: 'tap' },
-  { bar: 6, beatInBar: 0.75, lane: 1, type: 'tap' },
-  { bar: 6, beatInBar: 1, lane: 3, type: 'tap' },
-  { bar: 6, beatInBar: 1.5, lane: 1, type: 'tap' },
-  { bar: 6, beatInBar: 2, lane: 4, type: 'flick' },
-  { bar: 6, beatInBar: 2.5, lane: 2, type: 'tap' },
-  { bar: 6, beatInBar: 3, lane: 5, type: 'tap' },
-  { bar: 6, beatInBar: 3.5, lane: 3, type: 'tap' },
+  // bar 6
+  { bar: 6, beatInBar: 0, lane: 'upperLeft', type: 'tap' },
+  { bar: 6, beatInBar: 0.5, lane: 'lowerLeft', type: 'tap' },
+  { bar: 6, beatInBar: 0.75, lane: 'upperRight', type: 'tap' },
+  { bar: 6, beatInBar: 1, lane: 'lowerRight', type: 'tap' },
+  { bar: 6, beatInBar: 1.5, lane: 'upperRight', type: 'tap' },
+  { bar: 6, beatInBar: 2, lane: 'upperLeft', type: 'flick' },
+  { bar: 6, beatInBar: 2.5, lane: 'lowerLeft', type: 'tap' },
+  { bar: 6, beatInBar: 3, lane: 'upperRight', type: 'tap' },
+  { bar: 6, beatInBar: 3.5, lane: 'lowerRight', type: 'tap' },
 
-  // bar 7 — v2
-  { bar: 7, beatInBar: 0, lane: 2, type: 'tap' },
-  { bar: 7, beatInBar: 0.5, lane: 4, type: 'tap' },
-  { bar: 7, beatInBar: 0.75, lane: 3, type: 'tap' },
-  { bar: 7, beatInBar: 1, lane: 5, type: 'tap' },
-  { bar: 7, beatInBar: 1.5, lane: 3, type: 'tap' },
-  { bar: 7, beatInBar: 2, lane: 0, type: 'flick' },
-  { bar: 7, beatInBar: 2.5, lane: 4, type: 'tap' },
-  { bar: 7, beatInBar: 3, lane: 1, type: 'tap' },
-  { bar: 7, beatInBar: 3.5, lane: 5, type: 'tap' },
+  // bar 7
+  { bar: 7, beatInBar: 0, lane: 'lowerLeft', type: 'tap' },
+  { bar: 7, beatInBar: 0.5, lane: 'upperLeft', type: 'tap' },
+  { bar: 7, beatInBar: 0.75, lane: 'lowerRight', type: 'tap' },
+  { bar: 7, beatInBar: 1, lane: 'upperRight', type: 'tap' },
+  { bar: 7, beatInBar: 1.5, lane: 'lowerRight', type: 'tap' },
+  { bar: 7, beatInBar: 2, lane: 'upperLeft', type: 'flick' },
+  { bar: 7, beatInBar: 2.5, lane: 'lowerLeft', type: 'tap' },
+  { bar: 7, beatInBar: 3, lane: 'upperRight', type: 'tap' },
+  { bar: 7, beatInBar: 3.5, lane: 'lowerRight', type: 'tap' },
 
-  // bar 8 — v3
-  { bar: 8, beatInBar: 0, lane: 4, type: 'tap' },
-  { bar: 8, beatInBar: 0.5, lane: 0, type: 'tap' },
-  { bar: 8, beatInBar: 0.75, lane: 5, type: 'tap' },
-  { bar: 8, beatInBar: 1, lane: 1, type: 'tap' },
-  { bar: 8, beatInBar: 1.5, lane: 5, type: 'tap' },
-  { bar: 8, beatInBar: 2, lane: 2, type: 'flick' },
-  { bar: 8, beatInBar: 2.5, lane: 0, type: 'tap' },
-  { bar: 8, beatInBar: 3, lane: 3, type: 'tap' },
-  { bar: 8, beatInBar: 3.5, lane: 1, type: 'tap' },
+  // bar 8
+  { bar: 8, beatInBar: 0, lane: 'upperLeft', type: 'laneChange', endBar: 8, endBeat: 3, toLane: 'left' },
+  { bar: 8, beatInBar: 0.5, lane: 'lowerLeft', type: 'tap' },
+  { bar: 8, beatInBar: 0.75, lane: 'upperRight', type: 'tap' },
+  { bar: 8, beatInBar: 1, lane: 'lowerRight', type: 'tap' },
+  { bar: 8, beatInBar: 1.5, lane: 'upperRight', type: 'tap' },
+  { bar: 8, beatInBar: 2, lane: 'lowerLeft', type: 'flick' },
+  { bar: 8, beatInBar: 2.5, lane: 'upperRight', type: 'tap' },
+  { bar: 8, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
+  { bar: 8, beatInBar: 3.5, lane: 'upperRight', type: 'tap' },
 
-  // bar 9 — v1, the slide on the phrase marker
-  { bar: 9, beatInBar: 0, lane: 0, type: 'tap' },
-  { bar: 9, beatInBar: 0.5, lane: 2, type: 'tap' },
-  { bar: 9, beatInBar: 0.75, lane: 1, type: 'tap' },
-  { bar: 9, beatInBar: 1, lane: 3, type: 'slide', slideDir: 'outward' },
-  { bar: 9, beatInBar: 1.5, lane: 1, type: 'tap' },
-  { bar: 9, beatInBar: 2, lane: 4, type: 'flick' },
-  { bar: 9, beatInBar: 2.5, lane: 2, type: 'tap' },
-  { bar: 9, beatInBar: 3, lane: 5, type: 'tap' },
-  { bar: 9, beatInBar: 3.5, lane: 3, type: 'tap' },
+  // bar 9
+  { bar: 9, beatInBar: 0, lane: 'upperLeft', type: 'tap' },
+  { bar: 9, beatInBar: 0.5, lane: 'lowerLeft', type: 'tap' },
+  { bar: 9, beatInBar: 0.75, lane: 'upperRight', type: 'tap' },
+  { bar: 9, beatInBar: 1, lane: 'lowerRight', type: 'flick' },
+  { bar: 9, beatInBar: 1.5, lane: 'upperRight', type: 'tap' },
+  { bar: 9, beatInBar: 2, lane: 'upperLeft', type: 'flick' },
+  { bar: 9, beatInBar: 2.5, lane: 'lowerLeft', type: 'tap' },
+  { bar: 9, beatInBar: 3, lane: 'upperRight', type: 'tap' },
+  { bar: 9, beatInBar: 3.5, lane: 'lowerRight', type: 'tap' },
 
-  // bar 10 — v2
-  { bar: 10, beatInBar: 0, lane: 2, type: 'tap' },
-  { bar: 10, beatInBar: 0.5, lane: 4, type: 'tap' },
-  { bar: 10, beatInBar: 0.75, lane: 3, type: 'tap' },
-  { bar: 10, beatInBar: 1, lane: 5, type: 'tap' },
-  { bar: 10, beatInBar: 1.5, lane: 3, type: 'tap' },
-  { bar: 10, beatInBar: 2, lane: 0, type: 'flick' },
-  { bar: 10, beatInBar: 2.5, lane: 4, type: 'tap' },
-  { bar: 10, beatInBar: 3, lane: 1, type: 'slide', slideDir: 'inward' },
-  { bar: 10, beatInBar: 3.5, lane: 5, type: 'tap' },
+  // bar 10
+  { bar: 10, beatInBar: 0, lane: 'lowerLeft', type: 'tap' },
+  { bar: 10, beatInBar: 0.5, lane: 'left', type: 'tap' },
+  { bar: 10, beatInBar: 0.75, lane: 'lowerRight', type: 'tap' },
+  { bar: 10, beatInBar: 1, lane: 'upperRight', type: 'tap' },
+  { bar: 10, beatInBar: 1.5, lane: 'lowerRight', type: 'tap' },
+  { bar: 10, beatInBar: 2, lane: 'upperLeft', type: 'flick' },
+  { bar: 10, beatInBar: 2.5, lane: 'left', type: 'tap' },
+  { bar: 10, beatInBar: 3, lane: 'upperRight', type: 'flick' },
+  { bar: 10, beatInBar: 3.5, lane: 'lowerRight', type: 'tap' },
 
-  // bar 11 — v3, and the first hold
-  { bar: 11, beatInBar: 0, lane: 4, type: 'hold', endBar: 11, endBeat: 1 },
-  { bar: 11, beatInBar: 0.5, lane: 0, type: 'tap' },
-  { bar: 11, beatInBar: 0.75, lane: 5, type: 'tap' },
-  { bar: 11, beatInBar: 1, lane: 1, type: 'tap' },
-  { bar: 11, beatInBar: 1.5, lane: 5, type: 'tap' },
-  { bar: 11, beatInBar: 2, lane: 2, type: 'flick' },
-  { bar: 11, beatInBar: 2.5, lane: 0, type: 'tap' },
-  { bar: 11, beatInBar: 3, lane: 3, type: 'tap' },
-  { bar: 11, beatInBar: 3.5, lane: 1, type: 'tap' },
+  // bar 11
+  { bar: 11, beatInBar: 0, lane: 'left', type: 'hold', endBar: 12, endBeat: 0 },
+  { bar: 11, beatInBar: 0.5, lane: 'upperLeft', type: 'tap' },
+  { bar: 11, beatInBar: 0.75, lane: 'upperRight', type: 'tap' },
+  { bar: 11, beatInBar: 1, lane: 'lowerRight', type: 'tap' },
+  { bar: 11, beatInBar: 1.5, lane: 'upperRight', type: 'tap' },
+  { bar: 11, beatInBar: 2, lane: 'lowerLeft', type: 'flick' },
+  { bar: 11, beatInBar: 2.5, lane: 'upperLeft', type: 'tap' },
+  { bar: 11, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
+  { bar: 11, beatInBar: 3.5, lane: 'upperRight', type: 'tap' },
 
-  // bar 12 — v1
-  { bar: 12, beatInBar: 0, lane: 0, type: 'tap' },
-  { bar: 12, beatInBar: 0.5, lane: 2, type: 'tap' },
-  { bar: 12, beatInBar: 0.75, lane: 1, type: 'tap' },
-  { bar: 12, beatInBar: 1, lane: 3, type: 'tap' },
-  { bar: 12, beatInBar: 1.5, lane: 1, type: 'tap' },
-  { bar: 12, beatInBar: 2, lane: 4, type: 'flick' },
-  { bar: 12, beatInBar: 2.5, lane: 2, type: 'tap' },
-  { bar: 12, beatInBar: 3, lane: 5, type: 'tap' },
-  { bar: 12, beatInBar: 3.5, lane: 3, type: 'tap' },
+  // bar 12
+  { bar: 12, beatInBar: 0, lane: 'upperLeft', type: 'tap' },
+  { bar: 12, beatInBar: 0.5, lane: 'lowerLeft', type: 'tap' },
+  { bar: 12, beatInBar: 0.75, lane: 'upperRight', type: 'tap' },
+  { bar: 12, beatInBar: 1, lane: 'lowerRight', type: 'tap' },
+  { bar: 12, beatInBar: 1.5, lane: 'upperRight', type: 'tap' },
+  { bar: 12, beatInBar: 2, lane: 'left', type: 'flick' },
+  { bar: 12, beatInBar: 2.5, lane: 'lowerLeft', type: 'tap' },
+  { bar: 12, beatInBar: 3, lane: 'upperRight', type: 'tap' },
+  { bar: 12, beatInBar: 3.5, lane: 'lowerRight', type: 'tap' },
 
-  // bar 13 — v2
-  { bar: 13, beatInBar: 0, lane: 2, type: 'tap' },
-  { bar: 13, beatInBar: 0.5, lane: 4, type: 'tap' },
-  { bar: 13, beatInBar: 0.75, lane: 3, type: 'tap' },
-  { bar: 13, beatInBar: 1, lane: 5, type: 'slide', slideDir: 'outward' },
-  { bar: 13, beatInBar: 1.5, lane: 3, type: 'tap' },
-  { bar: 13, beatInBar: 2, lane: 0, type: 'flick' },
-  { bar: 13, beatInBar: 2.5, lane: 4, type: 'tap' },
-  { bar: 13, beatInBar: 3, lane: 1, type: 'tap' },
-  { bar: 13, beatInBar: 3.5, lane: 5, type: 'tap' },
+  // bar 13
+  { bar: 13, beatInBar: 0, lane: 'upperRight', type: 'laneChange', endBar: 13, endBeat: 3, toLane: 'right' },
+  { bar: 13, beatInBar: 0.5, lane: 'left', type: 'tap' },
+  { bar: 13, beatInBar: 0.75, lane: 'lowerRight', type: 'tap' },
+  { bar: 13, beatInBar: 1, lane: 'upperLeft', type: 'flick' },
+  { bar: 13, beatInBar: 1.5, lane: 'lowerRight', type: 'tap' },
+  { bar: 13, beatInBar: 2, lane: 'upperLeft', type: 'flick' },
+  { bar: 13, beatInBar: 2.5, lane: 'left', type: 'tap' },
+  { bar: 13, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
+  { bar: 13, beatInBar: 3.5, lane: 'upperLeft', type: 'tap' },
 
-  // bar 14 — v3
-  { bar: 14, beatInBar: 0, lane: 4, type: 'tap' },
-  { bar: 14, beatInBar: 0.5, lane: 0, type: 'tap' },
-  { bar: 14, beatInBar: 0.75, lane: 5, type: 'tap' },
-  { bar: 14, beatInBar: 1, lane: 1, type: 'tap' },
-  { bar: 14, beatInBar: 1.5, lane: 5, type: 'tap' },
-  { bar: 14, beatInBar: 2, lane: 2, type: 'flick' },
-  { bar: 14, beatInBar: 2.5, lane: 0, type: 'tap' },
-  { bar: 14, beatInBar: 3, lane: 3, type: 'slide', slideDir: 'inward' },
-  { bar: 14, beatInBar: 3.5, lane: 1, type: 'tap' },
+  // bar 14
+  { bar: 14, beatInBar: 0, lane: 'left', type: 'tap' },
+  { bar: 14, beatInBar: 0.5, lane: 'upperLeft', type: 'tap' },
+  { bar: 14, beatInBar: 0.75, lane: 'upperRight', type: 'tap' },
+  { bar: 14, beatInBar: 1, lane: 'lowerRight', type: 'tap' },
+  { bar: 14, beatInBar: 1.5, lane: 'upperRight', type: 'tap' },
+  { bar: 14, beatInBar: 2, lane: 'lowerLeft', type: 'flick' },
+  { bar: 14, beatInBar: 2.5, lane: 'upperLeft', type: 'tap' },
+  { bar: 14, beatInBar: 3, lane: 'lowerRight', type: 'flick' },
+  { bar: 14, beatInBar: 3.5, lane: 'upperRight', type: 'tap' },
 
-  // bar 15 — v1, and the second hold
-  { bar: 15, beatInBar: 0, lane: 0, type: 'hold', endBar: 15, endBeat: 1 },
-  { bar: 15, beatInBar: 0.5, lane: 2, type: 'tap' },
-  { bar: 15, beatInBar: 0.75, lane: 1, type: 'tap' },
-  { bar: 15, beatInBar: 1, lane: 3, type: 'tap' },
-  { bar: 15, beatInBar: 1.5, lane: 1, type: 'tap' },
-  { bar: 15, beatInBar: 2, lane: 4, type: 'flick' },
-  { bar: 15, beatInBar: 2.5, lane: 2, type: 'tap' },
-  { bar: 15, beatInBar: 3, lane: 5, type: 'tap' },
-  { bar: 15, beatInBar: 3.5, lane: 3, type: 'tap' },
+  // bar 15
+  { bar: 15, beatInBar: 0, lane: 'upperLeft', type: 'hold', endBar: 16, endBeat: 0 },
+  { bar: 15, beatInBar: 0.5, lane: 'lowerLeft', type: 'tap' },
+  { bar: 15, beatInBar: 0.75, lane: 'upperRight', type: 'tap' },
+  { bar: 15, beatInBar: 1, lane: 'lowerRight', type: 'tap' },
+  { bar: 15, beatInBar: 1.5, lane: 'upperRight', type: 'tap' },
+  { bar: 15, beatInBar: 2, lane: 'left', type: 'flick' },
+  { bar: 15, beatInBar: 2.5, lane: 'lowerLeft', type: 'tap' },
+  { bar: 15, beatInBar: 3, lane: 'right', type: 'tap' },
+  { bar: 15, beatInBar: 3.5, lane: 'lowerRight', type: 'tap' },
 
-  // bar 16 — v2, section B opens
-  { bar: 16, beatInBar: 0, lane: 2, type: 'tap' },
-  { bar: 16, beatInBar: 0.5, lane: 4, type: 'tap' },
-  { bar: 16, beatInBar: 0.75, lane: 3, type: 'tap' },
-  { bar: 16, beatInBar: 1, lane: 5, type: 'tap' },
-  { bar: 16, beatInBar: 1.5, lane: 3, type: 'tap' },
-  { bar: 16, beatInBar: 2, lane: 0, type: 'flick' },
-  { bar: 16, beatInBar: 2.5, lane: 4, type: 'tap' },
-  { bar: 16, beatInBar: 3, lane: 1, type: 'tap' },
-  { bar: 16, beatInBar: 3.5, lane: 5, type: 'tap' },
+  // bar 16
+  { bar: 16, beatInBar: 0, lane: 'lowerLeft', type: 'tap' },
+  { bar: 16, beatInBar: 0.5, lane: 'left', type: 'tap' },
+  { bar: 16, beatInBar: 0.75, lane: 'lowerRight', type: 'tap' },
+  { bar: 16, beatInBar: 1, lane: 'right', type: 'tap' },
+  { bar: 16, beatInBar: 1.5, lane: 'lowerRight', type: 'tap' },
+  { bar: 16, beatInBar: 2, lane: 'upperLeft', type: 'flick' },
+  { bar: 16, beatInBar: 2.5, lane: 'left', type: 'tap' },
+  { bar: 16, beatInBar: 3, lane: 'upperRight', type: 'tap' },
+  { bar: 16, beatInBar: 3.5, lane: 'right', type: 'tap' },
 
-  // bar 17 — v3
-  { bar: 17, beatInBar: 0, lane: 4, type: 'tap' },
-  { bar: 17, beatInBar: 0.5, lane: 0, type: 'tap' },
-  { bar: 17, beatInBar: 0.75, lane: 5, type: 'tap' },
-  { bar: 17, beatInBar: 1, lane: 1, type: 'slide', slideDir: 'outward' },
-  { bar: 17, beatInBar: 1.5, lane: 5, type: 'tap' },
-  { bar: 17, beatInBar: 2, lane: 2, type: 'flick' },
-  { bar: 17, beatInBar: 2.5, lane: 0, type: 'tap' },
-  { bar: 17, beatInBar: 3, lane: 3, type: 'tap' },
-  { bar: 17, beatInBar: 3.5, lane: 1, type: 'tap' },
+  // bar 17
+  { bar: 17, beatInBar: 0, lane: 'left', type: 'tap' },
+  { bar: 17, beatInBar: 0.5, lane: 'upperLeft', type: 'tap' },
+  { bar: 17, beatInBar: 0.75, lane: 'right', type: 'tap' },
+  { bar: 17, beatInBar: 1, lane: 'upperRight', type: 'flick' },
+  { bar: 17, beatInBar: 1.5, lane: 'right', type: 'tap' },
+  { bar: 17, beatInBar: 2, lane: 'lowerLeft', type: 'flick' },
+  { bar: 17, beatInBar: 2.5, lane: 'upperLeft', type: 'tap' },
+  { bar: 17, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
+  { bar: 17, beatInBar: 3.5, lane: 'upperRight', type: 'tap' },
 
-  // bar 18 — v1
-  { bar: 18, beatInBar: 0, lane: 0, type: 'tap' },
-  { bar: 18, beatInBar: 0.5, lane: 2, type: 'tap' },
-  { bar: 18, beatInBar: 0.75, lane: 1, type: 'tap' },
-  { bar: 18, beatInBar: 1, lane: 3, type: 'tap' },
-  { bar: 18, beatInBar: 1.5, lane: 1, type: 'tap' },
-  { bar: 18, beatInBar: 2, lane: 4, type: 'flick' },
-  { bar: 18, beatInBar: 2.5, lane: 2, type: 'tap' },
-  { bar: 18, beatInBar: 3, lane: 5, type: 'slide', slideDir: 'inward' },
-  { bar: 18, beatInBar: 3.5, lane: 3, type: 'tap' },
+  // bar 18
+  { bar: 18, beatInBar: 0, lane: 'upperLeft', type: 'laneChange', endBar: 18, endBeat: 3, toLane: 'lowerLeft' },
+  { bar: 18, beatInBar: 0.5, lane: 'lowerLeft', type: 'tap' },
+  { bar: 18, beatInBar: 0.75, lane: 'upperRight', type: 'tap' },
+  { bar: 18, beatInBar: 1, lane: 'lowerRight', type: 'tap' },
+  { bar: 18, beatInBar: 1.5, lane: 'upperRight', type: 'tap' },
+  { bar: 18, beatInBar: 2, lane: 'left', type: 'flick' },
+  { bar: 18, beatInBar: 2.5, lane: 'lowerLeft', type: 'tap' },
+  { bar: 18, beatInBar: 3, lane: 'right', type: 'flick' },
+  { bar: 18, beatInBar: 3.5, lane: 'lowerRight', type: 'tap' },
 
-  // bar 19 — v2, and the third hold
-  { bar: 19, beatInBar: 0, lane: 2, type: 'hold', endBar: 19, endBeat: 1 },
-  { bar: 19, beatInBar: 0.5, lane: 4, type: 'tap' },
-  { bar: 19, beatInBar: 0.75, lane: 3, type: 'tap' },
-  { bar: 19, beatInBar: 1, lane: 5, type: 'tap' },
-  { bar: 19, beatInBar: 1.5, lane: 3, type: 'tap' },
-  { bar: 19, beatInBar: 2, lane: 0, type: 'flick' },
-  { bar: 19, beatInBar: 2.5, lane: 4, type: 'tap' },
-  { bar: 19, beatInBar: 3, lane: 1, type: 'tap' },
-  { bar: 19, beatInBar: 3.5, lane: 5, type: 'tap' },
+  // bar 19
+  { bar: 19, beatInBar: 0, lane: 'lowerLeft', type: 'hold', endBar: 20, endBeat: 0 },
+  { bar: 19, beatInBar: 0.5, lane: 'left', type: 'tap' },
+  { bar: 19, beatInBar: 0.75, lane: 'lowerRight', type: 'tap' },
+  { bar: 19, beatInBar: 1, lane: 'right', type: 'tap' },
+  { bar: 19, beatInBar: 1.5, lane: 'lowerRight', type: 'tap' },
+  { bar: 19, beatInBar: 2, lane: 'left', type: 'flick' },
+  { bar: 19, beatInBar: 2.5, lane: 'upperRight', type: 'tap' },
+  { bar: 19, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
+  { bar: 19, beatInBar: 3.5, lane: 'right', type: 'tap' },
 
-  // bar 20 — v3
-  { bar: 20, beatInBar: 0, lane: 4, type: 'tap' },
-  { bar: 20, beatInBar: 0.5, lane: 0, type: 'tap' },
-  { bar: 20, beatInBar: 0.75, lane: 5, type: 'tap' },
-  { bar: 20, beatInBar: 1, lane: 1, type: 'tap' },
-  { bar: 20, beatInBar: 1.5, lane: 5, type: 'tap' },
-  { bar: 20, beatInBar: 2, lane: 2, type: 'flick' },
-  { bar: 20, beatInBar: 2.5, lane: 0, type: 'tap' },
-  { bar: 20, beatInBar: 3, lane: 3, type: 'tap' },
-  { bar: 20, beatInBar: 3.5, lane: 1, type: 'tap' },
+  // bar 20
+  { bar: 20, beatInBar: 0, lane: 'left', type: 'tap' },
+  { bar: 20, beatInBar: 0.5, lane: 'upperRight', type: 'tap' },
+  { bar: 20, beatInBar: 0.75, lane: 'right', type: 'tap' },
+  { bar: 20, beatInBar: 1, lane: 'lowerRight', type: 'tap' },
+  { bar: 20, beatInBar: 1.5, lane: 'right', type: 'tap' },
+  { bar: 20, beatInBar: 2, lane: 'lowerLeft', type: 'flick' },
+  { bar: 20, beatInBar: 2.5, lane: 'left', type: 'tap' },
+  { bar: 20, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
+  { bar: 20, beatInBar: 3.5, lane: 'upperRight', type: 'tap' },
 
-  // bar 21 — v1
-  { bar: 21, beatInBar: 0, lane: 0, type: 'tap' },
-  { bar: 21, beatInBar: 0.5, lane: 2, type: 'tap' },
-  { bar: 21, beatInBar: 0.75, lane: 1, type: 'tap' },
-  { bar: 21, beatInBar: 1, lane: 3, type: 'slide', slideDir: 'outward' },
-  { bar: 21, beatInBar: 1.5, lane: 1, type: 'tap' },
-  { bar: 21, beatInBar: 2, lane: 4, type: 'flick' },
-  { bar: 21, beatInBar: 2.5, lane: 2, type: 'tap' },
-  { bar: 21, beatInBar: 3, lane: 5, type: 'tap' },
-  { bar: 21, beatInBar: 3.5, lane: 3, type: 'tap' },
+  // bar 21
+  { bar: 21, beatInBar: 0, lane: 'lowerLeft', type: 'tap' },
+  { bar: 21, beatInBar: 0.5, lane: 'left', type: 'tap' },
+  { bar: 21, beatInBar: 0.75, lane: 'upperRight', type: 'tap' },
+  { bar: 21, beatInBar: 1, lane: 'lowerRight', type: 'flick' },
+  { bar: 21, beatInBar: 1.5, lane: 'upperRight', type: 'tap' },
+  { bar: 21, beatInBar: 2, lane: 'left', type: 'flick' },
+  { bar: 21, beatInBar: 2.5, lane: 'lowerLeft', type: 'tap' },
+  { bar: 21, beatInBar: 3, lane: 'right', type: 'tap' },
+  { bar: 21, beatInBar: 3.5, lane: 'lowerRight', type: 'tap' },
 
-  // bar 22 — v2
-  { bar: 22, beatInBar: 0, lane: 2, type: 'tap' },
-  { bar: 22, beatInBar: 0.5, lane: 4, type: 'tap' },
-  { bar: 22, beatInBar: 0.75, lane: 3, type: 'tap' },
-  { bar: 22, beatInBar: 1, lane: 5, type: 'tap' },
-  { bar: 22, beatInBar: 1.5, lane: 3, type: 'tap' },
-  { bar: 22, beatInBar: 2, lane: 0, type: 'flick' },
-  { bar: 22, beatInBar: 2.5, lane: 4, type: 'tap' },
-  { bar: 22, beatInBar: 3, lane: 1, type: 'slide', slideDir: 'inward' },
-  { bar: 22, beatInBar: 3.5, lane: 5, type: 'tap' },
+  // bar 22
+  { bar: 22, beatInBar: 0, lane: 'lowerLeft', type: 'hold', endBar: 23, endBeat: 0 },
+  { bar: 22, beatInBar: 0.5, lane: 'left', type: 'tap' },
+  { bar: 22, beatInBar: 0.75, lane: 'lowerRight', type: 'tap' },
+  { bar: 22, beatInBar: 1, lane: 'right', type: 'tap' },
+  { bar: 22, beatInBar: 1.5, lane: 'lowerRight', type: 'tap' },
+  { bar: 22, beatInBar: 2, lane: 'left', type: 'flick' },
+  { bar: 22, beatInBar: 2.5, lane: 'upperRight', type: 'tap' },
+  { bar: 22, beatInBar: 3, lane: 'lowerRight', type: 'flick' },
+  { bar: 22, beatInBar: 3.5, lane: 'right', type: 'tap' },
 
-  // bar 23 — v3, and the fourth hold
-  { bar: 23, beatInBar: 0, lane: 4, type: 'hold', endBar: 23, endBeat: 1 },
-  { bar: 23, beatInBar: 0.5, lane: 0, type: 'tap' },
-  { bar: 23, beatInBar: 0.75, lane: 5, type: 'tap' },
-  { bar: 23, beatInBar: 1, lane: 1, type: 'tap' },
-  { bar: 23, beatInBar: 1.5, lane: 5, type: 'tap' },
-  { bar: 23, beatInBar: 2, lane: 2, type: 'flick' },
-  { bar: 23, beatInBar: 2.5, lane: 0, type: 'tap' },
-  { bar: 23, beatInBar: 3, lane: 3, type: 'tap' },
-  { bar: 23, beatInBar: 3.5, lane: 1, type: 'tap' },
+  // bar 23
+  { bar: 23, beatInBar: 0, lane: 'left', type: 'tap' },
+  { bar: 23, beatInBar: 0.5, lane: 'upperRight', type: 'tap' },
+  { bar: 23, beatInBar: 0.75, lane: 'right', type: 'tap' },
+  { bar: 23, beatInBar: 1, lane: 'lowerRight', type: 'tap' },
+  { bar: 23, beatInBar: 1.5, lane: 'right', type: 'tap' },
+  { bar: 23, beatInBar: 2, lane: 'lowerLeft', type: 'flick' },
+  { bar: 23, beatInBar: 2.5, lane: 'left', type: 'tap' },
+  { bar: 23, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
+  { bar: 23, beatInBar: 3.5, lane: 'right', type: 'tap' },
 
-  // bar 24 — v1
-  { bar: 24, beatInBar: 0, lane: 0, type: 'tap' },
-  { bar: 24, beatInBar: 0.5, lane: 2, type: 'tap' },
-  { bar: 24, beatInBar: 0.75, lane: 1, type: 'tap' },
-  { bar: 24, beatInBar: 1, lane: 3, type: 'tap' },
-  { bar: 24, beatInBar: 1.5, lane: 1, type: 'tap' },
-  { bar: 24, beatInBar: 2, lane: 4, type: 'flick' },
-  { bar: 24, beatInBar: 2.5, lane: 2, type: 'tap' },
-  { bar: 24, beatInBar: 3, lane: 5, type: 'tap' },
-  { bar: 24, beatInBar: 3.5, lane: 3, type: 'tap' },
+  // bar 24
+  { bar: 24, beatInBar: 0, lane: 'upperRight', type: 'laneChange', endBar: 24, endBeat: 3, toLane: 'lowerRight' },
+  { bar: 24, beatInBar: 0.5, lane: 'lowerLeft', type: 'tap' },
+  { bar: 24, beatInBar: 0.75, lane: 'lowerRight', type: 'tap' },
+  { bar: 24, beatInBar: 1, lane: 'right', type: 'tap' },
+  { bar: 24, beatInBar: 1.5, lane: 'lowerRight', type: 'tap' },
+  { bar: 24, beatInBar: 2, lane: 'left', type: 'flick' },
+  { bar: 24, beatInBar: 2.5, lane: 'lowerLeft', type: 'tap' },
+  { bar: 24, beatInBar: 3, lane: 'right', type: 'tap' },
+  { bar: 24, beatInBar: 3.5, lane: 'lowerRight', type: 'tap' },
 
-  // bar 25 — v2, the last bar before the break
-  { bar: 25, beatInBar: 0, lane: 2, type: 'tap' },
-  { bar: 25, beatInBar: 0.5, lane: 4, type: 'tap' },
-  { bar: 25, beatInBar: 0.75, lane: 3, type: 'tap' },
-  { bar: 25, beatInBar: 1, lane: 5, type: 'tap' },
-  { bar: 25, beatInBar: 1.5, lane: 3, type: 'tap' },
-  { bar: 25, beatInBar: 2, lane: 0, type: 'flick' },
-  { bar: 25, beatInBar: 2.5, lane: 4, type: 'tap' },
-  { bar: 25, beatInBar: 3, lane: 1, type: 'tap' },
-  { bar: 25, beatInBar: 3.5, lane: 5, type: 'tap' },
+  // bar 25
+  { bar: 25, beatInBar: 0, lane: 'lowerLeft', type: 'tap' },
+  { bar: 25, beatInBar: 0.5, lane: 'left', type: 'tap' },
+  { bar: 25, beatInBar: 0.75, lane: 'lowerRight', type: 'tap' },
+  { bar: 25, beatInBar: 1, lane: 'right', type: 'tap' },
+  { bar: 25, beatInBar: 1.5, lane: 'lowerRight', type: 'tap' },
+  { bar: 25, beatInBar: 2, lane: 'lowerLeft', type: 'flick' },
+  { bar: 25, beatInBar: 2.5, lane: 'left', type: 'tap' },
+  { bar: 25, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
+  { bar: 25, beatInBar: 3.5, lane: 'right', type: 'tap' },
 
-  // bars 26, 28, 30 — the three break markers, one every other bar on the downbeat
-  { bar: 26, beatInBar: 0, lane: 0, type: 'break' },
-  { bar: 28, beatInBar: 0, lane: 0, type: 'break' },
-  { bar: 30, beatInBar: 0, lane: 0, type: 'break' },
+  // bar 26, a break marker
+  { bar: 26, beatInBar: 0, lane: 'upperLeft', type: 'break' },
 
-  // bar 32 — the outro, four slots, walking the six lanes
-  { bar: 32, beatInBar: 0, lane: 0, type: 'tap' },
-  { bar: 32, beatInBar: 1, lane: 1, type: 'tap' },
-  { bar: 32, beatInBar: 2, lane: 2, type: 'tap' },
-  { bar: 32, beatInBar: 3, lane: 3, type: 'tap' },
+  // bar 28, a break marker
+  { bar: 28, beatInBar: 0, lane: 'upperLeft', type: 'break' },
+
+  // bar 30, a break marker
+  { bar: 30, beatInBar: 0, lane: 'upperLeft', type: 'break' },
+
+  // bar 32
+  { bar: 32, beatInBar: 0, lane: 'lowerLeft', type: 'tap' },
+  { bar: 32, beatInBar: 1, lane: 'lowerRight', type: 'tap' },
+  { bar: 32, beatInBar: 2, lane: 'lowerLeft', type: 'tap' },
+  { bar: 32, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
 
   // bar 33
-  { bar: 33, beatInBar: 0, lane: 4, type: 'tap' },
-  { bar: 33, beatInBar: 1, lane: 5, type: 'tap' },
-  { bar: 33, beatInBar: 2, lane: 0, type: 'tap' },
-  { bar: 33, beatInBar: 3, lane: 1, type: 'tap' },
+  { bar: 33, beatInBar: 0, lane: 'left', type: 'tap' },
+  { bar: 33, beatInBar: 1, lane: 'right', type: 'tap' },
+  { bar: 33, beatInBar: 2, lane: 'lowerLeft', type: 'tap' },
+  { bar: 33, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
 
   // bar 34
-  { bar: 34, beatInBar: 0, lane: 2, type: 'tap' },
-  { bar: 34, beatInBar: 1, lane: 3, type: 'tap' },
-  { bar: 34, beatInBar: 2, lane: 4, type: 'tap' },
-  { bar: 34, beatInBar: 3, lane: 5, type: 'tap' },
+  { bar: 34, beatInBar: 0, lane: 'lowerLeft', type: 'tap' },
+  { bar: 34, beatInBar: 1, lane: 'lowerRight', type: 'tap' },
+  { bar: 34, beatInBar: 2, lane: 'left', type: 'tap' },
+  { bar: 34, beatInBar: 3, lane: 'right', type: 'tap' },
 
   // bar 35
-  { bar: 35, beatInBar: 0, lane: 0, type: 'tap' },
-  { bar: 35, beatInBar: 1, lane: 1, type: 'tap' },
-  { bar: 35, beatInBar: 2, lane: 2, type: 'tap' },
-  { bar: 35, beatInBar: 3, lane: 3, type: 'tap' },
+  { bar: 35, beatInBar: 0, lane: 'lowerLeft', type: 'tap' },
+  { bar: 35, beatInBar: 1, lane: 'lowerRight', type: 'tap' },
+  { bar: 35, beatInBar: 2, lane: 'lowerLeft', type: 'tap' },
+  { bar: 35, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
 ];
 
 /** The one export the expander reads. */
-export const schedule = { header, rows, notes };
+export const schedule = { header, lanes, notes };
