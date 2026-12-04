@@ -66,7 +66,7 @@ import {
 import { chartTimingOf, resolveSong } from '@/game/song';
 import { laneSetOf, laneStatesAt, refoldChange } from '@/game/lanes';
 import type { PointerSample } from '@/game/judgement';
-import { HOLD_TAIL_TOLERANCE_MS, MISS_GRACE_MS, NOTE_SPEED_DEFAULT, judgementWindowsFor, travelMsFor } from '@/game/tuning';
+import { HOLD_TAIL_GRACE_MS, HOLD_TAIL_TOLERANCE_MS, MISS_GRACE_MS, NOTE_SPEED_DEFAULT, judgementWindowsFor, travelMsFor } from '@/game/tuning';
 import type { NoteInstance } from '@/game/types';
 import type { NoteType } from '@/assets/types';
 import { designPointToStage, sampleFromTouch } from '@/input/mapping';
@@ -303,8 +303,9 @@ describe('narrowing the scans changes no outcome', () => {
     state = playTo(state, 1400);
     assert.equal(state.judgements[0], undefined, 'the hold is still open at 1400');
 
-    // 2200 is the tail. Notes 1 and 2 are expired by now; the hold must resolve as well.
-    state = playTo(state, 2300);
+    // 2200 is the tail; the clock gives it `HOLD_TAIL_GRACE_MS` more for a late `up`. Notes 1 and 2
+    // are expired by now; the hold must resolve as well.
+    state = playTo(state, 2300 + HOLD_TAIL_GRACE_MS);
     assert.equal(state.judgements[0], 'perfect', 'contact kept to the tail keeps the head’s tier');
     assert.equal(state.judgements[1], 'miss');
     assert.equal(state.judgements[2], 'miss');
@@ -594,7 +595,7 @@ describe('a hold yields exactly one judgement', () => {
 
   test('contact kept to the tail keeps the head tier, and yields one judgement', () => {
     let state = press();
-    state = playTo(state, (hold.endTimeMs ?? 0) + 10);
+    state = playTo(state, (hold.endTimeMs ?? 0) + HOLD_TAIL_GRACE_MS + 10);
 
     assert.deepEqual(state.counts, { perfect: 1, great: 0, good: 0, bad: 0, miss: 0 });
     assert.equal(judgedCount(state), 1, 'exactly one judgement for the hold');
@@ -617,6 +618,58 @@ describe('a hold yields exactly one judgement', () => {
     const end = hold.endTimeMs ?? 0;
     state = input(state, up(hold.target, end - HOLD_TAIL_TOLERANCE_MS + 1, 1));
     assert.equal(state.counts.perfect, 1);
+  });
+
+  describe('a release delivered after the frame tick still decides the tail', () => {
+    /*
+     * The race `HOLD_TAIL_GRACE_MS` exists for, and the reported "Perfect for a hold I dropped".
+     *
+     * An `up` carries the instant it happened but is delivered by a handler that can run tens of ms
+     * behind the frame that calls `advanceTo`. The tail's auto-resolve reads "no release was seen",
+     * so without a grace the frame wins — and a hold released a quarter of the way in scores the
+     * head's tier, as Perfect. These tests hold the release's *timestamp* fixed and only move the
+     * clock past it, which is exactly the ordering a stalled JS thread produces.
+     */
+    const end = hold.endTimeMs ?? 0;
+
+    test('an early release whose `up` arrives after the tail instant is not a Perfect', () => {
+      let state = press();
+      // The clock reaches the tail first, as a stalled frame would let it.
+      state = advanceTo(state, end + 10);
+
+      // Then the `up`, timestamped 750 ms before the tail — a real drop, not a late one.
+      state = input(state, up(hold.target, end - 750, 1));
+
+      assert.equal(state.counts.perfect, 0, 'the clock must not have scored the dropped hold Perfect');
+      assert.equal(state.counts.great, 1, 'the release decides: one tier down');
+      assert.equal(judgedCount(state), 1, 'still exactly one judgement for the hold');
+    });
+
+    test('the same ordering with a drop-out is a Miss, not a Perfect', () => {
+      let state = press();
+      state = advanceTo(state, end + 10);
+      state = input(state, up(hold.target, 1040, 1));
+      assert.equal(state.counts.miss, 1);
+      assert.equal(state.counts.perfect, 0);
+    });
+
+    test('the tail resolves one instant past `endTimeMs + HOLD_TAIL_GRACE_MS`, exclusive', () => {
+      // Never earlier than the grace: that instant is still the input's to claim.
+      const atDue = playTo(press(), end + HOLD_TAIL_GRACE_MS);
+      assert.equal(judgedCount(atDue), 0, 'the due instant belongs to a late `up`');
+
+      const pastDue = playTo(press(), end + HOLD_TAIL_GRACE_MS + 1);
+      assert.equal(pastDue.counts.perfect, 1, 'a finger genuinely still down resolves Perfect');
+      assert.equal(judgedCount(pastDue), 1);
+    });
+
+    test('a finger held past the tail is unaffected by the grace', () => {
+      // The grace delays *when* the clock settles a held tail; it must not change the verdict, and
+      // it must not leave the hold open.
+      const state = playTo(press(), end + HOLD_TAIL_GRACE_MS + 500);
+      assert.equal(state.counts.perfect, 1);
+      assert.deepEqual(state.openHolds, {});
+    });
   });
 
   test('a drop-out — releasing almost immediately — is a Miss', () => {
@@ -680,7 +733,7 @@ describe('two pointers: a hold is not stolen by a tap', () => {
     assert.equal(state.holdPointers[1], hold.index, 'pointer 1 still owns the hold');
 
     // Pointer 1 keeping contact through pointer 2's tap; the tail resolves it.
-    state = advanceTo(state, (hold.endTimeMs ?? 0) + 10);
+    state = advanceTo(state, (hold.endTimeMs ?? 0) + HOLD_TAIL_GRACE_MS + 10);
     assert.equal(state.counts.perfect, 2);
     assert.equal(judgedCount(state), 2);
     assert.equal(countedTotal(state), 2);
@@ -844,7 +897,7 @@ describe('lastJudgement names the newest resolved note, not the highest index', 
     assert.equal(state.lastJudgedIndex, 1, 'the tap is the newest so far');
 
     // The hold's tail resolves at 2200 — after the tap — and becomes the newest.
-    state = advanceTo(state, (hold.endTimeMs ?? 0) + 10);
+    state = advanceTo(state, (hold.endTimeMs ?? 0) + HOLD_TAIL_GRACE_MS + 10);
     assert.equal(state.lastJudgement, 'perfect');
     assert.equal(state.lastJudgedIndex, 0, 'the hold’s low index is the newest judgement');
   });
@@ -1382,7 +1435,7 @@ describe('a hold open at the pause instant is settled by the early-release rule'
 
     state = resume(paused);
     state = input(state, down(hold.target, hold.timeMs, 1));
-    state = playTo(state, (hold.endTimeMs ?? 0) + 10);
+    state = playTo(state, (hold.endTimeMs ?? 0) + HOLD_TAIL_GRACE_MS + 10);
     assert.equal(countedTotal(state), 1);
   });
 });
@@ -1575,7 +1628,7 @@ describe('the diagnostics observations', () => {
     state = input(state, down(hold.target, hold.timeMs + 10, 1));
     assert.equal(state.lastJudgedTiming, undefined, 'an open hold has no verdict yet');
 
-    state = advanceTo(state, (hold.endTimeMs ?? 0) + 10);
+    state = advanceTo(state, (hold.endTimeMs ?? 0) + HOLD_TAIL_GRACE_MS + 10);
     assert.equal(state.lastJudgement, 'perfect');
     assert.equal(
       state.lastJudgedTiming?.deltaMs,
@@ -2556,7 +2609,9 @@ describe('the arc gesture in the reducer', () => {
       );
       assert.equal(targetOf(closed, 'left'), 'solid', 'and its target outlives the rail, on the hold’s clock');
 
-      const landed = playTo(closed, 14_000);
+      // The clock resolves a tail one instant *past* `endTimeMs + HOLD_TAIL_GRACE_MS` — the due
+      // instant is the last one a late `up` could still claim (see `HOLD_TAIL_GRACE_MS`).
+      const landed = playTo(closed, 14_000 + HOLD_TAIL_GRACE_MS + 1);
       assert.equal(landed.judgements[hold.index], 'perfect', 'the tail is the landing');
       assert.equal(targetOf(landed, 'left'), 'hidden', 'the last note landed, so the target disappears');
     });
@@ -2738,7 +2793,9 @@ describe('the arc gesture in the reducer', () => {
 
       // The last note lands, and with it the target: the picture returns to a lane with neither rail
       // nor target, which is the same signature a lane that never had one has.
-      const landed = playTo(closed, 14_000);
+      // The clock resolves a tail one instant *past* `endTimeMs + HOLD_TAIL_GRACE_MS` — the due
+      // instant is the last one a late `up` could still claim (see `HOLD_TAIL_GRACE_MS`).
+      const landed = playTo(closed, 14_000 + HOLD_TAIL_GRACE_MS + 1);
       assert.equal(landed.judgements[hold.index], 'perfect', 'the tail is the landing');
       assert.equal(lanePictureOf(landed).targets.left, 'hidden', 'the last note landed, so the target disappears');
       assert.notEqual(laneSignatureOf(landed), laneSignatureOf(closed), 'and the route would redraw');

@@ -105,6 +105,7 @@ import {
 import {
   GESTURE_TRAIL_MS,
   HOLD_MIN_SUSTAIN_MS,
+  HOLD_TAIL_GRACE_MS,
   HOLD_TAIL_TOLERANCE_MS,
   MISS_GRACE_MS,
   NOTE_SPEED_DEFAULT,
@@ -1480,7 +1481,14 @@ export function advanceTo(
     for (const note of next.notes) {
       if (next.openHolds[note.index] === undefined) continue;
       if (note.endTimeMs === undefined) continue;
-      if (time >= note.endTimeMs) due.push({ at: note.endTimeMs, kind: 'tail', note });
+      /*
+       * Due at `endTimeMs + HOLD_TAIL_GRACE_MS`, **exclusive**, so a release the JS thread delivers
+       * a frame late still decides the tail on its own timestamp. See `HOLD_TAIL_GRACE_MS`: without
+       * the grace the clock wins the race and scores a dropped hold as Perfect. The comparison is
+       * `>` for `isExpired`'s reason — the due instant is the last one the input could still claim.
+       */
+      const dueAt = note.endTimeMs + HOLD_TAIL_GRACE_MS;
+      if (time > dueAt) due.push({ at: dueAt, kind: 'tail', note });
     }
   }
 
