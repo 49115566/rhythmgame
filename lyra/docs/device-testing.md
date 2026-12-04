@@ -1402,8 +1402,8 @@ press does nothing is the selector's own hit box — §13.17's first row is the 
 
 `app/game.tsx`, reached at the route `/game` with a song and a difficulty in the query
 (`/game?song=…&difficulty=…`). The first of the two named runs. §3.6's five note types all
-appear on Expert and only on Expert-and-above, which is why this run carries the "all five" condition and
-§13.8 does not.
+appear on Expert — every Normal, Hard and Expert chart carries all five — which is why this run carries
+the "all five" condition and §13.8 does not.
 
 1. **Low Power Mode off** — check it again here. This is the run the haptics step belongs to, and a battery
    setting is the most likely cause of a false haptics finding.
@@ -1411,9 +1411,9 @@ appear on Expert and only on Expert-and-above, which is why this run carries the
    audio clock rather than a timer, so the labels cannot drift from the music.
 3. **Read the HUD before the first note.** Score `0`, combo `0`, health full (100), no judgement word. Note
    the position of the four HUD boxes — nothing in this milestone moved them.
-4. **The five note types.** Play through and name each as it arrives: `tap`, `flick`, `slide`, `hold` and
-   `break`. A type you cannot identify is worth a note in §13.18 even if the run clears; the Easy run in
-   §13.8 has three of the five and cannot carry this condition.
+4. **The five note types.** Play through and name each as it arrives: `tap`, `flick`, `laneChange`, `hold`
+   and `break`. A type you cannot identify is worth a note in §13.18 even if the run clears; the Easy run
+   in §13.8 has four of the five and cannot carry this condition.
 5. **The judgement pop.** On each judged note the word should pop — most visibly on two Perfects in a row,
    because the pop is keyed on the judgement's index rather than on the word, so a repeated word must still
    re-pop. A pop that fires only when the word changes is the bug this observation exists for.
@@ -1421,15 +1421,16 @@ appear on Expert and only on Expert-and-above, which is why this run carries the
    to zero on a miss.
 7. **The health shake.** The bar shakes on damage and **not** on a heal. Deliberately take one `bad` and
    watch; then let a Perfect heal and watch that it does not shake.
-8. **The hit particles.** A tap sparks at the hit target, a flick ticks, a slide streaks, a hold glows. Two
-   consecutive taps must not look like one sprite repeated — the per-note jitter is what makes them differ.
+8. **The hit particles.** A tap sparks at the hit target, a flick ticks, a `laneChange` sprays where its
+   release lands, a hold glows. Two consecutive taps must not look like one sprite repeated — the per-note
+   jitter is what makes them differ.
 9. **The note voices are one per type, and the pitch is the hint.** With Tap Sounds on in Settings and
    SFX Volume up, confirm that each of the five types makes a **different** sound, and that the same type
-   makes the **same** sound every time it appears: the tap is mid, the flick high and bright, the slide
-   low-mid and soft, the hold the highest and longest-ringing, the break the lowest and heaviest. The
-   failure to watch for is the one the old build had — a pitch that changes between two notes of the same
-   type, because the voice used to rotate over the note index. If two notes of one type sound different,
-   or two types sound the same, that is a finding for §13.18 and not a tuning preference.
+   makes the **same** sound every time it appears: the tap is mid, the flick high and bright, the
+   `laneChange` low-mid and soft, the hold the highest and longest-ringing, the break the lowest and
+   heaviest. The failure to watch for is the one the old build had — a pitch that changes between two
+   notes of the same type, because the voice used to rotate over the note index. If two notes of one type
+   sound different, or two types sound the same, that is a finding for §13.18 and not a tuning preference.
 10. **The break supernova.** On a judged break, the centre star expands to fill the outer rim and **stops at
     it**. Play a break you deliberately miss: it must charge faintly and **never expand**, because the
     expansion is feedback for a hit.
@@ -1469,15 +1470,17 @@ clearable by someone who has not played it before**.
 1. Pick a song you have not played this session, on **easy**. `pixel-heart` on easy is the shortest.
 2. Play it through without a warm-up, at normal Note Speed. Do not restart to improve a section; the point
    is the first attempt.
-3. **Expect three note types, not five.** Every `.easy.json` chart carries only `tap`, `hold` and `break` —
-   there is no `flick` and no `slide` in any of the four easy charts. A missing flick on Easy is **not** a
-   finding; it is the chart, and a script that demanded five types here would be a bug report against a
-   chart behaving correctly.
+3. **Expect four note types, not five.** Every `.easy.json` chart carries `tap`, `hold`, `break` and one
+   `laneChange` — 68–85 tap, 4 hold, 1 `laneChange` and 3 break notes — so there is **no `flick`** in any of
+   the four easy charts, and the one `laneChange` in each means the arc is present but rare. A missing flick
+   on Easy is **not** a finding; it is the chart, and a script that demanded five types here would be a bug
+   report against a chart behaving correctly. The single `laneChange` is the opposite: it is worth waiting
+   for, because a tier that supplied an arc is a tier whose arc has to work.
 4. Let the health bar deplete on purpose once, on a second attempt, to see `/results`' `FAILED` stamp and
    the failure line in the speech bubble. Then re-enter and clear it.
 
 **Pass condition.** The run reaches Results with a clear on the first attempt by a tester who has not played
-that chart; the three note types that exist on Easy all appear; the failed stamp reads `FAILED` as a word
+that chart; the four note types that exist on Easy all appear; the failed stamp reads `FAILED` as a word
 and a cleared run's stamp is a badge.
 
 **If it fails.** A first attempt that cannot clear is a chart-difficulty finding for

@@ -833,7 +833,19 @@ describe('the playfield is described in one sentence, in one place', () => {
     const said = /export const PLAYFIELD_HINT =\s*\n?\s*'([^']+)'/.exec(surface.code)?.[1];
     assert.ok(said !== undefined, 'GameSurface.tsx no longer exports the playfield sentence');
     assert.ok(/corner/i.test(said), 'the sentence does not name the corner targets');
-    assert.ok(/tap|hold|flick|slide/i.test(said), 'the sentence does not name the gestures');
+    /*
+     * One check per gesture, not one alternation over all four. The old assertion was
+     * `/tap|hold|flick|slide/i`, which a sentence naming **`tap` alone** would satisfy — so
+     * rewriting the hint to drop a gesture would have passed it, which is exactly how this class of
+     * staleness survives a review. The four names are the four the surface recognises, and
+     * `lane change` is the prose spelling because the sentence is spoken.
+     */
+    for (const gesture of [/\btap\b/i, /\bhold\b/i, /\bflick\b/i, /\blane\s?change\b/i]) {
+      assert.ok(gesture.test(said), `the sentence does not name the ${gesture.source} gesture`);
+    }
+    // And it must not name the retired type: a hint that grew a `slide` back would otherwise pass,
+    // because the four checks above would still all find their own words.
+    assert.doesNotMatch(said, /\bslides?\b/i, 'the sentence names the retired slide');
     assert.ok(/break/i.test(said), 'the sentence does not name the break target');
     assert.ok(/centre|center/i.test(said), 'the sentence does not say where the break target is');
 

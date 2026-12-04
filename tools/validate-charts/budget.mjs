@@ -66,11 +66,11 @@
 //     ceiling narrows what a whole-chart arc pattern could claim; its floor is the authoring
 //     throttle the density bands' own floors are (§6's reading), not a supply limit.
 //   * `demandingShareMax` — a *ceiling* over flicks **and** lane changes together, which is exactly
-//     the union `summary.slideFlickShare` has measured since v2. It is what stops the retired
-//     slides being quietly replaced by taps, or by nothing: the arcs' slots come out of this budget.
+//     the union `summary.demandingShare` measures. It is what stops the retired slides being quietly
+//     replaced by taps, or by nothing: the arcs' slots come out of this budget.
 //
 // Measured basis, from the sixteen committed charts (denominator = total notes, the denominator
-// `slideFlickShare` already uses):
+// `demandingShare` already uses):
 //
 //   * **the demanding ceiling** — the demanded share (flicks + slides, which is the union the v3
 //     field measures) is 0 % at Easy, ≈ 3 % at Normal, ≈ 4 % at Hard and 7–14 % at Expert, so
@@ -556,12 +556,11 @@ function pct(value) {
 // Every field `checkBudgets` reads. A caller that omits one gets a finding rather than a `NaN`
 // comparison that silently passes — the failure mode this whole module exists to avoid.
 //
-// `slideFlickShare` and `laneChangeShare` are two measures of overlapping gestures, not duplicates:
+// `demandingShare` and `laneChangeShare` are two measures of overlapping gestures, not duplicates:
 // the first is the **union** (flicks + lane changes) and is the tier's `demandingShareMax`; the
-// second is lane changes alone and is the tier's `laneChangeShare` band. The union keeps its v2 name
-// because that is the name the report and the effect-budget test read — the plan's open question 4
-// leaves the rename to phase 6's sweep, and a second name for the same number is how a chart passes
-// one rule and fails its twin.
+// second is lane changes alone and is the tier's `laneChangeShare` band. The union carried its v2
+// name until phase 6's sweep, which renamed it to say what it measures; a second name for the same
+// number is how a chart passes one rule and fails its twin.
 const BUDGET_FIELDS = Object.freeze([
   'noteCount',
   'notesPerSecond',
@@ -570,7 +569,7 @@ const BUDGET_FIELDS = Object.freeze([
   'maxConcurrent',
   'holdShare',
   'tapShare',
-  'slideFlickShare',
+  'demandingShare',
   'laneChangeShare',
   'breakCount',
 ]);
@@ -594,13 +593,13 @@ const BUDGET_FIELDS = Object.freeze([
  *     maxConcurrent,       // peak overlapping [timeMs, endMs] intervals
  *     holdShare, tapShare,
  *     laneChangeShare,     // laneChange notes / total notes — the band's measure
- *     slideFlickShare,     // (laneChange + flick) / total notes — the demanding measure
+ *     demandingShare,      // (laneChange + flick) / total notes — the demanding measure
  *     breakCount,          // break notes in the chart
  *   }
  *
- * `slideFlickShare` is the demanding measure despite its v2 name: it already sums lane changes and
- * flicks, which is exactly what `demandingShareMax` is a ceiling on. Its name is phase 6's to change
- * (the plan's open question 4) and does not change what it measures.
+ * `demandingShare` sums lane changes and flicks, which is exactly what `demandingShareMax` is a
+ * ceiling on. It carried a v2 name until phase 6's sweep; the rename changed nothing about what it
+ * measures.
  *
  * @param {object} summary
  * @returns {string[]} one-line findings, empty when the chart is inside its band
@@ -681,9 +680,9 @@ export function checkBudgets(summary) {
         `${pct(budget.laneChangeShare.high)} — too much of the chart is arcs`,
     );
   }
-  if (summary.slideFlickShare > budget.demandingShareMax) {
+  if (summary.demandingShare > budget.demandingShareMax) {
     findings.push(
-      `${difficulty}: the demanding-gesture share (lane changes + flicks) is ${pct(summary.slideFlickShare)}, ` +
+      `${difficulty}: the demanding-gesture share (lane changes + flicks) is ${pct(summary.demandingShare)}, ` +
         `above the tier's ceiling ${pct(budget.demandingShareMax)} — too much of the chart is a demanding gesture`,
     );
   }

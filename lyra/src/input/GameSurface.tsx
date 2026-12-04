@@ -91,7 +91,7 @@ export const TOUCH_TIMESTAMP_OFFSET_MS = 0;
  * teach them would be a paragraph nobody reads.
  */
 export const PLAYFIELD_HINT =
-  'Notes reach four corner rings: tap, hold, flick or slide as each one arrives. A break note goes to the ring at the playfield’s centre.';
+  'Notes reach four corner rings: tap, hold, flick or lane change as each one arrives. A break note goes to the ring at the playfield’s centre.';
 
 export type GameSurfaceProps = {
   /** Design px → stage px, from `StageMetrics.scale`. */

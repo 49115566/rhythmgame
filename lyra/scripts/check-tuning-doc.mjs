@@ -201,15 +201,16 @@ function parseSections(markdown) {
 /**
  * Every gesture the game judges or recognises, one row each in §4.
  *
- * `rowswipe` is the sixth and it is **not a note type** — it is the up/down slide that changes how
- * many lanes are live (`rows.ts`). It belongs in this table anyway, and for the same reason the
- * other five do: it is a gesture with a success and a failure, the failure has a consequence
- * (the chart is compressed, not failed), and a session that never tried it should say so rather
- * than leave a reader to assume it works. Its row's note count is deliberately `—`: a row swipe is
- * not a note, so a count in that column would compare it against the chart's note composition and
- * mean nothing.
+ * These are the five note types of schema v3, in the order `diagnostics.ts#NOTE_TYPES` prints them
+ * — `tap`, `flick`, `laneChange`, `hold`, `break` — so the table's rows can be read straight down
+ * against a session's report. `break` is the one whose target is not a corner: it is drawn at the
+ * playfield centre.
+ *
+ * The retired sixth entry, `rowswipe`, is gone with the row-count model it belonged to: in v3 an
+ * up/down swipe changes the lane set through the same `laneChange` arc the note type names, so it
+ * has no separate success or failure a session could report.
  */
-const GESTURES = ['tap', 'hold', 'flick', 'slide', 'break', 'rowswipe'];
+const GESTURES = ['tap', 'hold', 'flick', 'laneChange', 'break'];
 
 /**
  * Read one table's data rows as `first cell → remaining cells`.
@@ -367,7 +368,9 @@ export function checkTuningDoc(markdown) {
   /* 5. One row per gesture, with a verdict and its evidence. -------------- */
   const gestures = rowsByFirstCell(firstTable(sections.get('4')));
   for (const gesture of GESTURES) {
-    const row = gestures.get(gesture);
+    // `rowsByFirstCell` lowercases its keys, so a camel-cased name (`laneChange`) has to be looked
+    // up in its lowered form or the gate reports a missing row for a row the document has.
+    const row = gestures.get(gesture.toLowerCase());
     if (row === undefined) {
       failures.push(`4: no row for gesture "${gesture}"`);
       continue;
@@ -589,7 +592,7 @@ function fixture(mode) {
 | \`tap\` | 50 | ${gesture('PASS', 'judged 48 · mean Δ +6.10 ms', 'clean')} |
 | \`hold\` | 10 | ${gesture('PASS', 'judged 10 · mean Δ +5.90 ms', 'clean')} |
 | \`flick\` | 20 | ${gesture('FAIL', 'judged 12 · mean Δ +18.20 ms', 'late')} |
-| \`slide\` | 30 | ${gesture('PASS', 'judged 28 · mean Δ +6.40 ms', 'clean')} |
+| \`laneChange\` | 4 | ${gesture('PASS', 'judged 28 · mean Δ +6.40 ms', 'clean')} |
 | \`break\` | 6 | ${gesture('PASS', 'judged 6 · mean Δ +6.00 ms', 'clean')} |
 
 ## 5. Calibration result

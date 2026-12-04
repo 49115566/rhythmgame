@@ -341,13 +341,18 @@ describe('the walk covers the shipped songs and every difficulty', () => {
 
   test('§13 records which note types each run can actually contain', () => {
     /*
-     * The finding this milestone had to handle: every `.easy.json` chart carries only `tap`, `hold`
-     * and `break`, while only the Expert (and Hard, and Normal) charts carry all five. So "all five
-     * note types" is a pass condition the **Expert** run can meet and the **Easy** run cannot —
-     * written the other way it would become a bug report against a chart that is behaving correctly.
-     * The section therefore has to name `flick` and `slide`, the types Easy lacks.
+     * The finding this milestone had to handle: every `.easy.json` chart carries `tap`, `hold`, `break`
+     * and one `laneChange` — four of the five — while every Normal, Hard and Expert chart carries all
+     * five. So "all five note types" is a pass condition the **Expert** run can meet and the **Easy**
+     * run cannot — written the other way it would become a bug report against a chart that is behaving
+     * correctly. The section therefore has to name `flick`, the one type Easy lacks, and `laneChange`,
+     * the type that separates the old three-type prose from the current four.
+     *
+     * `laneChange` is spelled as the identifier here because that is what §13.7/§13.8 now say; a
+     * document that wrote "lane change" with a space would fail this assertion rather than pass it,
+     * which is the point — the two names in this list are the two the section's counts turn on.
      */
-    for (const noteType of ['flick', 'slide']) {
+    for (const noteType of ['flick', 'laneChange']) {
       assert.ok(
         new RegExp(`\\b${noteType}\\b`, 'i').test(SECTION),
         `§13 never names a ${noteType}, so the all-five-note-types condition has no subject`,
