@@ -85,6 +85,15 @@ export const DIFFICULTY_ORDER = Object.freeze(['easy', 'normal', 'hard', 'expert
 // here for the same reason: one vocabulary, asserted at module load, rather than a fourth
 // hex table inside `atlas.mjs`.
 //
+// **The third column is no longer the legend's `slide`.** Schema v3 renamed the note type to
+// `laneChange` and phase 4 milestone 1 replaced its drawing with the lane-change marker: an
+// arrow that points along the arc, §6's quadratic Bézier, rather than a chevron chain that
+// points the way a slide did. So the `slide` line above is the *history* of this column's
+// colours, not a quotation of the art: the marker's own words are `trail` (the swept part
+// behind the head) and `head` (the leading edge), and only Default's two values still happen to
+// be the legend's gold. The other three skins keep the hues this column already had, because
+// the atlas's distinctness gate measures them; what changes is what the art *is*.
+//
 // §3.5 requires a second skin — "Primary", three-colour, "visually distinct in play, so the
 // Shop has a visible payoff". Its palette is this project's choice (the wireframes name the
 // skin and its SOLD price, not its colours), taken as the plainest possible reading of
@@ -102,7 +111,11 @@ export const NOTE_SKINS = Object.freeze({
     unlocked: true,
     tap: Object.freeze({ ring: '#ff3b52', inner: '#fff6f9', core: '#ff3b52' }),
     flick: Object.freeze({ ring: '#2fe0d2', inner: '#fff6f9', arrow: '#fff6f9' }),
-    laneChange: Object.freeze({ chevron: '#ffc23d', terminal: '#ffc23d' }),
+    // The marker's two names, and the order matters: `trail` first is what the distinctness
+    // assertion at the bottom of this file compares (`Object.keys(...)[0]`), so the four skins'
+    // trails must stay four different colours. Both Default values are the legend's gold, so
+    // this column's mean hue is exactly the gold one it always was.
+    laneChange: Object.freeze({ trail: '#ffc23d', head: '#ffc23d' }),
     hold: Object.freeze({ body: '#a66bff', cap: '#fff6f9', shade: '#7a45c8' }),
     break: Object.freeze({
       outline: '#f2f0f7',
@@ -118,12 +131,19 @@ export const NOTE_SKINS = Object.freeze({
     // the flag is recorded here so the art and the economy agree about which skin is free.
     unlocked: false,
     // The three colours are distributed so that no note type keeps the dominant hue it has in
-    // the Default skin — a tap goes red→yellow, a flick teal→red, a slide gold→blue, a hold
-    // purple→red. That is the hue half of §3.5's distinctness; the shape half is measured in
-    // `atlas.mjs`.
+    // the Default skin — a tap goes red→yellow, a flick teal→red, the lane-change marker gold→blue,
+    // a hold purple→red. That is the hue half of §3.5's distinctness; the shape half is measured
+    // in `atlas.mjs`.
+    //
+    // The marker is **blue-dominant**: its two colours are far apart on the wheel (blue 0.619,
+    // red 0.982), so their ink *ratio* decides the column's mean hue, and the hue gate compares
+    // that mean against Pastel's 0.917. A red-majority marker would land within the 0.06 floor of
+    // Pastel's; a blue one carrying 58 % of the chromatic ink measures 0.747, which is the value
+    // this column had before the redraw. `primaryLaneChange` in `atlas.mjs` is drawn to that
+    // ratio and the build prints the measured mean on every run.
     tap: Object.freeze({ ring: '#ffd23f', inner: '#2f6bff', core: '#ffd23f' }),
     flick: Object.freeze({ ring: '#e8253a', inner: '#ffd23f', arrow: '#ffd23f' }),
-    laneChange: Object.freeze({ chevron: '#2f6bff', terminal: '#e8253a' }),
+    laneChange: Object.freeze({ trail: '#2f6bff', head: '#e8253a' }),
     hold: Object.freeze({ body: '#e8253a', cap: '#ffd23f', shade: '#b0182c' }),
     break: Object.freeze({
       outline: '#f4f6ff',
@@ -160,7 +180,10 @@ export const NOTE_SKINS = Object.freeze({
     // chroma, which is what reads as "pastel" against a near-black playfield.
     tap: Object.freeze({ ring: '#7fe3d4', inner: '#e8fbf6', core: '#4fc9b8' }),
     flick: Object.freeze({ ring: '#a3e07a', inner: '#eefbe2', arrow: '#eefbe2' }),
-    laneChange: Object.freeze({ chevron: '#f79ac8', terminal: '#e56ba8' }),
+    // The two pinks are 0.001 apart on the wheel, so this column's mean hue is the soft pink it
+    // always was whatever the marker's trail/head split — which is why `pastelLaneChange` can
+    // spend its ink on shape instead of on keeping a hue ratio.
+    laneChange: Object.freeze({ trail: '#f79ac8', head: '#e56ba8' }),
     hold: Object.freeze({ body: '#7fd6e0', cap: '#f2fdff', shade: '#4fb6c4' }),
     break: Object.freeze({
       outline: '#fdf4fa',
@@ -178,7 +201,9 @@ export const NOTE_SKINS = Object.freeze({
     // palm green, so the skin reads at speed on a small screen where a low-chroma skin would not.
     tap: Object.freeze({ ring: '#b45cff', inner: '#e9d4ff', core: '#8b2be0' }),
     flick: Object.freeze({ ring: '#ffc23d', inner: '#e08a1e', arrow: '#e08a1e' }),
-    laneChange: Object.freeze({ chevron: '#2fe0d2', terminal: '#0fb8a8' }),
+    // Teal against a slightly darker teal (0.001 apart), so this column's hue is the saturated
+    // cyan it always was; the marker's shape carries the distinction from the other three skins.
+    laneChange: Object.freeze({ trail: '#2fe0d2', head: '#0fb8a8' }),
     hold: Object.freeze({ body: '#3ddc84', cap: '#f0fff4', shade: '#1f9e58' }),
     break: Object.freeze({
       outline: '#f2fff0',

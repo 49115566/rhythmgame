@@ -11,7 +11,7 @@
         {
           "path": "img/atlas/note-skins.json",
           "bytes": 5412,
-          "sha256": "71cc6b999c8fee879b9072aa287c87bf2f6d810e00c5bea2614ad5f8d8cb5f32",
+          "sha256": "378b2180ef09425f99a6626afac6a4269248aad363ddb81ea2e1d63a5444f0a9",
           "kind": "atlas-map",
           "meta": {
             "schemaVersion": 1,
@@ -27,8 +27,8 @@
         },
         {
           "path": "img/atlas/note-skins.png",
-          "bytes": 133566,
-          "sha256": "5f1850e35005132c76c8ac8cbb17ec4c46ada4e5baf2cae8c5620e535374ec32",
+          "bytes": 128009,
+          "sha256": "96f6868b52a98bc8d0e6725338de5fe3b0574d1b82131a4a0d2db32229f3489c",
           "kind": "atlas",
           "meta": {
             "width": 1280,
@@ -38,12 +38,12 @@
             "noteTypeCount": 5,
             "bitDepth": 8,
             "colourType": 6,
-            "inkCoverage": 0.2207,
-            "standardDeviation": 0.2971,
-            "colours": 6904,
-            "hfEnergy": 0.1944,
+            "inkCoverage": 0.2295,
+            "standardDeviation": 0.3005,
+            "colours": 6696,
+            "hfEnergy": 0.1938,
             "matte": "#0d0a16",
-            "svgBytes": 8251
+            "svgBytes": 7853
           }
         }
       ]
@@ -1104,16 +1104,16 @@
       "outputs": [
         {
           "path": "review/sheet-atlas.png",
-          "bytes": 132472,
-          "sha256": "7640b1996ed51d46d7fc118d21b269a4fe9687fb7947dbd91de1ed4e8a349794",
+          "bytes": 127402,
+          "sha256": "49a0b142b5e2e736834aad17951dda76247a6f1da50a7997ee9aef271fc5a8dc",
           "kind": "review-sheet",
           "meta": {
             "width": 1280,
             "height": 1024,
             "bitDepth": 8,
             "colourType": 2,
-            "mean": 0.1896,
-            "standardDeviation": 0.2872,
+            "mean": 0.1942,
+            "standardDeviation": 0.2895,
             "matte": "#0d0a16",
             "figure": "sheet",
             "label": "atlas",

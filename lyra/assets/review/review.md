@@ -15,11 +15,11 @@ a verdict on a spectrogram would only restate the verdict on the song it shows.
 
 | | count | bytes |
 |---|---:|---:|
-| Assets under review | 46 | 9.11 MB |
-| Evidence figures | 14 | 2.16 MB |
-| **Total** | 60 | 11.27 MB |
+| Assets under review | 46 | 9.10 MB |
+| Evidence figures | 14 | 2.15 MB |
+| **Total** | 60 | 11.26 MB |
 
-The whole tree is `lyra/assets/` at 11.27 MB across 60 manifest outputs, against the
+The whole tree is `lyra/assets/` at 11.26 MB across 60 manifest outputs, against the
 15 MB budget. The phase-1 spike tone and these two documents are the only committed assets that
 are not pipeline outputs.
 
@@ -54,8 +54,8 @@ viewer respectively judge first.
 | `audio/songs/pixel-heart.events.json` | song-events | schema 1 · 819 events | 189917 | — |  |
 | `audio/songs/pixel-heart.m4a` | song-audio | 48.00 s | 1045545 | -14.1 LUFS · TP -1.3 dBTP |  |
 | `audio/songs/pixel-heart.meta.json` | song-meta | schema 1 · 5 sections | 2633 | — |  |
-| `img/atlas/note-skins.json` | atlas-map | schema 1 · 4 skins | 5392 | — |  |
-| `img/atlas/note-skins.png` | atlas | 1280×1024 | 133566 | green (123° · 0.342) |  |
+| `img/atlas/note-skins.json` | atlas-map | schema 1 · 4 skins | 5412 | — |  |
+| `img/atlas/note-skins.png` | atlas | 1280×1024 | 128009 | green (139° · 0.387) |  |
 | `img/bg/bloom-theory.png` | background | 2400×1000 | 200168 | blue (249° · 0.692) |  |
 | `img/bg/neon-skyline.png` | background | 2400×1000 | 191324 | violet (257° · 0.714) |  |
 | `img/bg/overclock.png` | background | 2400×1000 | 208095 | blue (227° · 0.632) |  |
@@ -117,7 +117,7 @@ byte-checked with everything else, but they carry no verdict.
 
 | Figure | For | Size | Bytes |
 |---|---|---|---:|
-| `review/sheet-atlas.png` | sheet | 1280×1024 | 132472 |
+| `review/sheet-atlas.png` | sheet | 1280×1024 | 127402 |
 | `review/sheet-backgrounds.png` | sheet | 1140×486 | 250615 |
 | `review/sheet-icons.png` | sheet | 576×288 | 74974 |
 | `review/sheet-jackets.png` | sheet | 624×624 | 332096 |

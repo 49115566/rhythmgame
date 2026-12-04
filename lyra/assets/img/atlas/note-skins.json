@@ -31,12 +31,12 @@
           "anchorOrigin": "frame-centre"
         },
         "laneChange": {
-          "x": 600,
-          "y": 27,
-          "w": 80,
-          "h": 177,
-          "anchorX": 40,
-          "anchorY": 89,
+          "x": 538,
+          "y": 72,
+          "w": 204,
+          "h": 112,
+          "anchorX": 102,
+          "anchorY": 56,
           "anchorOrigin": "frame-centre"
         },
         "hold": {
@@ -90,12 +90,12 @@
           "anchorOrigin": "frame-centre"
         },
         "laneChange": {
-          "x": 538,
-          "y": 344,
-          "w": 214,
-          "h": 80,
-          "anchorX": 107,
-          "anchorY": 40,
+          "x": 541,
+          "y": 318,
+          "w": 197,
+          "h": 132,
+          "anchorX": 99,
+          "anchorY": 66,
           "anchorOrigin": "frame-centre"
         },
         "hold": {
@@ -149,12 +149,12 @@
           "anchorOrigin": "frame-centre"
         },
         "laneChange": {
-          "x": 617,
-          "y": 547,
-          "w": 46,
-          "h": 186,
-          "anchorX": 23,
-          "anchorY": 93,
+          "x": 537,
+          "y": 614,
+          "w": 206,
+          "h": 52,
+          "anchorX": 103,
+          "anchorY": 26,
           "anchorOrigin": "frame-centre"
         },
         "hold": {
@@ -201,19 +201,19 @@
         "flick": {
           "x": 313,
           "y": 822,
-          "w": 199,
+          "w": 175,
           "h": 148,
-          "anchorX": 100,
+          "anchorX": 88,
           "anchorY": 74,
           "anchorOrigin": "frame-centre"
         },
         "laneChange": {
-          "x": 512,
-          "y": 799,
-          "w": 225,
-          "h": 220,
-          "anchorX": 113,
-          "anchorY": 110,
+          "x": 542,
+          "y": 809,
+          "w": 195,
+          "h": 174,
+          "anchorX": 98,
+          "anchorY": 87,
           "anchorOrigin": "frame-centre"
         },
         "hold": {
