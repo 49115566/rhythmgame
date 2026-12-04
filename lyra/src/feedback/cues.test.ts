@@ -243,9 +243,12 @@ describe('hapticCueForNote', () => {
   });
 
   test('only the two special note types change the cue', () => {
-    // `tap`, `laneChange` and `hold` share the light impact — the description names one "light impact per
-    // tap hit", not one per contact shape. A laneChange's *release* is phase 3's to judge, so it earns
-    // the same head cue a tap does until then.
+    // `tap`, `laneChange` and `hold` share the light impact: the description names one "light impact
+    // per tap hit", not one per contact shape. For a `laneChange` this row is its *release's*
+    // judgement — the press opens the arc and scores nothing, and the verdict is graded against the
+    // authored end — so `tapHit` here is the light impact a performed release earns, which is the
+    // retired slide's slot, not a head cue the arc does not have. A release that does not happen is
+    // a `miss` and silent (see the miss and bad cases above), which is the map's general rule.
     for (const type of ['tap', 'laneChange', 'hold'] as const) {
       for (const judgement of ['perfect', 'great', 'good'] as const) {
         assert.equal(hapticCueForNote(type, judgement), 'tapHit');
