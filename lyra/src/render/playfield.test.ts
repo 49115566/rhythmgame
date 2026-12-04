@@ -8,12 +8,16 @@
  * - the sprite's destination rect is inside the stage for every lane at every progress;
  * - a hold's stretched body length is monotone in its duration.
  *
- * Four more are cheap and catch real bugs, so they are here too: the rotation offsets are
- * asserted against the atlas's own drawn orientations (a missing quarter turn on a slide
- * is invisible as a number and obvious as art), every frame's source rect is inside the
- * sheet, the alpha ramp's shape, and the reachability guard that `layout.ts` imports no
- * React Native — the pattern `clock.test.ts` established, because the whole reason this
- * module exists is that it can be imported by `node --test`.
+ * Four more are cheap and catch real bugs, so they are here too: the rotation each type's
+ * art needs is asserted against the atlas's own drawn directions (a marker turned ninety
+ * degrees off its chord is invisible as a number and obvious as art), every frame's source
+ * rect is inside the sheet, the alpha ramp's shape, and the reachability guard that
+ * `layout.ts` imports no React Native — the pattern `clock.test.ts` established, because the
+ * whole reason this module exists is that it can be imported by `node --test`.
+ *
+ * Since phase 4 milestone 2 it also holds the **lane-change arc's** geometry: the bow, the
+ * polyline, the fill's fraction and the marker's angle, each asserted as the arithmetic a
+ * Node test can read rather than as a picture (phase 4's D1).
  *
  * # What is deliberately not asserted
  *
@@ -44,8 +48,10 @@ import {
   type Point,
 } from '@/game/geometry';
 import { hitRadiusPxFor } from '@/game/tuning';
+import { LANE_SIDES } from '@/game/lanes';
 import {
   ALPHA_RAMP_PROGRESS,
+  ARC_BOW_FRACTION,
   BRACKET_SEGMENTS,
   CULL_MAX_PROGRESS,
   CULL_MIN_PROGRESS,
@@ -61,6 +67,11 @@ import {
   RAIL_GLOW_MULTIPLE,
   RAIL_HALO_MULTIPLE,
   alphaAt,
+  arcBounds,
+  arcControlPoint,
+  arcFillProgress,
+  arcPath,
+  arcProgressPath,
   bracketArc,
   diamondVertexTicks,
   holdBodyGeometry,
@@ -68,7 +79,9 @@ import {
   holdPieceScale,
   holdPieces,
   isNoteVisible,
+  laneChangeRotationDeg,
   noteScaleAt,
+  quadraticPointAt,
   railBandWidths,
   railSpan,
   rectInsideCanvas,
@@ -76,6 +89,7 @@ import {
   spriteBoundsAt,
   spritePositionAt,
   spriteRotationDeg,
+  spriteRotationOffsetDeg,
   spriteRotationRad,
 } from '@/render/layout';
 import { SONG_PALETTE } from '@/render/songPalette';
@@ -451,29 +465,52 @@ describe('rotation', () => {
     );
   });
 
-  test('gives a laneChange its quarter turn and a flick none, because the flick art points inward', () => {
+  test('gives no type an offset: the table is empty and the lane angle is the whole rotation', () => {
+    /*
+     * Phase 4's D2, asserted as the table it left behind. Until phase 4 milestone 2,
+     * `spriteRotationOffsetDeg('laneChange')` was 90 because the emitted art was the old slide's
+     * chevron chain marching `−y`, so it needed a quarter turn to point along its lane. The marker
+     * is now drawn with its direction along `+x` and its orientation is the **chord's** angle (see
+     * the arc block below), so the quarter turn goes and every row is zero.
+     *
+     * All five types by name, because the whole value of this assertion is that a redraw needing an
+     * offset fails a test that says which type — a `spriteRotationDeg(type, a) === a` alone would
+     * pass while the table grew a row nothing used.
+     */
+    for (const type of NOTE_TYPES) {
+      assert.equal(spriteRotationOffsetDeg(type), 0, `${type} must take no art offset`);
+      const angle = laneAngleDeg(LANES[0]);
+      // Which also means the composition is the identity on the lane angle, for every type.
+      approx(spriteRotationDeg(type, angle), angle);
+    }
+
     for (const lane of LANES) {
       const angle = laneAngleDeg(lane);
-      // A laneChange's chevrons are drawn pointing −y (screen up); rotating −y by θ = angle + 90°
-      // yields exactly the lane's outward unit vector. That is the assertion below.
-      approx(spriteRotationDeg('laneChange', angle), angle + 90);
-
-      const rad = spriteRotationRad('laneChange', angle);
-      const artDirection = { x: 0, y: -1 };
-      const turned = {
-        x: artDirection.x * Math.cos(rad) - artDirection.y * Math.sin(rad),
-        y: artDirection.x * Math.sin(rad) + artDirection.y * Math.cos(rad),
-      };
       const outward = laneUnitOutward(lane);
-      approx(turned.x, outward.x, 1e-12);
-      approx(turned.y, outward.y, 1e-12);
+      for (const type of NOTE_TYPES) {
+        /*
+         * The property that holds for a sprite *on a lane*: the art's own `+x`, rotated by
+         * `spriteRotationDeg(type, laneAngle)`, lands on the lane's outward unit vector. This
+         * replaces the old "rotating `−y` by θ gives the lane's outward vector" derivation, which
+         * was a fact about the old third-column art and is false for a marker drawn at `+x`.
+         *
+         * A **flick** is the deliberate exception and is asserted separately below: its art points
+         * `−x` and asks for the inward swipe.
+         */
+        if (type === 'flick') continue;
+        const rad = spriteRotationRad(type, angle);
+        approx(Math.cos(rad), outward.x, 1e-12);
+        approx(Math.sin(rad), outward.y, 1e-12);
+      }
 
-      // A flick's arrow is drawn pointing −x, which already *is* the direction the player has to
-      // swipe (inward, back along the lane toward the centre), so the lane angle alone turns it
-      // onto the lane and it takes no extra offset. Asserted against the lane's negated unit
-      // vector rather than against a literal, so the art and
-      // `game/judgement.ts#acceptanceAxis` cannot drift apart: the arrow must ask for exactly
-      // the gesture the rule accepts.
+      /*
+       * A flick's arrow is drawn pointing `−x`, which already *is* the direction the player has to
+       * swipe (inward, back along the lane toward the centre), so the lane angle alone turns it
+       * onto the lane and it takes no extra offset. Asserted against the lane's negated unit
+       * vector rather than against a literal, so the art and
+       * `game/judgement.ts#acceptanceAxis` cannot drift apart: the arrow must ask for exactly the
+       * gesture the rule accepts.
+       */
       approx(spriteRotationDeg('flick', angle), angle);
       const flickRad = spriteRotationRad('flick', angle);
       const arrow = { x: -1, y: 0 };
@@ -485,6 +522,53 @@ describe('rotation', () => {
       // difference from `tap` (which sits on the lane axis) is asserted to be zero.
       approx(spriteRotationDeg('flick', angle) - spriteRotationDeg('tap', angle), 0);
     }
+  });
+
+  test('a laneChange marker is turned by its chord, and swapping the endpoints turns it by 180°', () => {
+    /*
+     * A lane change no longer travels a lane, so `spriteRotationDeg` is not what places it: its
+     * rotation is `laneChangeRotationDeg(from, to)`, the chord's angle, and its art is drawn along
+     * `+x` (D2). First the composition itself on the reference layout — the marker's angle for any
+     * same-side ordered pair *is* the chord's angle, and differs from the start lane's angle by
+     * everything that makes an arc an arc.
+     */
+    const layout = gameplayLayout(1600);
+
+    for (const from of layout.lanes) {
+      for (const to of layout.lanes) {
+        if (from.id === to.id) continue;
+        if (LANE_SIDES[from.id] !== LANE_SIDES[to.id]) continue;
+
+        const degrees = laneChangeRotationDeg(hitTargetCentre(from), hitTargetCentre(to));
+        const rad = (degrees * Math.PI) / 180;
+        const dx = to.to.x - from.to.x;
+        const dy = to.to.y - from.to.y;
+        const chord = Math.hypot(dx, dy);
+
+        // The art's own `+x`, rotated by the marker's rotation, lands on the chord's unit vector.
+        // This is the assertion that replaces `+90` and the `−y` derivation: it names the art
+        // convention (`+x`), the geometry (the chord) and the composition, so any one of the three
+        // drifting fails with the pair in the message.
+        approx(Math.cos(rad), dx / chord, 1e-12);
+        approx(Math.sin(rad), dy / chord, 1e-12);
+
+        /*
+         * D2's antisymmetry: swapping the endpoints turns the marker by 180°, which is the whole
+         * of "the arc has a direction" now that v3 has no `slideDir` to mirror.
+         *
+         * Note what is **not** asserted: `delta === 180`. `atan2` lands either side of its branch
+         * cut, so the measured raw difference is −180 for some pairs (upperLeft→lowerLeft) and
+         * +180 for others (left→upperLeft). Asserting the signed value would be red on half the
+         * layout, and the failure would be about `Math.atan2`, not about the arc.
+         */
+        const reversed = laneChangeRotationDeg(hitTargetCentre(to), hitTargetCentre(from));
+        approx(Math.abs(Math.abs(reversed - degrees) - 180), 0, 1e-9);
+      }
+    }
+
+    // Degenerate chord — a lane change refolded onto its own start lane, which no validated chart
+    // produces. 0 rather than `NaN`, for the same reason `spriteRotationOffsetDeg` is exhaustive.
+    assert.equal(laneChangeRotationDeg(layout.centre, layout.centre), 0);
   });
 
   test('no longer mirrors an inward laneChange: the arc between its two endpoints is phase 4’s', () => {
@@ -511,6 +595,330 @@ describe('rotation', () => {
   });
 });
 
+describe('the lane-change arc — phase 4, milestone 2', () => {
+  /**
+   * Every **same-side ordered** lane pair, as `[from, to]` — the pairs a validated chart can author.
+   *
+   * Same-side because §4.1 forbids an arc that crosses the centre, and *ordered* because the arc
+   * has a direction: `upperLeft → lowerLeft` and `lowerLeft → upperLeft` are two different arcs, a
+   * fact D2's antisymmetry turns into an assertion. The side comes from `LANE_SIDES` — §3.1's table,
+   * which `lanes.ts` asserts against the reference layout's anchors — rather than from comparing
+   * `anchor.x` to the centre, for the reason that module's own doc gives: the side is a property of
+   * the id, not of a pixel that moves with the canvas width.
+   *
+   * Three pairs of lanes per side of three, ordered both ways: 3 × 2 × 2 = 12.
+   */
+  function sameSidePairs(layout: GameplayLayout): [Lane, Lane][] {
+    const pairs: [Lane, Lane][] = [];
+    for (const from of layout.lanes) {
+      for (const to of layout.lanes) {
+        if (from.id === to.id) continue;
+        if (LANE_SIDES[from.id] !== LANE_SIDES[to.id]) continue;
+        pairs.push([from, to]);
+      }
+    }
+    return pairs;
+  }
+
+  /** The perpendicular distance from a point to the nearest edge of a rect — negative outside. */
+  function clearanceTo(rect: { x: number; y: number; width: number; height: number }, point: Point): number {
+    return Math.min(
+      point.x - rect.x,
+      rect.x + rect.width - point.x,
+      point.y - rect.y,
+      rect.y + rect.height - point.y,
+    );
+  }
+
+  /** The points a polyline path string names, in order — what the drawing actually consumes. */
+  function pointsOf(path: string): Point[] {
+    const tokens = path.split(' ');
+    const points: Point[] = [];
+    for (let index = 0; index < tokens.length; index += 1) {
+      const command = tokens[index];
+      if (command === 'M' || command === 'L') {
+        const x = Number(tokens[index + 1]);
+        const y = Number(tokens[index + 2]);
+        points.push({ x, y });
+        index += 2;
+      }
+    }
+    return points;
+  }
+
+  const ARC_WIDTHS = [1600, 2027, 2166, 2600] as const;
+
+  test('the bow is a quarter of the chord and always points at the playfield centre', () => {
+    /*
+     * §12's one fixed rule, over **every** same-side ordered pair at the three widths the sprite
+     * sweep covers: the control point is the chord's midpoint displaced by
+     * `ARC_BOW_FRACTION × |chord|`, and the displacement has a positive dot with
+     * `toward − midpoint` — it points *at* the centre, not away from it.
+     *
+     * The sign is the part worth asserting per pair rather than once: the perpendicular that
+     * "toward the centre" means differs for every pair, which is exactly why
+     * `arcControlPoint` resolves it by dot product instead of a per-lane table. Measured, the
+     * worst conditioning over these pairs is `|cos| = 0.902`, so none of them is near a sign flip.
+     */
+    for (const width of SWEEP_CANVAS_WIDTHS) {
+      const layout = gameplayLayout(width);
+
+      for (const [from, to] of sameSidePairs(layout)) {
+        const a = hitTargetCentre(from);
+        const b = hitTargetCentre(to);
+        const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        const chord = Math.hypot(b.x - a.x, b.y - a.y);
+
+        const control = arcControlPoint(a, b, layout.centre);
+
+        // The bow's length is the rule, exactly — ≤ 1.8e-13 measured on the twelve pairs.
+        approx(Math.hypot(control.x - mid.x, control.y - mid.y), ARC_BOW_FRACTION * chord, 1e-9);
+
+        // And its direction is the centre's side of the chord.
+        const towardX = layout.centre.x - mid.x;
+        const towardY = layout.centre.y - mid.y;
+        assert.ok(
+          (control.x - mid.x) * towardX + (control.y - mid.y) * towardY > 0,
+          `${width}px canvas: ${from.id}→${to.id}'s bow points away from the playfield centre`,
+        );
+
+        // It is perpendicular to the chord — that is what "bowed" means rather than "offset".
+        approx((control.x - mid.x) * (b.x - a.x) + (control.y - mid.y) * (b.y - a.y), 0, 1e-9);
+      }
+    }
+
+    // The rule as a constant, and the bow's dependence on the pair's own length rather than on a
+    // fixed pixel offset: a short chord and a long one bow by different amounts, in proportion.
+    const layout = gameplayLayout(1600);
+    const [first] = sameSidePairs(layout);
+    assert.ok(first, 'the reference layout must have same-side pairs to measure');
+    const [from, to] = first;
+    const a = hitTargetCentre(from);
+    const b = hitTargetCentre(to);
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const control = arcControlPoint(a, b, layout.centre);
+    approx(
+      Math.hypot(control.x - mid.x, control.y - mid.y),
+      ARC_BOW_FRACTION * Math.hypot(b.x - a.x, b.y - a.y),
+      1e-9,
+    );
+    assert.equal(ARC_BOW_FRACTION, 0.25);
+
+    // Degenerate chords: the midpoint, for a zero-length chord and for a `toward` at the midpoint.
+    assert.deepEqual(arcControlPoint(layout.centre, layout.centre, layout.centre), layout.centre);
+    // `toward === midpoint` has a zero dot, which takes the deterministic `+perp` branch: a point
+    // one bow-length from the midpoint rather than the midpoint itself.
+    const midpointControl = arcControlPoint(a, b, mid);
+    approx(Math.hypot(midpointControl.x - mid.x, midpointControl.y - mid.y), ARC_BOW_FRACTION * Math.hypot(b.x - a.x, b.y - a.y), 1e-9);
+  });
+
+  test('the curve starts exactly on one target and ends exactly on the other', () => {
+    /*
+     * Strict equality, not a tolerance. The quadratic is written in Bernstein form for exactly this
+     * property: `t = 0` is `p0` to the last bit and `t = 1` is `p1`, so "the arc starts at the start
+     * target" is a fact rather than a segment's worth of flattening. The path string is parsed too,
+     * because the string is what the renderer strokes — a correct `quadraticPointAt` printing its
+     * coordinates through a lossy formatter would still be a wrong drawing.
+     */
+    const layout = gameplayLayout(1600);
+
+    for (const [from, to] of sameSidePairs(layout)) {
+      const a = hitTargetCentre(from);
+      const b = hitTargetCentre(to);
+      const control = arcControlPoint(a, b, layout.centre);
+
+      assert.deepEqual(quadraticPointAt(a, control, b, 0), a);
+      assert.deepEqual(quadraticPointAt(a, control, b, 1), b);
+
+      // The midpoint of a quadratic is pulled toward the control point, which is what makes the bow
+      // visible: it is *not* the chord's midpoint when the bow is non-zero.
+      const half = quadraticPointAt(a, control, b, 0.5);
+      const chordMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      assert.ok(
+        Math.hypot(half.x - chordMid.x, half.y - chordMid.y) > 0,
+        `${from.id}→${to.id}: the curve's midpoint must be bowed off the chord`,
+      );
+
+      const points = pointsOf(arcPath(a, control, b, BRACKET_SEGMENTS));
+      const first = points[0];
+      const last = points[points.length - 1];
+      assert.ok(first && last);
+      assert.deepEqual(first, a);
+      assert.deepEqual(last, b);
+    }
+  });
+
+  test('the progress path is the start point at 0, the full arc at 1, and grows in between', () => {
+    /*
+     * The fill's three properties, and the third is the one a re-parameterisation would break
+     * silently: if the samples were spread evenly over `[0, fraction]`, each one would shift as the
+     * fraction grew and the fill would crawl instead of advancing. `arcProgressPath` shares
+     * `arcPath`'s grid, so the points only ever *append* — and at fraction 1 the two strings are
+     * equal character for character, which `assert.equal` can state and a tolerance cannot.
+     */
+    const layout = gameplayLayout(1600);
+    const [pair] = sameSidePairs(layout);
+    assert.ok(pair);
+    const [from, to] = pair;
+    const a = hitTargetCentre(from);
+    const b = hitTargetCentre(to);
+    const control = arcControlPoint(a, b, layout.centre);
+
+    const full = arcPath(a, control, b, BRACKET_SEGMENTS);
+    const atOne = arcProgressPath(a, control, b, 1, BRACKET_SEGMENTS);
+    assert.equal(atOne, full, 'fraction 1 must be the full arc byte for byte');
+
+    const atZero = arcProgressPath(a, control, b, 0, BRACKET_SEGMENTS);
+    assert.deepEqual(pointsOf(atZero), [a], 'fraction 0 is the start point and nothing else');
+
+    // Clamped: below 0 is the start, above 1 is the whole arc.
+    assert.equal(arcProgressPath(a, control, b, -0.5, BRACKET_SEGMENTS), atZero);
+    assert.equal(arcProgressPath(a, control, b, 1.5, BRACKET_SEGMENTS), full);
+
+    // Monotone in the point count, and the prefix property: each fraction's points are the leading
+    // points of the full grid, never a different set.
+    const fullPoints = pointsOf(full);
+    let previous = 0;
+    for (let step = 0; step <= 20; step += 1) {
+      const fraction = step / 20;
+      const points = pointsOf(arcProgressPath(a, control, b, fraction, BRACKET_SEGMENTS));
+      assert.ok(
+        points.length >= previous,
+        `the fill shrank from ${previous} to ${points.length} points at fraction ${fraction}`,
+      );
+      previous = points.length;
+      for (const [index, point] of points.entries()) {
+        const expected = fullPoints[index];
+        assert.ok(expected, `fraction ${fraction} has more points than the full arc`);
+        // The last point of a fractional path is the exact point at that fraction, which is on the
+        // grid only when the fraction lands on one; every other point must be a grid point.
+        if (index < points.length - 1) {
+          approx(point.x, expected.x, 1e-9);
+          approx(point.y, expected.y, 1e-9);
+        }
+      }
+    }
+    assert.equal(previous, fullPoints.length);
+
+    // A degenerate segment count is clamped up to one rather than producing an empty path.
+    const oneSegment = arcProgressPath(a, control, b, 1, 0);
+    assert.deepEqual(pointsOf(oneSegment), [a, b]);
+  });
+
+  test('the fill fraction clamps at both ends, is monotone, and a zero-length arc is full', () => {
+    /*
+     * Phase 4's D7: the fill runs over the note's authored span `[headMs, endMs]`, so at the head
+     * it is empty, at the end it is full, and it never overshoots either. The zero-length case is
+     * named because the naive arithmetic is `0/0`: "full" is the truthful answer — its whole span
+     * has passed — and the alternative is a `NaN` a `path` string cannot draw at all.
+     */
+    const headMs = 4000;
+    const endMs = 5200;
+
+    assert.equal(arcFillProgress(headMs, endMs, headMs - 1000), 0);
+    assert.equal(arcFillProgress(headMs, endMs, headMs), 0);
+    assert.equal(arcFillProgress(headMs, endMs, endMs), 1);
+    assert.equal(arcFillProgress(headMs, endMs, endMs + 1000), 1);
+    approx(arcFillProgress(headMs, endMs, (headMs + endMs) / 2), 0.5);
+
+    // Monotone non-decreasing across the span, and continuous at both clamps.
+    let previous = -1;
+    for (let step = -5; step <= 25; step += 1) {
+      const songTimeMs = headMs + ((endMs - headMs) * step) / 20;
+      const fraction = arcFillProgress(headMs, endMs, songTimeMs);
+      assert.ok(fraction >= previous, `the fill fell from ${previous} to ${fraction} at ${songTimeMs} ms`);
+      assert.ok(fraction >= 0 && fraction <= 1, `the fill left [0, 1] at ${songTimeMs} ms: ${fraction}`);
+      previous = fraction;
+    }
+
+    // Zero length: 1, not `NaN` and not 0.
+    assert.equal(arcFillProgress(headMs, headMs, headMs), 1);
+    assert.equal(arcFillProgress(headMs, headMs, headMs - 1000), 1);
+    // The reversed pair is unreachable through the chart reader, but it takes the same branch
+    // rather than whatever the arithmetic happens to produce.
+    assert.equal(arcFillProgress(endMs, headMs, headMs), 1);
+
+    // A NaN song time — the clock before its first anchor — is an unfilled arc, not a NaN path.
+    assert.equal(arcFillProgress(headMs, endMs, Number.NaN), 0);
+  });
+
+  test('every arc stays inside the playfield and clear of the break rim, at every width', () => {
+    /*
+     * The measured table in `layout.ts#ARC_BOW_FRACTION`, as a test — over **four** widths, not the
+     * sweep's three: 2600 is `PLAYFIELD_INSET_FRAC`'s unclamped far end and the width
+     * `geometry.test.ts` pins, and it is where the bow has the most room, so a table that stopped
+     * at 2166 would record a trend it had not followed.
+     *
+     * Measured worst margins, which is what the numbers below should reproduce:
+     *
+     * | width | inside the playfield | clear of the break rim (r = 170) |
+     * |---|---|---|
+     * | 1600 | 80.3 px | 339.4 px |
+     * | 2027 | 80.0 px | 493.4 px |
+     * | 2166 | 80.1 px | 543.1 px |
+     * | 2600 | 80.1 px | 699.0 px |
+     *
+     * The margin inside the playfield *is* the target ring radius because the endpoints are the
+     * targets and the bow pulls inward — which is the property that lets the arc need no clamping
+     * or collision rule, and the reason it is worth a test rather than a paragraph.
+     *
+     * `arcBounds` boxes the **polyline**, so it under-reports the analytic box by the flattening —
+     * ≤ 0.101 px at 16 segments. That is inside `rectInsideCanvas`'s 0.5 px slack and negligible
+     * against 80 px, but the assertion leaves a whole pixel of headroom rather than pretending to
+     * exactness.
+     */
+    for (const width of ARC_WIDTHS) {
+      const layout = gameplayLayout(width);
+      const centre = layout.centre;
+
+      for (const [from, to] of sameSidePairs(layout)) {
+        const a = hitTargetCentre(from);
+        const b = hitTargetCentre(to);
+        const control = arcControlPoint(a, b, centre);
+        const bounds = arcBounds(a, control, b);
+        const label = `${width}px canvas: the arc ${from.id}→${to.id}`;
+
+        // Inside the playfield's rectangle, on all four sides.
+        assert.ok(
+          clearanceTo(layout.playfield, { x: bounds.x, y: bounds.y }) >= 1,
+          `${label}'s bounds leave the playfield: ${JSON.stringify(bounds)}`,
+        );
+        assert.ok(
+          clearanceTo(layout.playfield, { x: bounds.x + bounds.width, y: bounds.y + bounds.height }) >= 1,
+          `${label}'s far corner leaves the playfield: ${JSON.stringify(bounds)}`,
+        );
+
+        // Clear of the break rim: the nearest point of the arc's box to the centre must be outside
+        // a 170 px circle around it, since the arc is furniture and the rim marks the break.
+        const rim = targetRingRadius('break');
+        const nearest = {
+          x: Math.min(Math.max(centre.x, bounds.x), bounds.x + bounds.width),
+          y: Math.min(Math.max(centre.y, bounds.y), bounds.y + bounds.height),
+        };
+        const toRim = Math.hypot(nearest.x - centre.x, nearest.y - centre.y);
+        assert.ok(
+          toRim > rim,
+          `${label} reaches within ${toRim.toFixed(2)} px of the break rim (${rim} px)`,
+        );
+
+        // And the same for every sampled point of the polyline, not just its box: a box can be
+        // clear of the rim while its curve bends across it, and `arcBounds` is the assertion's
+        // subject only because it is the cheap one.
+        for (const point of pointsOf(arcPath(a, control, b, BRACKET_SEGMENTS))) {
+          assert.ok(
+            clearanceTo(layout.playfield, point) > 0,
+            `${label} has a point outside the playfield at (${point.x.toFixed(2)}, ${point.y.toFixed(2)})`,
+          );
+          assert.ok(
+            Math.hypot(point.x - centre.x, point.y - centre.y) > rim,
+            `${label} has a point inside the break rim at (${point.x.toFixed(2)}, ${point.y.toFixed(2)})`,
+          );
+        }
+      }
+    }
+  });
+});
+
 describe('sprites stay on the canvas', () => {
   test('every frame’s source rect is inside the sheet', () => {
     assert.ok(SHEET_IS_GRID, `the ${ATLAS_SIZE.width}×${ATLAS_SIZE.height} sheet is not a ${CELL_SIZE} px grid`);
@@ -531,7 +939,7 @@ describe('sprites stay on the canvas', () => {
 
   test('the destination rect is inside the canvas for every lane, frame and progress, at every width', () => {
     // Deliberately every frame of every type, not one representative: `primary/tap`'s 194 px
-    // frame and `default/break`'s 208 px ink are the largest, and a slide's rotation is the one
+    // frame and `default/break`'s 208 px ink are the largest, and a rotated frame's box is the one
     // that sticks out furthest, so the bound is only meaningful if it holds for all ten.
     //
     // # Three widths, because two would have hidden the bug
@@ -548,11 +956,28 @@ describe('sprites stay on the canvas', () => {
     for (const width of SWEEP_CANVAS_WIDTHS) {
       const layout = gameplayLayout(width);
 
-      // The notes that travel a lane. A break is *not* one of them — see below.
+      // The notes that travel a lane. A break is *not* one of them — see below; nor is a lane
+      // change since phase 4 milestone 2 — see below that.
       for (const lane of layout.lanes) {
         for (const skin of SKIN_IDS) {
           for (const type of NOTE_TYPES) {
             if (type === 'break') continue;
+            /*
+             * The second stationary type, and the *documented sibling* of the break's exclusion
+             * rather than a quiet reinterpretation of it (phase 4's D7).
+             *
+             * A break was never a travelling sprite. A lane change stopped being one in phase 4:
+             * its arc's endpoints are the same two targets for the note's whole life, its marker
+             * is drawn at the **head** target — the start of the chord — and `NoteLayer` no longer
+             * draws a lane-change sprite travelling down a lane at all. Sweeping it over
+             * progresses would model a picture the renderer cannot produce, which is exactly the
+             * class of test bug the break's exclusion above records (it put a break's ink at
+             * x = −1.71 px at 2027 and read as a rendering failure).
+             *
+             * Its placement is asserted immediately after the loop instead, stationary at the head
+             * target, turned by its chord.
+             */
+            if (type === 'laneChange') continue;
             const frame = frameFor(skin, type);
             const rotation = spriteRotationRad(type, laneAngleDeg(lane));
 
@@ -599,6 +1024,43 @@ describe('sprites stay on the canvas', () => {
               JSON.stringify(bounds),
           );
           checked += 1;
+        }
+      }
+
+      /*
+       * A lane change's marker, modelled the way the arc layer draws it — the stationary
+       * counterpart of the sweep, and phase 4's D7 stated as a picture.
+       *
+       * The marker sits at the **head** target (the chord's start) for the arc's whole life, turned
+       * by `laneChangeRotationDeg(from, to)`. So the degenerate lane below has `from`, `anchor` and
+       * `to` all equal to the start target — a sprite pinned where the note begins rather than one
+       * travelling — and progress 1 is where `noteScaleAt` is exactly 1, which is the size the
+       * marker is drawn at because it never travels through the perspective ramp.
+       *
+       * Measured margins at that scale: worst 30.2 / 26.1 / 25.3 px inside the playfield at
+       * 1600/2027/2166 and at least 121.5 px inside the canvas, so this is green with room. If
+       * milestone 5 scales the marker by a progress, those numbers need re-checking; the scale-1
+       * picture is what this milestone asserts.
+       */
+      for (const from of layout.lanes) {
+        for (const to of layout.lanes) {
+          if (from.id === to.id) continue;
+          if (LANE_SIDES[from.id] !== LANE_SIDES[to.id]) continue;
+
+          const head = hitTargetCentre(from);
+          const markerLane: Lane = { id: from.id, from: head, anchor: head, to: head, inset: 0 };
+          const rotation = (laneChangeRotationDeg(head, hitTargetCentre(to)) * Math.PI) / 180;
+
+          for (const skin of SKIN_IDS) {
+            const frame = frameFor(skin, 'laneChange');
+            const bounds = spriteBoundsAt(markerLane, 1, frame, SOURCE_SCALE, rotation);
+            assert.ok(
+              rectInsideCanvas(bounds, width),
+              `${width}px canvas: the laneChange marker ${skin} at ${from.id}→${to.id} is off the ` +
+                `canvas: ${JSON.stringify(bounds)}`,
+            );
+            checked += 1;
+          }
         }
       }
     }

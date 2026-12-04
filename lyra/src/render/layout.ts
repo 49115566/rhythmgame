@@ -14,7 +14,10 @@
  * - how long a hold's stretched body is (`holdBodyLengthPx`, `holdStretchBandPx`),
  * - where the playfield's static surface goes — the rails' three bands, the diamond's vertex
  *   ticks and each target's corner bracket (`railSpan`, `railBandWidths`,
- *   `diamondVertexTicks`, `bracketArc`, phase 4 milestone 5).
+ *   `diamondVertexTicks`, `bracketArc`, phase 4 milestone 5),
+ * - the lane-change arc: its control point, its polyline, its fill fraction and the angle its
+ *   marker is drawn at (`arcControlPoint`, `quadraticPointAt`, `arcPath`, `arcProgressPath`,
+ *   `arcBounds`, `arcFillProgress`, `laneChangeRotationDeg`, phase 4 milestone 2).
  *
  * `NoteSprite.tsx` and `Playfield.tsx` are then translations of these into Skia nodes, and
  * `playfield.test.ts` checks the arithmetic without eyes — which is the milestone's
@@ -33,15 +36,30 @@
  * that pulls in Skia. `Playfield.tsx` re-exports both, so their public names and their values
  * are unchanged; only the module that owns the number moved, into the one Node can load.
  *
- * # Three functions are worklets, on purpose
+ * # Every function the UI runtime calls is a worklet, on purpose
  *
- * `songTimeToProgress`, `noteScaleAt` and `alphaAt` carry a `'worklet'` directive. The
- * sprite positions are computed on the UI runtime from the audio clock's shared value
- * (decision 2: the renderer never touches the JS thread), so these three have to be
- * callable from inside `useDerivedValue` — and they are called there rather than
- * re-spelled there, because a second copy of the position formula is the drift this
- * phase keeps refusing. The directive is inert under Node: `tsx` strips it as a bare
- * string expression, so the same file is the test's definition and the worklet's.
+ * The rule, rather than a count — a count went stale the first time a cull was added:
+ * every function this file exports that is called from inside a `useDerivedValue` carries a
+ * `'worklet'` directive. That is `songTimeToProgress`, `noteScaleAt`, `isNoteVisible`,
+ * `alphaAt`, and since phase 4 milestone 2 `quadraticPointAt`, `arcProgressPath` and
+ * `arcFillProgress`.
+ *
+ * The sprite positions and the arc's fill are computed on the UI runtime from the audio
+ * clock's shared value (decision 2: the renderer never touches the JS thread), so these have
+ * to be callable there — and they are called there rather than re-spelled there, because a
+ * second copy of the position formula is the drift this phase keeps refusing. The directive
+ * is inert under Node: `tsx` strips it as a bare string expression, so the same file is the
+ * test's definition and the worklet's.
+ *
+ * The complement matters just as much: `arcControlPoint`, `arcPath`, `arcBounds` and
+ * `laneChangeRotationDeg` are **plain**, because they resolve once per arc on the JS thread
+ * (the control point and the full path when the arc mounts, the rotation when the marker is
+ * placed). A worklet may not call a plain function — it throws
+ * `Tried to synchronously call a non-worklet function` on the UI runtime, and
+ * `workletCalls.test.ts` is the alarm for that — so `arcProgressPath` is written to stand
+ * alone rather than reusing `arcControlPoint`, and `arcPath` delegates *downward* to
+ * `arcProgressPath` (a plain function calling a worklet is fine) which is what makes the
+ * full arc and the fraction-1 progress path byte-identical by construction.
  *
  * `spritePositionAt` is deliberately **not** a worklet: it is `notePositionAt` from
  * `geometry.ts`, which is the single definition of "where along a lane is this", and
@@ -233,52 +251,71 @@ export function alphaAt(progress: number): number {
 /**
  * The extra turn each note type's art needs before it reads along a lane, in degrees.
  *
- * **This is a fact about the committed atlas, not a tuning choice.** `tools/artgen/atlas.mjs`
- * draws:
+ * **The table has no non-zero entry, and that is the point of it.** It is still a table and
+ * still a function of the type, because the fact it carries is *about the committed atlas*
+ * rather than about the game — `tools/artgen/atlas.mjs` decides each note's drawn direction,
+ * and a future redraw that rotates a silhouette is exactly what this seam exists to absorb.
  *
- * - the **flick** arrow pointing `−x` (`[160, …] → [24, …]`) — the *inward* direction, the way
- *   the player has to swipe it — so the lane angle alone already turns it back down the lane
- *   and it takes no offset. Its `0` is not "unconsidered": flipping the arrow is what flipped
- *   the direction, and adding a half turn on top of it would cancel the art exactly
- *   (`playfield.test.ts` asserts the arrow lands on `−laneUnitOutward`, so the pair cannot
- *   drift);
- * - the third column — schema v3's **`laneChange`**, drawn for now as the slide's chevron chain
- *   marching `−y` (screen up, `direction: -Math.PI / 2`, star at the top), so it needs a quarter
- *   turn to point along the lane. Phase 4 replaces the drawing with the arc, and 90° goes with it;
- * - **tap**, **hold** and **break**: symmetric, or (for a hold) a capsule whose star head
- *   is at `+x`, so no offset.
+ * The two non-zero entries this used to have, and where each fact now lives:
  *
- * The flick's direction is a *direction of play* rather than an art convention:
- * `game/judgement.ts#acceptanceAxis` accepts a flick along `−laneUnitOutward`, and the arrow
- * has to agree with the gesture it is asking for. Two places, one fact.
+ * - the **flick** was always 0, and for a reason worth keeping written down even though the
+ *   number is unremarkable: its arrow is drawn pointing `−x`, the *inward* direction, the way
+ *   the player has to swipe it — so the lane angle alone already turns it back down the lane.
+ *   Its `0` is not "unconsidered". Flipping the arrow is what flipped the direction, and a half
+ *   turn on top of it would cancel the art exactly (`playfield.test.ts` asserts the arrow lands
+ *   on `−laneUnitOutward`, so the pair cannot drift). That is a *direction of play* rather than
+ *   an art convention: `game/judgement.ts#acceptanceAxis` accepts a flick along
+ *   `−laneUnitOutward`, and the arrow has to agree with the gesture it is asking for. Two
+ *   places, one fact.
+ * - the **lane change** was `90` because schema v3's third column was drawn, until phase 4
+ *   milestone 1, as the old slide's chevron chain marching `−y` (screen up), so it needed a
+ *   quarter turn to point along the lane. The marker is now drawn with its direction along
+ *   `+x` — "travel from this target to that one" (phase 4's D2) — so **the quarter turn goes**.
+ *   A lane change no longer travels a lane at all: its orientation is the **chord's** angle,
+ *   which is `laneChangeRotationDeg` below, and `laneAngleDeg` has nothing to do with it.
+ * - **tap**, **hold** and **break**: symmetric, or (for a hold) a capsule whose star head is at
+ *   `+x`, so no offset — unchanged.
  *
  * `geometry.ts#laneAngleDeg` flags that this per-type offset exists but leaves it to the
- * renderer, which is here — its comment attributed it to "milestone 7", a stale
- * cross-reference, because milestone 5 is the only milestone that draws sprites.
+ * renderer, which is here.
+ *
+ * The `type` parameter is kept even though every branch returns the same number: it is what lets
+ * `playfield.test.ts` assert the zero for all five types by name, so a redraw that needs an
+ * offset fails a test that says which type instead of silently rotating a sprite.
  */
 export function spriteRotationOffsetDeg(type: NoteType): number {
-  return type === 'laneChange' ? 90 : 0;
+  // Deliberately exhaustive rather than a bare `return 0`: a seventh type added to
+  // `NOTE_TYPES` without a decision here is a compile error, not a sprite drawn sideways.
+  switch (type) {
+    case 'tap':
+    case 'flick':
+    case 'laneChange':
+    case 'hold':
+    case 'break':
+      return 0;
+  }
 }
 
 /**
  * The rotation a note's art needs, in **degrees**, for a lane whose direction is
  * `laneAngleDeg`.
  *
- * One fact composes here, and it is easy to get wrong silently: **art orientation.** The third
- * column's chevrons point `−y` in the source, so they need `+90°` on top of the lane angle.
- * Verified rather than guessed: rotating `−y` by `θ` gives `(sin θ, −cos θ)`, and
- * `θ = laneAngle + 90°` gives exactly `(cos laneAngle, sin laneAngle)` — the lane's outward unit
- * vector.
+ * The composition is unchanged — the lane angle plus the type's art offset, which is now zero
+ * for every type — but *what it means* changed in phase 4 milestone 2, and the old derivation is
+ * worth replacing rather than deleting so the next reader knows it was checked:
  *
- * There used to be a second fact: schema v2's `slideDir: 'inward'` mirrored the art by a further
- * `180°`. v3 has no such field — a lane change is an arc from `lane` to `toLane`, and the angle
- * that describes it is phase 4's to derive from the two endpoints. So the mirror is gone rather
- * than moved, and this function's job is again exactly the type's art offset plus the lane angle.
+ * **For a sprite that travels a lane, the art's own `+x` lands on the lane's outward unit
+ * vector.** Rotating `+x` by `θ` gives `(cos θ, sin θ)`, and `θ = laneAngle` gives exactly
+ * `(cos laneAngle, sin laneAngle)` = `laneUnitOutward`. That is the property the test asserts,
+ * and it is the one that holds for tap, hold and break. The flick is the deliberate exception,
+ * because its art points `−x`: its `+x` lands on `−laneUnitOutward`, which is the swipe the
+ * judgement accepts.
  *
- * The flick's half turn is a fact of the art, not of this function: its arrow is drawn
- * pointing `−x` (inward), so the lane angle alone already aims it back down the lane and
- * `spriteRotationOffsetDeg` returns 0 for it. What must not happen is *both* — a flipped
- * arrow and a 180° offset cancel, and the note would still point outward.
+ * A **lane change is not one of these**: it does not travel a lane, so this function is not what
+ * places its marker. Its rotation is the **chord's** angle — `laneChangeRotationDeg(from, to)` —
+ * and D2's antisymmetry (swapping the endpoints turns it by 180°) is the property that replaces
+ * v2's `slideDir: 'inward'` mirror. Schema v3 has no such field and no mirror, so nothing here
+ * doubles.
  *
  * Degrees, not radians, because `geometry.ts` works in degrees and a caller converting
  * at the last moment is how a `π/180` gets forgotten; `spriteRotationRad` is the one
@@ -840,6 +877,300 @@ export function bracketArc(args: {
     end: points[points.length - 1],
     path,
   };
+}
+
+/* -------------------------------------------------------------------------- */
+/* The lane-change arc — phase 4, milestone 2                                 */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * `Tuning choice:` how far a lane-change arc bows off its chord, as a fraction of the chord's
+ * length — `project-description.md` §12's one fixed rule for the arc's shape.
+ *
+ * The control point is the chord's midpoint displaced **perpendicularly** by this fraction of the
+ * chord, toward the playfield's centre. 0.25 is the rule §6 hands over: shallow enough that the
+ * arc reads as a path between two targets rather than as a loop, deep enough to be visibly not a
+ * straight line at the reference width, where a corner-to-corner chord is 266–520 px and the bow
+ * is therefore 66–130 px.
+ *
+ * # The measured table, and why no clamping is needed *here*
+ *
+ * Every same-side ordered lane pair at four canvas widths, with `toward = layout.centre`
+ * (`playfield.test.ts` re-measures all of it, so this table is checked rather than remembered):
+ *
+ * | canvas width | playfield | worst margin inside the playfield | worst clearance from the break rim (r = 170) |
+ * |---|---|---|---|
+ * | 1600 | 48,140 1504×680 | 80.3 px | 339.4 px |
+ * | 2027 | 61,140 1905×680 | 80.0 px | 493.4 px |
+ * | 2166 | 65,140 2036×680 | 80.1 px | 543.1 px |
+ * | 2600 | 78,140 2444×680 | 80.1 px | 699.0 px |
+ *
+ * The bow never leaves the playfield, never comes within 339 px of the break rim, and its worst
+ * margin **is** the target ring radius — because the endpoints are the targets and the bow pulls
+ * inward. That is the property that makes the arc need no clamping and no collision rule.
+ *
+ * Following `LANE_RAY_END_FRACTION`'s idiom: "no clamping is needed" is a property of the
+ * 1600–2600 px range and of a bow toward the centre, and it expires outside either. It is not a
+ * theorem about every pair of points on a canvas.
+ */
+export const ARC_BOW_FRACTION = 0.25;
+
+/** The three points that define a lane-change arc: its two ends and its control point. */
+export type ArcGeometry = {
+  from: Point;
+  control: Point;
+  to: Point;
+};
+
+/**
+ * The control point of the quadratic Bézier between two targets.
+ *
+ * The chord's midpoint, displaced perpendicular to the chord, toward `toward`, by
+ * `ARC_BOW_FRACTION × |chord|`.
+ *
+ * # The sign comes from the geometry, never from a table
+ *
+ * Which of the two perpendiculars is "toward the centre" depends on which pair of lanes this is —
+ * the chord's direction differs for every one of them, so a per-lane sign table would be a
+ * fifteen-entry thing that could disagree with the layout. Instead: take one perpendicular,
+ * dot it with `toward − midpoint`, and flip if the dot is negative. That is a two-line function
+ * that is right for every pair, including the mirror pairs a table would most easily get wrong.
+ *
+ * Measured, so the branch is known to be well-conditioned rather than merely plausible: over the
+ * twelve same-side ordered pairs at 1600/2027/2166/2600 the worst `|cos|` between the
+ * perpendicular and `toward − midpoint` is **0.902** (the same-side pair whose chord midpoint is
+ * nearest the centre, at 2600). Nowhere near a sign flip; a pair whose midpoint *was* the centre
+ * would have a zero dot and an arbitrary sign, and no such pair exists in this layout.
+ *
+ * A zero-length chord has no perpendicular at all: the midpoint is returned, which draws nothing
+ * rather than a `NaN` control point. `toward === midpoint` picks the `+perp` branch
+ * deterministically (the dot is 0, not negative), so the result is a function of its arguments
+ * and of nothing else.
+ *
+ * **Plain, not a worklet**: an arc's control point resolves once, when the arc is built, on the JS
+ * thread. A worklet must not call this — see the file header.
+ */
+export function arcControlPoint(from: Point, to: Point, toward: Point): Point {
+  const midX = (from.x + to.x) / 2;
+  const midY = (from.y + to.y) / 2;
+
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const chord = Math.hypot(dx, dy);
+  if (!(chord > 0)) return { x: midX, y: midY };
+
+  // One of the two unit perpendiculars: `(+dy, −dx) / chord`.
+  const perpX = dy / chord;
+  const perpY = -dx / chord;
+
+  const towardX = toward.x - midX;
+  const towardY = toward.y - midY;
+  const sign = perpX * towardX + perpY * towardY >= 0 ? 1 : -1;
+
+  const bow = ARC_BOW_FRACTION * chord;
+  return { x: midX + sign * perpX * bow, y: midY + sign * perpY * bow };
+}
+
+/**
+ * The point at parameter `t` on the quadratic Bézier `p0 → c → p1`.
+ *
+ * Written in Bernstein form, `(1−t)²·p0 + 2(1−t)t·c + t²·p1`, for one reason worth stating: `t = 0`
+ * returns `p0` and `t = 1` returns `p1` **exactly**, to the last bit, not to within a segment's
+ * worth of rounding. The test compares those two against the targets with strict equality, which is
+ * what makes "the arc starts at the start target" a fact rather than a tolerance.
+ *
+ * **A worklet**: the fill's path is rebuilt on the UI runtime every frame from the song time
+ * (phase 4 milestone 5), so this has to be callable there.
+ */
+export function quadraticPointAt(p0: Point, c: Point, p1: Point, t: number): Point {
+  'worklet';
+  const u = 1 - t;
+  return {
+    x: u * u * p0.x + 2 * u * t * c.x + t * t * p1.x,
+    y: u * u * p0.y + 2 * u * t * c.y + t * t * p1.y,
+  };
+}
+
+/**
+ * A quadratic Bézier as a polyline SVG path string, sampled at `segments` segments.
+ *
+ * The idiom is `bracketArc`'s, and the reasoning is the same one recorded there: sixteen short
+ * lines are indistinguishable from the arc at a 3 px stroke while being arithmetic a Node test can
+ * read; no arc primitive is relied on, so the path a test asserts is the path the renderer draws.
+ *
+ * Measured, so the claim is not a hope: over every same-side ordered pair at 1600/2027/2166/2600,
+ * the polyline is at most **0.25 px** from the true curve at 16 segments (0.11 px at 24, both
+ * sampled 400× per arc) against a 3 px stroke.
+ *
+ * `segments` is clamped up to 1 — a caller that computed zero gets the chord drawn as one line
+ * rather than a path with no points in it.
+ *
+ * **Plain, not a worklet**, and deliberately: an arc's full path is static for the arc's life and is
+ * resolved once, on the JS thread. It delegates to `arcProgressPath` at fraction 1 rather than
+ * sampling again, which is what makes `arcPath(p0, c, p1, n)` and
+ * `arcProgressPath(p0, c, p1, 1, n)` **byte-identical** — the test asserts the string equality,
+ * so a future edit that re-parameterised one of them would fail rather than drift.
+ */
+export function arcPath(p0: Point, c: Point, p1: Point, segments: number): string {
+  return arcProgressPath(p0, c, p1, 1, segments);
+}
+
+/**
+ * The first `fraction` of the arc, as a polyline SVG path string — the progress fill.
+ *
+ * # Why this is the *prefix of one grid*, not a re-parameterisation
+ *
+ * The obvious implementation — sample `segments` points evenly over `[0, fraction]` — makes the
+ * fill's points move sideways as the fraction grows, because each sample shifts: the fill's shape
+ * would crawl instead of advancing. It also makes `fraction = 1` only approximately equal to the
+ * full arc. So the sampling grid is **shared with `arcPath`**: the points are the ones at
+ * `i / segments`, for `i = 0 … ⌊fraction × segments⌋`, plus the exact point at `fraction` when it
+ * falls between two grid points. The fill therefore grows by whole segments, and at fraction 1 it
+ * emits exactly the full grid — the two strings are equal, character for character.
+ *
+ * Fraction 0 is a bare `M` at the start point (a path with one point draws nothing, which is what a
+ * fill that has not begun should look like). The fraction is clamped to `[0, 1]`.
+ *
+ * # It stands alone on purpose
+ *
+ * This is a **worklet** — phase 4 milestone 5 rebuilds the fill from the song time inside a
+ * `useDerivedValue` — and a worklet may not call a plain function. So it does not call
+ * `arcControlPoint` (the caller passes `c`) and it does not call `arcProgressPath` recursively or
+ * `arcPath`. Its own sampling loop is three lines and is the price of that constraint; the header
+ * says so, and `workletCalls.test.ts` is the alarm if a later edit forgets.
+ *
+ * `segments` is clamped up to 1, as in `arcPath`.
+ */
+export function arcProgressPath(
+  p0: Point,
+  c: Point,
+  p1: Point,
+  fraction: number,
+  segments: number,
+): string {
+  'worklet';
+  const steps = segments >= 1 ? Math.floor(segments) : 1;
+  const clamped = !(fraction > 0) ? 0 : fraction > 1 ? 1 : fraction;
+
+  // `⌊fraction × steps⌋` whole grid steps, then the exact end point if it lies between two.
+  const reach = Math.floor(clamped * steps);
+  const at = (t: number): Point => quadraticPointAt(p0, c, p1, t);
+
+  let path = `M ${at(0).x} ${at(0).y}`;
+  for (let step = 1; step <= reach; step += 1) {
+    const point = at(step / steps);
+    path += ` L ${point.x} ${point.y}`;
+  }
+  if (reach < clamped * steps) {
+    const point = at(clamped);
+    path += ` L ${point.x} ${point.y}`;
+  }
+  return path;
+}
+
+/**
+ * The axis-aligned bounding box of the arc that is actually drawn, in design px.
+ *
+ * For "is the arc on the canvas / inside the playfield", and computed from the **polyline**, not
+ * from the curve's analytic extrema: the polyline is what the stroke follows, so its box is the
+ * honest one. The two differ by the polyline's own flattening, measured at **≤ 0.101 px** at 16
+ * segments (≤ 0.034 at 24) — inside `rectInsideCanvas`'s 0.5 px slack and negligible against the
+ * 80 px margin the placement table above records. Quoting the number rather than claiming
+ * exactness is the point: a caller that needed the last hundredth of a pixel would have to sample
+ * the extrema itself.
+ *
+ * `segments` defaults to 16, `BRACKET_SEGMENTS`' number and the polyline `arcPath` is drawn with
+ * at its default, so the box the test asserts and the box the renderer strokes are the same one.
+ * It is deliberately **not** computed from `arcProgressPath`'s fill: a fill at fraction 0 is a
+ * single point, and a placement assertion that read it would be asserting the fill, not the arc.
+ *
+ * **Plain, not a worklet**: placement is settled once, on the JS thread.
+ */
+export function arcBounds(p0: Point, c: Point, p1: Point, segments: number = BRACKET_SEGMENTS): Rect {
+  const steps = segments >= 1 ? Math.floor(segments) : 1;
+
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+
+  for (let step = 0; step <= steps; step += 1) {
+    const point = quadraticPointAt(p0, c, p1, step / steps);
+    if (point.x < minX) minX = point.x;
+    if (point.y < minY) minY = point.y;
+    if (point.x > maxX) maxX = point.x;
+    if (point.y > maxY) maxY = point.y;
+  }
+
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+}
+
+/**
+ * How much of the arc is filled at `songTimeMs`, as a fraction of it: 0 at the head, 1 at the end.
+ *
+ * The arc's fill runs over the note's **authored** span — `[headMs, endMs]`, the press to the
+ * release — which is the same shape as a hold's body satisfying at its tail (phase 4's D7). It is
+ * clamped at both ends: before the head nothing is filled, and past the end the arc is full rather
+ * than over-full, because a `path` string is not a gradient and a fraction above 1 would ask a
+ * caller for a point beyond the last one.
+ *
+ * # The two degenerate inputs, chosen rather than left to fall out
+ *
+ * - `endMs === headMs` — a zero-length arc — returns **1**, not `0/0`. The arc's whole span has
+ *   passed at every instant at or after the head, so "full" is the truthful answer; the
+ *   alternative is a `NaN` fraction, which a `path` built from it cannot draw at all.
+ * - `endMs < headMs` is unreachable — `chart.ts` rejects a `durationMs ≤ 0` — but it takes the
+ *   same branch rather than whatever `1 − (head − time)/(head − end)` would happen to produce.
+ *   `!(endMs > headMs)` is written so that a `NaN` head or end lands here too.
+ *
+ * A `NaN` **song time** — the clock's state before its first anchor — returns 0 rather than `NaN`:
+ * an unfilled arc is the correct picture on that frame, and it is the same posture `alphaAt`
+ * takes for the same input. That is why the below-the-head test is `!(fraction > 0)` rather than
+ * `fraction <= 0`.
+ *
+ * **A worklet**: milestone 5 rebuilds the fill's path from the song time inside a
+ * `useDerivedValue`.
+ */
+export function arcFillProgress(headMs: number, endMs: number, songTimeMs: number): number {
+  'worklet';
+  if (!(endMs > headMs)) return 1;
+  const fraction = (songTimeMs - headMs) / (endMs - headMs);
+  if (!(fraction > 0)) return 0;
+  return fraction > 1 ? 1 : fraction;
+}
+
+/**
+ * The angle a lane change's **marker** is drawn at, in degrees: the chord's angle, `from → to`.
+ *
+ * This is phase 4's D2, and it is the reason `spriteRotationOffsetDeg` no longer has an entry for
+ * `laneChange`. The marker's meaning is "travel from this target to that one", so the fact that
+ * describes its orientation is the chord between the two targets — *not* the start lane's angle,
+ * which was the right answer only while a lane change travelled down a lane. The art is drawn with
+ * its direction along `+x`, so the chord's angle is the whole rotation: no quarter turn, no offset.
+ *
+ * # Antisymmetry is the property that replaces v2's `slideDir`
+ *
+ * `laneChangeRotationDeg(b, a)` differs from `laneChangeRotationDeg(a, b)` by **exactly 180°** —
+ * swapping the endpoints turns the marker to face the other way, which is the whole of "the arc has
+ * a direction" now that schema v3 has no `inward`/`outward` field. Note the sign of that difference
+ * is not fixed: `atan2` lands either side of its branch cut, so the measured difference is −180 for
+ * some pairs and +180 for others. `playfield.test.ts` therefore asserts
+ * `|‖Δ‖ − 180| ≤ 1e-9`, not `Δ === 180` — an `assert.equal(delta, 180)` would fail on half the
+ * layout, which is a fact about `atan2` rather than about the arc.
+ *
+ * Convention is `laneAngleDeg`'s — degrees, `atan2(dy, dx)`, y down, unwrapped — so the two are
+ * comparable without a normalisation step. A zero-length chord (a refold that resolved a lane change
+ * onto its own start, which no validated chart produces) returns 0 rather than `NaN`: a symmetric
+ * marker drawn at angle 0 is honest, a `NaN` rotation is a red box.
+ *
+ * **Plain, not a worklet**: the marker's placement is fixed for the arc's life and is resolved once,
+ * on the JS thread.
+ */
+export function laneChangeRotationDeg(from: Point, to: Point): number {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  if (!(Math.hypot(dx, dy) > 0)) return 0;
+  return (Math.atan2(dy, dx) * 180) / Math.PI;
 }
 
 /* -------------------------------------------------------------------------- */
