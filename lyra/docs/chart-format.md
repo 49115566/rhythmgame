@@ -761,6 +761,68 @@ cumulative float addition, at 174 BPM. The rule stands, on the grounds §3 gives
 construction, and a failure mode that names the position — rather than on the size of a number that
 happens to be small on these four songs.
 
+### 8.4 What this run's re-authoring contradicted
+
+§8.1–§8.3 are counting rules that had to be **chosen**, and §8's intro says so. This subsection is the
+other kind of entry, the one `project-description.md` §7 asks for by name: a **prediction** the
+description made about the re-authoring, the **measurement** that came back, and what the difference
+means. All four numbers below are re-derived from the sixteen committed charts in `lyra/charts/` at
+`e2722c1` rather than carried from the description, and the derivation is arithmetic over `notes` — no
+`tsx`, no validator, so a reader can repeat it with the JSON in front of them.
+
+#### (a) `maxConcurrent` did not rise — see §5.1
+
+The description predicted the re-timed holds would push `maxConcurrent` to **2 or 3**, because two
+one-to-two-bar holds in different lanes could then ring across the same instant. The measurement is
+what §5.1 records, and §5.1 owns both the figure and the edge-sweep method that derives it. **This
+entry deliberately does not restate either**, because this document's own rule forbids two owners for
+one measurement — `device-testing.md` §13 cites §12 for the frame rate rather than restating it, and
+§9's `foldLane` mirror is the same rule applied to a second implementation. A number written twice
+drifts once. The correction is recorded here only so that a reader
+of §8 sees that the description's most specific prediction is among the ones that did not come true.
+§5.1 calls it "a confirmation, not a correction", and that judgement stands — a contradicted
+*prediction* is not a corrected *number*.
+
+#### (b) Every hold is exactly one bar — 63 of 63
+
+The description says holds are re-timed "to half a bar to two bars, typically about one bar"
+(`project-description.md` §7, and §2's `durationMs` row). The band's **lower and upper halves are both
+unused**: measured distinct `durationMs` per song is **1600 ms** for Bloom Theory (150 BPM), **1428 /
+1429** for Neon Skyline (168), **1379 / 1380** for Overclock (174) and **1714 / 1715** for Pixel Heart
+(140). One bar at each song's tempo is 1600, 1428.6, 1379.3 and 1714.3 ms, so every one of the 63 holds
+sits on its song's bar line, and the 1 ms splits are the chart's own millisecond rounding of the same
+bar rather than two durations.
+
+What this means is narrow and worth stating precisely: **the range exists and is never exercised.** A
+chart may use half a bar or two bars under §4.1's band, and none of the sixteen does. That is not a
+gate failure — the band is a permission, not a target — but it is a *uniformity the re-authoring set
+out to break*. The retired v2 charts had 13 distinct durations from 200–858 ms, all one beat (the same
+monotony at a smaller unit); v3 has one value per song at one bar. The re-authoring changed the unit
+and kept the monotony, which is the sort of outcome a table of durations shows instantly and a prose
+description hides.
+
+#### (c) Hold count did not fall — 63 → 63
+
+The description says hold count "may fall to stay inside the tier's hold-share ceiling"
+(`project-description.md` §7). It did not fall, and it did not need to: the measured hold shares,
+printed per chart in §10.1's report, run **1–5 %** against ceilings of **15 / 20 / 25 / 25 %**. At
+Overclock Expert — the tightest case, 207 notes — the chart's 1 % is a factor of 25 under its ceiling.
+Total notes moved **2292 → 2296**, so the re-authoring redistributed rather than thinned: four more
+notes in the same 63 holds, with the type mix shifting as §5.1's table records.
+
+The prediction was conditional ("may fall", *if* the ceiling bound) and the antecedent was false. The
+useful record is the margin: the hold-share ceiling is **not** a constraint these charts press against
+on any tier, so a future re-authoring that wants to spend it can, and a rule whose teeth are that far
+from the data is protection rather than a design pressure.
+
+#### (d) The self-test's case count was stale in this document
+
+§10.5 said the self-test exits 0 "with all 18 cases"; the measured count is **24**. That is a figure
+this document owned and nobody re-derived, which is exactly the drift §10's provenance rule exists to
+catch — a paste with a date beside it would have been caught, a number in a sentence was not. §10.5 is
+corrected in place rather than annotated, because there is no earlier number worth preserving: 18 was
+never a measurement of anything, only a count that had stopped being true.
+
 ---
 
 ## 9. What was owed, and where it landed
@@ -816,6 +878,16 @@ npm echoing the script line rather than anything the validator printed, and §10
 summarised in §5.3 rather than pasted here — they are 784 lines, 49 per chart. Everything else — the
 blank lines, the indentation and the `✗` annotations — is exactly what the terminal showed.
 
+**Phase 7 re-ran both and did not re-paste either.** The re-run happened on **2026-12-04 (UTC)** in the
+phase-7 worktree based on `e2722c1`, with node v24.18.0 and tsx 4.23.15, after an `npm install` in
+`lyra/` (539 packages — this worktree started without `node_modules`). The plain gate reproduced the
+§10.1 block **byte-for-byte** from `d673604`: same sixteen `✓` lines, same `per tier:` counts, same two
+`✗` lines, same closing `16 chart(s) pass every rule`. So §10.1's block below is still phase 5's paste
+and its date still says so; there is **one** copy of it rather than a second beside the first, and
+§10.1's own note records the re-verification. §10.2's block was not re-run — `--audio` is not a §11
+gate — and stands as phase 5 left it. §10.6 is the whole gate table for this run, including the two
+other self-tests.
+
 **Re-running the two commands is what regenerates this section.** Nothing checks this paste: no gate
 reads this document. Its protection is provenance plus reproducibility, so the two commands must
 reproduce these two blocks. Both were run twice and did — the report sorts everything it iterates, so
@@ -826,6 +898,17 @@ are the same two commands against the re-authored set.
 ### 10.1 The plain gate — `npm run charts:check`
 
 **Command:** `cd lyra && npm run charts:check` · **Exit code: 0**
+
+**Re-verified on 2026-12-04 (UTC) at `e2722c1`, and the block below reproduces byte-for-byte.** §10's
+intro records the provenance; what matters here is the result. The fresh run's stdout, with the 784
+`· fold` lines dropped exactly as §5.3 summarises them, `diff`s empty against the fenced block below:
+the same sixteen `✓` lines in the same order, the same `per tier:` counts (arcs 1/2/3/4 with spacing
+≥ 9.1 / 4.2 / 4.2 bars), the same **two** `✗` lines in `per song, tier order:` and the same closing
+`16 chart(s) pass every rule`. Two phases of work since `d673604` have not moved one character, so the
+block is not re-pasted — a second copy beside the first is the "pasted twin" this document's own rule
+warns about, and it would go stale on its own schedule. The two `✗` lines are **not** this phase's
+regression: they were in the phase-5 paste and §10.4 explains them, and §10.4 re-states that at this
+date.
 
 Sixteen charts, sixteen `✓`, nothing missing and nothing unexpected. Each line's `lanes 4` column is
 the opening set the chart states — the four corners on every tier, §7's rule — and the `per tier:`
@@ -1038,16 +1121,95 @@ is **density and placement**, not worst-case same-lane spacing.
 *achieved* figures are printed for a reader. So the honest statement is narrower than the one §5.1 used
 to make, and §5.1 now says which is which.
 
+**Both persist at 2026-12-04, re-confirmed at `e2722c1`.** The phase-7 re-run of `npm run charts:check`
+printed the same two `✗ the same-lane gap does not fall with the tier` lines, under the same two songs
+— Neon Skyline and Overclock — with the same tied figures, 267 ms and 258 ms at hard and expert. So the
+diagnosis above is not a reading of an old paste: the re-authored charts still tie on that one axis, the
+gate still exits 0, and §10.1's refreshed provenance records the block as reproducing byte-for-byte.
+A reader who arrives at the report fresh should read the `✗` as a **recorded property of a passing
+gate**, which is what they are.
+
 Changing it is phase 9's terrain rather than this phase's: a tighter Expert chart would need the
 same-lane floor to actually bind, and §5.1's own third bullet shows it binds nowhere. Re-spacing a
 chart to make a tie disappear would be authoring for the report rather than for the player.
 
 ### 10.5 The self-test, and what it does not cover
 
-`npm run charts:check -- --self-test` exits **0** with all 18 cases: the known-good fixture passes
+`npm run charts:check -- --self-test` exits **0** with all 24 cases: the known-good fixture passes
 first, and every rule then refuses its own violation. §9's two mirror cross-checks run there as named
 cases. What is *not* covered is `fold.mjs`'s mirror, which since milestone 8 reports a named skip
 rather than a match (§5.3) — and, as the top of this section says, nothing covers the paste itself.
+
+### 10.6 The §11 gate table, as run at phase close
+
+`project-description.md` §11 lists the commands that decide whether phase 7's work is finished. This is
+that table with **this run's** exit codes and summary lines, one row per command, all twelve run in one
+pass from a clean tree at `e2722c1` on **2026-12-04 (UTC)** with node v24.18.0 and tsx 4.23.15 — the
+same provenance §10's intro paragraph records. Eleven of the twelve exit **0**; `doc:check` exits **1**
+for its one pre-existing finding, which §11's bar states as the expected result.
+
+Each summary line is the **tool's own last line, verbatim**, not reconstructed. Two mechanical notes, so
+the table can be reproduced rather than admired:
+
+- **npm's `notice` preamble is stripped.** Every `npm run` prints `npm notice run lyra@0.1.0 …` and
+  `npm notice run <the command>` to stderr first. That is npm echoing the script line, not the tool
+  printing, so it is not part of any summary line below. §10's blocks were stripped the same way, and
+  the stripping has not changed. One command's summary is **not on stdout**: `doc:check` writes its
+  finding to **stderr** and nothing to stdout, which is why its row quotes a line that a
+  stdout-only capture would have lost. The other eleven print to stdout.
+- **`charts:check` prints 784 `· fold` lines**, 49 per chart. They are §5.3's measurement and are
+  summarised there, exactly as §10.1 summarises them; the row below carries the count and the final
+  line, which is the same rule §10 set for its own paste. Nothing here pastes 900 lines.
+
+| Command | Exit | Its own summary line |
+|---|---|---|
+| `npm run typecheck` | **0** | *(nothing — clean; `tsc --noEmit` printed no diagnostic at all)* |
+| `npm test` | **0** | `ℹ tests 2063 · ℹ suites 494 · ℹ pass 2063 · ℹ fail 0 · ℹ skipped 0` |
+| `npm run charts:check` | **0** | `charts:check — 16 chart(s) pass every rule` — after 784 `· fold` lines (§5.3) |
+| `npm run charts:check -- --self-test` | **0** | `charts:check --self-test: 24 case(s) — the fixture passes and every rule refuses its violation` |
+| `npm run charts:expand:check` | **0** | 16 `✓ … matches its schedule, byte for byte` lines, one per chart, and no other verdict |
+| `npm run assets:check` | **0** | `51 step(s) checked, 0 mismatch(es)` — and, above it, `✓ lyra/assets/manifest.json      byte-identical` |
+| `npm run palette:check` | **0** | `check-palette: src/render/songPalette.ts matches tools/artgen/palettes.mjs for 4 songs × glow/wash.` |
+| `npm run telemetry:check` | **0** | `check-telemetry-schema: ok — 109 key paths, 10 kinds, 6 refusals, 4 tasks, 10 SUS items, 7 SEQ points.` |
+| `npm run deps:check` | **0** | `24 bundled modules checked, 0 mismatch(es)` |
+| `npm run bundle:check` | **0** | `bundle: 5300 KB JS · 8622 KB assets` and `pipeline binaries: 38 expected, 38 present, 0 missing` |
+| `npm run doc:check` | **1** | `check-tuning-doc: docs/gameplay-tuning.md is INCOMPLETE (1 finding(s)).` → `9: the rung is "not chosen" — that is no longer an acceptable answer; name rung (a), (b) or (c)` |
+| `npm run doc:check -- --self-test` | **0** | 8 `ok` lines, one per rule and its reverse, and no `FAIL` |
+
+Four things in that table are worth reading rather than skimming:
+
+- **`doc:check`'s exit 1 is the bar, not a failure.** §11 asks for "the one pre-existing `§9` rung
+  finding, and **no new finding**", and the count is **1 finding**. The finding is phase 3's owed
+  device decision, which `gameplay-tuning.md` §9 records as deliberately unfilled; phase 7 must not
+  "fix" it, and does not. §10.6's closing paragraph records the re-run's count so a second finding
+  would have shown up here.
+- **`telemetry:check` writes a node warning to stderr** —
+  `MODULE_TYPELESS_PACKAGE_JSON`, about `src/telemetry/record.ts`, re-parsed as an ES module because
+  it uses module syntax while `package.json` declares no `type`. It is **node's**, it is pre-existing,
+  and it is **not a finding**: the exit code is 0 and the `ok — …` line is the command's verdict. It is
+  named here once rather than pasted as output or hidden, because a reader who sees it in their own
+  terminal should find it already accounted for.
+- **`typecheck`'s row has no summary line because the tool has none.** `tsc --noEmit` is silent when it
+  is clean, which is the strongest form of the result — there is no "0 errors" line to quote, and
+  inventing one would be the sort of paste this section exists to prevent.
+- **`--audio` is not in this table.** It is not a §11 gate, it exits 1 by design for `overclock.easy`
+  (§10.3), and adding it would put a red row in a phase whose bar is "every gate passes". §10.2's
+  phase-5 record stands as it is.
+
+**Re-run from the finished tree, and nothing moved but the test count.** After the three documents and
+the one test were edited, all twelve commands were run again on **2026-12-04 (UTC)** from this tree. The
+result is the table above with **one number changed and no exit code changed**: `npm test` printed
+`ℹ tests 2069 · ℹ suites 495 · ℹ pass 2069 · ℹ fail 0 · ℹ skipped 0`, measured rather than carried —
+2063 was the count before the edit, and the six new assertions in `deviceQa.test.ts` that hold §14 to
+its word are the difference (six tests in one new `describe`, which is also why the suite count moved by
+one). Every other summary line is **identical**: `charts:check` still ends `16 chart(s) pass every rule`
+with 784 `· fold` lines, `charts:check --self-test` is still 24 cases, `charts:expand:check` is still
+sixteen `✓` lines, `assets:check` still reports `51 step(s) checked, 0 mismatch(es)`, `typecheck` is
+still silent, and `doc:check` still exits **1** with **exactly one** finding — the pre-existing `§9`
+rung, and no second one from the tables this phase wrote into `gameplay-tuning.md`. That is the exit
+bar's third clause checked rather than asserted: the documents cannot move a chart or an asset, the
+suite is the one run that reads `device-testing.md` and the amended test, and it is green with §14 in
+the document.
 
 ---
 
