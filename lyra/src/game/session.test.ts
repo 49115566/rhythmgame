@@ -975,8 +975,8 @@ describe('the counting invariants hold for every sequence', () => {
         pointerId = (pointerId % 4) + 1;
         state = input(state, down(point, sampleTime, pointerId), 1_000_000 + sampleTime);
         if (random() < 0.5) {
-          // Half the moves run inward (the way a flick is swept) and half outward (the way a
-          // slide runs), so both accepted directions and both rejections are exercised.
+          // Half the moves run inward (the way a flick is swept) and half outward (across the
+          // lane), so both accepted directions and both rejections are exercised.
           const axis = outward(target.lane);
           const direction = random() < 0.5 ? -1 : 1;
           state = input(

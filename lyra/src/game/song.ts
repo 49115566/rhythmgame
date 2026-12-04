@@ -33,11 +33,11 @@
  * The combined shift is `chart.offsetMs + playerOffsetMs`: the chart's author offset (a
  * build-time fact, `0` on all sixteen shipped charts) and the player's Offset setting (a
  * run-time choice, ±100 ms by 0.1). They are **summed in exactly one place**, into the one
- * `offsetMs` local that every downstream use reads — every note's `timeMs`, every hold's
- * `endTimeMs`, and the shifted row timeline. A second `+ playerOffsetMs` anywhere would be
- * the bug this milestone's plan names as its one trap: with a player offset on, a note
- * would move and the rows would not, and every committed chart having `offsetMs: 0` means
- * no existing test would notice.
+ * `offsetMs` local that every downstream use reads — every note's `timeMs`, every hold's or
+ * arc's `endTimeMs`, and the fold's history seed. A second `+ playerOffsetMs` anywhere would be
+ * the bug this milestone's plan names as its one trap: with a player offset on, a note would move
+ * and the lane set would not, and every committed chart having `offsetMs: 0` means no existing
+ * test would notice.
  *
  * The combined value is also carried out on `PlayableSong.offsetMs`, because the caller that
  * builds a run's configuration from the resolved song must read the *resolved* total rather than
@@ -56,18 +56,25 @@
  * note silently outside the song. But the message names **both** offsets rather than only
  * the chart's, so a player setting is never reported as an authoring bug.
  *
- * # Lanes: resolving against a history, not against a count
+ * # Lanes: the opening set, and an optional v2 history
  *
- * Schema v2 makes the number of live lanes a function of time, and a player who misses an
- * up/down slide keeps the count they had. So a note's lane is not a property of the
- * chart alone: it depends on **which row changes the player actually claimed**.
+ * Schema v3 authors lanes as ids. A chart's header states the lane **set** it opens with, and a
+ * `laneChange` note carries a `toLane` its arc moves to — so a note's authored lane is one physical
+ * lane regardless of what any set is doing. This resolver therefore does **not** need a timeline to
+ * place notes: it seeds a one-entry lane-set history from `laneSetOf(chart.lanes)` at `offsetMs`
+ * and folds every note against that. A run's real folding — which arcs the player performed — is
+ * `session.ts`'s, against the live lane model (`resolveSpawnLanes`/`laneStatesAt`), not this
+ * module's.
  *
- * `resolveSong` therefore resolves every note against a `rowHistory`, defaulting to the chart's
- * own timeline — i.e. "every change claimed", which is the un-compressed chart and the right
- * default for a caller that is not a run (a test, a validator, a preview). `session.ts` passes
- * the player's real history and re-resolves through the same `lanes.ts#notesForLaneHistory`
- * whenever a swipe lands, so there is **one** fold in the codebase and the chart a player gets is
- * a pure function of the changes they claimed.
+ * Two facts that keep this honest:
+ *
+ * - **`rowHistory` is optional and no app route passes it.** It is schema v2's count timeline,
+ *   kept because `resolveSong` has always accepted it and `D11`/phase 6's open question 1 decided
+ *   to keep the bridge rather than break the contract. Its callers are `song.test.ts` and
+ *   `lanes.test.ts`'s bridge tests.
+ * - **The default is not "every change claimed."** v2's default was the chart's own timeline; v3's
+ *   default is the opening set, one entry, because the arcs are notes rather than a timeline this
+ *   function could apply. A caller that wants the performed-arcs fold uses the session.
  */
 
 import type { SongMeta } from '@/assets/types';
@@ -126,10 +133,10 @@ export type PlayableSong = {
   /**
    * The shift applied to every instant in this song, in ms: `chart.offsetMs + playerOffsetMs`.
    *
-   * Carried because the run builds its own row timeline from `chart.rows` and must shift it by
-   * the same total the notes got (`app/game.tsx`), and because a caller asking "how far did this
-   * song move?" should read the answer rather than recompute it. `0` for a chart with no author
-   * offset at the default setting.
+   * Carried because the fold's history seed has to move with the notes — a lane set seeded at the
+   * authored `0` while the notes moved by 20 ms would fold a note against the wrong instant — and
+   * because a caller asking "how far did this song move?" should read the answer rather than
+   * recompute it. `0` for a chart with no author offset at the default setting.
    */
   offsetMs: number;
   notes: NoteInstance[];
@@ -158,18 +165,17 @@ export type ResolveSongInput = {
    */
   layout?: GameplayLayout;
   /**
-   * The row changes the **player** actually claimed — schema v2's compression.
+   * A **v2** row-change timeline the caller wants folded against — schema v2's compression.
    *
-   * Optional, and the default is the chart's own timeline, i.e. "every change claimed", which is
-   * the un-compressed chart. That default is what keeps `resolveSong({meta, chart, travelMs})`
-   * meaning what it always did for a caller that is not a run, and what makes the compressed
-   * chart a *choice about the player* rather than about the chart.
+   * Optional, and **absent on every app route**: `game.tsx` builds a run through `session.ts`,
+   * which folds against the live lane model as the player performs arcs, so no real run takes this
+   * path. Its live callers are `song.test.ts` and `lanes.test.ts`'s bridge tests.
    *
-   * `session.ts` passes the real history and re-resolves through `lanes.ts#notesForLaneHistory`
-   * on every successful swipe, so the fold has one implementation and two callers.
-   *
-   * It is a history and not a count on purpose: a row count is a property of *time*, and a note
-   * authored at 30 s must fold against the rows live at 30 s, not against the rows live now.
+   * When supplied it wins over the chart's opening set, and it is a **count** timeline rather than
+   * a lane-set one because that is v2's authored shape; `lanes.ts#laneSetHistoryOf` is the one
+   * count → lane-set conversion. When absent, the history is a single entry: the chart's own
+   * opening set at the combined offset. That is **not** "every change claimed" — v3's arcs are
+   * notes this resolver does not apply — it is the set the chart opens with.
    */
   rowHistory?: readonly RowChange[];
   /**
@@ -239,15 +245,14 @@ export function resolveSong({
 
   const lengthMs = meta.schema.lengthMs;
   /*
-   * The one sum. Every use below — a note's time, a hold's end, the shifted row timeline — reads
+   * The one sum. Every use below — a note's time, a gesture's end, the fold's history seed — reads
    * this local, so the two offsets cannot be applied to one and not another. See the header.
    */
   const offsetMs = chart.offsetMs + playerOffsetMs;
 
   /*
-   * First pass: time, type and duration. No lane geometry yet, because a note's lane depends on
-   * the live lane set at *its own* instant and the history is applied in one place —
-   * `lanes.ts`'s `notesForLaneHistory` — rather than re-derived here.
+   * First pass: time, type and duration. No lane geometry yet, because the fold is applied in one
+   * place — `lanes.ts`'s `notesForLaneHistory` — rather than re-derived here.
    */
   const timed: RelaneableNote[] = chart.notes.map((note, index) => {
     const timeMs = note.timeMs + offsetMs;
@@ -306,9 +311,10 @@ export function resolveSong({
    * The lane history to fold against. Three things to keep straight, and they are all here rather
    * than spread across the callers:
    *
-   * 1. **A caller-supplied `rowHistory` wins**, and it is a **count** timeline (schema v2's shape)
-   *    because that is what `session.ts` records a swipe in and what `app/game.tsx` passes. It goes
-   *    through `laneSetHistoryOf`, the one count → lane-set conversion.
+   * 1. **A caller-supplied `rowHistory` wins**, and it is a **count** timeline (schema v2's shape).
+   *    It goes through `laneSetHistoryOf`, the one count → lane-set conversion. No app route passes
+   *    it — see the input's own doc — so this branch is the bridge's, kept for `resolveSong`'s
+   *    long-standing contract rather than for a run.
    * 2. **Otherwise the chart's own opening set is the whole history** — one entry at `offsetMs`,
    *    with `chart.lanes` as a lane *set* (D10). This is where v2's `chart.rows` used to be, and the
    *    shape differs in a way worth naming: `chart.rows` was a count, so `laneSetForCount` mapped it

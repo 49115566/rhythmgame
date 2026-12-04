@@ -1016,7 +1016,7 @@ describe('lane direction', () => {
       const dx = lane.to.x - lane.from.x;
       const dy = lane.to.y - lane.from.y;
       // A positive dot with the lane vector means it genuinely points outward
-      // rather than inward — the direction flick and slide judgements test.
+      // rather than inward — the direction the flick judgement tests.
       assert.ok(unit.x * dx + unit.y * dy > 0, `${lane.id} unit vector points inward`);
     });
   });

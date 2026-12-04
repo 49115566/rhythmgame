@@ -204,7 +204,9 @@ channel ≤ 0.431). If you can see the art competing with an imagined note lane,
 ### 3.3 The note-skin atlas — `review/sheet-atlas.png`, with the frame map open
 
 `review/sheet-atlas.png` is 1280×1024 and shows **all four skins as rows**: `default` on top, then
-`primary`, `pastel` and `tropical`, five note types across each row (tap, flick, slide, hold, break).
+`primary`, `pastel` and `tropical`, five note types across each row (tap, flick, `laneChange`, hold,
+break). The third column is the lane-change marker: it is the one column whose art points **+x**,
+along the arc's chord to the destination lane, rather than along the lane's inward axis.
 
 **Open `img/atlas/note-skins.json` beside it.** The numbers there are what phase 3 draws from, and a
 wrong rect is a gameplay bug three phases later that nobody would notice today.
@@ -214,8 +216,13 @@ wrong rect is a gameplay bug three phases later that nobody would notice today.
 - **Does each of the five note types read at speed?** Play the tap SFX while looking at the tap cell.
   The wireframes specify Default's five: tap = concentric red/white donut, flick = teal ring with a white
   arrow pointing **inward**, toward the centre (the direction the player swipes),
-  slide = gold chevron chain ending in a star, hold = purple capsule with a white star cap, break =
-  large outlined star with a rainbow inner star. **Only `default` is specified** — `primary`, `pastel`
+  hold = purple capsule with a white star cap, break = large outlined star with a rainbow inner star.
+  The third cell is the one the wireframe could not specify, because the mechanic postdates it: the
+  gold chevron vocabulary is kept, but re-aimed — Default's lane change is **three gold chevrons
+  marching along +x into a solid triangular head**, an arrow rather than a chain, because the sprite is
+  the arc's *head marker* and not its body. The body is drawn as the Bézier itself
+  (`render/ArcLayer`), so a chain of marks inside the sprite would have repeated the trail it sits on.
+  **Only `default` is specified** — `primary`, `pastel`
   and `tropical` are this pipeline's own art, and the judgement below is the only gate on it.
 - **Are any two skins distinct in shape as well as colour?** §3.5 requires "visually distinct in play, so
   the Shop has a visible payoff", and with four skins that is now **six pairs** rather than one. Measured
@@ -227,9 +234,10 @@ wrong rect is a gameplay bug three phases later that nobody would notice today.
   `primary`/`tropical` **flick** at 0.098 — those two are what to look at hardest.
 - **Do Pastel and Tropical look like their names?** This is the one question nothing measured can
   answer. Pastel should read soft and round (a rosette, a comet, a leaf, a wand, a filled scalloped
-  star) and Tropical saturated and directional (twin bars, paired arrowheads, a diagonal chevron run, a
-  capsule with a sparkle spine, a four-point sparkle). If either looks like a recolour of Default, that
-  is the finding — the gates would not have caught it, because shape and hue are measured separately.
+  star) and Tropical saturated and directional (twin bars, paired arrowheads, three solid arrowheads
+  marching +x, a capsule with a sparkle spine, a four-point sparkle). If either looks like a recolour
+  of Default, that is the finding — the gates would not have caught it, because shape and hue are
+  measured separately.
 - **The hold is the one with a 9-slice.** Its body must stretch to its duration, so the middle band
   repeats. Measured `stretchBandSpread` is 0.0 for all four skins, meaning a naive stretch shows no
   seam — but look at each hold cell and ask whether the cap will still read when the body is stretched

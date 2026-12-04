@@ -78,7 +78,7 @@
  *
  * The absolute size is anchored to the atlas cell, not to each frame. The generator drew
  * every note type inside a 256 px cell at its intended relative size (a break is wider
- * than a tap, a slide is a narrow column), so scaling `cellSize` to a fixed design-px
+ * than a tap, a lane-change marker is a wide flat arrow), so scaling `cellSize` to a fixed design-px
  * size keeps those relationships and no note type needs its own constant.
  */
 
@@ -162,7 +162,7 @@ export const ALPHA_RAMP_PROGRESS = 0.08;
  * # The re-derivation at the doubled cell (112)
  *
  * Clearance is the worst of the four margins between a sprite's bounding box and its
- * canvas edge, over every lane, skin, note type and slide direction at the bound, with a
+ * canvas edge, over every lane, skin and note type at the bound, with a
  * break drawn stationary at the layout centre as `song.ts` places it. The binding frame is
  * `primary/tap` — 194 source px, i.e. 84.875 design px at `NOTE_SCALE_AT_TARGET` — because
  * a break never travels a lane and the rotated `primary/tap` is the widest thing that does.

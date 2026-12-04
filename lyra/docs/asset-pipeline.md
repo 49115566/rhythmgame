@@ -403,25 +403,34 @@ section map; read `events.json` when you need the onsets themselves.
 {
   "schemaVersion": 1,
   "image": "img/atlas/note-skins.png",
-  "width": 1280, "height": 512, "cellSize": 256,
-  "columns": 5, "rows": 2,
+  "width": 1280, "height": 1024, "cellSize": 256,
+  "columns": 5, "rows": 4,
   "anchorUnits": "frame",
   "skins": {
     "default": {
       "title": "Default", "unlocked": true,
       "frames": {
-        "tap":   { "x": 35, "y": 35, "w": 186, "h": 186, "anchorX": 93, "anchorY": 93, "anchorOrigin": "frame-centre" },
-        "hold":  { "x": 796, "y": 86, "w": 200, "h": 84, "anchorX": 162, "anchorY": 42,
-                   "anchorOrigin": "cap-head",
-                   "nineSlice": { "left": 42, "right": 72, "top": 42, "bottom": 42, "stretchAxis": "x" },
-                   "stretchBandSpread": 0 }
-        // flick, slide, break
+        "tap":        { "x": 35,   "y": 35, "w": 186, "h": 186, "anchorX": 93,  "anchorY": 93, "anchorOrigin": "frame-centre" },
+        "flick":      { "x": 281,  "y": 38, "w": 193, "h": 180, "anchorX": 97,  "anchorY": 90, "anchorOrigin": "frame-centre" },
+        "laneChange": { "x": 538,  "y": 72, "w": 204, "h": 112, "anchorX": 102, "anchorY": 56, "anchorOrigin": "frame-centre" },
+        "hold":       { "x": 796,  "y": 86, "w": 200, "h": 84,  "anchorX": 162, "anchorY": 42,
+                        "anchorOrigin": "cap-head",
+                        "nineSlice": { "left": 42, "right": 72, "top": 42, "bottom": 42, "stretchAxis": "x" },
+                        "stretchBandSpread": 0 },
+        "break":      { "x": 1048, "y": 19, "w": 208, "h": 199, "anchorX": 104, "anchorY": 100, "anchorOrigin": "frame-centre" }
       }
     },
     "primary": { /* … */ }
   }
 }
 ```
+
+The five frame keys are **`NOTE_TYPES` in order** — `tap`, `flick`, `laneChange`, `hold`, `break` —
+on all four skins, with `laneChange` third. That is not a coincidence to be maintained by hand:
+`atlas.mjs` draws `palettes.mjs#NOTE_TYPES` column by column and `atlas.ts` walks
+`SKIN_IDS × NOTE_TYPES` on load, so a skin whose keys were reordered would fail its frame lookup at
+app start. `lyra/src/game/vocabulary.test.ts` asserts the key order against the map on all four skins,
+which is what keeps this block's ordering an assertion rather than a description.
 
 Two things a consumer must know:
 

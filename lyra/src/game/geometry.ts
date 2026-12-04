@@ -815,11 +815,16 @@ export function laneLength(lane: Lane): number {
 /**
  * The unit vector pointing outward along the lane, `from` → `to`.
  *
- * This is the axis the flick and slide judgements measure a pointer's movement against:
- * a slide is outward when `dot(delta, laneUnitOutward(lane))` is positive, and a **flick is
- * the opposite** — it is *inward*, so it needs a positive dot with `−laneUnitOutward`, back
- * down the lane toward the playfield's centre. `judgement.ts#acceptanceAxis` is the one place
- * that sign is decided; this function stays the lane's own outward axis.
+ * This is the axis a **flick's** judgement measures a pointer's movement against, and it is the
+ * axis everything that has no axis of its own inherits: a flick is *inward*, so it needs a positive
+ * dot with `−laneUnitOutward`, back down the lane toward the playfield's centre.
+ * `judgement.ts#acceptanceAxis` is the one place that sign is decided; this function stays the
+ * lane's own outward axis.
+ *
+ * A `laneChange` deliberately does **not** use this axis. Its gesture runs from its start target to
+ * its end target, which is a different line entirely — `judgement.ts`'s `chordAxis` builds it from
+ * the two lane targets, because that axis needs the *end* target and the end target is an argument
+ * rather than a property of the resolved note.
  *
  * Normalized, so it carries no length. The four **corner** lanes are equal in length (see the
  * header), so a judgement measured against their axis is length-independent as well as
@@ -854,8 +859,8 @@ export function laneUnitOutward(lane: Lane): Point {
  * is rotated by nothing at all.
  *
  * Two things a renderer must not assume: this is the lane axis, not any given
- * sprite's own forward direction. The atlas draws flick art pointing +x and
- * slide chevrons pointing −y (screen up), so each note type needs its own
+ * sprite's own forward direction. The atlas draws flick art pointing −x and the
+ * lane-change marker pointing +x (along its arc's chord), so each note type needs its own
  * constant offset on top of this angle — `render/layout.ts` owns that.
  */
 export function laneAngleDeg(lane: Lane): number {

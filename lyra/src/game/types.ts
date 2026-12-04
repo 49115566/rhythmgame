@@ -64,20 +64,25 @@ export type Judgement = (typeof JUDGEMENTS)[number];
 /* -------------------------------------------------------------------------- */
 
 /**
- * One **session** row change: an instant and how many lanes are live from it — the player's own
- * history, in schema v2's shape.
+ * One **session** row change: an instant and how many lanes are live from it — schema v2's shape,
+ * kept as the bridge's input and nothing else's.
  *
- * This is no longer part of the chart file. Schema v3 replaced `ChartHeader.rows` with
- * `ChartHeader.lanes`, an opening lane *set*, so nothing authored is a count any more; what
- * survives here is the shape the **reducer** records a swipe in (`session.ts`), and the
- * `{ timeMs, count }` timeline `lanes.ts`'s v2 bridge still reads. A player who misses a swipe
- * stays at the count they had, and the notes that would have used the new lane fold onto the
- * nearest open lane on the same side — `lanes.ts#foldLane`, which is pure and total, so two
- * players who miss the same swipe get the same chart.
+ * This is no longer part of the chart file, and it is no longer how a run works. Schema v3 replaced
+ * `ChartHeader.rows` with `ChartHeader.lanes`, an opening lane *set*, and the session resolves
+ * against the live lane model (`session.ts` calls `lanes.ts#resolveSpawnLanes` and `laneStatesAt`)
+ * rather than against any count timeline. What survives is a shape `resolveSong`'s **optional**
+ * `rowHistory` argument still accepts and `lanes.ts#laneSetHistoryOf` converts — the v2 bridge that
+ * open question 1 of the phase-6 plan decided to **keep** rather than retire.
  *
- * Phase 3 retires this with `rowCount`, when the session resolves against the lane model rather
- * than a count timeline. Until then it is the session's record and nothing else's: a chart file
- * carrying a `rows` key is a v2 file the reader names as such rather than a shape it accepts.
+ * Its live callers are `song.test.ts` and the bridge's own tests in `lanes.test.ts`. No app route
+ * passes it: `app/game.tsx` resolves with the chart's opening set, so the fold a player gets comes
+ * from the arcs they performed, not from a recorded count.
+ *
+ * The behaviour it describes is still the game's: a player who misses an arc stays where they were,
+ * and the notes that would have used the new lane fold onto the nearest open lane on the same side —
+ * `lanes.ts#foldLane`, which is pure and total, so two players who miss the same arc get the same
+ * chart. A chart file carrying a `rows` key is a v2 file the reader names as such rather than a
+ * shape it accepts.
  */
 export type RowChange = {
   /** Song time the count applies from, ms. */
