@@ -227,6 +227,11 @@ export const FLICK_MIN_SPEED_PX_PER_S = 900;
  * the chord, so a player who presses slightly off-target still only has to cross half the distance
  * *they* were given.
  *
+ * **Speed is not graded at all** since the sustain rework. This is a *distance* test, and the note
+ * asks the player to make a crossing, so a slow honest trace and a late flick both pass it; the only
+ * thing that separates their verdicts is `LANE_CHANGE_TAIL_TOLERANCE_MS`, which rewards finishing
+ * near the authored end. Nothing here reads a clock.
+ *
  * `LANE_CHANGE_MAX_BACKTRACK_PX` exists so a shaky drag is accepted while a jitter — an oscillator
  * whose net movement cancels — is not. `LANE_CHANGE_MIN_DURATION_MS` refuses a single-sample drag:
  * one `move` is not a trace.
@@ -313,13 +318,15 @@ export const GESTURE_TRAIL_MS = 250;
 export const MISS_GRACE_MS = 120;
 
 /**
- * `Tuning choice:` how close to a hold's tail a release may be and still keep the
- * head's tier — and how briefly a hold must be held before an early release counts as
- * an *early release* rather than a drop-out.
+ * `Tuning choice:` how close to a hold's tail a release may be and still score a Perfect — and how
+ * briefly a hold must be held before an early release counts as an *early release* rather than a
+ * drop-out.
  *
- * Phase-3 plan decision 3 states the rule this implements: one judgement per hold, its
- * head judged like a tap, **downgraded one tier** if contact is dropped early, and a
- * release inside the tail tolerance keeps the tier.
+ * Since the sustain rework the rule is: kept to the tail (or released inside
+ * `HOLD_TAIL_TOLERANCE_MS` of it) is a **Perfect**, whatever the press itself scored; released
+ * earlier after a real sustain is one tier down; a tap on a hold is a Miss. The press's own tier
+ * gates the note (a press past the Bad window never opens the hold) but does not grade it — a
+ * player who held the note down for its whole length has done what a hold asks for.
  *
  * - `HOLD_TAIL_TOLERANCE_MS` is equal to Expert's Bad window (160 ms) rather than a
  *   separate feel number: "released inside the Bad window of the tail" is the phrase
@@ -330,6 +337,38 @@ export const MISS_GRACE_MS = 120;
  */
 export const HOLD_TAIL_TOLERANCE_MS = 160;
 export const HOLD_MIN_SUSTAIN_MS = 120;
+
+/**
+ * `Tuning choice:` how early a lane change's gesture may finish and still score a Perfect.
+ *
+ * The arc is judged like the hold, for the same reason: the note asks the player to *make* the
+ * gesture, and a finger that crossed from the start pad to the end pad has made it. Timing only
+ * ever moves the verdict *down* from Perfect here — there is no upper bound, so a finger that stays
+ * on the end pad past the authored end (or a player who simply does not lift) is never punished.
+ * That is the whole fix: the release's tier against the authored end used to make a correctly
+ * drawn arc a Miss whenever the player held it longer than a flick.
+ *
+ * Equal to `HOLD_TAIL_TOLERANCE_MS` and to Expert's Bad window by the same argument — "finished
+ * inside the Bad window of the end" is the phrase, so one number on every tier.
+ */
+export const LANE_CHANGE_TAIL_TOLERANCE_MS = 160;
+
+/**
+ * `Tuning choice:` how long past a lane change's authored end the clock waits before deciding an
+ * arc whose finger is still down.
+ *
+ * `HOLD_TAIL_GRACE_MS`'s argument, one type over, and for the same race: an `up` carries the
+ * instant it happened but is delivered by a JS handler that can run tens of milliseconds behind the
+ * frame calling `advanceTo`. Deciding a still-open arc at its authored end with no grace would let
+ * the clock settle a gesture the player was about to finish, and a release that arrived one frame
+ * late would be graded against a decision already made. So the arc's tail is due at
+ * `endTimeMs + LANE_CHANGE_TAIL_GRACE_MS`, exclusive, exactly as a hold's is.
+ *
+ * It can be a *grace* rather than a deadline because the verdict does not depend on when the
+ * gesture ends, only on where the finger was — see `LANE_CHANGE_TAIL_TOLERANCE_MS`. The wait
+ * therefore costs nothing and cannot be gamed: holding on past the end is a Perfect either way.
+ */
+export const LANE_CHANGE_TAIL_GRACE_MS = 120;
 
 /**
  * `Tuning choice:` how long past a hold's tail the clock waits before resolving it as held.

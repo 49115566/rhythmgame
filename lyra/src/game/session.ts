@@ -21,16 +21,23 @@
  *
  * # One judgement per note, holds included
  *
- * Phase-3 plan decision 3: a hold yields **one** judgement. Its head is judged like a
- * tap on press, the verdict is held open while contact is maintained, and it is final
- * at the note's `endTimeMs` (or at release):
+ * Phase-3 plan decision 3: a hold yields **one** judgement, and since the sustain rework
+ * that judgement is about the **sustain**, not about the head's timing:
  *
- * - contact kept to the tail, or released inside `HOLD_TAIL_TOLERANCE_MS` → the head's
- *   tier stands;
- * - released earlier but sustained at least `HOLD_MIN_SUSTAIN_MS` → **downgraded one
- *   tier**;
+ * - contact kept to the tail, or released inside `HOLD_TAIL_TOLERANCE_MS` of it →
+ *   **`perfect`**, whatever tier the press itself scored. Holding a note all the way
+ *   through is the thing a hold asks for, and a player who did it has earned the top tier
+ *   even if they were 50 ms late pressing it (that lateness is already what a *tap* is
+ *   penalised for, and a hold is not a tap);
+ * - released earlier but sustained at least `HOLD_MIN_SUSTAIN_MS` → **one tier down from
+ *   Perfect** (`great`), because the gesture was real but was not carried to its end;
  * - released sooner than that (a tap on a hold), or the run ending with it open →
  *   `miss`, which is the plan's "dropped entirely".
+ *
+ * The head's own tier still *gates* the note: a press inside the claim grace but past the
+ * Bad window is a `miss` and never opens a hold at all, so a wild press scores nothing.
+ * Inside the Bad window, though, the head's tier is recorded nowhere but the diagnostics —
+ * see `input`'s hold branch and `releaseAt`.
  *
  * The consequence for the Results card is the reason the rule matters: `judgementCounts`
  * sums to the number of notes carrying a judgement, and `result()` throws rather than
@@ -88,8 +95,9 @@ import {
   expiryMsFor,
   isWithinWindow,
   judgementFor,
-  laneChangeRelease,
+  laneChangeJudge,
   type BreakWindow,
+  type LaneChangeDecision,
   type PointerSample,
   type PointerTrail,
 } from './judgement';
@@ -107,6 +115,7 @@ import {
   HOLD_MIN_SUSTAIN_MS,
   HOLD_TAIL_GRACE_MS,
   HOLD_TAIL_TOLERANCE_MS,
+  LANE_CHANGE_TAIL_GRACE_MS,
   MISS_GRACE_MS,
   NOTE_SPEED_DEFAULT,
   hitRadiusPxFor,
@@ -226,23 +235,34 @@ export type SessionConfig = {
   centre: Point;
 };
 
-/** A hold whose head has been judged and whose tail is still to come. */
+/**
+ * A hold whose head has been hit and whose tail is still to come.
+ *
+ * There is deliberately **no head verdict here**. A hold's judgement is about its sustain (see
+ * the file header): kept to the tail is Perfect, dropped after a real hold is one tier down, and
+ * a tap is a Miss. Carrying the press's tier would invite the two resolution paths — the tail
+ * event in `advanceTo` and the release rule in `releaseAt` — to start disagreeing about which
+ * one decides the notes, which is the drift this type used to have.
+ *
+ * What the press instant is still needed for is telling "held then dropped" from "tapped", and
+ * for the diagnostics delta, which is honestly anchored on the press because that is when the
+ * only *input* of the gesture happened.
+ */
 export type OpenHold = {
   /** The pointer that pressed it. Only that pointer's release can resolve it early. */
   pointerId: number;
-  /** The head's verdict — the tier that stands if contact is kept. */
-  headJudgement: Judgement;
   /** When the press landed, song ms. Used to tell "held then dropped" from "tapped". */
   pressTimeMs: number;
 };
 
 /**
- * A lane change whose head has been claimed and whose release is still to come.
+ * A lane change whose head has been claimed and whose gesture is still to come.
  *
- * Contrast `OpenHold`, which carries a `headJudgement`: **an arc's press earns no judgement**
- * (§5), so there is no head tier to keep. The press only opens the note — it is the release that
- * `judgement.ts#laneChangeRelease` grades, against the note's authored end, and nothing before it
- * scores anything.
+ * Contrast `OpenHold`, which records only when its press landed: **an arc's press earns no
+ * judgement either** (§5), and since the sustain rework neither does a hold's — both types are
+ * judged by what the finger does *after* the press. An arc's verdict comes from where the finger
+ * is when the gesture ends (its release, or its authored tail if the finger is still down), and
+ * `judgement.ts#laneChangeJudge` grades that.
  *
  * `pointerId` is the whole of the ownership rule: only the finger that pressed the head may
  * release it, and a finger with an open arc claims nothing else on the way across (the same rule
@@ -259,7 +279,7 @@ export type OpenLaneChange = {
   /** When the press landed, song ms. Carries no verdict — see the type's comment. */
   pressTimeMs: number;
   /**
-   * Where the press landed. The origin the release's travel is measured from.
+   * Where the press landed. The origin the gesture's travel is measured from.
    *
    * Recorded here rather than read out of the pointer's trail at release, because the trail only
    * retains `GESTURE_TRAIL_MS` — and an arc's authored span is up to two bars, so by the time the
@@ -267,6 +287,17 @@ export type OpenLaneChange = {
    * trail's oldest sample could never see the crossing it is meant to require.
    */
   pressPoint: Point;
+  /**
+   * Where this pointer was last seen, and when — the *decision point* if the note's authored end
+   * passes while the finger is still down.
+   *
+   * Necessary because a finger resting on the end pad sends no samples at all: the last `move` can
+   * be hundreds of milliseconds before the end, so the trail alone cannot answer "was the finger
+   * still on the pad when the arc ran out?". Updated on every sample from the owning pointer.
+   */
+  lastPoint: Point;
+  /** Song ms of `lastPoint`. */
+  lastPointMs: number;
 };
 
 /**
@@ -664,14 +695,14 @@ export function restart(state: GameplayState): GameplayState {
  *
  * # An open hold is settled at the pause instant
  *
- * A hold whose head was judged and whose tail is still to come cannot survive a pause.
+ * A hold whose head was hit and whose tail is still to come cannot survive a pause.
  * Physical contact does not survive it either — the pause menu is a different screen, and
  * on a real interruption the finger is gone — so leaving the hold open would let its tail
  * resolve at `endTimeMs` as a hit nobody earned. The rule that settles it is the reducer's
  * existing early-release rule, measured at the instant the run is paused: contact is
- * treated as released *there*, so a hold paused inside the tail's tolerance keeps its
- * head tier, one paused after a real sustain is downgraded a tier, and one paused almost
- * immediately is the drop-out it is.
+ * treated as released *there*, so a hold paused inside the tail's tolerance is a Perfect,
+ * one paused after a real sustain is one tier down, and one paused almost immediately is
+ * the drop-out it is.
  *
  * The settlement can end the run: a hold resolved as a `miss` costs health, and a bar at
  * its floor fails. In that case `failed` stands and this returns it rather than a paused
@@ -679,14 +710,16 @@ export function restart(state: GameplayState): GameplayState {
  *
  * # An open lane change is settled as a Miss, because a pause is not a release
  *
- * The same argument, one step harder. An arc's *only* judgement is its release (§4.5), so there is
- * no head tier to keep: the pause is the end of the gesture and the gesture earned nothing. So it
- * is resolved as a Miss — `performed` never flips, the lane never settles, and the notes already
- * routed without it are exactly what `lanes.ts` says a missed arc leaves behind (it adds and
- * removes nothing). No `inputTimeMs` is passed either, unlike the hold's press anchor: a hold at
- * least had a real press at a real instant, while an arc's press is deliberately unjudged, and a
- * delta invented at the pause instant would put a number in the timing histogram that no
- * measurement produced.
+ * The same argument, one step softer since the sustain rework. A pause ends contact exactly as a
+ * lift does, so an arc is settled **at the pause instant, from where the finger was last seen** —
+ * `resolveArc`'s seam — rather than as a flat Miss. A finger that had already crossed to the end pad
+ * is judged on the crossing (Perfect inside the tail's tolerance, one tier down before it), and one
+ * that had not is a Miss, which is what `laneChangeJudge` says about a gesture that never arrived.
+ * `performed` follows the verdict, so a crossed arc still settles its lane.
+ *
+ * That is the hold's rule (`releaseAt`) at the pause instant, and it is what "a pause is not a
+ * release" should have meant: the gesture is over because contact is, and the honest question is
+ * what the player had done by then, not whether they were given a chance to finish.
  *
  * **`claimedPointers` is cleared with them**, for the same physical reason: a pause ends the
  * contact that carried it. Keeping the record across a pause would let a resumed finger inherit
@@ -703,11 +736,15 @@ export function pause(state: GameplayState): GameplayState {
   }
 
   for (const note of settled.notes) {
-    if (settled.openLaneChanges[note.index] === undefined) continue;
-    const openLaneChanges = { ...settled.openLaneChanges };
-    delete openLaneChanges[note.index];
-    // No `inputTimeMs`: nothing the player did produced this verdict — see the comment above.
-    settled = resolveNote({ ...settled, openLaneChanges }, note, 'miss', undefined);
+    const arc = settled.openLaneChanges[note.index];
+    if (arc === undefined) continue;
+    settled = resolveArc(
+      settled,
+      note.index,
+      { point: arc.lastPoint, pointMs: arc.lastPointMs, released: true },
+      undefined,
+      settled.trails[arc.pointerId],
+    );
   }
   if (settled.status === 'failed') return settled;
 
@@ -717,6 +754,11 @@ export function pause(state: GameplayState): GameplayState {
 /**
  * Resolve one open hold as released at `releaseTimeMs` — the early-release rule, factored
  * out so `releasePointer` and `pause` cannot spell the three cases differently.
+ *
+ * The verdict never looks at the press's *tier*, only at how long the hold was actually held:
+ * inside the tail's tolerance is a Perfect, a real sustain that stopped early is one tier down,
+ * and anything shorter is a tap on a hold and a Miss. A press far enough off to be a Miss never
+ * reached here — `input` refuses to open the hold at all.
  */
 function releaseAt(
   state: GameplayState,
@@ -726,9 +768,9 @@ function releaseAt(
 ): GameplayState {
   let verdict: Judgement;
   if (note.endTimeMs !== undefined && releaseTimeMs >= note.endTimeMs - HOLD_TAIL_TOLERANCE_MS) {
-    verdict = hold.headJudgement;
+    verdict = 'perfect';
   } else if (releaseTimeMs - hold.pressTimeMs >= HOLD_MIN_SUSTAIN_MS) {
-    verdict = downgrade(hold.headJudgement);
+    verdict = downgrade('perfect');
   } else {
     verdict = 'miss';
   }
@@ -1003,7 +1045,9 @@ function notesInClaimWindow(state: GameplayState, inputTimeMs: number): readonly
  *   judging, so its verdict can be decided later — at its tail for a hold, at its release for an
  *   arc, because the press itself earns nothing on either.
  * - `up` resolves whatever this pointer owns: a hold by the early-release rule, and an arc by
- *   `laneChangeRelease`, on the same release if a finger somehow owns both.
+ *   `laneChangeJudge`, on the same release if a finger somehow owns both.
+ * - a `move` from a pointer that already owns an arc only updates that arc's `lastPoint`, so the
+ *   clock knows where the finger was resting when the note's authored end arrives.
  *
  * A sample in any status other than `playing` is ignored (the input layer keeps
  * collecting trails during the countdown so the first flick has history, but nothing
@@ -1047,10 +1091,32 @@ export function input(state: GameplayState, sample: PointerSample, wallClockMs?:
 
   if (sample.phase === 'up') return releasePointer(withTrail, sample, wallClockMs);
 
-  // Already holding something or tracing an arc: this pointer's job is to finish that gesture,
-  // not to start or judge another.
+  // Already holding something: this pointer's job is to finish that gesture, not to start or judge
+  // another.
   if (withTrail.holdPointers[sample.pointerId] !== undefined) return withTrail;
-  if (openArcFor(withTrail, sample.pointerId) !== undefined) return withTrail;
+
+  /*
+   * Tracing an arc: the sample's only job is to move the arc's decision point.
+   *
+   * `lastPoint` is what answers "where was the finger when the note's authored end ran out?", and
+   * it cannot be read off the trail at that moment: a finger resting still on the end pad sends no
+   * samples, and the trail only retains `GESTURE_TRAIL_MS`. So every sample from the owning pointer
+   * updates it here, and the arc resolves it as a miss rather than starting anything else — the arc
+   * is a drag across the playfield, and its path crosses the targets of whatever else is landing on
+   * the way.
+   */
+  const openArc = openArcFor(withTrail, sample.pointerId);
+  if (openArc !== undefined) {
+    const arc = withTrail.openLaneChanges[openArc];
+    if (arc === undefined) return withTrail;
+    return {
+      ...withTrail,
+      openLaneChanges: {
+        ...withTrail.openLaneChanges,
+        [openArc]: { ...arc, lastPoint: sample.point, lastPointMs: sample.timeMs },
+      },
+    };
+  }
 
   /*
    * Only the notes that could possibly be claimed at this instant are offered to `claimNote`.
@@ -1100,11 +1166,14 @@ export function input(state: GameplayState, sample: PointerSample, wallClockMs?:
   const verdict = judgementFor(claimed.timeMs, sample.timeMs, withTrail.config.windows);
 
   // A hold inside the grace but past its Bad window is a `miss` and needs no tail: the
-  // press was not a hit, so there is nothing to sustain.
+  // press was not a hit, so there is nothing to sustain. This is now the *only* place the
+  // head's timing decides a hold: inside the Bad window the press opens the hold and the
+  // sustain decides the verdict (see the file header), so the tier computed above is used
+  // as a gate and never stored.
   if (claimed.type === 'hold' && verdict !== 'miss') {
     const openHolds = {
       ...withClaim.openHolds,
-      [claimed.index]: { pointerId: sample.pointerId, headJudgement: verdict, pressTimeMs: sample.timeMs },
+      [claimed.index]: { pointerId: sample.pointerId, pressTimeMs: sample.timeMs },
     };
     const holdPointers = { ...withClaim.holdPointers, [sample.pointerId]: claimed.index };
     return { ...withClaim, openHolds, holdPointers };
@@ -1114,15 +1183,15 @@ export function input(state: GameplayState, sample: PointerSample, wallClockMs?:
    * A lane change opens on **any** successful claim, including one inside the grace but past the
    * head's Bad window — deliberately unlike the hold branch above.
    *
-   * The hold needs a non-miss head because its head *is* half its judgement: a press 200 ms late is
-   * already a Miss with nothing left to sustain. An arc's press carries no verdict at all; the only
-   * judgement is the release, graded against the authored end. So a long arc pressed 200 ms late can
-   * still be released dead on its end and performed, and refusing to open it here would throw that
-   * away. `judgementFor`'s `verdict` above is therefore computed for a hold's benefit only and must
-   * not gate an arc.
+   * The hold needs a non-miss head because its head *is* part of its gesture: a press 200 ms late is
+   * already a Miss with nothing left to sustain. An arc's press carries no verdict at all; the
+   * gesture is judged by where the finger ends up (`judgement.ts#laneChangeJudge`). So a long arc
+   * pressed 200 ms late can still cross to the end pad before its authored end and be performed, and
+   * refusing to open it here would throw that away. `judgementFor`'s `verdict` above is therefore
+   * computed for a hold's benefit only and must not gate an arc.
    *
    * A `laneChange` with no `endTimeMs` cannot be judged as an arc at all — `plannedArcs` skipped it,
-   * so it names no change and `laneChangeRelease` would throw — and falls through to the tap path
+   * so it names no change and `laneChangeJudge` would throw — and falls through to the tap path
    * below, which is the honest reading of a note that names no arc.
    */
   if (claimed.type === 'laneChange' && claimed.endTimeMs !== undefined) {
@@ -1130,7 +1199,13 @@ export function input(state: GameplayState, sample: PointerSample, wallClockMs?:
       ...withClaim,
       openLaneChanges: {
         ...withClaim.openLaneChanges,
-        [claimed.index]: { pointerId: sample.pointerId, pressTimeMs: sample.timeMs, pressPoint: sample.point },
+        [claimed.index]: {
+          pointerId: sample.pointerId,
+          pressTimeMs: sample.timeMs,
+          pressPoint: sample.point,
+          lastPoint: sample.point,
+          lastPointMs: sample.timeMs,
+        },
       },
     };
   }
@@ -1287,17 +1362,17 @@ function endTargetFor(state: GameplayState, note: NoteInstance): Point | undefin
  * A finger is one gesture, but the reducer has two things it can be doing, and a release must end
  * whichever it finds — both if a caller somehow arranged that, since neither resolves the other.
  *
- * The hold's three cases are phase-3 plan decision 3's, in order: the release is at or past the
- * tail's tolerance (the tier stands), the release came after a real sustain (one tier down), or the
- * pointer never really held the note (a Miss). `releaseAt` owns that rule, so the release and the
- * pause-time settlement cannot disagree.
+ * The hold's three cases are phase-3 plan decision 3's, as the sustain rework reads them, in order:
+ * the release is at or past the tail's tolerance (**Perfect**, whatever the press scored), the
+ * release came after a real sustain (one tier down), or the pointer never really held the note (a
+ * Miss). `releaseAt` owns that rule, so the release and the pause-time settlement cannot disagree.
  *
- * The arc is `judgement.ts#laneChangeRelease`'s: tier from the release delta against the **authored
- * end**, `performed` from tier plus the end ring plus real travel. Its verdict is recorded through
- * `resolveNote` with `anchorMs: note.endTimeMs` — the release-against-end delta the diagnostics
- * overlay expects — and when it performed, the lane model is marked and the unspawned notes are
- * re-resolved (D6/D7). A release that performed nothing changes no routing at all, which is
- * `lanes.ts`'s claim that a missed arc reverts by adding and removing nothing.
+ * The arc is `judgement.ts#laneChangeJudge`'s: the verdict comes from where the finger is at the
+ * release and whether it crossed, `performed` from that plus real travel. Its verdict is recorded
+ * through `resolveNote` with `anchorMs: note.endTimeMs` — the release-against-end delta the
+ * diagnostics overlay plots — and when it performed, the lane model is marked and the unspawned
+ * notes are re-resolved (D6/D7). A release that performed nothing changes no routing at all, which
+ * is `lanes.ts`'s claim that a missed arc reverts by adding and removing nothing.
  *
  * **The trail is read before it is dropped.** The release sample is appended by `input` before it
  * dispatches here, so the trail's last sample is the release itself and the whole point of keeping
@@ -1344,31 +1419,74 @@ function releasePointer(
   if (arcIndex === undefined) return next;
 
   const arc = next.openLaneChanges[arcIndex];
-  const note = next.notes.find(candidate => candidate.index === arcIndex);
-  const openLaneChanges = { ...next.openLaneChanges };
+  if (arc === undefined) return next;
+
+  /*
+   * The release decides the arc at its own point and instant. Both are passed explicitly rather than
+   * left for the judge to dig out of the trail, because the clock's tail decision below has neither
+   * — see `resolveArc`. The trail goes with them: it holds the travel evidence, and this function
+   * dropped it from the state a few lines up.
+   */
+  return resolveArc(
+    next,
+    arcIndex,
+    { point: sample.point, pointMs: sample.timeMs, released: true },
+    wallClockMs,
+    trail,
+  );
+}
+
+/**
+ * Resolve one open lane change — the single place its verdict, its diagnostics record and its lane
+ * settlement are applied, so the release path and the clock's tail cannot spell them differently.
+ *
+ * `decision` is where the finger was and when, and whether it let go. The two callers are the two
+ * ways a gesture ends:
+ *
+ * - `releasePointer` — the finger lifted, so `decision` is the `up` sample itself;
+ * - `advanceTo`'s arc tail — the note's authored end passed with the finger still down, so
+ *   `decision` is the arc's `lastPoint`/`lastPointMs`. **`released: false` is not a failure**: the
+ *   finger is on the end pad and the crossing happened, which is exactly the gesture the note asked
+ *   for. This is the case that used to be unreachable — an arc nobody lifted could never resolve,
+ *   and because an open arc is skipped by the expiry scan *and* blocks `allJudged`, such a run could
+ *   never clear at all.
+ *
+ * A decision with no input instant — the tail, from a finger that never sent a final sample — passes
+ * `inputTimeMs: undefined`, the auto-miss posture: there is no measurement to plot, and inventing
+ * one at the clock's instant would put a number in the timing histogram that the player did not
+ * produce.
+ */
+function resolveArc(
+  state: GameplayState,
+  arcIndex: number,
+  decision: LaneChangeDecision,
+  wallClockMs?: number,
+  /** The pointer's trail, for the travel test. Read by the caller **before** it drops it. */
+  trail?: PointerTrail,
+): GameplayState {
+  const note = state.notes.find(candidate => candidate.index === arcIndex);
+  const openLaneChanges = { ...state.openLaneChanges };
   delete openLaneChanges[arcIndex];
 
   // Unreachable from `input` (an arc only opens with an `endTimeMs`, and a resolved note at that
   // index is the one it opened on), and dropping the gesture is the honest answer if it happens.
-  const endTarget = note === undefined ? undefined : endTargetFor(next, note);
-  if (!arc || !note || note.endTimeMs === undefined || endTarget === undefined) {
-    return { ...next, openLaneChanges };
+  const endTarget = note === undefined ? undefined : endTargetFor(state, note);
+  if (!note || note.endTimeMs === undefined || endTarget === undefined) {
+    return { ...state, openLaneChanges };
   }
 
-  const release = laneChangeRelease(note, sample, trail, endTarget, {
-    windows: next.config.windows,
-    pressPoint: arc.pressPoint,
-  });
+  const arc = state.openLaneChanges[arcIndex];
+  const verdict = laneChangeJudge(note, decision, trail, endTarget, { pressPoint: arc?.pressPoint });
 
-  next = resolveNote({ ...next, openLaneChanges }, note, release.judgement, wallClockMs, {
-    inputTimeMs: sample.timeMs,
+  let next = resolveNote({ ...state, openLaneChanges }, note, verdict.judgement, wallClockMs, {
+    inputTimeMs: decision.pointMs,
     anchorMs: note.endTimeMs,
   });
   if (next.status === 'failed' && next.finishedAtMs === undefined) {
     next = { ...next, finishedAtMs: wallClockMs };
   }
 
-  if (!release.performed) return next;
+  if (!verdict.performed) return next;
 
   /*
    * The arc moved the lane. `markPerformed` records it **on the model**, and `reResolveFrom` folds
@@ -1475,6 +1593,7 @@ export function advanceTo(
   // total order so the reducer is a function of the time, not of the chunking.
   type Due =
     | { at: number; kind: 'tail'; note: NoteInstance }
+    | { at: number; kind: 'arc-tail'; note: NoteInstance }
     | { at: number; kind: 'expiry'; note: NoteInstance };
 
   const due: Due[] = [];
@@ -1501,6 +1620,28 @@ export function advanceTo(
        */
       const dueAt = note.endTimeMs + HOLD_TAIL_GRACE_MS;
       if (time > dueAt) due.push({ at: dueAt, kind: 'tail', note });
+    }
+  }
+
+  /*
+   * Open arcs next, for `HOLD_TAIL_GRACE_MS`'s reason one type over.
+   *
+   * An arc whose finger is still down at its authored end has to be decided by the clock, or it is
+   * never decided at all: the expiry scan skips an open arc (D8) and `allJudged` cannot be true
+   * while one is open, so a run where the player never lifted the finger could not clear. The
+   * decision uses the arc's own `lastPoint`, so it asks "was the finger on the end pad when the note
+   * ran out?" — a question the trail cannot answer, because a finger resting still sends nothing.
+   *
+   * Due at `endTimeMs + LANE_CHANGE_TAIL_GRACE_MS`, exclusive, so an `up` the JS thread delivers a
+   * frame late still decides on its own timestamp, and gated on `endTimeMs + offset` being passed —
+   * the same conservative form the expiry scan breaks on — so no later expiry can be skipped.
+   */
+  if (Object.keys(next.openLaneChanges).length > 0) {
+    for (const note of next.notes) {
+      if (next.openLaneChanges[note.index] === undefined) continue;
+      if (note.endTimeMs === undefined) continue;
+      const dueAt = note.endTimeMs + LANE_CHANGE_TAIL_GRACE_MS;
+      if (time > dueAt) due.push({ at: dueAt, kind: 'arc-tail', note });
     }
   }
 
@@ -1577,15 +1718,35 @@ export function advanceTo(
       delete openHolds[event.note.index];
       const holdPointers = { ...next.holdPointers };
       delete holdPointers[open.pointerId];
-      // The pointer is still down at the tail: contact was kept, so the head's tier
-      // stands. "Contact maintained" is exactly "no release was seen". The diagnostics
-      // delta is the head's press for the reason `releasePointer` gives.
+      // The pointer is still down at the tail: contact was kept for the whole note, so the
+      // verdict is a Perfect — the same answer `releaseAt` gives a release inside the tail's
+      // tolerance, which is what keeps the clock and a late `up` from disagreeing. The
+      // diagnostics delta is the head's press for the reason `releasePointer` gives.
       next = resolveNote(
         { ...next, openHolds, holdPointers },
         event.note,
-        open.headJudgement,
+        'perfect',
         wallClockMs,
         { inputTimeMs: open.pressTimeMs },
+      );
+      continue;
+    }
+
+    if (event.kind === 'arc-tail') {
+      const arc = next.openLaneChanges[event.note.index];
+      if (arc === undefined) continue;
+      /*
+       * The finger was still down when the note ran out, so the decision is where it was last seen.
+       * A stationary finger is the case this exists for, and it is not a failure: `laneChangeJudge`
+       * asks where the finger is, not when it left, so a `released: false` decision on the end pad
+       * after a real crossing is a Perfect.
+       */
+      next = resolveArc(
+        next,
+        event.note.index,
+        { point: arc.lastPoint, pointMs: arc.lastPointMs, released: false },
+        wallClockMs,
+        next.trails[arc.pointerId],
       );
       continue;
     }

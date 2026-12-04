@@ -11,9 +11,10 @@
  *    claim per note ever.
  * 3. **`isExpired`** — auto-miss. A note nobody claimed becomes a `miss` once its
  *    window is past by `MISS_GRACE_MS`.
- * 4. **`laneChangeRelease`** — the arc's second half. A lane change is a press *and* a
- *    release (§4.2), and only the release earns a judgement: `claimNote` opens the note on
- *    the press, and this function grades the release against the note's **authored end**.
+ * 4. **`laneChangeJudge`** — the arc's second half. A lane change is a press *and* a
+ *    gesture (§4.2): `claimNote` opens the note on the press, and this function judges
+ *    what the finger did afterwards — where it was, and whether it got there before the
+ *    note's authored end ran out.
  *
  * # The grace, and why the input is allowed to arrive late
  *
@@ -54,6 +55,7 @@ import {
   LANE_CHANGE_MAX_BACKTRACK_PX,
   LANE_CHANGE_MIN_DURATION_MS,
   LANE_CHANGE_MIN_TRAVEL_FRACTION,
+  LANE_CHANGE_TAIL_TOLERANCE_MS,
   MISS_GRACE_MS,
   hitRadiusPxFor,
   type JudgementWindows,
@@ -380,30 +382,33 @@ function typeRuleRejection(
 /* -------------------------------------------------------------------------- */
 
 /**
- * Why a lane change's release failed to perform the arc — the shape the diagnostics overlay
+ * Why a lane change's gesture failed to perform the arc — the shape the diagnostics overlay
  * counts.
  *
  * Three members rather than one, because they are three different problems for the player and for
  * the tuning pass, and the overlay already tells a flick's rejections apart for the same reason:
  *
- * - `outside-window` — the release arrived more than the Bad window from the authored end. The
- *   arc's *timing* is wrong; no amount of travel would have saved it.
- * - `end-ring-missed` — on time, but the finger let go away from the end lane's target. The aim is
- *   wrong, or the ring is too small.
- * - `no-travel` — on time, on the end ring, but the finger never really went anywhere: a press and
- *   a release in one spot, a drag too slow or too brief to be a sweep, or one that slid the wrong
- *   way along the chord.
+ * - `end-ring-missed` — the finger was not on the end lane's target when the gesture was decided.
+ *   The aim is wrong, or the ring is too small.
+ * - `no-travel` — on the end ring, but the finger never really went anywhere: a press and a lift
+ *   in one spot, a drag too slow or too brief to be a sweep, or one that slid the wrong way along
+ *   the chord.
+ * - `released-early` — a real crossing, decided before the note's authored end. The arc was
+ *   travelling and the player let go early; the crossing itself was fine.
+ *
+ * The old `outside-window` is gone with the release's timing tier: a gesture that ends after the
+ * authored end is **not** a rejection any more (see `laneChangeJudge`).
  */
-export type LaneChangeRejection = 'no-travel' | 'end-ring-missed' | 'outside-window';
+export type LaneChangeRejection = 'no-travel' | 'end-ring-missed' | 'released-early';
 
 /**
- * What a lane change's release did: the verdict, whether the arc was performed, and — when it was
+ * What a lane change's gesture did: the verdict, whether the arc was performed, and — when it was
  * not — which of the three tests said so.
  */
-export type LaneChangeRelease = {
+export type LaneChangeVerdict = {
   /**
-   * The verdict to record. `miss` when `performed` is false, and the release's timing tier when it
-   * is true, so `performed ⇔ judgement !== 'miss'` holds by construction.
+   * The verdict to record. `miss` when `performed` is false, and the gesture's tier when it is
+   * true, so `performed ⇔ judgement !== 'miss'` holds by construction.
    */
   judgement: Judgement;
   /**
@@ -415,9 +420,8 @@ export type LaneChangeRelease = {
   rejection?: LaneChangeRejection;
 };
 
-/** What `laneChangeRelease` needs to know about the run, rather than about the note. */
-export type LaneChangeReleaseOptions = {
-  windows: JudgementWindows;
+/** What `laneChangeJudge` needs to know about the run, rather than about the note. */
+export type LaneChangeJudgeOptions = {
   /**
    * Where the finger landed, so travel can be measured across the whole gesture.
    *
@@ -432,71 +436,75 @@ export type LaneChangeReleaseOptions = {
   minDurationMs?: number;
   /** Travel-fraction override, for tests. Defaults to `LANE_CHANGE_MIN_TRAVEL_FRACTION`. */
   minTravelFraction?: number;
+  /** Tail-tolerance override, for tests. Defaults to `LANE_CHANGE_TAIL_TOLERANCE_MS`. */
+  tailToleranceMs?: number;
 };
 
 /**
- * Judge a lane change's **release** — the second half of the gesture, and the only half that earns
- * a judgement (§5: the press opens the note and scores nothing).
+ * Where a lane change's gesture stood when it was **decided**.
  *
- * The three tests, in the description's order (§4.2, §4.5), and deliberately in this order of
- * **precedence**, so the overlay's three counters move independently of one another:
+ * Two things make a gesture end: the finger lifting (`released: true`) and the note's authored end
+ * passing with the finger still down (`released: false`). Both are judged here, against the same
+ * three tests, and neither is privileged — which is the whole point of the shape.
+ */
+export type LaneChangeDecision = {
+  /** Where the finger was: the release point, or where it was last seen for a held arc. */
+  point: Point;
+  /** When that was, song ms. */
+  pointMs: number;
+  /** Whether the finger let go. A held arc — still down at its end — is `false`. */
+  released: boolean;
+};
+
+/**
+ * Judge a lane change's **gesture** — the second half of the note, and the only half that earns a
+ * judgement (§5: the press opens the note and scores nothing).
  *
- * 1. **Tier** — `judgementFor(note.endTimeMs, release.timeMs, windows)`: the release delta against
- *    the *authored end*, never against the head. A release 80 ms early is `great`/`bad` by that
- *    delta even though it is most of a bar from the head, and the lane still settles at the
- *    authored instant (§4.4). Past the Bad window the tier is `miss` and the arc is not performed;
- *    this test comes first because it is the cheapest and the most fundamental — an arc released
- *    half a second off is mistimed no matter how well it was dragged.
- * 2. **End ring** — the release point within `hitRadiusPxFor('laneChange')` of `endTarget`. The
- *    **release sample's** point is used rather than the trail's last sample, so retention can never
- *    perturb this test.
- * 3. **Travel** — measured on the arc's own chord axis (§4.2: "endpoints plus real travel is the
- *    rule"; chasing the drawn curve is not required). A missing trail is a failure rather than a
- *    pass, so a caller that forgot to record samples cannot accept every arc. The four conditions
- *    are `durationMs >= LANE_CHANGE_MIN_DURATION_MS` (one `move` is not a trace), `netForward > 0`
- *    (the drag went *toward* the end lane, not away from it), `maxBacktrack <=
- *    LANE_CHANGE_MAX_BACKTRACK_PX` (a shaky drag is fine, a jitter in place is not) and **the finger
- *    covered at least `LANE_CHANGE_MIN_TRAVEL_FRACTION` of the chord from where it pressed**.
+ * # The verdict is about the crossing, not about the instant
  *
- * # The travel test is a distance, not a speed, and that distinction is the whole fix
+ * This used to grade the release's *timing* against the authored end, so a hold-length arc
+ * released a few hundred ms late was a Miss however perfectly it was drawn. That punished the
+ * player for the one thing the note does not ask for: an arc is a drag from one target to another,
+ * and its end is the finish line, not a deadline to lift at. So the test order is now
  *
- * It used to require `forwardSpeed >= 250 px/s` over the last `GESTURE_SAMPLE_WINDOW_MS`. A player
- * following the arc — which is what the picture now asks for, since the arc unfurls at note speed —
- * spends the note's whole authored duration crossing the chord, and **23 of the 40 arcs the shipped
- * charts author trace slower than 250 px/s**. So an honest trace was rejected as `no-travel` while
- * a late flick through the last 200 ms passed: the rule rewarded the opposite of the drawing.
+ * 1. **End ring** — `point` within `hitRadiusPxFor('laneChange')` of `endTarget`. The finger has to
+ *    be *on* the end lane's target, whether it got there by holding still on it or by arriving and
+ *    lifting.
+ * 2. **Travel** — measured on the arc's own chord axis (§4.2: "endpoints plus real travel is the
+ *    rule"; chasing the drawn curve is not required). The four conditions are `durationMs >=
+ *    LANE_CHANGE_MIN_DURATION_MS` (one `move` is not a trace), `netForward > 0` (the drag went
+ *    *toward* the end lane, not away from it), `maxBacktrack <= LANE_CHANGE_MAX_BACKTRACK_PX` (a
+ *    shaky drag is fine, a jitter in place is not) and **the finger covered at least
+ *    `LANE_CHANGE_MIN_TRAVEL_FRACTION` of the chord from where it pressed**. This is what makes
+ *    "the finger moved from the one pad to the other" a rule rather than a hope.
+ * 3. **Timing**, and only as a *downgrade*: a decision that arrives before `endMs −
+ *    LANE_CHANGE_TAIL_TOLERANCE_MS` is `great` rather than `perfect`. Late is never penalised —
+ *    there is no upper bound at all, which is the fix.
  *
- * Measuring the net distance from the press point fixes it at the root, and it is the reading
- * `LANE_CHANGE_MIN_DURATION_MS` and `LANE_CHANGE_MAX_BACKTRACK_PX` were always about. It also does
- * **not** rely on `GESTURE_TRAIL_MS`: the press point is recorded by the reducer
- * (`options.pressPoint`), not recovered from a trail that has aged out the moment the trace began.
- * The trail's first sample stands in when no press point is passed, which is the same point for
- * every trail the reducer builds.
+ * The three are in this order of **precedence**, so the overlay's counters move independently: an
+ * arc that ended in the wrong place reports `end-ring-missed` whatever else is also true.
  *
- * `release` is assumed to **already be in `trail`**: the reducer appends every sample before it
- * dispatches on the phase, so the trail's last sample is the release itself.
+ * `performed ⇔ judgement !== 'miss'`, so a `great` arc still settles its lane — `lanes.ts`'s
+ * settlement reads `performed`, not the tier (§4.4).
  *
  * `endTarget` is a parameter rather than something derived here, because the end lane is the result
  * of §4.6's refold and therefore depends on the run — `judgement.ts` must not import `lanes.ts`
  * (phase-3 plan, D1). A note with no `endTimeMs` cannot be judged at all, and throws rather than
  * being silently graded against its head.
  */
-export function laneChangeRelease(
+export function laneChangeJudge(
   note: NoteInstance,
-  release: PointerSample,
+  decision: LaneChangeDecision,
   trail: PointerTrail | undefined,
   endTarget: Point,
-  options: LaneChangeReleaseOptions,
-): LaneChangeRelease {
+  options: LaneChangeJudgeOptions,
+): LaneChangeVerdict {
   const endTimeMs = note.endTimeMs;
   if (endTimeMs === undefined) {
     throw new Error(`[judgement] lane change ${note.index} has no endTimeMs, so it cannot be judged`);
   }
 
-  const tier = judgementFor(endTimeMs, release.timeMs, options.windows);
-  if (tier === 'miss') return { judgement: 'miss', performed: false, rejection: 'outside-window' };
-
-  if (distance(release.point, endTarget) > hitRadiusPxFor('laneChange')) {
+  if (distance(decision.point, endTarget) > hitRadiusPxFor('laneChange')) {
     return { judgement: 'miss', performed: false, rejection: 'end-ring-missed' };
   }
 
@@ -513,7 +521,7 @@ export function laneChangeRelease(
   const pressPoint = options.pressPoint ?? trail?.samples[0]?.point;
   if (pressPoint === undefined) return { judgement: 'miss', performed: false, rejection: 'no-travel' };
 
-  const travelledPx = dot({ x: release.point.x - pressPoint.x, y: release.point.y - pressPoint.y }, axis);
+  const travelledPx = dot({ x: decision.point.x - pressPoint.x, y: decision.point.y - pressPoint.y }, axis);
   const chordPx = distance(note.target, endTarget);
   const fraction = chordPx > 0 ? travelledPx / chordPx : 0;
 
@@ -525,7 +533,12 @@ export function laneChangeRelease(
 
   if (!travelled) return { judgement: 'miss', performed: false, rejection: 'no-travel' };
 
-  return { judgement: tier, performed: true };
+  const toleranceMs = options.tailToleranceMs ?? LANE_CHANGE_TAIL_TOLERANCE_MS;
+  if (decision.pointMs < endTimeMs - toleranceMs) {
+    return { judgement: 'great', performed: true, rejection: 'released-early' };
+  }
+
+  return { judgement: 'perfect', performed: true };
 }
 
 /* -------------------------------------------------------------------------- */
