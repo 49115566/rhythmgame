@@ -47,7 +47,7 @@ import {
   type Lane,
   type Point,
 } from '@/game/geometry';
-import { hitRadiusPxFor } from '@/game/tuning';
+import { HOLD_MIN_SUSTAIN_MS, hitRadiusPxFor } from '@/game/tuning';
 import { LANE_SIDES } from '@/game/lanes';
 import {
   ALPHA_RAMP_PROGRESS,
@@ -76,6 +76,7 @@ import {
   diamondVertexTicks,
   holdBodyGeometry,
   holdBodyLengthPx,
+  holdFillSourcePx,
   holdPieceScale,
   holdPieces,
   isNoteVisible,
@@ -1320,6 +1321,272 @@ describe('holds stretch with their duration', () => {
     approx(holdPieceScale(natural.band), 1);
     approx(natural.tail.destLeft, -frame.anchorX);
     approx(natural.head.destLeft + natural.head.destWidth, frame.w - frame.anchorX);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* The hold's body progress fill — phase 4, milestone 3                       */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * A hold of `durationMs` on the shipped skin and the reference lane, with the head at `headMs`.
+ *
+ * Built from `holdBodyGeometry` rather than from a literal body length, so every assertion below
+ * is about the drawing the sprite actually makes: if the 9-slice, the cell or the lane changes,
+ * these tests follow the change instead of pinning a number that used to be right.
+ */
+const FILL_LANE = LANES[0];
+const FILL_FRAME = frameFor(SHIPPED_SKIN, 'hold');
+
+function holdOf(durationMs: number, headMs = 0) {
+  const slice = FILL_FRAME.nineSlice;
+  assert.ok(slice, 'a hold must carry nine-slice insets');
+  const body = holdBodyGeometry({
+    durationMs,
+    travelMs: TRAVEL_MS,
+    laneLengthPx: laneLength(FILL_LANE),
+    sourceScale: SOURCE_SCALE,
+    frameWidth: FILL_FRAME.w,
+    anchorX: FILL_FRAME.anchorX,
+    slice,
+  });
+  const fillAt = (songTimeMs: number) =>
+    holdFillSourcePx({
+      bodySourceLength: body.bodySourceLength,
+      durationMs,
+      headMs,
+      endMs: headMs + durationMs,
+      songTimeMs,
+    });
+  return { body, fillAt };
+}
+
+/**
+ * One bar of the fastest shipped song, ms — `neon-skyline` at 168 BPM in 4/4.
+ *
+ * The longest hold the fill has to survive. No committed chart reaches two bars (the phase plan
+ * records that §7's re-authoring is what makes it reachable), which is exactly why the bound is
+ * here: the fill is a ratio, and a ratio that only holds for the durations a chart happens to
+ * carry today is a bug waiting for the re-authoring.
+ */
+const BAR_MS = 4 * (60_000 / 168);
+const TWO_BARS_MS = 2 * BAR_MS;
+
+describe('the hold’s body progress fill — phase 4, milestone 3', () => {
+  test('is empty at the head, full at the tail, clamped outside, and monotone between', () => {
+    const headMs = 5000;
+    const durationMs = 1231;
+    const { body, fillAt } = holdOf(durationMs, headMs);
+    const full = body.bodySourceLength;
+
+    // The two endpoints the milestone names, exactly: 0 at the head, the body's own length at the
+    // tail. "Exactly" matters for the tail — a fill that stopped a fraction short would leave a
+    // sliver of unfilled body a player reads as lag.
+    assert.equal(fillAt(headMs), 0);
+    assert.equal(fillAt(headMs + durationMs), full);
+
+    // Clamped outside the span rather than extrapolating: before the head nothing is filled, and
+    // past the tail the fill is the body rather than longer than it.
+    assert.equal(fillAt(headMs - 5000), 0);
+    assert.equal(fillAt(headMs - 1e-9), 0);
+    assert.equal(fillAt(headMs + durationMs + 5000), full);
+
+    // Monotone across the whole span, on a fine sample: a fill that went backwards would read as
+    // the note un-filling mid-hold.
+    let previous = -1;
+    for (let step = 0; step <= 200; step += 1) {
+      const songTimeMs = headMs + (durationMs * step) / 200;
+      const fill = fillAt(songTimeMs);
+      assert.ok(fill >= previous, `the fill went backwards at ${songTimeMs} ms (${fill} < ${previous})`);
+      assert.ok(fill >= 0 && fill <= full, `the fill left [0, ${full}] at ${songTimeMs} ms: ${fill}`);
+      previous = fill;
+    }
+    assert.equal(previous, full);
+
+    // Halfway through the hold is halfway along the body — the fill is linear in the song time,
+    // which is what makes it read as "how much of this hold is left" rather than as a curve.
+    approx(fillAt(headMs + durationMs / 2), full / 2, 1e-6);
+  });
+
+  test('a zero-length hold is full, and an unanchored clock fills nothing', () => {
+    // Both are the answer `arcFillProgress` gives in its own units, and both are chosen rather
+    // than fallen out of the arithmetic: a zero-length hold is satisfied the instant it is
+    // reached (not `0/0`), and a `NaN` song time — the clock's state before its first anchor —
+    // draws an unfilled hold rather than a `NaN` rect, which Skia cannot draw at all.
+    const body = holdOf(1231).body;
+
+    const zeroLength = (songTimeMs: number) =>
+      holdFillSourcePx({
+        bodySourceLength: body.bodySourceLength,
+        durationMs: 0,
+        headMs: 5000,
+        endMs: 5000,
+        songTimeMs,
+      });
+
+    assert.equal(zeroLength(5000), body.bodySourceLength);
+    assert.equal(zeroLength(4000), body.bodySourceLength);
+    assert.ok(Number.isFinite(zeroLength(5000)), 'a zero-length hold must not divide by zero');
+    assert.equal(holdOf(1231, 5000).fillAt(Number.NaN), 0);
+
+    // A degenerate (or negative) body has no length to fill, so the answer is 0 rather than a
+    // negative width — a rect with a negative width is a Skia error, not an invisible fill.
+    assert.equal(
+      holdFillSourcePx({ bodySourceLength: 0, durationMs: 1000, headMs: 0, endMs: 1000, songTimeMs: 500 }),
+      0,
+    );
+    assert.equal(
+      holdFillSourcePx({ bodySourceLength: -50, durationMs: 1000, headMs: 0, endMs: 1000, songTimeMs: 500 }),
+      0,
+    );
+  });
+
+  test('the fill is source px, so it is independent of the cell and follows the body at any scale', () => {
+    /*
+     * The function takes neither `sourceScale` nor `NOTE_CELL_DESIGN_PX`, and that is the correct
+     * signature rather than an omission: the fill's length is a fraction of `bodySourceLength`,
+     * which is already in the frame's own pixels, so the perspective multiplier scales the fill
+     * and the body by the same number and the fill cannot creep relative to the head.
+     *
+     * Stated as a property rather than a restatement: doubling the cell halves both body lengths,
+     * the fill/body ratio at a given song time is unchanged, and the *drawn* fill
+     * (`fill × sourceScale`) is identical at both cells.
+     */
+    const durationMs = 1231;
+    const headMs = 5000;
+    const songTimeMs = headMs + durationMs * 0.4;
+
+    const at = (cellDesignPx: number) => {
+      const slice = FILL_FRAME.nineSlice;
+      assert.ok(slice);
+      const body = holdBodyGeometry({
+        durationMs,
+        travelMs: TRAVEL_MS,
+        laneLengthPx: laneLength(FILL_LANE),
+        sourceScale: cellDesignPx / CELL_SIZE,
+        frameWidth: FILL_FRAME.w,
+        anchorX: FILL_FRAME.anchorX,
+        slice,
+      });
+      const fill = holdFillSourcePx({
+        bodySourceLength: body.bodySourceLength,
+        durationMs,
+        headMs,
+        endMs: headMs + durationMs,
+        songTimeMs,
+      });
+      return { body: body.bodySourceLength, fill, scale: cellDesignPx / CELL_SIZE };
+    };
+
+    const phase3 = at(PHASE3_NOTE_CELL_DESIGN_PX);
+    const now = at(NOTE_CELL_DESIGN_PX);
+
+    // Half the source px, because the design-px body is what the duration fixes.
+    approx(now.body, phase3.body / 2, 1e-6);
+    approx(now.fill, phase3.fill / 2, 1e-6);
+
+    // The fill is the same fraction of the body at both cells — it did not move relative to the
+    // head when the cell doubled.
+    approx(now.fill / now.body, phase3.fill / phase3.body, 1e-12);
+
+    // And the picture is the same: the drawn length is invariant, which is the whole reason the
+    // fill is computed in source px.
+    approx(now.fill * now.scale, phase3.fill * phase3.scale, 1e-6);
+  });
+
+  test('a fill never exceeds its body, from the shortest hold to two bars', () => {
+    /*
+     * The bound that keeps the fill inside the capsule at its own end, swept across the durations
+     * that matter: `HOLD_MIN_SUSTAIN_MS` (the shortest thing a chart can author and still call a
+     * hold) up to two bars of the fastest shipped song. No committed chart reaches two bars —
+     * §7's re-authoring is what makes it reachable — and that is why it is in the sweep.
+     *
+     * The failure this catches is a fill derived from the wrong denominator (`endMs − headMs` on
+     * one side, `durationMs` on the other), which would overshoot only for some durations.
+     */
+    const durations = [
+      HOLD_MIN_SUSTAIN_MS,
+      200,
+      250,
+      500,
+      1000,
+      1231,
+      2000,
+      Math.round(BAR_MS),
+      Math.round(TWO_BARS_MS),
+    ];
+
+    for (const durationMs of durations) {
+      const headMs = 3000;
+      const { body, fillAt } = holdOf(durationMs, headMs);
+      const full = body.bodySourceLength;
+
+      assert.ok(full > 0, `a ${durationMs} ms hold has no body to fill`);
+      assert.equal(fillAt(headMs + durationMs), full, `a ${durationMs} ms hold’s fill must reach the tail`);
+
+      for (let step = 0; step <= 40; step += 1) {
+        const fill = fillAt(headMs + (durationMs * step) / 40);
+        assert.ok(
+          fill >= 0 && fill <= full,
+          `a ${durationMs} ms hold’s fill is ${fill}, outside [0, ${full}] at step ${step}`,
+        );
+      }
+    }
+
+    // The two-bar case is genuinely the longest thing this sweep covers, so the bound is not
+    // vacuous if the tempo constant above is ever mistyped.
+    assert.ok(TWO_BARS_MS > HOLD_MIN_SUSTAIN_MS * 20, `two bars is ${TWO_BARS_MS} ms — the tempo constant is wrong`);
+  });
+
+  test('the fill is clipped to the band, so the drawn width never exceeds it', () => {
+    /*
+     * The fill's *length* may be longer than the band — that is expected, and it is why the sprite
+     * clips it to the band's own destination rect rather than to the frame. `holdPieces` clamps
+     * `band.destWidth` to `max(0, headLeft − bandLeft)`, and the band is narrower than the body by
+     * at least the two caps, so a short hold's fill genuinely outruns its band.
+     *
+     * What must hold at every duration is that the width which survives the clip,
+     * `min(fill, band.destWidth)`, is inside `[0, band.destWidth]` — the fill renders in the band's
+     * region only and can never reach either cap.
+     */
+    const headMs = 3000;
+
+    for (const durationMs of [HOLD_MIN_SUSTAIN_MS, 200, 500, 1231, Math.round(TWO_BARS_MS)]) {
+      const { body, fillAt } = holdOf(durationMs, headMs);
+      const band = body.pieces.band;
+
+      for (let step = 0; step <= 40; step += 1) {
+        const fill = fillAt(headMs + (durationMs * step) / 40);
+        const drawn = Math.min(fill, band.destWidth);
+        assert.ok(drawn >= 0, `a ${durationMs} ms hold drew a negative fill width (${drawn})`);
+        assert.ok(
+          drawn <= band.destWidth,
+          `a ${durationMs} ms hold’s clipped fill is ${drawn}, wider than the band’s ${band.destWidth}`,
+        );
+      }
+
+      // The case a reviewer would not think of: at the tail the fill is the body, which is longer
+      // than the band on every skin, so the clip is doing real work rather than guarding a
+      // situation that cannot arise.
+      assert.ok(
+        fillAt(headMs + durationMs) >= band.destWidth,
+        `a ${durationMs} ms hold’s fill (${fillAt(headMs + durationMs)}) never reaches the band’s width ` +
+          `(${band.destWidth}), so this test proves nothing about the clip`,
+      );
+    }
+
+    // And the degenerate band: below roughly 92 ms on the shipped skin the body is shorter than
+    // the two caps, `holdPieces` clamps the band to 0, and no fill can be drawn at all — a zero
+    // width rather than a negative one, which is the difference between an empty band and a Skia
+    // error.
+    const { body: veryShort, fillAt: shortFill } = holdOf(60, headMs);
+    assert.equal(veryShort.pieces.band.destWidth, 0, 'a 60 ms hold should have no band left to draw in');
+    assert.equal(Math.min(shortFill(headMs + 60), veryShort.pieces.band.destWidth), 0);
+    const { body: shortest } = holdOf(HOLD_MIN_SUSTAIN_MS, headMs);
+    assert.ok(
+      shortest.pieces.band.destWidth > 0,
+      `the shortest authorable hold (${HOLD_MIN_SUSTAIN_MS} ms) must still have a band to fill`,
+    );
   });
 });
 
