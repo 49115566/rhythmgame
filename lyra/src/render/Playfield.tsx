@@ -89,12 +89,22 @@ import { memo } from 'react';
 import { Image, Line, Path, Rect, Circle, Group, LinearGradient, RoundedRect, useImage } from '@shopify/react-native-skia';
 
 import type { AssetModule } from '@/assets/types';
-import { hitTargetCentre, targetRingRadius, type GameplayLayout, type Lane } from '@/game/geometry';
 import {
+  hitTargetCentre,
+  targetRingRadius,
+  type GameplayLayout,
+  type Lane,
+  type LaneTargetStates,
+} from '@/game/geometry';
+import {
+  GHOST_TARGET_OPACITY,
+  IN_FLUX_RAY_OPACITY,
   LANE_RAY_OPACITY,
   PLAYFIELD_CORNER_RADIUS_PX,
   PLAYFIELD_STROKE_PX,
   RAIL_BAND_OPACITY,
+  TARGET_BRACKET_OPACITY,
+  TARGET_RING_OPACITY,
   bracketArc,
   diamondVertexTicks,
   railBandWidths,
@@ -158,18 +168,43 @@ export type PlayfieldProps = {
    */
   layout: GameplayLayout;
   /**
-   * How many lanes are **live** right now — schema v2's row count.
+   * The lanes whose rails are drawn — the session's **live set**, `open` *or* in flux (§3.1).
    *
-   * Optional and defaulted to every lane, so a caller that predates the row model (the probe, a
-   * test, the static-art assertions) draws exactly the six-lane playfield it always did.
+   * Optional and defaulted to every lane, so a caller with no lane model yet (a test, the static-art
+   * probe) draws exactly the six-rail playfield it always did. A real run always passes it.
    *
-   * A row change is *the number of rails and targets on screen*, so this is the one prop that
-   * makes a row swipe visible: `layout.lanes` is always the full six, and the live set is its
-   * prefix. Nothing else about the drawing changes — a lane that is out of the count is simply not
-   * drawn, and the lanes that remain keep their geometry exactly, so a note does not move when a
-   * row appears beside it.
+   * A **set**, not a count, and that is the whole point: a lane set that is not a prefix of
+   * `LANE_ORDER` is reachable — an arc closing `upperLeft` while another opens `left` makes one —
+   * so a count had to be sliced into a prefix and drew the wrong lanes. Membership is what the lane
+   * model actually reports, and it is what arrives here.
+   *
+   * The lanes are the run's own `config.lanes` objects, so a rail's geometry is the layout's
+   * whatever the set: a lane that appears keeps the rail it always had, and nothing that stays
+   * moves. Their order is `LANE_ORDER`; the drawing does not depend on it.
    */
-  rowCount?: number;
+  liveLanes?: readonly Lane[];
+  /**
+   * The subset of `liveLanes` that is **in flux** — drawn faint, because it is not yet the player's.
+   *
+   * Optional and defaulted to none, so the default picture is every rail at full
+   * `LANE_RAY_OPACITY`. An in-flux rail is multiplied by `IN_FLUX_RAY_OPACITY`; it is still drawn
+   * and still hittable (§3.1), which is why it is a weight rather than an omission.
+   */
+  fluxLanes?: readonly Lane[];
+  /**
+   * What to draw **at** each lane — `laneTargetStates`, keyed by all six lanes.
+   *
+   * Optional and defaulted to `solid` everywhere, so the default picture is six rings and six
+   * brackets, exactly as before. `solid` draws the ring plus its corner bracket, `ghost` draws the
+   * ring at `GHOST_TARGET_OPACITY` and **no bracket** (a bracket says "you can hit this"), and
+   * `hidden` draws nothing.
+   *
+   * Keyed by all six lanes and drawn for all six, deliberately **not** filtered to `liveLanes`:
+   * §4.4 says a lane's target stays drawn until the last note flying at it lands, so a `solid`
+   * target can exist on a lane whose rail has gone. Rails and targets are two derivations (D5), and
+   * this prop is the second one.
+   */
+  targets?: LaneTargetStates;
   /**
    * The song's colours — `SONG_PALETTE[songId]` from `@/render/songPalette`.
    *
@@ -187,6 +222,32 @@ export function brightnessOverlayOpacity(brightness: number): number {
   return 1 - clamped / 100;
 }
 
+/*
+ * The two defaulted lane props' values, module-level so their identity is stable across renders.
+ *
+ * A `?? []` or an object literal in the destructuring would be a fresh value every frame, which is
+ * exactly what defeats a `memo` — so the defaults are frozen singletons, and the same object is
+ * handed back on every render that does not pass the prop.
+ */
+
+/** No lane is in flux — the default, and the static-art picture's answer. */
+const NO_FLUX: readonly Lane[] = Object.freeze([]);
+
+/**
+ * Every lane `solid` — the default, and the static-art picture's answer.
+ *
+ * Exhaustive over `LANE_ORDER` rather than a lookup with a fallback, so a lane added to the model
+ * is a type error here rather than a lane that silently draws nothing.
+ */
+const SOLID_EVERYWHERE: LaneTargetStates = Object.freeze({
+  upperLeft: 'solid',
+  upperRight: 'solid',
+  lowerLeft: 'solid',
+  lowerRight: 'solid',
+  left: 'solid',
+  right: 'solid',
+});
+
 /**
  * The playfield's static art, memoised — phase 9's overload fix.
  *
@@ -194,13 +255,19 @@ export function brightnessOverlayOpacity(brightness: number): number {
  * `songTimeMs` is in the state object the route renders), and `NoteLayer` beside this component
  * has always been `memo`ed for that reason. Its *siblings* were not: the background `Image`, six
  * lanes × three strokes, the diamond and the five targets were rebuilt on every one of those
- * frames, which is JS-thread work for a picture that never changes mid-song.
+ * frames, which is JS-thread work for a picture that changes only when the lane picture does.
  *
- * Every prop here is stable for a run, which is what makes the memo hold rather than being
- * cosmetic — `background` is a module handle, `brightness`, `rowCount` and the `palette` are
- * primitives or a frozen table, and `layout` is `useMemo`ed on `metrics.canvas.width` in the
- * route (it changes only when the canvas width does). `rowCount` is the only one that moves
- * during a run, and it moves once per row change — which is exactly when this should redraw.
+ * Every prop here keeps its identity except when the picture genuinely moves — `background` is a
+ * module handle, `brightness` and `palette` are a primitive and a frozen table, `layout` is
+ * `useMemo`ed on `metrics.canvas.width` in the route, and the three lane props come from
+ * `session.ts#lanePictureOf` memoised on `laneSignatureOf`. They change exactly when the lane
+ * picture changes: at an arc's spawn and its settle, at a release, at an arc's final Miss, and at a
+ * note's spawn and landing — and **not** once per row change, since there is no count any more.
+ *
+ * That identity is the whole contract, and it is why the route must pass the picture's own fields
+ * rather than fresh arrays: `memoBoundaries.test.ts` asserts the call site passes identifiers or
+ * memoised values for all three, because a defeated `memo` here is invisible — the component is
+ * wrapped, the code reads right, and the only symptom is the per-frame rebuild phase 9 removed.
  *
  * The wrapper is a plain `memo` with React's default shallow comparison: a custom comparator
  * here would be a second definition of "the same picture" to keep in step with the props.
@@ -209,28 +276,27 @@ export const Playfield = memo(function Playfield({
   background,
   brightness = BACKGROUND_BRIGHTNESS_DEFAULT,
   layout,
-  rowCount = layout.lanes.length,
+  liveLanes = layout.lanes,
+  fluxLanes = NO_FLUX,
+  targets = SOLID_EVERYWHERE,
   palette,
 }: PlayfieldProps) {
   const overlayOpacity = brightnessOverlayOpacity(brightness);
   const bands = railBandWidths();
 
   /*
-   * The live lanes — `layout.lanes`' prefix for this row count.
+   * Which drawn lanes are in flux, as a set, once per render rather than a `find` per rail.
    *
-   * A prefix rather than a re-derived layout, because `layout` is built once per canvas width and
-   * the lane geometry must not depend on the count: lane 0 is the same rail at two rows as at six,
-   * so a change adds a rail without moving the ones already there.
+   * Rails and targets are two derivations (D5) and this is the first of them: the rail list is the
+   * session's live **set** — `open` or in flux (§3.1) — and it is drawn as membership, so a lane set
+   * that is not a prefix draws the lanes it names. Phase 3 sliced `layout.lanes` by a count, which
+   * could draw `upperLeft` where `left` was; there is no count here to slice.
    *
-   * **The prefix is a lie once lane sets are not prefixes**, and phase 3's lane model makes such
-   * sets reachable: an arc closing `upperLeft` while opening `left` gives a count of four, and this
-   * slice then draws `upperLeft` where `left` now is. It is a picture bug, not a judgement bug —
-   * the judge tests touches against `state.notes[i].target` — and `session.activeLaneIndicesFor`
-   * already reports the drawn set as membership rather than as a prefix. Replacing this prop with
-   * that set is phase 4's; recorded here rather than half-fixed, so the prop's meaning stays one
-   * thing until the drawing that needs it lands.
+   * A lane in flux gets `IN_FLUX_RAY_OPACITY` multiplied into its rail: drawn, because it is still
+   * hittable while the gesture that settles it is on screen, and faint, because it is not yet the
+   * player's. That is §6's "faint ray", as a weight rather than as a second line.
    */
-  const liveLanes = layout.lanes.slice(0, Math.max(0, Math.min(rowCount, layout.lanes.length)));
+  const fluxIds = new Set(fluxLanes.map(lane => lane.id));
 
   /*
    * The background is a bundled PNG, so it has to be decoded into an `SkImage` before Skia
@@ -295,13 +361,15 @@ export const Playfield = memo(function Playfield({
       />
 
       {/*
-       * The six lane rails — three stacked strokes each, widest and faintest first, so the
+       * The lane rails — three stacked strokes each, widest and faintest first, so the
        * halo sits under the glow and the glow under the core.
        *
-       * `LANE_RAY_OPACITY` is applied once, here, rather than on each band: the constant means
-       * "how strongly the lane sits against the background", and `RAIL_BAND_OPACITY` carries the
-       * weighting *within* that. Applied per band, moving the lane dial would change the bands'
-       * ratios too.
+       * `LANE_RAY_OPACITY` is applied once per rail, on the group `LaneRail` draws, rather than on
+       * each band: the constant means "how strongly the lane sits against the background", and
+       * `RAIL_BAND_OPACITY` carries the weighting *within* that. Applied per band, moving the lane
+       * dial would change the bands' ratios too. The rail's own opacity is a **prop** of
+       * `LaneRail` since milestone 4, so that an in-flux lane can be the same picture at
+       * `IN_FLUX_RAY_OPACITY` of the weight without a second drawing path.
        *
        * The gradient is defined once per lane and handed to all three strokes, because they share
        * one `start`/`end`: three definitions would be three chances for the direction to drift.
@@ -310,12 +378,20 @@ export const Playfield = memo(function Playfield({
        * two of them are exactly horizontal, at `y = 480` on the playfield's left and right sides,
        * and a horizontal `LinearGradient` is a gradient the engine already handles.
        *
-       * Since the row model the list is `liveLanes` rather than `layout.lanes`: a rail is drawn
-       * only while its lane is live, which is what makes an up/down slide visible. The geometry of
-       * a rail is unaffected by the count, so the rails that remain do not move when one appears.
+       * The list is the session's live **set** — `open` or in flux (§3.1) — so a lane that is not
+       * drawn simply has no rail, and a lane in flux has the faint one: still there, because a note
+       * already in flight towards it can still be hit, and visibly provisional, because the lane is
+       * not the player's until the gesture settles. A rail's geometry does not depend on the set,
+       * so the rails that remain do not move when one appears beside them.
        */}
       {liveLanes.map(lane => (
-        <LaneRail key={`lane-${lane.id}`} lane={lane} palette={palette} bands={bands} />
+        <LaneRail
+          key={`lane-${lane.id}`}
+          lane={lane}
+          palette={palette}
+          bands={bands}
+          opacity={fluxIds.has(lane.id) ? LANE_RAY_OPACITY * IN_FLUX_RAY_OPACITY : LANE_RAY_OPACITY}
+        />
       ))}
 
       {/*
@@ -361,23 +437,33 @@ export const Playfield = memo(function Playfield({
       ))}
 
       {/*
-       * The four corner hit targets, as rings, at each lane's own inset target — plus a corner
-       * bracket just outside each ring. The bracket is a corner mark, not a second ring: it is
-       * 60° of an arc at `ringRadius + BRACKET_GAP_PX`, so its inner stroke edge clears the ring's
-       * outer edge by `BRACKET_GAP_PX − PLAYFIELD_STROKE_PX` — `layout.ts#bracketArc` states why
-       * that is by construction rather than by a measured number here.
+       * The hit targets, as rings at each lane's own inset target — plus a corner bracket just
+       * outside each **solid** ring. The bracket is a corner mark, not a second ring: it is 60° of
+       * an arc at `ringRadius + BRACKET_GAP_PX`, so its inner stroke edge clears the ring's outer
+       * edge by `BRACKET_GAP_PX − PLAYFIELD_STROKE_PX` — `layout.ts#bracketArc` states why that is
+       * by construction rather than by a measured number here.
        *
-       * Live lanes only, for the same reason as the rails: a target a player cannot reach is not
-       * a target. Because a row change only ever *adds or removes* lanes, every ring that stays
-       * stays exactly where it was.
+       * **All six lanes, not the live set**, and that is D5 rather than an oversight. The two
+       * derivations answer different questions: rails follow the drawn set, and targets follow
+       * `laneTargetStates`. §4.4 says of the notes already in flight "their target stays drawn
+       * until the last of them lands" — so a lane whose rail has just gone can still hold a
+       * `solid` target, and a renderer that iterated the live set would drop it. That case is what
+       * `session.test.ts`'s "a solid target outlives its rail" pins, and it is unreachable from
+       * `activeLaneIndicesFor` alone.
+       *
+       * Per lane's state: `hidden` draws nothing, `solid` draws the ring and the bracket, and
+       * `ghost` draws the ring at `GHOST_TARGET_OPACITY` with **no bracket** — a bracket says
+       * "this is a target you can hit", which is the one thing a promise is not.
        */}
-      {liveLanes.map(lane => {
+      {layout.lanes.map(lane => {
+        const target = targets[lane.id];
+        if (target === 'hidden') return null;
+
         const centre = hitTargetCentre(lane);
-        const bracket = bracketArc({
-          target: centre,
-          face: layout.centre,
-          ringRadius: targetRingRadius('tap'),
-        });
+        const solid = target === 'solid';
+        const bracket = solid
+          ? bracketArc({ target: centre, face: layout.centre, ringRadius: targetRingRadius('tap') })
+          : null;
         return (
           <Group key={`target-${lane.id}`}>
             <Circle
@@ -387,15 +473,17 @@ export const Playfield = memo(function Playfield({
               color={PALETTE.target}
               strokeWidth={PLAYFIELD_STROKE_PX}
               style="stroke"
-              opacity={0.75}
+              opacity={solid ? TARGET_RING_OPACITY : GHOST_TARGET_OPACITY}
             />
-            <Path
-              path={bracket.path}
-              color={PALETTE.target}
-              strokeWidth={PLAYFIELD_STROKE_PX}
-              style="stroke"
-              opacity={0.6}
-            />
+            {bracket === null ? null : (
+              <Path
+                path={bracket.path}
+                color={PALETTE.target}
+                strokeWidth={PLAYFIELD_STROKE_PX}
+                style="stroke"
+                opacity={TARGET_BRACKET_OPACITY}
+              />
+            )}
           </Group>
         );
       })}
@@ -439,32 +527,45 @@ export const Playfield = memo(function Playfield({
  * The bands are drawn widest first because Skia composes in document order: the halo must be
  * underneath the glow, and the glow underneath the core, or the faint outer band would paint over
  * the bright line it is meant to surround.
+ *
+ * # Why the opacity is a prop
+ *
+ * The lane's **weight** is the caller's decision, not the rail's: a live lane draws at
+ * `LANE_RAY_OPACITY`, and a lane in flux at `LANE_RAY_OPACITY × IN_FLUX_RAY_OPACITY` — §6's faint
+ * ray. It is applied once, here, around all three bands, so `RAIL_BAND_OPACITY` keeps meaning the
+ * bands' weighting *within* a lane and the faint rail is the same picture at lower weight rather
+ * than a differently-proportioned one. A `LaneRail` that reached for `LANE_RAY_OPACITY` itself
+ * would make the faint rail a second drawing path, and the two would drift the first time either
+ * number moved.
  */
 function LaneRail({
   lane,
   palette,
   bands,
+  opacity,
 }: {
   lane: Lane;
   palette: SongPalette;
   bands: ReturnType<typeof railBandWidths>;
+  /** The lane's weight: `LANE_RAY_OPACITY` when live, scaled down when in flux. */
+  opacity: number;
 }) {
   const span = railSpan(lane);
 
-  const stroke = (width: number, opacity: number) => (
+  const stroke = (width: number, bandOpacity: number) => (
     <Line
       p1={span.start}
       p2={span.end}
       color={PALETTE.lane}
       strokeWidth={width}
       style="stroke"
-      opacity={opacity}>
+      opacity={bandOpacity}>
       <LinearGradient start={span.start} end={span.end} colors={[palette.wash, palette.glow]} />
     </Line>
   );
 
   return (
-    <Group opacity={LANE_RAY_OPACITY}>
+    <Group opacity={opacity}>
       {stroke(bands.halo, RAIL_BAND_OPACITY.halo)}
       {stroke(bands.glow, RAIL_BAND_OPACITY.glow)}
       {stroke(bands.core, RAIL_BAND_OPACITY.core)}

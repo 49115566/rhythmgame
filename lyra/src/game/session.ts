@@ -78,6 +78,8 @@ import {
   type Lane,
   type LaneId,
   type LaneIndex,
+  type LaneTargetState,
+  type LaneTargetStates,
   type Point,
 } from './geometry';
 import {
@@ -121,6 +123,8 @@ import {
   type LaneChangeSpec,
   type LaneModel,
   type LaneSet,
+  type LaneState,
+  type LaneStates,
   type RelaneableNote,
 } from './lanes';
 import type { DifficultyId, GameplayResult, Judgement, NoteInstance, NoteType, SongId } from './types';
@@ -1623,7 +1627,7 @@ export function pendingCount(state: GameplayState): number {
  *
  * One `laneStatesAt` call per derive, never one per lane: the states are a `LANE_ORDER`-keyed map,
  * so reading all six out of one derivation is the whole reason it returns a record rather than a
- * set. `rowCount` and `activeLaneIndicesFor` both read this, so they cannot disagree about which
+ * set. `activeLaneIndicesFor` and `lanePictureOf` both read this, so they cannot disagree about which
  * lanes the player has.
  *
  * In flux counts as drawn on purpose: an arc's lane is still drawn and still hittable while the
@@ -1636,31 +1640,18 @@ function liveLanesOf(state: GameplayState): LaneSet {
 }
 
 /**
- * How many lanes the player's playfield currently draws — open **or** in flux.
- *
- * Unlike the count timeline this replaces, this is not read from a recorded history: it is derived
- * from the lane model at the run's own instant, so it moves at an arc's **spawn** and at its
- * authored **settle**, not at a swipe. A missed arc therefore changes nothing (it never settles),
- * which is `lanes.ts`'s claim that a missed arc reverts by adding and removing nothing.
- *
- * **The number is not a prefix.** With arbitrary lane sets reachable, `Playfield`'s
- * `layout.lanes.slice(0, rowCount)` can draw the wrong lanes — `upperLeft` where `left` now is. That
- * is a picture bug and phase 4's (it replaces this count with the set); `judgement` tests touches
- * against `state.notes[i].target`, so no judgement reads this. `activeLaneIndicesFor` is the accessor
- * that already reports membership honestly.
- */
-export function rowCount(state: GameplayState): number {
-  return liveLanesOf(state).length;
-}
-
-/**
  * The canonical lane indices the player currently draws, in `LANE_ORDER` order — membership, not a
  * prefix.
  *
- * Derived from the same drawn set `rowCount` counts, so the two always describe the same lanes. The
- * renderer maps this to `config.lanes` and drops the rails and targets of every lane outside it,
- * which is what makes a lane change *visible*: a rail appearing at spawn and vanishing at settle is
- * the picture of a lane change landing.
+ * Derived from the same drawn set `lanePictureOf` maps to lanes, so the two always describe the same
+ * lanes. The renderer maps the picture's `live` to `config.lanes` and drops the rails of every lane
+ * outside it, which is what makes a lane change *visible*: a rail appearing at spawn and vanishing
+ * at settle is the picture of a lane change landing.
+ *
+ * Membership rather than a count, and that is the whole reason this accessor exists beside the
+ * picture: phase 3's `rowCount` made a non-prefix lane set unreachable to the renderer, which sliced
+ * `layout.lanes` and drew `upperLeft` where `left` now was. The count is gone; a set is what the
+ * drawing takes.
  */
 export function activeLaneIndicesFor(state: GameplayState): readonly LaneIndex[] {
   const live = liveLanesOf(state);
@@ -1671,19 +1662,13 @@ export function activeLaneIndicesFor(state: GameplayState): readonly LaneIndex[]
   return indices;
 }
 
-/**
- * What a lane's **target** is doing at this instant — the three states of §6's "ghost endpoint".
- *
- * - `solid` — the lane is there to be hit: it is open, an opening arc has been performed for it, or
- *   a note is still on its way to it;
- * - `ghost` — an opening arc is on screen promising this lane and the release has not happened yet;
- * - `hidden` — there is nothing at this lane to show: it is closed with nothing in flight, or the arc
- *   that would have opened it is finally a Miss.
+/*
+ * `LaneTargetState` and `LaneTargetStates` are declared in `@/game/geometry` — moved there in phase
+ * 4's milestone 4, with their doc comments, so the renderer can name them without importing this
+ * module (`playfield.test.ts`'s scope guard forbids that, and D3 is why nobody has to weaken it).
+ * Re-exported here so this file's callers and its tests keep the imports they have always used.
  */
-export type LaneTargetState = 'solid' | 'ghost' | 'hidden';
-
-/** Every lane's target state, by id — the sibling of `lanes.ts#LaneStates`, one level further out. */
-export type LaneTargetStates = Record<LaneId, LaneTargetState>;
+export type { LaneTargetState, LaneTargetStates };
 
 /** `solid` outranks `ghost`, which outranks `hidden` — see `raise` in `laneTargetStates`. */
 const TARGET_STRENGTH: Record<LaneTargetState, number> = { hidden: 0, ghost: 1, solid: 2 };
@@ -1849,6 +1834,140 @@ export function laneTargetStates(state: GameplayState): LaneTargetStates {
   }
 
   return targets;
+}
+
+/* -------------------------------------------------------------------------- */
+/* The lane picture — phase 4, milestone 4                                    */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * One character per (lane state, target state) pair — `signatureOf`'s alphabet.
+ *
+ * Nine combinations, nine distinct characters, so a signature reads lane by lane and positionally:
+ * character `i` is `LANE_ORDER[i]`. Total by construction over the two unions, which is what lets
+ * `signatureOf` be a table lookup rather than a conditional chain nobody can count.
+ *
+ * The alphabet is grouped so a glance at a signature says which clock moved:
+ *
+ * - `a`–`f` — the lane and its target agreeing: `hidden` on closed (`a`), opened (`c`), in flux
+ *   (`f`);
+ * - `g`–`i` — the two **disagreements**, which are the states this whole derivation exists for: a
+ *   lane drawn with nothing at it (`g`), a lane drawn faintly with a target waiting on it (`d`, and
+ *   `e` once the release makes it `solid`), and a target outliving its rail (`b`, §4.4's clause).
+ *
+ * A `ghost` cannot occur on an `open` lane (`laneTargetStates`' rule 2), and the table lists it
+ * anyway: being total over both unions is what makes the lookup safe for a state a hand-built
+ * fixture could produce, and a `hidden` character on a drawn lane is exactly the picture a closing
+ * arc's source lane has.
+ */
+const ONE_CHAR_PER_LANE: Record<LaneState, Record<LaneTargetState, string>> = {
+  closed: { hidden: 'a', ghost: 'b', solid: 'c' },
+  inFlux: { hidden: 'f', ghost: 'd', solid: 'e' },
+  open: { hidden: 'g', ghost: 'h', solid: 'i' },
+};
+
+/**
+ * The signature of one instant: one character per `LANE_ORDER` lane, in that order.
+ *
+ * Built from the exactly two derivations the picture is built from, so the string cannot describe a
+ * picture the run is not drawing.
+ *
+ * # Anything the picture gains belongs in here
+ *
+ * The signature is the `useMemo` key `app/game.tsx` hands the lane picture, so it is a **complete**
+ * description of that picture or the memo serves a stale one: a field added to `LanePicture` without
+ * a matching character here is invisible until someone notices the jank or a lane that should have
+ * moved. That is the trade D4 makes — six rails off the per-frame render path in exchange for a
+ * string that has to be kept total — and `lanePictureOf(state).signature` is this same string, so a
+ * caller can always ask the picture what it was built from.
+ *
+ * # Cost
+ *
+ * One `laneStatesAt` here plus one inside `laneTargetStates` (plus its O(notes) note walk), which is
+ * one more `laneStatesAt` than the deleted `rowCount` spent per frame. That is deliberate and not an
+ * oversight: it is what keeps `arcs`, the targets and the two lane sets agreeing, and re-deriving
+ * them separately would be more work, not less. Do not "optimise" `laneTargetStates`' rule-3 walk
+ * out to pay for it — the last note landing is what makes a rail-less target disappear.
+ *
+ * Milestone 5 appends the arc characters and the `arcs` field at the marked seam below. The
+ * milestone-4 tests deliberately assert no exact length, so that append does not edit them.
+ */
+function signatureOf(states: LaneStates, targets: LaneTargetStates): string {
+  let signature = '';
+  for (const id of LANE_ORDER) signature += ONE_CHAR_PER_LANE[states[id]][targets[id]];
+  // Milestone 5: one character per planned arc's lifecycle goes here.
+  return signature;
+}
+
+/**
+ * One instant's lane picture as a **string** — the thing `app/game.tsx` memoises on.
+ *
+ * Pure, cheap enough for every frame, and equal for two identical instants however they were
+ * produced: it reads the lane model, the notes and the judgements, and nothing else. It changes at
+ * an arc's **spawn** and at its authored **settle** (§4.4's two instants), at a release, at an arc's
+ * final Miss, and at a note's spawn and landing — because rule 3's `hidden → solid` is part of the
+ * picture too. Between those instants it is constant, which is what makes the memo hold rather than
+ * merely exist.
+ */
+export function laneSignatureOf(state: GameplayState): string {
+  const states = laneStatesAt(state.laneModel, state.songTimeMs, state.config.travelMs);
+  return signatureOf(states, laneTargetStates(state));
+}
+
+/**
+ * The lane picture the playfield is drawn from — **one** derivation of the run, per frame.
+ *
+ * `live` and `flux` are `Lane` objects from the run's own `config.lanes`, in `LANE_ORDER` order, so
+ * the renderer maps them straight to geometry and never re-derives a lane index or reaches for
+ * `laneById` (the reference layout — right only at 1600 px wide).
+ *
+ * `flux ⊆ live` by construction rather than by agreement: both are read out of one `laneStatesAt`,
+ * and a lane that is in flux is not closed, so it is drawn. `targets` is the *other* derivation —
+ * `laneTargetStates`, over all six lanes — and that split is the point of the shape (D5): rails
+ * follow the drawn set, targets follow the target states, and a `solid` target therefore survives
+ * its rail on the last note's clock (§4.4's closing clause). Flattening the two would lose that.
+ *
+ * `signature` is `laneSignatureOf(state)`'s own string, computed here from the same two derivations
+ * rather than by a second call, so the memo key and the picture cannot disagree.
+ *
+ * Milestone 5 adds `arcs` — each planned arc's resolved pair, `headMs`, `endMs` and `kind` — and
+ * appends its lifecycle characters at the seam `signatureOf` marks.
+ */
+export type LanePicture = {
+  /** The lanes whose rails are drawn, `LANE_ORDER` order, from the run's `config.lanes`. */
+  live: readonly Lane[];
+  /** The subset of `live` that is `inFlux` — drawn faint, because it is not yet the player's. */
+  flux: readonly Lane[];
+  /** What to draw **at** each lane, all six: `solid` ring and bracket, `ghost` ring only, else none. */
+  targets: LaneTargetStates;
+  /** The `useMemo` key: a complete description of this picture at this instant. */
+  signature: string;
+};
+
+/**
+ * The lane picture at the run's own instant — see `LanePicture`.
+ *
+ * Four props' worth of one derivation, so the renderer can take a set instead of a count: phase 3's
+ * `rowCount` forced `Playfield` to slice `layout.lanes`, which drew `upperLeft` where `left` now is
+ * as soon as a lane set was not a prefix — and a closing arc opening another lane makes one. The
+ * picture is a set all the way to the drawing, so the prefix bug cannot come back.
+ */
+export function lanePictureOf(state: GameplayState): LanePicture {
+  const config = state.config;
+  const states = laneStatesAt(state.laneModel, state.songTimeMs, config.travelMs);
+  const targets = laneTargetStates(state);
+
+  const lanes = config.lanes;
+  const live: Lane[] = [];
+  const flux: Lane[] = [];
+  for (const lane of lanes) {
+    const state_ = states[lane.id];
+    if (state_ === 'closed') continue;
+    live.push(lane);
+    if (state_ === 'inFlux') flux.push(lane);
+  }
+
+  return { live, flux, targets, signature: signatureOf(states, targets) };
 }
 
 /**

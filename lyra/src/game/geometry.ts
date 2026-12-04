@@ -382,6 +382,35 @@ export const LANE_ORDER = ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight',
 /** The four corner lanes in `LANE_ORDER` order — `LANE_ORDER.slice(0, 4)`, named for callers. */
 export const CORNER_LANE_ORDER: readonly CornerLaneId[] = ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight'];
 
+/**
+ * What a lane's **target** is doing at this instant — the three states of §6's "ghost endpoint".
+ *
+ * - `solid` — the lane is there to be hit: it is open, an opening arc has been performed for it, or
+ *   a note is still on its way to it;
+ * - `ghost` — an opening arc is on screen promising this lane and the release has not happened yet;
+ * - `hidden` — there is nothing at this lane to show: it is closed with nothing in flight, or the arc
+ *   that would have opened it is finally a Miss.
+ */
+export type LaneTargetState = 'solid' | 'ghost' | 'hidden';
+
+/** Every lane's target state, by id — the sibling of `lanes.ts#LaneStates`, one level further out. */
+export type LaneTargetStates = Record<LaneId, LaneTargetState>;
+
+/*
+ * These two live here rather than in `session.ts` (where phase 3 wrote them) for one reason: the
+ * renderer must be able to name them. `playfield.test.ts`'s scope guard forbids `Playfield.tsx` from
+ * importing `@/game/session` — even type-only — because the static art must have no route to the
+ * reducer, and a type reference is a signal that the drawing has started modelling gameplay. So the
+ * *vocabulary* moves to the module both sides already import, and `session.ts` re-exports it so its
+ * own callers and its tests keep their imports. What a lane's target is doing belongs with what a
+ * lane is; `lanes.ts#LaneState` — `open | closed | inFlux` — is the lane's own clock, and a target's
+ * state is a question one level out from it, which is why the two are two modules rather than one.
+ *
+ * `session.ts#laneTargetStates` remains the only thing that derives them: this is a contract, not an
+ * implementation. The strength ordering that composes them (`TARGET_STRENGTH`) stays private there,
+ * because it is how the derivation decides, not part of what a caller is handed.
+ */
+
 /* -------------------------------------------------------------------------- */
 /* The layout, as a function of canvas width                                  */
 /* -------------------------------------------------------------------------- */

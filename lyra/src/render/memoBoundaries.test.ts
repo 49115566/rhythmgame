@@ -129,6 +129,70 @@ describe('the render memo boundaries hold', () => {
   });
 
   /*
+   * The lane data props — phase 4, milestone 4's half of the same argument.
+   *
+   * `Playfield` used to take `rowCount`, a number, which could not help but be stable. It now takes
+   * the session's lane picture: two lane arrays and a six-key target record. `session.ts` derives
+   * all three from the run, and the route memoises that derivation on `laneSignatureOf(state)` —
+   * because `state` itself moves on every one of the ~60 rendered frames a second, so
+   * `lanePictureOf(state)` would otherwise be called per frame and handed to `Playfield` as three
+   * fresh values. The `memo` would then never bail out, and the failure is invisible: the component
+   * is wrapped, the code reads right, and the only symptom is six rails × three strokes, the
+   * diamond and the six targets rebuilt sixty times a second — the exact cost phase 9 removed.
+   *
+   * So the assertions are about the **call site**, scanned with comments stripped for the reason
+   * this file's header gives: `app/game.tsx` explains the hazard in prose beside the props.
+   */
+  test('the playfield’s lane data props are passed by identity, never built inline', () => {
+    const live = liveCodeOf(GAME_ROUTE);
+
+    const element = /<Playfield\b[\s\S]*?\/>/.exec(live);
+    assert.ok(element !== null, 'the <Playfield … /> element was not found in app/game.tsx');
+    const body = element[0];
+
+    for (const prop of ['liveLanes', 'fluxLanes', 'targets']) {
+      // Presence is part of the claim and typecheck cannot enforce it: all three are optional, so a
+      // forgotten wiring compiles and draws the default picture — six solid targets on whichever
+      // rails the default live set happens to be, with no target ever a ghost.
+      assert.ok(
+        new RegExp(`\\b${prop}=\\{`).test(body),
+        `${prop} must be passed to <Playfield />. It is optional, so omitting it typechecks and ` +
+          'silently draws the default picture — every lane solid, nothing in flux.',
+      );
+      assert.ok(
+        !new RegExp(`\\b${prop}=\\{\\[`).test(body) && !new RegExp(`\\b${prop}=\\{\\{`).test(body),
+        `${prop} is passed to <Playfield /> as an inline array or object literal. That is a new ` +
+          'identity on every render, so the memo never bails out — pass a `useMemo`ed value.',
+      );
+      // And the value is a reference — an identifier or a member expression (`picture.live`), not a
+      // call. A `lanePictureOf(state)` here would be the same defect with a different shape.
+      assert.match(
+        body,
+        new RegExp(`\\b${prop}=\\{[\\w$.]+\\}`),
+        `${prop} must be an identifier or a member expression, not an expression the route ` +
+          're-evaluates every frame',
+      );
+    }
+
+    assert.ok(
+      !/\browCount=/.test(body),
+      '`rowCount` is gone: the playfield draws a lane **set**, and a count can only be sliced into a ' +
+        'prefix — see playfield.test.ts’s "Playfield’s live code assumes no lane prefix"',
+    );
+
+    // The memoised derivation itself, mirroring the `layout` and `pauseFromHud` assertions above: the
+    // picture must be `useMemo`ed **on the signature**, or it is a fresh value every frame and the
+    // three prop assertions above are being handed the result of a per-frame rebuild.
+    assert.match(
+      live,
+      /const picture = useMemo\(\(\) => lanePictureOf\(state\), \[laneSignatureOf\(state\)/,
+      '`picture` must be `useMemo(() => lanePictureOf(state), [laneSignatureOf(state), …])`. Without ' +
+        'the memo keyed on the signature, three fresh lane values reach <Playfield /> every frame and ' +
+        'its memo never bails out.',
+    );
+  });
+
+  /*
    * The note cull, which existed for four milestones without being called.
    *
    * `layout.ts#isNoteVisible` was written and tested in milestone 5 and then never used: every note
