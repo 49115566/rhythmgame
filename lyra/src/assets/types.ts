@@ -106,17 +106,30 @@ export type NoteType = (typeof NOTE_TYPES)[number];
 /* -------------------------------------------------------------------------- */
 
 /**
- * The seven SFX, named by their literal basenames so that the map in
+ * The nine SFX, named by their literal basenames so that the map in
  * `registry.ts` is provably one-to-one with `assets/audio/sfx/*.m4a`.
  *
- * `tap-1..3` are the same tap sound with different lane pans (the pan itself is
- * in the SFX meta the synth wrote, and choosing one per lane is phase 3's
- * policy); they are separate files and separate ids here.
+ * `tap-1..5` are **the five note voices**, one per note type: the pitch a player hears is
+ * a function of *what they hit* (`audio/noteVoice.ts` owns the mapping, and it is stated
+ * there rather than inferred from the order here). They are separate files because they
+ * are separate sounds, and separate ids here because that is what a `require()` needs.
+ *
+ * `tap-1..3` used to be "the same tap sound with different lane pans" and were played by
+ * rotation over the note index. That is gone: the per-lane pan is unimplemented in the
+ * runtime, and the note type now selects the voice. `tap-4` (hold) and `tap-5` (break)
+ * are the two voices that change added.
+ *
+ * The `tap-` prefix is historical and now slightly odd — a `break` note plays `tap-5` —
+ * but the ids are asset filenames, and renaming five committed files to make the prefix
+ * read better would churn the manifest, the review packet and this tuple for no
+ * behavioural gain. `noteVoice.ts`'s table is where the honest naming lives.
  */
 export const SFX_NAMES = [
   'tap-1',
   'tap-2',
   'tap-3',
+  'tap-4',
+  'tap-5',
   'break-charge',
   'ui-tick',
   'purchase-chime',

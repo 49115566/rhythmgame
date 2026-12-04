@@ -34,7 +34,7 @@
  *
  * # What this file does not do
  *
- * No SFX (the tap variations are milestone 11's, at the settings row that gates them), no
+ * No SFX (the note voices are milestone 11's, at the settings row that gates them), no
  * crossfade, no fade-in, and no `seekTo` — the loop region spans the whole buffer with the seam
  * fold already rendered into the audio, so `player.loop = true` on the file *is* looping the
  * region (`menuBgm.ts#MENU_BGM_LOOP` states it, `menuBgm.test.ts` pins it). No React state: the

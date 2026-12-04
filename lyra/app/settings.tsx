@@ -81,7 +81,8 @@
  * - **Offset** → `resolveSong`'s `playerOffsetMs`, summed once with the chart's author offset and
  *   carried on `PlayableSong.offsetMs` so the run's row timeline shifts with the notes.
  * - **Background Brightness** → `Playfield`'s `brightness`, frozen at run mount.
- * - **Tap Sounds** and **SFX Volume** → the three `TAP_VARIATIONS` players `app/game.tsx` owns.
+ * - **Tap Sounds** and **SFX Volume** → the five note-voice players `app/game.tsx` owns. The note
+ *   type selects the voice (`audio/noteVoice.ts`), so a break and a hold are audibly different.
  * - **Mascot** → Home's character.
  * - **BGM Volume** → the menu loop's gain, live (`MenuBgmHost` subscribes, so dragging is audible).
  * - **Haptics** → the equip tick in `customization.tsx`.

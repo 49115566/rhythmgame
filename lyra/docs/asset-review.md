@@ -24,7 +24,7 @@ node ../tools/build-assets.mjs --review        # build (if needed) and rewrite t
 node ../tools/build-assets.mjs --review-check --require-blank-verdicts
 ```
 
-That second command is the state this document was written against: 46 verdict cells, all blank. If it
+That second command is the state this document was written against: 48 verdict cells, all blank. If it
 reports anything else, the packet is stale — re-run `--review` before judging, or you will be judging
 numbers that describe different bytes.
 
@@ -124,17 +124,26 @@ click" — a click you would hear on repeat one — but whether the music seems 
 seam. Also: is 20 seconds of it too little before it becomes irritating? That is a real judgement and it
 is phase 5's problem to inherit.
 
-### 2.3 The seven SFX, in gameplay order
+### 2.3 The nine SFX, in gameplay order
 
 `lyra/assets/audio/sfx/`. Play them in the order a player meets them, not alphabetically:
 
-1. **`tap-1.m4a`, `tap-2.m4a`, `tap-3.m4a`** — play each **three times**, then alternate them rapidly as
-   if hitting a note pattern. §3.3 wants them "mutually distinct by spectral centroid"; the measured
-   centroids are **1705.3 Hz, 2867.3 Hz and 1169.1 Hz**, so they are 45.9%–145.3% apart. **What matters
-   is whether you can hear which is which without looking** at a ~64–72 ms sound hit every 200 ms. If
-   they blur together in alternation, the numbers are right and the sounds are still wrong.
+1. **`tap-1.m4a` … `tap-5.m4a` — the five note voices, one per note type.** Play each **three times**,
+   then alternate them rapidly as if hitting a note pattern. §3.3 wants them "mutually distinct by
+   spectral centroid"; the measured centroids are **4563.6 Hz (`tap-4`, hold), 2867.3 Hz (`tap-2`,
+   flick), 1705.3 Hz (`tap-1`, tap), 1169.1 Hz (`tap-3`, lane change) and 823.0 Hz (`tap-5`, break)**
+   — the closest pair is 42.1% apart and the widest 454.5%. **What matters is whether you can hear
+   which note type is which without looking** at a 64–96 ms sound hit every 200 ms. Two questions, in
+   this order: (a) can you tell all five apart in alternation, and (b) does the character match the
+   gesture — the break lowest and heaviest, the hold longest and most ringing, the lane change the
+   least percussive? If (a) holds and (b) does not, the numbers are right and the mapping is wrong,
+   and it is `src/audio/noteVoice.ts` that would need the edit, not the sounds.
+   **The old set was three files played by rotation over the note index**, which is what these five
+   replace: if you ever hear the same pitch for two different note types in one run, that is the
+   regression to report, not a tuning preference.
 2. **`break-charge.m4a`** (600 ms) — the long one. It should read as a *charge building*, not a single
-   hit, because it accompanies a hold.
+   hit, because it accompanies a hold. It plays under a break window, and `tap-5` (the break's own
+   voice) arrives at its end: the pair should read as one gesture, a swell into an impact.
 3. **`ui-tick.m4a`** (64 ms) — one soft tick. It will play on every menu interaction, so the failure is
    it being too present rather than too quiet.
 4. **`purchase-chime.m4a`** (450 ms) — should sound like a reward.
@@ -285,7 +294,7 @@ here instead. What to look for:
 
 ## 4. The measurements, beside the blank verdicts
 
-The full table is `lyra/assets/review/review.md`, 46 rows. Reproduced here in the order you will meet
+The full table is `lyra/assets/review/review.md`, 48 rows. Reproduced here in the order you will meet
 them, so you can fill the verdict column in this document and copy it across — or fill `review.md`
 directly and copy it here.
 
@@ -301,6 +310,8 @@ directly and copy it here.
 | `audio/sfx/tap-1.m4a` | 64.0 ms | peak −3.1 dBFS · RMS −17.2 |  |
 | `audio/sfx/tap-2.m4a` | 68.0 ms | peak −2.8 dBFS · RMS −19.1 |  |
 | `audio/sfx/tap-3.m4a` | 72.0 ms | peak −3.1 dBFS · RMS −16.7 |  |
+| `audio/sfx/tap-4.m4a` | 96.0 ms | peak −3.4 dBFS · RMS −19.1 |  |
+| `audio/sfx/tap-5.m4a` | 88.0 ms | peak −3.0 dBFS · RMS −17.0 |  |
 | `audio/sfx/break-charge.m4a` | 600.0 ms | −16.6 LUFS · TP −2.6 dBTP |  |
 | `audio/sfx/ui-tick.m4a` | 64.0 ms | peak −3.0 dBFS · RMS −15.0 |  |
 | `audio/sfx/purchase-chime.m4a` | 450.0 ms | −13.5 LUFS · TP −2.9 dBTP |  |
@@ -421,18 +432,18 @@ Stated separately, because collapsing the two is how "the tests pass" comes to m
 
 | Claim | Check | Result |
 |---|---|---|
-| The committed assets are the generated assets | clean-room: `--clean`, rebuild, compare every sha256 | **64/64 files byte-identical** |
+| The committed assets are the generated assets | clean-room: `--clean`, rebuild, compare every sha256 | **66/66 files byte-identical** |
 | The generator still reproduces its output | `--check`: every step re-rendered and byte-compared | see §7 |
 | No module reaches the network | `--offline`: 32 modules, specifier allowlist + identifier scan | **0 findings** |
 | The build needs no package | `--offline`: `lyra/node_modules/` absent | **asserted and printed** |
-| Every manifest output has a review row | `--review-check` coverage | **46/46, each named exactly once** |
-| No verdict was silently pre-filled | `--review-check --require-blank-verdicts` | **46 blank** |
+| Every manifest output has a review row | `--review-check` coverage | **48/48, each named exactly once** |
+| No verdict was silently pre-filled | `--review-check --require-blank-verdicts` | **48 blank** |
 | The packet's measurements are fresh | `--review-check` freshness, byte comparison | **both documents identical** |
 | Every review figure exists | `--review-check` evidence-present | **14/14** |
 | Songs are not the same track at four tempos | fingerprint distance, gate 0.35 | **closest 0.670** (Neon vs Bloom) |
 | The codec did not move an onset | ±5 ms precision on the strongest 64 peaks | **64/64 on all four songs** |
 | The loop does not click or fade out | decoded seam step, gate 12× | **6.178×**, tail −2.6 dB |
-| The tap variations are distinct | spectral centroid separation | **45.9%–145.3%** apart |
+| The five note voices are distinct | spectral centroid separation, gate 25% | **42.1%–454.5%** apart |
 | No raster bakes type | `assertTextFreeSvg` at the point of shipping | **every SVG checked** |
 
 Each of those gates was also **seen to fail once**, on purpose, so it is a check rather than a green
@@ -463,13 +474,13 @@ From `lyra/`, on the committed tree, in this order:
 | # | Command | Result |
 |---|---|---|
 | 1 | `node ../tools/build-assets.mjs --offline` | scan clean: 32 modules, 91 relative imports, allowlist `child_process, crypto, fs, path, url, zlib`; `lyra/node_modules/` absent |
-| 2 | `node ../tools/build-assets.mjs --check --offline` | every one of 49 steps re-rendered and byte-identical; manifest identical (see the log line below) |
-| 3 | `node ../tools/build-assets.mjs --review` | 46 assets under review, 14 evidence figures, 60 rows; 46 verdicts blank |
+| 2 | `node ../tools/build-assets.mjs --check --offline` | every one of 51 steps re-rendered and byte-identical; manifest identical (see the log line below) |
+| 3 | `node ../tools/build-assets.mjs --review` | 48 assets under review, 14 evidence figures, 62 rows; 48 verdicts blank |
 | 4 | `node ../tools/build-assets.mjs --review-check --require-blank-verdicts` | coverage ✓, figures ✓, verdicts ✓, freshness ✓ — **passed** |
-| 5 | `node ../tools/build-assets.mjs --clean` | 61 paths removed; `audio/spike/spike-tone.m4a` untouched |
+| 5 | `node ../tools/build-assets.mjs --clean` | 63 paths removed; `audio/spike/spike-tone.m4a` untouched |
 | 6 | `find lyra/assets -type f \| grep -v 'audio/spike/' \| wc -l` | **2** — only `review/review.json` and `review/review.md`, which are not generated outputs |
-| 7 | `node ../tools/build-assets.mjs --review` | full regeneration from scratch, 49 steps, 11,691,133 B |
-| 8 | sha256 every file, compare against the step-1 snapshot | **64/64 identical** |
+| 7 | `node ../tools/build-assets.mjs --review` | full regeneration from scratch, 51 steps, 11,807,659 B |
+| 8 | sha256 every file, compare against the step-1 snapshot | **66/66 identical** |
 | 9 | `git status --porcelain -- lyra/assets` | **empty** |
 | 10 | `node ../tools/build-assets.mjs --review-check --require-blank-verdicts` | **passed** again, after the clean-room rebuild |
 | 11 | `find ../tools -name '*.mjs' \| xargs node --check` | 32/32 modules parse |

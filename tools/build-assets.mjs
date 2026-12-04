@@ -9,7 +9,7 @@
 //
 // (or from `lyra/`: `npm run assets:build`, `assets:check`, `assets:clean`)
 //
-// The ordered step list is the whole pipeline. Milestone 1 declares the seven SFX; later
+// The ordered step list is the whole pipeline. Milestone 1 declares the nine SFX; later
 // milestones append their steps here, and every one of them inherits the same contract:
 //
 //   Deterministic  — the same inputs produce the same bytes. `--check` re-renders each
@@ -28,7 +28,7 @@
 // Why `--jobs` is accepted and ignored: parallel steps would race on nothing (each
 // writes its own file) but would interleave ffmpeg processes whose thread counts the
 // encoder may reflect in its output. Determinism is the phase's central claim and
-// sequential is fast enough — seven SFX take about a second. If a later milestone's
+// sequential is fast enough — nine SFX take about a second. If a later milestone's
 // songs make this slow, the answer is a measured experiment, not a flag that quietly
 // changes the bytes.
 
@@ -52,6 +52,8 @@ import { writeWav } from './lib/wav.mjs';
 import {
   sfxSteps,
   TAP_IDS,
+  TAP_NOTE_TYPES,
+  NOTE_TYPES_WITH_VOICES,
   MIN_TAP_CENTROID_SEPARATION,
   spectralCentroid,
   dbfs,
@@ -475,7 +477,7 @@ function renderStep(step, { tempDir, outDir }) {
 // on the buffer the renderer produced, because the file is what ships.
 //
 // `contract` carries the per-step differences (see `stepContract`). The defaults are
-// milestone 1's values exactly, so the seven SFX steps keep the assertions they shipped
+// milestone 1's values exactly, so the nine SFX steps keep the assertions they shipped
 // with: an exact frame count, a 512 KB cap and a measured spectral centroid.
 function assertEncoded(step, file, prePeakDb, contract) {
   const assetPath = step.outputPath;
@@ -488,7 +490,7 @@ function assertEncoded(step, file, prePeakDb, contract) {
 
   // The load-bearing one: the container's frame count must equal the declared sample
   // count exactly. This is what lets charts and audio agree by construction instead of
-  // by measurement. Measured exact for all seven SFX on ffmpeg 6.1.1; a step whose
+  // by measurement. Measured exact for all nine SFX on ffmpeg 6.1.1; a step whose
   // encoder pads differently fails here rather than drifting silently.
   //
   // `durationToleranceSamples` is 0 for every SFX step and 44 (1 ms) for a song, where
@@ -567,6 +569,9 @@ function assertEncoded(step, file, prePeakDb, contract) {
 // §"SFX | tap ×3 mutually distinct by spectral centroid". Measured on the encoded files
 // so a codec that blurs two variations together is caught, and reported with the numbers
 // so a failure says which pair converged and by how much.
+//
+// "×3" is now ×5: one voice per note type, so the same assertion covers the five-voice set
+// and a new pair (a voice added beside an existing pitch) is checked automatically.
 const TAP_CENTROID_FLOOR_HZ = 1; // guards the ratio below against a degenerate zero
 
 function assertTapSeparation(measuredById) {
@@ -593,6 +598,48 @@ function assertTapSeparation(measuredById) {
         `  ${present[i]} ${a.toFixed(0)} Hz vs ${present[j]} ${b.toFixed(0)} Hz — ${(separation * 100).toFixed(1)}% apart`,
       );
     }
+  }
+  return lines;
+}
+
+// §"One voice per note type". The generator's half of the mirror `types.ts`'s header warns
+// about: `lyra/src/audio/noteVoice.ts` holds the same table on the app side, and the two
+// cannot import each other. The app-side test reads `meta.noteType` back out of the manifest;
+// this is the check that the manifest *can* be read that way — one type per voice, no type
+// twice, no voice without a type — so a chart's audio cannot end up as two files claiming the
+// same gesture.
+//
+// Prints the mapping on every build and every `--check`, because the mapping is the change:
+// a log that said only "five files byte-identical" would hide which voice belongs to what.
+function assertVoiceCoverage() {
+  const seenTypes = new Set();
+  const lines = [];
+  for (const entry of TAP_NOTE_TYPES) {
+    if (!TAP_IDS.includes(entry.id)) {
+      throw new AssetAssertionError(entry.id, 'declares a note type but is not one of the delivered tap steps');
+    }
+    if (seenTypes.has(entry.noteType)) {
+      throw new AssetAssertionError(
+        entry.id,
+        `is the second voice for the "${entry.noteType}" note type; each type gets its own voice, ` +
+          `or two different gestures sound identical`,
+      );
+    }
+    seenTypes.add(entry.noteType);
+    lines.push(`  ${String(entry.noteType).padEnd(11)} ${entry.id}`);
+  }
+  if (seenTypes.size !== NOTE_TYPES_WITH_VOICES.length) {
+    throw new AssetAssertionError(
+      'sfx/tap-*',
+      `${seenTypes.size} distinct note type(s) across ${NOTE_TYPES_WITH_VOICES.length} voice(s)`,
+    );
+  }
+  if (TAP_NOTE_TYPES.length !== TAP_IDS.length) {
+    throw new AssetAssertionError(
+      'sfx/tap-*',
+      `${TAP_IDS.length} tap step(s) but ${TAP_NOTE_TYPES.length} declared note type(s) — ` +
+        `a voice with no note type would be a file nothing plays`,
+    );
   }
   return lines;
 }
@@ -755,6 +802,12 @@ function buildSteps(steps, { tempDir }) {
         `aac ${SAMPLE_RATE} Hz ${step.channels === 1 ? 'mono' : `${step.channels}ch`}  ` +
         `${summary.lengthSamples} frames  ${detail}`,
     );
+  }
+
+  const voiceLines = assertVoiceCoverage();
+  if (voiceLines.length > 0) {
+    console.log(`\nnote voices (one per type, declared in tools/synth/sfx.mjs):`);
+    for (const line of voiceLines) console.log(line);
   }
 
   const separationLines = assertTapSeparation(measuredById);
@@ -1186,6 +1239,15 @@ function runCheck(options) {
     }
 
     try {
+      // The mapping is a property of the code, not of the bytes, so it is checked on a check
+      // too — a `--check` that re-rendered five files and said nothing about which note type
+      // each belongs to would leave the one thing this change is about unverified.
+      const voiceLines = assertVoiceCoverage();
+      if (voiceLines.length > 0) {
+        console.log('\nnote voices (re-checked):');
+        for (const line of voiceLines) console.log(line);
+      }
+
       const separationLines = assertTapSeparation(measuredById);
       if (separationLines.length > 0) {
         console.log('\ntap variation separation (re-measured):');

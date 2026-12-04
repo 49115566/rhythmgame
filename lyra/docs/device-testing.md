@@ -1423,24 +1423,32 @@ appear on Expert and only on Expert-and-above, which is why this run carries the
    watch; then let a Perfect heal and watch that it does not shake.
 8. **The hit particles.** A tap sparks at the hit target, a flick ticks, a slide streaks, a hold glows. Two
    consecutive taps must not look like one sprite repeated — the per-note jitter is what makes them differ.
-9. **The break supernova.** On a judged break, the centre star expands to fill the outer rim and **stops at
-   it**. Play a break you deliberately miss: it must charge faintly and **never expand**, because the
-   expansion is feedback for a hit.
-10. **The haptics cues.** With Haptics on in Settings and Low Power Mode off, check each of the five cues
+9. **The note voices are one per type, and the pitch is the hint.** With Tap Sounds on in Settings and
+   SFX Volume up, confirm that each of the five types makes a **different** sound, and that the same type
+   makes the **same** sound every time it appears: the tap is mid, the flick high and bright, the slide
+   low-mid and soft, the hold the highest and longest-ringing, the break the lowest and heaviest. The
+   failure to watch for is the one the old build had — a pitch that changes between two notes of the same
+   type, because the voice used to rotate over the note index. If two notes of one type sound different,
+   or two types sound the same, that is a finding for §13.18 and not a tuning preference.
+10. **The break supernova.** On a judged break, the centre star expands to fill the outer rim and **stops at
+    it**. Play a break you deliberately miss: it must charge faintly and **never expand**, because the
+    expansion is feedback for a hit.
+11. **The haptics cues.** With Haptics on in Settings and Low Power Mode off, check each of the five cues
     individually: a light impact per tap hit, a selection tick on a flick, a medium impact on a break, a
     success notification on Full Combo, a warning on health-critical. Record which were felt and which
     resolved only — §5.2's wording, "resolved is not felt", is the standard. **Today this row is unmet:
     milestone 6's.** See §13.1 and write it down as unmet rather than failed.
-11. **Pause via the HUD.** Press the pause button once: `/pause` opens (§13.9). Resume and confirm the run
+12. **Pause via the HUD.** Press the pause button once: `/pause` opens (§13.9). Resume and confirm the run
     continues from where it stopped rather than restarting.
-12. **The diagnostics long press.** Press and hold the pause button for 600 ms
+13. **The diagnostics long press.** Press and hold the pause button for 600 ms
     (`src/render/Hud.tsx#DIAGNOSTICS_LONG_PRESS_MS`). The overlay opens and the button tints. Do not release
     over the pause menu — a press the overhead registers as a long press is suppressed so the menu does not
     open as well. Close it before playing on. §12.3 documents the gesture and its suppression; this step
     only checks that it works from a live run.
-13. **Play to the end**, or to a failed health bar. Either reaches `/results` (§13.10).
+14. **Play to the end**, or to a failed health bar. Either reaches `/results` (§13.10).
 
-**Pass condition.** The countdown agrees with the music; all five note types seen; the pop re-fires on a
+**Pass condition.** The countdown agrees with the music; all five note types seen; each of the five note
+types makes its own distinct sound and the same type always makes the same sound; the pop re-fires on a
 repeated word; the punch fires on an increase and not on a reset; the shake fires on damage and not on a
 heal; particles are visible and distinguishable between two adjacent taps; the supernova reaches the rim on
 a hit and never expands on a miss; the pause button opens `/pause` and Resume returns to the same position;

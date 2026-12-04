@@ -58,6 +58,7 @@ import {
   type AssetModule,
   type AtlasMap,
   type IconName,
+  type NoteType,
   type SfxName,
   type SongEvents,
   type SongId,
@@ -155,11 +156,14 @@ export const WASHES: Record<WashName, AssetModule> = {
 /* SFX                                                                         */
 /* -------------------------------------------------------------------------- */
 
-// `sfx/<name>` — generated in milestone 1. Mono AAC, 60–600 ms.
+// `sfx/<name>` — generated in milestone 1. Mono AAC for the cues, stereo for the five
+// note voices, 64–600 ms.
 export const SFX: Record<SfxName, AssetModule> = {
   'tap-1': require('../../assets/audio/sfx/tap-1.m4a') as AssetModule,
   'tap-2': require('../../assets/audio/sfx/tap-2.m4a') as AssetModule,
   'tap-3': require('../../assets/audio/sfx/tap-3.m4a') as AssetModule,
+  'tap-4': require('../../assets/audio/sfx/tap-4.m4a') as AssetModule,
+  'tap-5': require('../../assets/audio/sfx/tap-5.m4a') as AssetModule,
   'break-charge': require('../../assets/audio/sfx/break-charge.m4a') as AssetModule,
   'ui-tick': require('../../assets/audio/sfx/ui-tick.m4a') as AssetModule,
   'purchase-chime': require('../../assets/audio/sfx/purchase-chime.m4a') as AssetModule,
@@ -167,17 +171,26 @@ export const SFX: Record<SfxName, AssetModule> = {
 };
 
 /**
- * The three tap files as an indexable tuple, in the order the generator panned them.
+ * The five note voices, keyed by the note type that selects one.
  *
- * Phase 3 picks one per lane; *which* lane gets which pan is its judgement call and
- * stays there. This exists so that choice is a tuple index rather than a string-built
- * key that Metro could not resolve.
+ * `Record<NoteType, AssetModule>` is the load-bearing half: a sixth note type added to
+ * `types.ts#NOTE_TYPES` without a voice here is a `typecheck` failure, so it cannot
+ * inherit `undefined` and go silent. `noteVoice.ts` owns *which* voice a type gets — this
+ * record only turns its `SfxName` answer into the bundle handle `createAudioPlayer` takes,
+ * which is the split `sfx.ts` documents between a policy and the registry.
+ *
+ * The keys are written out rather than derived from `NOTE_TYPES`, because a `require()` is
+ * a literal path: Metro resolves the value, and the key is the type name. Written this way
+ * a reader can see the whole mapping at a glance, which is the point of the change this
+ * record is part of.
  */
-export const TAP_VARIATIONS: readonly [AssetModule, AssetModule, AssetModule] = [
-  SFX['tap-1'],
-  SFX['tap-2'],
-  SFX['tap-3'],
-];
+export const NOTE_VOICES: Record<NoteType, AssetModule> = {
+  tap: SFX['tap-1'],
+  flick: SFX['tap-2'],
+  laneChange: SFX['tap-3'],
+  hold: SFX['tap-4'],
+  break: SFX['tap-5'],
+};
 
 /* -------------------------------------------------------------------------- */
 /* Icons and UI textures                                                       */
