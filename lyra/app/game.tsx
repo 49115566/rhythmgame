@@ -181,6 +181,7 @@ import { useKeepAwake } from 'expo-keep-awake';
 import Animated, {
   useAnimatedReaction,
   useAnimatedStyle,
+  useSharedValue,
   runOnJS,
   type SharedValue,
 } from 'react-native-reanimated';
@@ -804,6 +805,31 @@ function GameSession({
    * same object but a different run's lanes could otherwise be served stale.
    */
   const picture = useMemo(() => lanePictureOf(state), [laneSignatureOf(state), state.config]);
+
+  /*
+   * The holds the player is **actually holding**, as one shared value the note layer reads.
+   *
+   * A hold's body only greys once its start has been claimed, so the sprite needs a fact the clock
+   * cannot give it: `state.openHolds`. It is written into a shared value rather than passed as a
+   * prop because it changes at input speed while `NoteLayer`'s props must keep their identity for
+   * its `memo` — one array, whose identity is stable for the run, mutated by a plain write from a
+   * `useEffect` keyed on `state.openHolds` (which changes exactly when a hold opens, resolves, or is
+   * settled by a pause).
+   *
+   * The list is the open holds' note indices, sorted so a re-render that writes the same set writes
+   * the same array — `includes` is the only reader, so the order is not load-bearing, but a stable
+   * array keeps a paused or idle frame from waking the UI runtime for nothing.
+   */
+  const heldHolds = useSharedValue<readonly number[]>([]);
+  /*
+   * The key is the joined indices, not the array: a fresh array is built every render, so the effect
+   * would otherwise fire on every one of the route's ~60 frames a second for a set that has not
+   * changed. The joined string moves exactly when the set does.
+   */
+  const heldKey = Object.keys(state.openHolds).join(',');
+  useEffect(() => {
+    heldHolds.value = heldKey === '' ? [] : heldKey.split(',').map(Number);
+  }, [heldKey, heldHolds]);
 
   /** Why the run cannot proceed for a reason that is not a pause. */
   const [playbackFailed, setPlaybackFailed] = useState(false);
@@ -2170,6 +2196,7 @@ function GameSession({
                 image={atlasImage}
                 songTime={clock.songTime}
                 skin={runSkin}
+                heldHolds={heldHolds}
               />
               {/*
                * The hit bursts — phase 9, milestone 2 — **after** the note layer, so a spark draws
@@ -2407,6 +2434,7 @@ const NoteLayer = memo(function NoteLayer({
   image,
   songTime,
   skin,
+  heldHolds,
 }: {
   song: LoadedSong;
   /** The run's folded notes — `state.notes`, not `song.notes`. See the header. */
@@ -2421,6 +2449,15 @@ const NoteLayer = memo(function NoteLayer({
    * and no sprite in the tree can be handed a different skin from its neighbour's.
    */
   skin: SkinId;
+  /**
+   * The note indices whose hold is open right now — one shared value for the whole layer.
+   *
+   * Passed as a shared value rather than as a prop per sprite because it changes at input speed:
+   * `heldHolds.value` is written from the route's `useEffect` on `state.openHolds`, and each
+   * sprite's derived value reads it, so the grey flips without a single React render. Its identity
+   * is stable for the run, which is what keeps this layer's memo intact.
+   */
+  heldHolds: SharedValue<readonly number[]>;
 }) {
   /*
    * `notes` is the **session's** list, not `song.notes`, and that is load-bearing since schema v2:
@@ -2445,6 +2482,7 @@ const NoteLayer = memo(function NoteLayer({
             songTime={songTime}
             travelMs={song.travelMs}
             skin={skin}
+            heldHolds={heldHolds}
           />
         ))}
     </>

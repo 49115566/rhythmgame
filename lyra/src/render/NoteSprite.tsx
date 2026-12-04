@@ -95,8 +95,9 @@ import {
   alphaAt,
   holdBodyGeometry,
   holdDrawProgress,
-  holdFillSourcePx,
+  holdRemainingSourcePx,
   holdPieceScale,
+  holdShrink,
   isHoldVisible,
   isNoteVisible,
   noteScaleAt,
@@ -107,32 +108,32 @@ import {
 } from './layout';
 
 /**
- * How much of a hold's body the progress fill covers, by colour and opacity — and how far it is
- * inset from the body's own edges, in **source px**.
+ * How a hold's body is **greyed** while it is actually being held — and how far the wash is inset
+ * from the body's edges, in **source px**.
  *
  * These are **presentation** constants, not difficulty knobs, so they deliberately do not live in
- * `tuning.ts`: milestone 9's tuning pass would find them there and treat them as things a chart or
- * a difficulty tier tunes, when all they decide is how the fill reads against four skins' body
- * colours. That is `feedback/cues.ts#HEALTH_CRITICAL_THRESHOLD`'s precedent — a feedback number
- * that changes how the game *speaks*, kept out of the module that owns how hard it *is* — and
- * `docs/gameplay-tuning.md` is left untouched for the same reason.
+ * `tuning.ts`: a tuning pass would find them there and treat them as things a chart or a difficulty
+ * tier tunes, when all they decide is how a held hold reads against four skins' body colours. That
+ * is `feedback/cues.ts#HEALTH_CRITICAL_THRESHOLD`'s precedent — a feedback number that changes how
+ * the game *speaks*, kept out of the module that owns how hard it *is*.
  *
- * The values: white, because it has to separate from a saturated purple body (default), a flat
- * primary body and two pastel/tropical washes without inheriting any song's palette; 0.6, bright
- * enough to read as a moving core and low enough that the head's star still wins; 2 source px of
- * inset so the fill's edge sits inside the capsule's anti-aliased rim rather than on it.
+ * # Grey means "you have it", and only then
  *
- * `HOLD_FILL_INSET_PX` is only meaningful on a skin whose frame *is* its body (default and
- * primary). On pastel and tropical the frame is taller than the capsule — a crossbar and a
- * sparkle spine respectively — so the fill's height, which the plan fixes at `frame.h`, runs past
- * the body's ink and is clipped by the band's rect, not by the capsule. The measured body ink
- * height on every committed skin is `nineSlice.top + nineSlice.bottom` (84, 56, 84, 72), which is
- * where a later pass would inset from; this milestone draws the approved `frame.h` and records the
- * measurement rather than changing the picture the plan describes.
+ * The wash is drawn **only while the hold is live** (`state.openHolds` contains it), so it is a
+ * statement about the player's own gesture rather than about the note. An approaching hold is in the
+ * skin's normal colours, and so is one the player never managed to claim: nothing turns grey unless
+ * the start was performed correctly, which is what makes greying legible as "scorable from here".
+ *
+ * The values: a neutral grey, because it has to read against a saturated purple body (default), a
+ * flat primary body and two pastel/tropical washes *without* inheriting any song's palette, and
+ * because "grey" is the word the picture is described with; 0.45, low enough that the body's own
+ * silhouette and its skin's identity still show through — the note is held, not erased — and high
+ * enough to separate from all four bodies at a glance. 2 source px of inset so the wash's edge sits
+ * inside the capsule's anti-aliased rim rather than on it.
  */
-export const HOLD_FILL_COLOUR = '#FFFFFF';
-export const HOLD_FILL_OPACITY = 0.6;
-export const HOLD_FILL_INSET_PX = 2;
+export const HOLD_HELD_GREY = '#8E8E93';
+export const HOLD_HELD_GREY_OPACITY = 0.45;
+export const HOLD_HELD_INSET_PX = 2;
 
 /**
  * The one object the sprite's `useDerivedValue` returns, visible or culled.
@@ -145,10 +146,17 @@ export const HOLD_FILL_INSET_PX = 2;
 type NoteFrame = {
   transform: Transforms3d;
   opacity: number;
-  /** The hold fill's left edge, in the frame's own source px. */
-  fillX: number;
-  /** The hold fill's length, in the frame's own source px. */
-  fillWidth: number;
+  /** The transform that slides the hold's tail cap toward its head — `holdShrink`'s `tailShift`. */
+  tailTransform: Transforms3d;
+  /**
+   * The transform that narrows the hold's stretch band about its right edge — `holdShrink`'s
+   * `bandScale`, spelled out because a `Transforms3d` entry's fields must be plain numbers: only a
+   * whole `transform` prop accepts a `select`, so the array has to be built in the worklet rather
+   * than assembled from derived scalars at the call site.
+   */
+  bandTransform: Transforms3d;
+  /** The held wash's opacity: non-zero exactly while this hold is open. */
+  heldGrey: number;
 };
 
 /**
@@ -159,23 +167,25 @@ type NoteFrame = {
  * 1. **It allocates nothing**, which is the point — the cull exists so the notes nobody can see
  *    stop costing the UI runtime anything, and a literal here would still be a fresh object (and a
  *    fresh `transform` array inside it) sixty times a second per invisible note.
- * 2. **It carries the same keys the visible value does**, so `select(live, 'transform')`,
- *    `select(live, 'opacity')`, `select(live, 'fillX')` and `select(live, 'fillWidth')` bind the
- *    same scene-graph shape either way. That is what makes this a value-level cull rather than a
+ * 2. **It carries the same keys the visible value does**, so every `select(live, …)` binds the same
+ *    scene-graph shape either way. That is what makes this a value-level cull rather than a
  *    conditional mount: no hook order moves, and Skia's node tree is structurally identical from
- *    the first frame to the last. The two fill keys are **load-bearing here** — a culled hold
- *    whose value lacks them would bind `undefined` into a rect's `x`/`width`, which is a `NaN`
- *    rect rather than an invisible one.
+ *    the first frame to the last. The three hold keys are **load-bearing here** — a culled hold
+ *    whose value lacked them would bind `undefined` into a transform or an opacity, which is a
+ *    `NaN` node rather than an invisible one.
  *
  * The transform is a single `translateX: 0` — the sprite is drawn at the anchor with zero opacity,
  * so it is invisible wherever it lands, and a zero translate cannot take it off-canvas into a
- * non-finite coordinate that would be worse than the cost it saves.
+ * non-finite coordinate that would be worse than the cost it saves. The two hold transforms are
+ * identity arrays for the same reason: a culled note's ink is already hidden by `opacity`, and the
+ * identity cannot introduce a `NaN`.
  */
 const HIDDEN_NOTE: NoteFrame = {
   transform: [{ translateX: 0 }],
   opacity: 0,
-  fillX: 0,
-  fillWidth: 0,
+  tailTransform: [{ translateX: 0 }],
+  bandTransform: [{ translateX: 0 }],
+  heldGrey: 0,
 };
 
 /**
@@ -208,9 +218,19 @@ export type NoteSpriteProps = {
    * per-mount constant, so `frame` below is too, which is what `MemoNoteSprite`'s memo needs.
    */
   skin: SkinId;
+  /**
+   * The note indices whose hold is **open right now** — `state.openHolds`, as a shared value.
+   *
+   * A hold's body only greys while its start has actually been claimed, so this is the fact the
+   * sprite cannot compute for itself: it comes from the session, not from the clock. A shared value
+   * rather than a prop per note because it changes at input speed while the layer's props must keep
+   * their identity for the memo (`memoBoundaries.test.ts` is the alarm) — one array, written from a
+   * `useEffect` on `state.openHolds`, read inside the sprite's derived value.
+   */
+  heldHolds: SharedValue<readonly number[]>;
 };
 
-export function NoteSprite({ note, image, songTime, travelMs, skin }: NoteSpriteProps) {
+export function NoteSprite({ note, image, songTime, travelMs, skin, heldHolds }: NoteSpriteProps) {
   /*
    * A break is drawn at the playfield's centre, not on its lane. `song.ts` hoists
    * `target: layout.centre` for exactly this reason and leaves `geometry` as lane 0's —
@@ -236,9 +256,9 @@ export function NoteSprite({ note, image, songTime, travelMs, skin }: NoteSprite
 
   /*
    * A hold's span, hoisted as plain numbers: `holdBodyFor` derives the body's length from it, and
-   * the fill's worklet needs the same three numbers at 60 Hz. Computing them once here is what
-   * keeps the body and the fill from disagreeing about how long the hold is — `layout.ts
-   * #holdFillSourcePx` documents that `durationMs` is the one denominator.
+   * the shrinking worklet needs the same two numbers at 60 Hz. Computing them once here is what
+   * keeps the body and its shrink from disagreeing about how long the hold is — `layout.ts
+   * #holdRemainingSourcePx` documents that `durationMs` is the one denominator.
    */
   const holdEndMs = note.endTimeMs ?? note.timeMs;
   const holdDurationMs = Math.max(0, holdEndMs - note.timeMs);
@@ -260,13 +280,15 @@ export function NoteSprite({ note, image, songTime, travelMs, skin }: NoteSprite
   const toX = to.x;
   const toY = to.y;
   const noteTimeMs = note.timeMs;
+  /** This note's index in the session's own list — what `heldHolds` is keyed by. */
+  const noteIndex = note.index;
 
   /*
-   * The fill grows **left from the band's right edge**, so the worklet needs that edge as a number,
-   * plus the body length the fill is a fraction of. Both are zero for a note that is not a hold (or
-   * a hold whose atlas frame has no usable insets), where the fill keys are never read — `HoldBody`
-   * only draws a fill when there is a band to clip it to.
+   * The band's two edges and the body's full length, which the shrink is expressed against. All zero
+   * for a note that is not a hold (or a hold whose atlas frame has no usable insets), where the
+   * shrink keys are never read — `HoldBody` only draws a 9-slice when there is one.
    */
+  const bandLeft = hold === null ? 0 : hold.pieces.band.destLeft;
   const bandRight = hold === null ? 0 : hold.pieces.band.destLeft + hold.pieces.band.destWidth;
   const bodySourceLength = hold === null ? 0 : hold.bodySourceLength;
 
@@ -309,17 +331,43 @@ export function NoteSprite({ note, image, songTime, travelMs, skin }: NoteSprite
     if (!visible) return HIDDEN_NOTE;
 
     /*
-     * The hold's progress fill, from the run's one `songTime`. It is a length, so it is derived
-     * here rather than fixed at mount like the body — and it freezes on a pause for free, because
-     * a paused clock stops writing `songTime`; no pause check belongs in this file.
+     * The hold's body, eaten at the target. It is a length, so it is derived here rather than fixed
+     * at mount like the 9-slice's pieces — and it freezes on a pause for free, because a paused
+     * clock stops writing `songTime`; no pause check belongs in this file.
+     *
+     * `holdRemainingSourcePx` falls to 0 exactly at `endMs`, which is the instant `isHoldVisible`
+     * culls the sprite: the body's trailing end reaches the hit target and the note is gone. Before
+     * that, the head is pinned on the target by `holdDrawProgress`, so the greyed section's inner end
+     * stands over the pad the player is holding and the note is consumed there.
      */
-    const fillWidth = holdFillSourcePx({
+    const remainingSourcePx = holdRemainingSourcePx({
       bodySourceLength,
       durationMs: holdDurationMs,
       headMs: noteTimeMs,
-      endMs: holdEndMs,
       songTimeMs: songTime.value,
     });
+    const { tailShift, bandScale } = holdShrink({
+      bodySourceLength,
+      remainingSourcePx,
+      bandLeft,
+      bandRight,
+    });
+
+    /*
+     * The two transforms that eat the body at the target, built here rather than at the call site
+     * because a `Transforms3d` entry's fields are plain numbers — only a whole `transform` prop
+     * takes a `select`, so the arrays have to be built inside the worklet.
+     *
+     * The tail cap slides toward the head by `tailShift`; the band is scaled about its **right**
+     * edge, so its right edge stays welded to the head while its left edge travels with the tail.
+     * Both are the identity while the body is whole.
+     */
+    const tailTransform: Transforms3d = [{ translateX: tailShift }];
+    const bandTransform: Transforms3d = [
+      { translateX: bandRight },
+      { scaleX: bandScale },
+      { translateX: -bandRight },
+    ];
 
     return {
       // `notePositionAt` is not a worklet and is one line; this is its spelling on the UI
@@ -332,12 +380,18 @@ export function NoteSprite({ note, image, songTime, travelMs, skin }: NoteSprite
         { rotate: rotationRad },
       ],
       opacity: alphaAt(progress),
-      // The fill's left edge: the band's right edge less its own length, so it ends at the head's
-      // shoulder and grows back toward the tail. After `transform`/`opacity` on purpose — the
-      // cull-before-allocation scan in `memoBoundaries.test.ts` searches for `transform: [` after
-      // the cull, and this keeps that reading intact.
-      fillX: bandRight - fillWidth,
-      fillWidth,
+      // The hold's shrink, after `transform`/`opacity` on purpose — the cull-before-allocation scan
+      // in `memoBoundaries.test.ts` searches for `transform: [` after the cull, and this keeps that
+      // reading intact.
+      tailTransform,
+      bandTransform,
+      /*
+       * Zero unless this hold is one the player is **actually holding**, which is a fact from the
+       * session rather than from the clock: `heldHolds` is written from `state.openHolds`, so a hold
+       * nobody claimed never greys. A note that is not a hold has no index in that list and is 0 for
+       * the same reason.
+       */
+      heldGrey: heldHolds.value.includes(noteIndex) ? HOLD_HELD_GREY_OPACITY : 0,
     };
   });
 
@@ -412,24 +466,35 @@ function holdBodyFor(
  * the direction the note came *from*, because a hold's tail is at a later song time and
  * therefore less far along the lane.
  *
- * # The progress fill, and why it sits between the band and the head
+ * # The body is eaten at the target
  *
- * The fill is drawn **over the band and under the head**, and both halves of that are load-bearing:
- * over the band so it reads as a moving core rather than a stripe behind the art, and under the
- * head so it can never cover the star that says which end is the head.
+ * A hold's body is not a fixed length with a fill sweeping along it: it **shortens**, and it
+ * shortens from the tail. The head stays pinned on the hit target (`holdDrawProgress`), so the
+ * body's inner end is the pad the player is holding and its outer end closes in; at `endMs` the
+ * trailing end reaches the target and the note is gone. `layout.ts#holdRemainingSourcePx` owns that
+ * length and `holdShrink` turns it into the two transforms below.
  *
- * It is clipped to the **band's own destination rect** — the same numbers `HoldPiece` gives that
- * band, so the fill and the band cannot disagree about where the stretchable region is. The clip
- * is the only thing keeping the fill off the caps: a short hold's band is narrower than its fill
- * (`holdPieces` clamps `band.destWidth` to `max(0, headLeft − bandLeft)`, and a 120 ms hold's fill
- * is longer than its band on every skin), so without the clip the fill would paint over the
- * tail's star and the head's.
+ * # Why transforms rather than resized rects
  *
- * `live` is threaded in because the fill is the one part of the body that moves: its length is a
- * function of the song time, so it is read from the sprite's single `useDerivedValue` rather than
- * computed at mount like the three pieces. The height is `frame.h` inset by
- * `HOLD_FILL_INSET_PX` — see that constant's comment for what that means on pastel and tropical,
- * whose frames are taller than their capsules.
+ * The three pieces are laid out once at the hold's full length and their rects are fixed at mount —
+ * only transforms animate. So the tail cap slides toward the head (`tailShift`) and the band is
+ * scaled about its **right** edge (`bandScale`), which keeps its right edge welded to the head while
+ * its left edge travels with the tail. The band's clip lives inside the scaled group, so it
+ * narrows with it, and the atlas generator guarantees the band is flat — a narrower band drawn from
+ * it is the same pixels the 9-slice would have produced for a body authored that short.
+ *
+ * # The held wash, and why it sits between the band and the head
+ *
+ * While the hold is open a neutral grey wash is drawn **over the band and under the head**, so it
+ * reads as "you have this" and can never cover the star that says which end is the head. It is
+ * clipped to the band's own destination rect — the same numbers `HoldPiece` gives that band — so the
+ * wash cannot spill onto either cap. A hold nobody claimed never greys at all: the opacity comes
+ * from the session's open holds, not from the note's own timing.
+ *
+ * `live` is threaded in because the shrink and the wash are the parts of the body that move: they
+ * are functions of the song time and of the run's open holds, so they are read from the sprite's
+ * single `useDerivedValue` rather than computed at mount like the three pieces. The wash's height is
+ * `frame.h` inset by `HOLD_HELD_INSET_PX`.
  */
 function HoldBody({
   image,
@@ -450,21 +515,25 @@ function HoldBody({
 
   return (
     <Group>
-      <HoldPiece image={image} frame={frame} piece={hold.pieces.tail} />
-      <HoldPiece image={image} frame={frame} piece={band} />
+      <Group transform={select(live, 'tailTransform')}>
+        <HoldPiece image={image} frame={frame} piece={hold.pieces.tail} />
+      </Group>
+      <Group transform={select(live, 'bandTransform')}>
+        <HoldPiece image={image} frame={frame} piece={band} />
+      </Group>
       {/*
-       * The fill, inside the band's clip and extending left from the band's right edge. The scale
-       * group above turns source px into design px, so this is the frame's own pixels like every
-       * other rect in `HoldBody`.
+       * The held wash, inside the band's own clip so it can only ever paint the stretchable region.
+       * The scale group above turns source px into design px, so this is the frame's own pixels like
+       * every other rect in `HoldBody`.
        */}
       <Group clip={{ x: band.destLeft, y: -frame.anchorY, width: band.destWidth, height: frame.h }}>
         <Rect
-          x={select(live, 'fillX')}
-          y={-frame.anchorY + HOLD_FILL_INSET_PX}
-          width={select(live, 'fillWidth')}
-          height={frame.h - 2 * HOLD_FILL_INSET_PX}
-          color={HOLD_FILL_COLOUR}
-          opacity={HOLD_FILL_OPACITY}
+          x={band.destLeft}
+          y={-frame.anchorY + HOLD_HELD_INSET_PX}
+          width={band.destWidth}
+          height={frame.h - 2 * HOLD_HELD_INSET_PX}
+          color={HOLD_HELD_GREY}
+          opacity={select(live, 'heldGrey')}
         />
       </Group>
       <HoldPiece image={image} frame={frame} piece={hold.pieces.head} />

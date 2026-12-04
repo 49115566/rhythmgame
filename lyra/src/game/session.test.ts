@@ -1133,7 +1133,7 @@ describe('the counting invariants hold for every sequence', () => {
      * - a **flick** is swept inward, 120 design px over 120 ms — 1000 px/s, clearing its 900;
      * - a **laneChange** is a press on the head target, a drag along the chord, and a release
      *   **exactly on the end target at `endTimeMs`** — the four travel conditions in
-     *   `laneChangeRelease` are met by a straight drag, and the release delta is zero, so its
+     *   `laneChangeJudge` are met by a straight drag, and the decision is the end instant itself, so its
      *   verdict is `perfect` like every other note's.
      *
      * # The target is read from `state.notes`, not from `song.notes`
@@ -1250,7 +1250,8 @@ describe('the counting invariants hold for every sequence', () => {
          * even though a `laneChange` always carries it, hence the narrow above.
          *
          * The two moves at `end − 80` and `end − 40` are the ones the 250 ms trail keeps, and the
-         * `up` at `end` is the release `laneChangeRelease` grades — a delta of 0, so `perfect`.
+         * `up` at `end` is the crossing `laneChangeJudge` grades — on the end pad at the authored end,
+         * so `perfect`.
          */
         const to = endTarget();
         const end = note.endTimeMs;
@@ -2512,7 +2513,7 @@ describe('the arc gesture in the reducer', () => {
 
   test('an arc’s delta is release-against-authored-end, not release-against-head', () => {
     // The third anchor. A tap's delta is its head's, a hold's is its press, and an arc's is the
-    // authored end — because that is the instant `laneChangeRelease` grades against, so it is the
+    // authored end — because that is the instant `laneChangeJudge` decides against, so it is the
     // only anchor whose sign means "released early".
     const { state: fresh, arc, from, to } = rig([closingArc()]);
     let state = input(fresh, down(from, ARC_HEAD_MS));

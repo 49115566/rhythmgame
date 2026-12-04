@@ -701,7 +701,7 @@ describe('slide needs sustained movement along the lane — retired with schema 
    * direction for the rule to be right or wrong about.
    *
    * A `laneChange` is not the same gesture, so these five are still not resurrected here — but the
-   * travel rule they pinned *did* survive, renamed: it is now `laneChangeRelease`'s third test, on
+   * travel rule they pinned *did* survive, renamed: it is now `laneChangeJudge`'s second test, on
    * the arc's own chord axis, and `a lane change needs real travel` below restates what still
    * holds. What does not carry over is the *direction*: a slide swept along its lane, while a lane
    * change sweeps from one lane's target to another's, so the axis is the chord rather than

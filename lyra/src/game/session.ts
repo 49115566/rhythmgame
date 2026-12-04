@@ -161,8 +161,9 @@ export type GameplayStatus = 'countdown' | 'playing' | 'cleared' | 'failed' | 'p
  *   a time, not an input, and scoring a hold at its tail would make every hold read uniformly
  *   early (see `releaseAt`);
  * - a **lane change** — its **authored end**, `note.endTimeMs`, because that is the instant the
- *   release is graded against (`judgement.ts#laneChangeRelease`) and therefore the only anchor
- *   whose sign means "released early / late".
+ *   gesture is decided against (`judgement.ts#laneChangeJudge`) and therefore the only anchor whose
+ *   sign means "finished early / late". The verdict no longer follows from it (finishing late is
+ *   free), so the delta is a measurement of the player rather than a predictor of the tier.
  *
  * A caller that wants "how is the player timed" must not mix an arc's release delta with a tap's
  * head delta as though they were the same measurement — they are the same *unit*, and that is all
@@ -872,7 +873,7 @@ function resolveNote(
    * The anchor is per type and the caller supplies it: a tap is measured against its head, a hold
    * against its head's press (the tail's resolve instant is a time, not an input, so scoring a hold
    * at its tail would make every hold read uniformly early), and a lane change against its
-   * **authored end**, which is the instant `laneChangeRelease` grades the release by. The default is
+   * **authored end**, which is the instant `laneChangeJudge` decides the gesture against. The default is
    * the note's own `timeMs`, because that is right for a tap and for a hold, and a caller that
    * forgets the anchor gets the note's head rather than a silently different number.
    *
@@ -1511,8 +1512,9 @@ function resolveArc(
 /**
  * The instant a note is judged at, for expiry — D8's per-type anchor.
  *
- * A lane change is judged at its **authored end** (`judgement.ts#laneChangeRelease` grades the
- * release against it), so its expiry has to be anchored there too: anchoring it on `timeMs` would
+ * A lane change is decided at its **authored end** (`judgement.ts#laneChangeJudge`, and the clock's
+ * arc-tail event, both measure against it), so its expiry has to be anchored there too: anchoring it
+ * on `timeMs` would
  * auto-miss every arc while the player was still tracing it, up to two bars early. Every other type
  * is judged at its head, so `timeMs` is right for them — a hold's head is what the tail's tolerance
  * and its release rule are both measured from.

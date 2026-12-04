@@ -348,11 +348,10 @@ export type ClaimOptions = {
  *
  * **A `laneChange`'s press opens the note and earns no judgement (§5).** It is claimed on its
  * head — by the head window and the start target's radius, exactly like any other note — and the
- * complete judgement is `laneChangeRelease` below, which grades the *release* against the
- * authored end. So the press rule is the hold's: only a `down` may open an arc, because a `move`
- * that happens to cross the start target must not start one. Until milestone 3 wires
- * `laneChangeRelease` into the reducer, a claimed arc simply has no verdict yet; nothing here
- * scores it.
+ * complete judgement is `laneChangeJudge` below, which asks where the finger was when the gesture
+ * ended. So the press rule is the hold's: only a `down` may open an arc, because a `move` that
+ * happens to cross the start target must not start one. A claimed arc has no verdict yet; nothing
+ * here scores it.
  *
  * A missing trail is a rejection for a flick rather than a pass, so a caller that forgot to record
  * one cannot accidentally accept every flick.
