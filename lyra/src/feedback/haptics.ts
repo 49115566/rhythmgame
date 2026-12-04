@@ -11,7 +11,7 @@
  *
  * | cue | call | where the game fires it |
  * |---|---|---|
- * | `tapHit` | `impactAsync(Light)` | the judgement effect, for a caught tap/slide/hold |
+ * | `tapHit` | `impactAsync(Light)` | the judgement effect, for a caught tap/laneChange/hold |
  * | `flickTick` | `selectionAsync()` | the same effect for a flick, and Customization's equip tick |
  * | `breakImpact` | `impactAsync(Medium)` | the same effect for a caught break |
  * | `fullCombo` | `notificationAsync(Success)` | the handoff effect, on an FC/AP stamp |
@@ -102,7 +102,7 @@ function warn(error: unknown): void {
 function callFor(cue: HapticCue): Promise<void> {
   switch (cue) {
     case 'tapHit':
-      // The description's "light impact per tap hit", covering tap, slide and hold.
+      // The description's "light impact per tap hit", covering tap, laneChange and hold.
       return Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     case 'flickTick':
       // Its "selection tick on flick" — the same call Customization's equip tick has always made.

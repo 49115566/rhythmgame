@@ -892,30 +892,35 @@ export function assertLaneInvariants(model: LaneModel, lanes: readonly Lane[]): 
 }
 
 /* -------------------------------------------------------------------------- */
-/* The v2 bridge — phase 6 retires this section (D11)                         */
+/* The v2 bridge — kept, not retired (D11, phase-6 open question 1)           */
 /* -------------------------------------------------------------------------- */
 
 /*
  * Everything from here to `resolveSpawnLanes` exists to read a **chart file** with this module, so
  * that `rows.ts` could be deleted before the charts were re-authored. Phase 2 deleted exactly one
  * function from here (`foldLaneIndex`, because v3 authors a lane id and there is no index left to
- * bridge) and phase 3's milestone 2 deleted the fenced swipe that used to follow — but the
- * count-shaped pieces below **stay**, because they have a live caller that is not the reducer:
+ * bridge) and phase 3's milestone 2 deleted the fenced swipe that used to follow. What remains was
+ * scheduled for deletion in phase 6's vocabulary sweep, and **phase 6's milestone 2 decided to keep
+ * it**: `resolveSong` still accepts an optional count-shaped `rowHistory`, so the pieces it needs
+ * stay rather than becoming a hole in the resolver's contract.
  *
- * - `LaneCountChange`, `laneSetForCount`, `laneSetHistoryOf` and `lanesAt` are what `song.ts` reads
- *   a schema-v3 header through, and `resolveSong` still accepts an optional count-shaped
- *   `rowHistory` argument (`D11`). The session no longer records a count timeline — `session.ts`
- *   resolves against the lane model in `laneModelFrom`/`laneStatesAt` — so nothing but `song.ts`
- *   and its tests uses this half now;
- * - `RelaneableNote` and `notesForLaneHistory` are the bridge's resolver, kept for that same
- *   `song.ts` path. Their `lane` is a `LaneId` as of phase 2.
+ * So this section's status is **live, and deliberately narrow**:
  *
- * Retiring them is **phase 6's vocabulary sweep, not this phase's** (`D11`): `resolveSong` is the
- * second caller, and a chart has to be resolvable before a run exists.
+ * - `laneSetOf` is the **main path**, not the bridge: `song.ts` seeds its lane-set history from
+ *   `laneSetOf(chart.lanes)`, which is how a v3 header's opening set reaches the fold.
+ * - `laneSetHistoryOf` runs **only** when a caller passes the optional `rowHistory` — it is the one
+ *   count → lane-set conversion, and its only non-test caller is `song.ts`'s `rowHistory` branch.
+ *   The session no longer records a count timeline: `session.ts` resolves against the lane model in
+ *   `laneModelFrom`/`laneStatesAt`, so nothing in a real run takes this path.
+ * - `laneSetForCount` and `lanesAt` are `laneSetHistoryOf`'s two helpers. `laneSetForCount` is a v2
+ *   count → prefix mapping, and `lanesAt` is retained for its empty-history branch alone (a
+ *   cumulative scan otherwise; `song.ts` builds exactly the history it needs).
+ * - `RelaneableNote` and `notesForLaneHistory` are the bridge's resolver, used by `song.ts` for
+ *   **both** paths — the opening set is a one-entry history. Their `lane` is a `LaneId`.
  *
  * `LaneCountChange` is a **structural** `{ timeMs, count }` and deliberately not an import of
- * `rows.ts#RowChange`: this module never imports `rows.ts`, at value or type level, which is what
- * makes any later deletion a file deletion rather than a rewrite.
+ * `types.ts#RowChange`: this module imports no `rows`-shaped module at value or type level, which
+ * is what keeps the bridge a self-contained corner of this file rather than a dependency.
  */
 
 /** One v2 row change: an instant and how many lanes are live from it. Structurally `RowChange`. */
@@ -963,9 +968,9 @@ export function laneSetHistoryOf(changes: readonly LaneCountChange[]): LaneSetCh
  * The lane set in effect at `timeMs` in a history.
  *
  * The last entry at or before `timeMs` wins, and the first entry's set applies before it — the same
- * reading `rowCountAt` takes, and the one `session.start` seeds at 0. An **empty** history means
- * every lane, which is v2's "no `rows` timeline" default and the behaviour every pre-v2 chart and
- * fixture relies on.
+ * reading v2's `rowCountAt` took, and the one `session.start` seeds at 0. An **empty** history means
+ * every lane, which is v2's "no `rows` timeline" default and the behaviour every pre-v2 fixture
+ * relies on.
  */
 export function lanesAt(history: readonly LaneSetChange[], timeMs: number): LaneSet {
   if (history.length === 0) return laneSetForCount(LANE_ORDER.length);
@@ -1032,9 +1037,9 @@ export function notesForLaneHistory(
     const lane = lanes.find(candidate => candidate.id === id);
 
     /*
-     * `?? lanes[0]` is the same guard `song.ts#laneGeometryFor` and `rows.ts` carry: a note whose
-     * lane is outside the layout must not crash the renderer. `parseChart` derives its range from
-     * the layout, so this is unreachable for a validated chart.
+     * `?? lanes[0]` is the same guard `song.ts#laneGeometryFor` carries: a note whose lane is
+     * outside the layout must not crash the renderer. `parseChart` derives its range from the
+     * layout, so this is unreachable for a validated chart.
      */
     const geometry = lane ?? lanes[0];
 

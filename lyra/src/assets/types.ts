@@ -94,8 +94,9 @@ export type SkinId = (typeof SKIN_IDS)[number];
  *
  * The third entry is **`laneChange`** as of schema v3: the note that moves from one lane to
  * another, authored as a `toLane`. It keeps the third position so the atlas column does not move —
- * the *drawing* there is still phase 4's bezier, and the frame map's own key for that column is
- * renamed in the milestone after this one.
+ * the *drawing* there is phase 4's arc head marker, and the frame map's own key for that column is
+ * `laneChange` on all four skins, in this order. `vocabulary.test.ts` asserts that equality against
+ * the committed map, so the pair cannot drift.
  */
 export const NOTE_TYPES = ['tap', 'flick', 'laneChange', 'hold', 'break'] as const;
 

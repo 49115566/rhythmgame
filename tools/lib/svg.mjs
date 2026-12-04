@@ -400,9 +400,9 @@ export function cloudPath({ cx, cy, width, bumps = 3, rise = 0.42 }) {
   return `${d} L${fmt(cx + width / 2)} ${fmt(base)} Z`;
 }
 
-// A chain of chevrons marching along a line — the slide-note vocabulary, and useful for
-// the drum'n'bass speed marks. Each chevron is an open V of `length` along the chain
-// direction and `spread` across it.
+// A chain of chevrons marching along a line — useful for rhythm marks, and now for two live
+// callers: the lane-change marker's shaft (`atlas.mjs`) and the jackets' drum'n'bass speed marks.
+// Each chevron is an open V of `length` along the chain direction and `spread` across it.
 export function chevronChain({
   x = 0,
   y = 0,

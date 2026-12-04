@@ -40,7 +40,7 @@ they are what make the rows below readable:
 
 | Screen | Route | Spec file | Deviations |
 |---|---|---|---|
-| Gameplay | `/game` | `wireframes/01_gameplay_screen.json` | Five: the playfield's horizontal extent, **six lanes instead of four**, **a row count that moves**, the production art beyond the pencil, and **the flick note's direction, inward instead of outward**. See below. |
+| Gameplay | `/game` | `wireframes/01_gameplay_screen.json` | Five: the playfield's horizontal extent, **six lanes instead of four**, **an authored lane set that an arc changes**, the production art beyond the pencil, and **the flick note's direction, inward instead of outward**. See below. |
 | Start | `/` | `wireframes/06_start_screen.json` | Three: `[LOGO]` drawn as the wordmark, `tap_to_start` doing two jobs, and the diagnostics strip moved to Home. See below. |
 | Home | `/home` | `wireframes/05_home_menu.json` | Four: an invented Profile sheet, the mascot gate read as "off means the right half is bare", the bolt as a drawn path with its own animated highlight, and the diagnostics strip's arrival. See below. |
 | Song Select | `/select` | `wireframes/04_song_select.json` | Nine: the six real chart levels, arrival on row 0, the derived divider, invented chevron and medallion sizes, a wrapping chevron, `WASHES.cards`, the derived clip box, the refusal card, and text swapping on settle. See below. |
@@ -187,11 +187,12 @@ they travel; `geometry.test.ts` asserts the separation as a distance rather than
 screenshot. Raising `SPAWN_BOX_HEIGHT` would widen it and re-pin every diagonal lane, so it is a
 decision rather than a tidy-up, and it is not taken here.
 
-### Gameplay — the row count moves → `wireframes/01_gameplay_screen.json`
+### Gameplay — the lane set is authored, and an arc changes it → `wireframes/01_gameplay_screen.json`
 
-**The spec draws a fixed field of four lanes; the build's live lane count changes during a song.**
-This is the deviation an up/down slide needs, and it is the one place the build adds a *mechanic*
-the wireframe does not describe at all. The rule it implements, quoted from the design documentation:
+**The spec draws a fixed field of four lanes; the build's live lane set is authored per chart and
+changes during a song.** This is the one place the build adds a *mechanic* the wireframe does not
+describe at all, and it is the direct descendant of the deviation phase 3 recorded here. The rule it
+implements, quoted from the design documentation:
 
 > For up/down slides, players will quickly swipe up/down across the rows. This will change the
 > number of rows there are. If a player misses this, the game will compress the notes down to
@@ -201,69 +202,98 @@ the wireframe does not describe at all. The rule it implements, quoted from the 
 > should have the same chart to play, rather than having them be randomly generated and giving
 > someone an easier chart).
 
-**What moved.** A chart now carries a `rows` timeline (schema v2) — `[{timeMs, count}]` — and the
-number of **live lanes** is that count at the current instant. `rows.ts` defines a row count as a
-*prefix* of `LANE_ORDER`, so two rows are the two upper corners, four are the wireframe's own four,
-and six are the full phase-4 field. `Playfield.tsx` draws the rails and targets of live lanes only;
-`session.ts` folds every note through the count at that note's own time.
+The quote's *promise* is kept and its *mechanism* is not. v2 implemented it literally: a `rows` count
+timeline, lanes live as a prefix of `LANE_ORDER`, and a pointer swipe whose vertical direction chose a
+count. Schema v3 authors the change instead — the note **is** the arc — so what a player performs is
+the gesture the chart drew, and the compression the quote asks for happens when they do not.
 
-**Why.** The quoted rule is a mechanic the spec predates, and it is a mechanic rather than a
-presentation choice: it changes what the player must do (swipe, and keep up) and what happens when
-they do not (the chart compresses). It cannot be expressed without a live lane count, so the live
-lane count is the minimum change that makes the rule implementable.
+**What moved.** A chart's header now states an opening lane **set** as ids (`lanes`, required, 2–6
+entries, at least one per side) and a `laneChange` note carries a `toLane` its Bézier arcs to. There is
+no count anywhere in the format. Three consequences for the screen:
+
+- **The set is a set of names, not a prefix.** v2's row count selected a prefix of `LANE_ORDER`, so
+  the live lanes were always "the first *n*". A v3 opening set is four corners — `upperLeft`,
+  `upperRight`, `lowerLeft`, `lowerRight` — and the fifth and sixth lanes (`left`, `right`) become
+  reachable only by an opening arc. The mechanic is how a chart *grows*, rather than how a prefix
+  *widens*.
+- **An arc is either opening or closing, derived from the lane state at its head.** If `lane` is open
+  and `toLane` closed it **opens** `toLane`; if both are open it **closes** `lane`
+  (`lanes.ts#deriveChanges`). Twelve of the sixteen committed charts contain at least one closing arc,
+  so contraction is measured behaviour rather than an unexercised branch.
+- **A lane close to new spawns is drawn, faint, in flux.** From the moment an arc's cue appears the
+  lane it settles is closed to routing (`§4.4`), so traffic stops arriving before the player has seen
+  the cue; the lane is still drawn and still hittable for notes already in flight, at
+  `LANE_RAY_OPACITY × IN_FLUX_RAY_OPACITY`.
+
+**Why.** The mechanic is not a presentation choice: it changes what the player must do (press at the
+head, drag along the arc's chord, release inside the end ring) and what happens when they do not (the
+chart folds). The spec's four fixed lanes cannot express it, and the quote's own "compress the notes
+down to whatever lanes are available" needs a live set to compress *into*. The authored arc is the
+minimum change that makes the rule playable with the gesture the player actually performs, and it lets
+the singer's hand travel across the field rather than up and down it — which is the geometry this
+playfield has.
 
 **What is preserved.** Everything the previous sections pin.
 
-- **The six-lane geometry is untouched**, to the bit: `gameplayLayout` does not take a count, the
+- **The six-lane geometry is untouched**, to the bit: `gameplayLayout` does not take a lane set, the
   lane table is always six, and every pinned angle, length and target in `geometry.test.ts` is the
-  value it was. A row count selects a prefix of that table; it never rebuilds it.
-- **A chart with no `rows` timeline is the old chart.** An empty timeline means "every lane,
-  always", `compressLane(lane, 6) === lane`, and the notes resolve onto exactly the lanes they
-  always did — which is why `start({notes})` keeps working for every pre-v2 caller and why the
-  schema bump is the only thing that can break one.
+  value it was. A lane set selects ids from that table; it never rebuilds it.
+- **A chart's *opening* set is a fact about the chart, not about the run.** The set is read once at
+  resolve time (`laneSetOf(chart.lanes)`) and normalised to `LANE_ORDER` order, so two players who
+  make the same arcs hold byte-identical note arrays.
 - **A flawless run gets the authored chart.** Every note's *authored* lane is kept on
-  `NoteInstance.lane`; the fold writes `geometry` and `target` only. A player who makes every
-  change holds notes identical to the chart's, so a row change cannot quietly re-author the song.
+  `NoteInstance.lane`; the fold writes `geometry` and `target` only. A player who makes every arc
+  holds notes identical to the chart's, so the fold cannot quietly re-author the song.
 - **One judgement per note** (phase-3 decision 3). The fold re-lanes; it never adds, drops or
   renumbers a note, so `judgementCounts` still sums to `noteCount`.
+- **A missed arc costs a tap Miss, not a silently different chart.** The press scores nothing; a
+  release outside the arc's windows is a `miss` on that note and the lane never settles, so the change
+  simply does not happen. That is the quote's "if two players miss the same up slide, they should
+  have the same chart" — the state is a boolean per arc, `performed`, and the chart is a pure
+  function of it.
 
-**Recorded consequences, which this change does not resolve.**
+**Recorded consequence — the fold is measured per chart, and it costs more than v2's did.**
+`npm run charts:check` folds every chart at all 49 lane sets a player could be stuck in and prints
+the result. The opening set — what a player gets by performing nothing — is already **negative on all
+twelve Normal, Hard and Expert charts**: a chart written for more lanes than the set keeps must fold
+notes onto a neighbour, and some of those neighbours are holding. Clean sets run from **2 of 49** on
+the Hard and Expert charts (8 on Pixel Heart Expert) to **28 of 49** on Easy. Two readings, both in
+`chart-format.md` §5.3: every missed arc costs something, and Easy is the tier where missing it is
+affordable. There is no "clean from here up" threshold to point at, because the chart's own authored
+set is one of the costly ones.
 
-1. **"Row" is a lane count, not a table row.** The playfield is six radial lanes with no row axis,
-   so the quote's word is read as *the number of live lanes*, and "the middle lane" as the median of
-   the live prefix. If the design means a genuinely separate lateral axis crossed with the lanes,
-   this is the wrong model and the geometry would have to change with it.
-2. **`middleLaneOf` breaks ties downward.** An even live count has two middle lanes and the lower
-   one takes the fold (4 → lane 1, not 2). The quote does not say which; the choice is stated in
-   `rows.ts` so it is a decision rather than an accident.
-3. **A compression can put a note inside a ringing hold.** The fold is a function of the notes'
-   **times**, and this chart's holds are 1231 ms long (derived from a whole bass run plus its ring)
-   against notes arriving every ~178 ms. Two lanes cannot hold six notes a second *and* a sustain,
-   so a compressed chart has notes landing while a hold still rings in the same lane — 8 of them at
-   two rows, 4 at three and four, 2 at five. It is ambiguous to a player rather than unplayable by
-   any rule the engine enforces (a second pointer can claim the note, and `holdPointers` keeps the
-   holding finger out of the way), and **no lane assignment fixes it**: the collision comes from
-   note timing, which the row model deliberately does not change. `npm run charts:check` prints the
-   figure for every reachable count on every chart that moves its timeline, so the cost is measured
-   rather than assumed.
-4. **The claim window leads the change.** A swipe claims a change in
-   `[change − 700 ms, change]` — never after it. A *trailing* window would append a history entry at
-   the change's authored instant and therefore re-lane notes the player had already seen and
-   possibly already been judged on, so the leading window removes that class of bug by construction.
-   It also suits the mechanic: a row change is anticipated from the music, not reacted to.
-5. **A down slide is unspecified.** The quote describes compression on a missed **up** slide and says
-   nothing about a successful or missed down swipe. The build lets a down change be claimed exactly
-   as an up one (the recogniser needs no direction rule beyond the change's own). No shipped chart
-   exercises it: the four Hard charts step only upward (4 → 5 → 6), so whether a chart should contract
-   in one step at a section boundary or step down a bar remains a reading, not a quote — and now also
-   an unmeasured one.
-6. **A missed change is permanent for the song's remainder.** The player stays at the count they had,
-   so a later change that asks for a *lower* count is already satisfied — they are simply never asked
-   to swipe for it. There is no catch-up mechanic, which follows from the quote's own
-   "compress down to whatever lanes are available" rather than from a decision here.
-7. **The row change has a static swap, not an animation.** Rails and targets appear and disappear on
-   the frame the change takes effect. Phase 8 owns motion and its performance pass; a transition here
-   would be that phase's work done blind.
+**Recorded consequence — nothing is left blank when an arc is missed.** A lane that never closes keeps
+its rail, its target and its traffic; a lane that never opens simply never appears. v2's failure mode
+was the opposite — a missed swipe left a count the notes had to be compressed into — and the fold was
+a repair applied to a chart the player had already been shown. v3 has no repair step: the arc either
+settled or it did not, and the notes spawn against whatever the model says at their own spawn instant
+(`lanes.ts#resolveSpawnLanes`).
+
+**Recorded consequence — the lane change has a static swap, not an animation.** Rails and targets
+appear and disappear on the frame the change takes effect, and the in-flux rail is the same drawing at
+lower weight rather than a transition. Verified rather than assumed: `Playfield.tsx` contains no
+`withTiming`, `withSpring` or `Animated.timing`, and the rail's opacity is a plain prop. Phase 8 owns
+motion and its performance pass; a transition here would be that phase's work done blind.
+
+**Recorded consequence — the down-slide question this section used to leave open is answered, and the
+answer is in the data.** The v2 section recorded that the quote describes compression on a missed
+**up** slide and says nothing about a successful or missed **down** swipe, that no shipped chart
+exercised contraction, and that whether a chart should contract at a section boundary or step down a
+bar remained a reading. That ambiguity was an artefact of a direction-blind mechanic: a count has no
+direction to be up or down, only larger or smaller, so a "down slide" was the same gesture aimed the
+other way. **v3 has no direction to be unspecified** — an arc is authored start → destination, and
+whether it opens or closes a lane is derived from the lane state at its head rather than declared. All
+twelve Normal, Hard and Expert charts contain a closing arc, and `charts:check` reports arc spacing of
+≥ 9.1 bars at Normal and ≥ 4.2 at Hard and Expert, so contraction is exercised by the committed set —
+on every tier that carries more than one arc — rather than left to a future authoring decision.
+
+**Recorded consequence — "row" no longer means anything on this screen.** The quote's word is read as
+*the number of live lanes*, and under v3 that number is not the model at all: the set is. The
+playfield is six radial lanes with no row axis, so v2's reading of "the middle lane" as the median of
+a live prefix has no v3 counterpart — a fold now goes to the nearest open lane **on the same side**,
+measured as a distance between drawn targets, which no index order can express
+(`lanes.ts#foldLane`). If the design ever means a genuinely separate lateral axis crossed with the
+lanes, this remains the wrong model and the geometry would have to change with it.
 
 ### Gameplay — the playfield's production art → `wireframes/01_gameplay_screen.json`
 

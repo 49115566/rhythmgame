@@ -53,57 +53,96 @@ script the build has now validates authored work.
 
 ```jsonc
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "songId": "neon-skyline",         // one of lyra/src/assets/types.ts#SONG_IDS
   "difficulty": "expert",           // one of DIFFICULTY_IDS
   "level": 15,                      // the medallion's number, positive
   "levelSuffix": "+",               // optional; a 13+ is level 13 with suffix "+"
   "bpm": 168,                       // the song's tempo, positive
   "offsetMs": 0,                    // must be 0 — see §4.6
-  "rows": [                         // required, may be []
-    { "timeMs": 0, "count": 6 }
+  "lanes": [                        // required, 2–6 ids, at least one a side
+    "upperLeft", "upperRight", "lowerLeft", "lowerRight"
   ],
   "notes": [                        // required, non-empty, strictly increasing in file order
-    { "timeMs": 8571, "lane": 0, "type": "tap" },
-    { "timeMs": 8750, "lane": 2, "type": "hold", "durationMs": 1231 },
-    { "timeMs": 12250, "lane": 3, "type": "slide", "slideDir": "outward" },
-    { "timeMs": 15750, "lane": 5, "type": "flick" },
-    { "timeMs": 37143, "lane": 0, "type": "break" }
+    { "timeMs": 8571, "lane": "upperLeft", "type": "tap" },
+    { "timeMs": 9286, "lane": "upperLeft", "type": "flick" },
+    { "timeMs": 11429, "lane": "upperLeft", "type": "laneChange", "durationMs": 1071, "toLane": "left" },
+    { "timeMs": 15714, "lane": "left", "type": "hold", "durationMs": 1429 },
+    { "timeMs": 37143, "lane": "upperLeft", "type": "break" }
   ]
 }
 ```
+
+The five example notes are `neon-skyline.expert.json`'s own first tap, first flick, first lane change,
+first hold and first break, verbatim: one of each type, taken from the file rather than invented, so a
+reader can diff this block against the committed chart.
 
 ### `notes` — the five types
 
 | `type` | Extra field | Gesture |
 |---|---|---|
 | `tap` | — | touch the target |
-| `hold` | `durationMs` (> 0) | touch and keep the finger down for the duration |
-| `slide` | `slideDir` (`"outward"` \| `"inward"`) | drag along the lane's axis |
 | `flick` | — | flick; the motion axis is the **negation** of the lane's outward direction |
+| `laneChange` | `durationMs` (> 0) **and** `toLane` (a different lane id) | press at the head target, drag along the arc's chord, release inside the end ring |
+| `hold` | `durationMs` (> 0) | touch and keep the finger down for the duration |
 | `break` | — | a break-phase note, drawn at the playfield centre |
 
-`durationMs` appears **only** on a `hold` and `slideDir` **only** on a `slide`. That is enforced from
-both ends — a missing one on the right type and a present one on the wrong type are both errors —
-because a hold record edited down to a tap without deleting `durationMs` is exactly the copy-paste
-mistake a permissive reader would play as a tap nobody meant to write.
+`durationMs` belongs to a `hold` and to a `laneChange`; `toLane` belongs to a `laneChange` alone. That
+is enforced from both ends — a missing field on the type that means it and a present field on the type
+that does not are both errors — because a hold record edited down to a tap without deleting
+`durationMs` is exactly the copy-paste mistake a permissive reader would play as a tap nobody meant to
+write.
 
-A `slideDir` of `"outward"` is the lane's own direction and is the default reading; `"inward"` negates
-it. Neither is a flick: a flick's axis is always inward (`judgement.ts`, `wireframe-mapping.md`), and
-that deviation is recorded there rather than here.
+The arc's `durationMs` has the hold's rule and one more: it must be **greater than zero**, never zero.
+A zero-length arc is a gesture with no length, so it would settle at its head and judge as a release
+that never moved. `parseChart` rejects it by name, and `authoring.mjs` refuses to emit one — the
+expander resolves the arc's *end* position against the event the synth wrote there, exactly as it
+resolves a hold's, so the two gestures share one rule rather than two spellings of it.
+
+`toLane` must be a lane id the layout draws and must differ from `lane`: an arc moves the note to a
+different lane. Whether it is on the **same side**, whether the starting lane is its side's last open
+lane, and whether the arc would end a side closed are authoring constraints, not format ones — they
+live in `lanes.ts#laneInvariantFindings` (§4.3) and `charts:check` reports them. The format only
+rejects an arc that goes nowhere.
+
+A `laneChange` and a `flick` are both headed gestures and neither is the other. The flick's axis is
+always inward (`judgement.ts`, `wireframe-mapping.md`); the lane change's axis is the chord between
+its two lane targets, and its head marker points **+x** along that chord (D2). That deviation is
+recorded in `wireframe-mapping.md` rather than here.
 
 ### The two warts
 
 **`lane` is required on every note, including `break`, and is ignored for `break`.** A break is drawn
 at `PLAYFIELD_CENTRE` and never travels a lane. The field is still authored because a rectangular
 record is what makes the validator's table one row per field rather than a per-type field matrix; a
-break's lane must be an integer but any integer passes.
+break's lane must still be an id `LANE_ORDER` knows, but it need not appear in the header's `lanes`.
 
-**`rows` is required and may be empty.** Empty means "the default count, always" — the whole
-phase-3/4 behaviour, six lanes. It is required rather than optional so that a missing key is a typo
-the format catches instead of a chart that quietly plays six lanes forever. A non-empty timeline must
-**open at `timeMs: 0`**, be **strictly increasing**, and **never repeat a count** (a change to the
-count the song is already in has no direction to swipe, so it could only ever be missed).
+**A note may name a lane the opening set does not list, and it is legal.** `lanes` states the lanes a
+chart *opens* with, not the lanes it is allowed to use: a lane change closes its start lane for the
+rest of the song, so a note authored on a closed lane is **folded onto the nearest open lane on the
+same side** (`lanes.ts#foldLane`, §5.3) rather than refused. That is a deliberate loosening of v2's
+per-note range rule (D6), and the fold *is* the behaviour: a validator that refused the file would
+take the fallback away from every player who misses a lane change, which is precisely the case the
+mechanic exists to survive. The cost is the other direction — an id that is real but closed folds
+silently, with no symptom — which is why the acceptance is asserted in the checker rather than left
+implicit.
+
+### `lanes` — the opening lane set
+
+`lanes` is **required**. It names the lanes in effect from 0 ms, as ids, and it has its own rules
+(`chart.ts#parseLanes`):
+
+- **2–6 entries**, one id per entry, from `LANE_SET_SIZES`;
+- **at least one lane on each side** — a chart with a side closed entirely has no target there at
+  all, so it is not a chart the game can play;
+- **no duplicates**, checked on the **raw array** before normalisation, because `laneSetOf` dedupes
+  by design and validating after it would turn a repeated id into a pass.
+
+The order an author writes is **not** constrained: the reader normalises to `LANE_ORDER` order, so
+every later reader sees one canonical set and the determinism claim below has an order to mean. All
+sixteen committed charts open on the four corners (`upperLeft`, `upperRight`, `lowerLeft`,
+`lowerRight`) — not the first four of `LANE_ORDER`. The fifth and sixth lanes become reachable only by
+a lane change, which is §5.2's intent: the mechanic is how a chart grows.
 
 ### `level` and `levelSuffix`
 
@@ -114,10 +153,13 @@ two files disagree about.
 
 ### Key order and formatting
 
-Every file is 2-space indented with a trailing newline, and `rows` sits before `notes`. The order is a
-property of the expander's serialiser, not of `JSON.stringify`'s insertion order, because
-`authoring.mjs --check` compares the committed file byte for byte with what it re-derives — the same
-byte-compare idiom `assets:check` applies to the committed art.
+Every file is 2-space indented with a trailing newline, and the header's key order is
+`HEADER_KEYS`' (`chart.ts`): `schemaVersion`, `songId`, `difficulty`, `level`, `levelSuffix`, `bpm`,
+`offsetMs`, `lanes`, `notes` — so `lanes` sits between `offsetMs` and `notes`, and `levelSuffix`
+between `level` and `bpm`. The order is a property of the expander's serialiser, not of
+`JSON.stringify`'s insertion order, because `authoring.mjs --check` compares the committed file byte
+for byte with what it re-derives — the same byte-compare idiom `assets:check` applies to the committed
+art.
 
 ---
 
@@ -174,11 +216,22 @@ chart format has no tolerance for being one millisecond off an event. On the com
 grids happen to agree everywhere at integer-millisecond resolution; the rule exists so that this is a
 property of the format, not a fact about four songs' tempos that a fifth song could break.
 
-### Row changes resolve the same way
+### Lane changes resolve the same way
 
-A `rows` entry is authored as `{bar, beatInBar, count}` too, and its `timeMs` comes from the event at
-that position. Every bar of all four songs carries a `beatInBar: 0` event — **36/36, 32/32, 36/36,
-28/28, verified** — so a row change always has a downbeat to anchor to, on every song.
+A continuous gesture's **end** is an authored `(bar, beatInBar)` position too, and resolves to the
+event the synth wrote there — not to `timeMs +` a duration computed by arithmetic. A `hold`'s end and
+a `laneChange`'s end are one rule with one name (`authoring.mjs`): the expander resolves both, sets
+`durationMs = endMs − timeMs`, and **asserts it is positive**, so a zero-length gesture cannot be
+emitted in the first place.
+
+This is why the arc has a real duration rather than a nominal one. The synth's grid is not exactly
+uniform (§3's table: Overclock's `samplesPerBeat` is 15,206.8966), so an arc spanning three beats is
+not three times an arc spanning one, to the millisecond. Resolving the end position is what makes the
+arc's length a fact about the audio rather than a rounding of the author's intent.
+
+Every bar of all four songs carries a `beatInBar: 0` event — **36/36, 32/32, 36/36, 28/28,
+verified** — so any bar's downbeat is a legitimate anchor for a note or for a gesture's end, on every
+song.
 
 ### The Overclock alias defect, and what the expander must do about it
 
@@ -208,25 +261,33 @@ need the whole chart or the song's events and are added on top.
 | §3.4 rule | Where | Verdict on violation |
 |---|---|---|
 | 1. Times monotonically increasing and inside the audio's real duration | `chart.ts#parseNotes` | throw at load, naming the note index |
-| 2. Lanes valid for the note type | `chart.ts#parseNote` | throw at load, naming the note index |
+| 2. Lanes valid for the note type | `chart.ts#parseNote` (§4.1) | throw at load for an id the layout does not draw, naming the note index; a real-but-closed id folds rather than throws |
 | 3. Each tap/hold onset within tolerance of a real transient | `lyra/scripts/validate-charts.ts` + `tools/validate-charts/align.mjs` | `charts:check` finding |
 | 4. No same-lane overlap; holds do not collide with the next note | `validate-charts.ts` | `charts:check` finding |
 | 5. Density and max simultaneous within the per-difficulty budget | `validate-charts.ts` + `budget.mjs#checkBudgets` | `charts:check` finding |
 | 6. At least one BREAK section, and break notes sit inside it | `chart.ts#breakNotesOutsideSection` + `validate-charts.ts` | `charts:check` finding |
 
-### 4.1 Lane ranges are a function of time
+### 4.1 Lanes are ids, not ranges
 
-Rule 2 as v2 states it, which is narrower than §3.4's wording:
+Rule 2 as v3 states it, which is narrower than §3.4's wording:
 
-> A non-`break` note's valid lanes are `0 … rowCountAt(rows, note.timeMs) − 1`.
+> A non-`break` note's `lane` (and a `laneChange`'s `toLane`) must be an id `LANE_ORDER` draws.
+> Membership of the header's opening set is **not** required.
 
-So a note at 30 s in a three-row section may author lanes **0–2 only**, even though the layout has six.
-The failure mode of not doing this is silent in one direction: a validator that accepted a lane the
-row count does not have would resolve that note through `compressLane` onto the middle lane, so a
-three-row chart authoring `lane: 4` would *play the note* in a lane the author never named, with no
-symptom anywhere. Deriving the range per note from the timeline the resolver reads is the guard.
+v2's rule was a range — `0 … rowCountAt(rows, note.timeMs) − 1` — because a note there authored a
+*local index* into the lanes live at its own instant, so the valid indices moved with the row count.
+v3 authors a name instead, so the only lane-shaped rejection left is "an id the layout does not draw".
+A lane change closes its start lane for the rest of the song, and a note authored on a closed lane
+**folds onto the nearest open lane on the same side** (`lanes.ts#foldLane`, §5.3).
 
-`break` is exempt (its lane carries no meaning — §2's wart).
+That makes the failure mode the opposite of v2's, and it is the one §2's second wart states: a typo'd
+id that names a real lane folds silently rather than throwing, which is why the fold's acceptance is
+asserted rather than left implicit. The direction that must never be silent — playing a note in a lane
+the author never named — is still impossible, because a fold only ever lands on a lane the current set
+has open.
+
+`break` is exempt from the fold as well as from the set (its lane carries no meaning — §2's first
+wart).
 
 ### 4.2 Onsets are checked against `events.json`, not against decoded audio
 
@@ -606,7 +667,7 @@ section A** (decision 7: 3000 ms of countdown, and the intros exist so the song 
 | Pixel Heart | 140 | 28 | 48000 | 4 | 8 | 8 | 4 · 34285.714–41142.857 | 4 |
 
 Every bar of every song carries a `beatInBar: 0` event (36/36, 32/32, 36/36, 28/28), so any bar's
-downbeat is a legitimate anchor for a note or a row change.
+downbeat is a legitimate anchor for a note or a gesture's end.
 
 ### 7.2 Per-section attack supply
 

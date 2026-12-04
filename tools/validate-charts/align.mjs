@@ -28,10 +28,10 @@
 // and the next edit would move it again. `INSTANT_TOLERANCE_MS` exists as a named constant so
 // the report can say *why* the gate is tighter than the audio one below.
 //
-// Part 2 applies only to `tap` and `hold`. `break`, `slide` and `flick` are held to part 1 and no
-// more, which is §3.4's own wording — "each tap/hold onset" — and it is the right reading: a
-// break is a section marker rather than a transient, and a slide or flick is a gesture over an
-// interval, so demanding an attack under either would fail a legal chart. Getting this backwards
+// Part 2 applies only to `tap` and `hold`. `break`, `laneChange` and `flick` are held to part 1 and
+// no more, which is §3.4's own wording — "each tap/hold onset" — and it is the right reading: a
+// break is a section marker rather than a transient, and a lane change or a flick is a gesture over
+// an interval, so demanding an attack under either would fail a legal chart. Getting this backwards
 // fails a break on a non-attack instant and passes a tap on a swell.
 //
 // # Why an instant is aggregated, not decided by its first event

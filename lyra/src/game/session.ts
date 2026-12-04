@@ -1189,7 +1189,7 @@ function pastCountdown(state: GameplayState, sample: PointerSample): GameplaySta
  * in the right place at the right time and the *note* had already been taken away by the
  * clock — which is precisely "the JS thread delivered this too late".
  *
- * Only `down` samples are asked. A `move` is the flick and slide stream at ~100 Hz and
+ * Only `down` samples are asked. A `move` is the flick and lane-change stream at ~100 Hz and
  * asking it this question would count one late gesture dozens of times; a press is the
  * one edge that unambiguously means "I am hitting this note".
  *
