@@ -142,8 +142,26 @@ export type HapticJudgement = (typeof HAPTIC_JUDGEMENTS)[number];
  * - `break` → `breakImpact` (its "medium impact on break");
  * - everything else → `tapHit` — `tap`, `laneChange` and `hold` all confirm with the light impact,
  *   which is the description's single "light impact per tap hit" applied to every contact that is
- *   not one of the two special cases. A lane change's *release* is phase 3's to judge, so it earns
- *   no second cue here; the fallthrough is what it gets until then.
+ *   not one of the two special cases.
+ *
+ * # A lane change's cue is its *release's*, and it arrives through that fallthrough
+ *
+ * An arc's press opens the note and carries no verdict at all: the sole judgement is
+ * `laneChangeRelease`'s, graded against the authored **end** (`judgement.ts`), and that release
+ * judgement is the `judgement` this function receives for a `laneChange` — from `app/game.tsx`'s
+ * judgement effect, exactly as for a tap. So the row above is the *release's* row, not a head cue
+ * the arc does not have. Three things follow:
+ *
+ * - a release graded `perfect`, `great` or `good` earns `tapHit`, and that light impact **is** the
+ *   retired slide's slot — the description's one light impact, confirming the release of a gesture
+ *   where it used to confirm the press of a slide;
+ * - a release graded `bad` is silent like every other `bad` (see below);
+ * - a release that does not happen is a `miss`, and a `miss` is silent because it is a note that
+ *   was not hit (§5.1) — this map's general rule, not a lane-change exception.
+ *
+ * The fallthrough is what implements that, and deliberately: there is no `laneChange` branch here
+ * and none should be added. An arc needs no cue a tap does not have, so the missing case is the rule
+ * being kept rather than a gap waiting to be filled.
  *
  * `null` rather than a `tapHit` fallback for the two silent judgements: a caller that must branch on
  * the miss is a caller that cannot forget to, and milestone 6's `shouldFireHaptic(cue !== null)`
