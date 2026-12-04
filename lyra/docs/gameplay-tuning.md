@@ -225,9 +225,9 @@ being bent.
 3. **Hold the pause button for about 0.6 s.** The diagnostics panel opens, and opening it **pauses the
    run and the audio** so you can read it. A short tap does nothing (the pause menu is milestone 7), so
    the panel cannot be opened by accident mid-song.
-4. Walk §4's checks in the order the plan gives — tap only → holds → flicks → slides → the break
-   section → health depletion → pause/restart/resume/quit — and set each gesture's verdict by tapping
-   its row (pass → fail → not-run → pass).
+4. Walk §4's checks in the order the plan gives — tap only → flicks → lane changes → holds → the
+   break section → health depletion → pause/restart/resume/quit — and set each gesture's verdict by
+   tapping its row (pass → fail → not-run → pass).
 5. Press **Copy report**. The block is one fact per line plus one `PASS|FAIL|NOT-RUN` row per gesture;
    paste it into §3 and §4, and verbatim into §6.3.
 6. To close the panel, long-press the pause button again (or tap **close**). Closing resumes the run and
@@ -550,8 +550,10 @@ this session neither confirms nor refutes open question 1. It is noted as unrefi
 
 ## 4. Per-gesture table
 
-One row per note type, as the report prints them. **Verdict** and **evidence** come from the report
-block verbatim; the evidence column is what makes the verdict checkable.
+One row per note type, as the report prints them (`tap`, `flick`, `laneChange`, `hold`, `break` — the
+order `src/assets/types.ts#NOTE_TYPES` gives and `src/game/diagnostics.ts#GESTURE_KEYS` prints).
+**Verdict** and **evidence** come from the report block verbatim; the evidence column is what makes the
+verdict checkable.
 
 Note counts are the default pair's composition — Neon Skyline Expert, `charts/neon-skyline/neon-skyline.expert.json`,
 199 notes — so a `judged` far below them means notes were not reached (a failure, or a restart) rather
@@ -559,18 +561,11 @@ than that the gesture was not exercised. A run on another pair is read against t
 
 | Gesture | Notes in chart | Verdict | Evidence from the report (judged · counts · mean Δ) | Note |
 |---|---|---|---|---|
-| `tap` | 164 | NOT-RUN | no gameplay block — Route B not run (§8) | attempt 1 stopped at Route A; no phase-4 session has run |
+| `tap` | 160 | NOT-RUN | no gameplay block — Route B not run (§8) | attempt 1 stopped at Route A; no phase-4 session has run |
+| `flick` | 28 | NOT-RUN | no gameplay block — Route B not run (§8) | as above; not a pass |
+| `laneChange` | 4 | NOT-RUN | no gameplay block — Route B not run (§8) | as above; not a pass |
 | `hold` | 4 | NOT-RUN | no gameplay block — Route B not run (§8) | as above; not a pass |
-| `flick` | 20 | NOT-RUN | no gameplay block — Route B not run (§8) | as above; not a pass |
-| `slide` | 8 | NOT-RUN | no gameplay block — Route B not run (§8) | as above; not a pass |
 | `break` | 3 | NOT-RUN | no gameplay block — Route B not run (§8) | as above; not a pass |
-| `rowswipe` | — | NOT-RUN | no gameplay block — Route B not run (§8) | the up/down slide: no claim on the row timeline was attempted, so its window and the compressed chart are unmeasured |
-
-**`rowswipe` is the sixth gesture and not a note type.** It is the up/down slide that changes how
-many lanes are live (`rows.ts`). Its column of note counts is `—` on purpose: a row swipe is not a
-note, so a count there would be compared against the chart's composition and mean nothing. What the
-row tracks instead is whether **any** charted change was claimed and what the window felt like; a
-`PASS` needs a session that made every change in a song and saw the count arrive at each one.
 
 **All five rows are `NOT-RUN`, and the note says why.** The reason is attempt 1's, and it no longer
 describes the procedure: phase 3's §2.4 stopped the session once the clock missed the criterion, and that
@@ -584,18 +579,21 @@ How to read a row:
 
 - **`tap`** — the baseline. Its mean delta is what a correctly-set offset looks like; every other type
   is compared with it.
+- **`flick`** — the row where a systematic bias means the *velocity threshold*, not the offset. A flick
+  that is always late means `FLICK_MIN_SPEED_PX_PER_S` is high enough that the player has to start
+  moving before the note is in the window; it is one of §7's values and one of the few this document
+  can point at a number for.
+- **`laneChange`** — one judgement per arc, and it is the **release's**, graded against the authored end
+  lane (`src/game/judgement.ts`); the press opens the note and carries no verdict. So a biased lane change
+  points at `LANE_CHANGE_MIN_SPEED_PX_PER_S` / `LANE_CHANGE_MIN_DURATION_MS`, and a `FAIL` with a clean
+  mean is more likely `LANE_CHANGE_MAX_BACKTRACK_PX` or a release that never arrived — a release past
+  `GESTURE_TRAIL_MS` is a miss, not a late hit.
 - **`hold`** — a hold yields **one** judgement (plan decision 3): its head is judged like a tap, its
   tail decides whether the tier stands or drops one. The recorded delta is the **head's press**, never
   the tail's resolve instant, so a hold's mean should sit with the taps. A hold mean that is later than
   the taps by any consistent amount is a bug in that attribution, not a tuning finding; a *verdict*
   failure with a clean mean is the sustain rule (`HOLD_MIN_SUSTAIN_MS`, `HOLD_TAIL_TOLERANCE_MS`).
-- **`flick`** — the row where a systematic bias means the *velocity threshold*, not the offset. A flick
-  that is always late means `FLICK_MIN_SPEED_PX_PER_S` is high enough that the player has to start
-  moving before the note is in the window; it is one of §7's values and one of the few this document
-  can point at a number for.
-- **`slide`** — a biased slide is `SLIDE_MIN_SPEED_PX_PER_S` / `SLIDE_MIN_DURATION_MS`; a `FAIL` with a
-  clean mean is more likely the direction rule or the backtrack tolerance.
-- **`break`** — 6 notes in one section. `FAIL` here with nothing else failing is the section gate
+- **`break`** — 3 notes in one section. `FAIL` here with nothing else failing is the section gate
   (`break-outside-section`) or the break radius, not the timing.
 
 ---
@@ -680,7 +678,7 @@ calibration mean delta: <+n> ms
 calibration recommended offsetMs: <n>
 tap: PASS|FAIL|NOT-RUN — judged <n> · perfect <n> · great <n> · good <n> · bad <n> · miss <n> · mean Δ <+n> ms
 flick: PASS|FAIL|NOT-RUN — <same>
-slide: PASS|FAIL|NOT-RUN — <same>
+laneChange: PASS|FAIL|NOT-RUN — <same>
 hold: PASS|FAIL|NOT-RUN — <same>
 break: PASS|FAIL|NOT-RUN — <same>
 recorded: <n> of 5
@@ -875,14 +873,15 @@ worth tuning at all.
 | Constant | Current | Kind | Tuned |
 |---|---|---|---|
 | `FLICK_MIN_SPEED_PX_PER_S` | 900 | tuning choice | unchanged — not exercised (Route B not run, §8) |
-| `SLIDE_MIN_SPEED_PX_PER_S` | 250 | tuning choice | unchanged — not exercised (Route B not run, §8) |
-| `SLIDE_MIN_DURATION_MS` | 60 | tuning choice | unchanged — not exercised (Route B not run, §8) |
-| `SLIDE_MAX_BACKTRACK_PX` | 6 | tuning choice | unchanged — not exercised (Route B not run, §8) |
+| `LANE_CHANGE_MIN_SPEED_PX_PER_S` | 250 | tuning choice | unchanged — not exercised (Route B not run, §8) |
+| `LANE_CHANGE_MIN_DURATION_MS` | 60 | tuning choice | unchanged — not exercised (Route B not run, §8) |
+| `LANE_CHANGE_MAX_BACKTRACK_PX` | 6 | tuning choice | unchanged — not exercised (Route B not run, §8) |
 | `GESTURE_SAMPLE_WINDOW_MS` | 120 | tuning choice | unchanged — not exercised (Route B not run, §8) |
 | `GESTURE_TRAIL_MS` | 250 | tuning choice | unchanged — not exercised (Route B not run, §8) |
 
 The first four are exactly what a per-gesture bias points at: `flick` late → the velocity threshold;
-`slide` failing while its mean is clean → the duration, backtrack or direction rule.
+`laneChange` failing while its mean is clean → the duration, the backtrack tolerance, or a release that
+never arrived before `GESTURE_TRAIL_MS`.
 
 ### 7.5 Timing tolerance
 
@@ -1168,7 +1167,7 @@ The checker (`scripts/check-tuning-doc.mjs`) enforces, and exits non-zero until 
   either a stated reason (`not measured — …`) **or** the figures — because a missed clock beside a
   recorded gameplay pass is this phase's expected shape, and a rule that rejected the figures could only
   be satisfied by overwriting a measurement;
-- §4 has one row per gesture — `tap`, `hold`, `flick`, `slide`, `break` — each with a `PASS`/`FAIL`/
+- §4 has one row per gesture — `tap`, `hold`, `flick`, `laneChange`, `break` — each with a `PASS`/`FAIL`/
   `NOT-RUN` verdict and non-empty evidence, and a `NOT-RUN` with a stated reason;
 - §8 carries p95 and max as figures, `met`/`not met` against each bound, a session verdict, and a phase
   verdict line with the figures beside it;

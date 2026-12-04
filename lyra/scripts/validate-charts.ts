@@ -244,7 +244,7 @@ export type ChartSummary = {
   maxConcurrent: number;
   holdShare: number;
   tapShare: number;
-  slideFlickShare: number;
+  demandingShare: number;
   laneChangeShare: number;
   breakCount: number;
   firstNoteMs: number;
@@ -323,14 +323,15 @@ export function summarise(notes: readonly ChartNote[]): ChartSummary {
     maxConcurrent,
     holdShare: (counts.hold ?? 0) / total,
     tapShare: (counts.tap ?? 0) / total,
-    // The field keeps its v2 name and `budget.mjs`'s key is phase 5's to rename; the *measurement*
-    // is the demanding gestures, and in v3 that is `laneChange` (which took the slide's column and
-    // its tier meaning) plus the flick. Reading `counts.slide` here would now always be 0 and would
-    // silently exempt every lane change from the band that exists to bound it.
-    slideFlickShare: ((counts.laneChange ?? 0) + (counts.flick ?? 0)) / total,
+    // The measurement is the demanding gestures, and in v3 that is `laneChange` (which took the
+    // retired slide's column and its tier meaning) plus the flick. Reading `counts.slide` here would
+    // now always be 0 and would silently exempt every lane change from the band that exists to
+    // bound it. The name matches `budget.mjs`'s `BUDGET_FIELDS` entry and `demandingShareMax`, the
+    // ceiling it is compared against.
+    demandingShare: ((counts.laneChange ?? 0) + (counts.flick ?? 0)) / total,
     // The split's other half: the lane-change share on its own, which phase 5 milestone 1 put in
     // `BUDGETS` as a per-tier band and `checkBudgets` now demands. It is the same numerator as
-    // `slideFlickShare` with the flicks left out, because the two fields answer different questions
+    // `demandingShare` with the flicks left out, because the two fields answer different questions
     // — "how much of this chart is the mechanic" and "how much of it is any demanding gesture".
     laneChangeShare: (counts.laneChange ?? 0) / total,
     breakCount: counts.break ?? 0,
@@ -409,7 +410,7 @@ export function budgetFindings(summary: ChartSummary, difficulty: DifficultyId):
     maxConcurrent: summary.maxConcurrent,
     holdShare: summary.holdShare,
     tapShare: summary.tapShare,
-    slideFlickShare: summary.slideFlickShare,
+    demandingShare: summary.demandingShare,
     laneChangeShare: summary.laneChangeShare,
     breakCount: summary.breakCount,
   };

@@ -190,7 +190,7 @@ export const CATALOGUE: Readonly<Record<ItemId, CosmeticItem>> = Object.freeze({
     title: 'Tropical',
     price: 5000,
     soldOut: false,
-    flavour: 'Leaf-green flicks and sunset slides: a small holiday in the lane.',
+    flavour: 'Leaf-green flicks and sunset arcs: a small holiday in the lane.',
   }),
   mascot: Object.freeze({
     id: 'mascot',
