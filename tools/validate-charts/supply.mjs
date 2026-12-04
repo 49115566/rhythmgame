@@ -79,16 +79,12 @@ import { AssetAssertionError, describe, formatUnknown } from '../lib/assert.mjs'
 import {
   BUDGETS,
   DIFFICULTIES,
+  LANE_COUNT_MAX,
   ONSET_ATTACK_VOICES,
   ONSET_FX_VOICE,
   ONSET_STRONG_VOICES,
-  ROW_POLICY,
   maxBreakCount,
 } from './budget.mjs';
-// `ROW_COUNT_MAX` comes from `fold.mjs` rather than from a fourth copy: that module is the one that
-// mirrors `rows.ts`'s row model, and `supply.mjs` needs the same number only to report how many lanes
-// a moving-timeline tier may use.
-import { ROW_COUNT_MAX } from './fold.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '../..');
@@ -176,11 +172,12 @@ function attackInstants(events, startSample, endSample) {
  *     hold-bearing chart fits strictly fewer notes at the same floor. What this proves is that enough
  *     instants exist at that spacing for *taps*, which the tier's `holdShareMax` then trades away —
  *     at Expert's 0.25 cap, a quarter of the notes are holds and the density that survives is lower.
- *   * it assumes every lane the tier may use is available. For easy and normal the row policy pins
- *     four lanes, so four is both the minimum and the maximum; for hard and expert the maximum is the
- *     whole layout. `lanesAtFloor` is reported for the tier's maximum and, as a second figure, at the
- *     four lanes a constant-tier timeline would leave — which is what an Expert chart that never asks
- *     for a swipe has.
+ *   * it assumes every lane the tier may use is available. Since v3 names a lane *set* rather than a
+ *     row count, the maximum is always the whole six-lane layout (no tier pins a count any more —
+ *     §7's opening set is the four corners on every tier, and the fifth and sixth lanes are reachable
+ *     only through an authored opening arc). `achievable` is reported at that maximum and, as a second
+ *     figure, at the four lanes a chart opens with — which is what a chart whose one arc is late has
+ *     for most of its length.
  */
 function achievableAtFloor(instants, laneCount, floorMs) {
   const lastNoteAt = new Array(laneCount).fill(Number.NEGATIVE_INFINITY);
@@ -251,8 +248,9 @@ function measureSong(song) {
     voices.set(event.voice, (voices.get(event.voice) ?? 0) + 1);
   }
 
-  // Every bar must carry a `beatInBar: 0` event, or a row change could not be anchored to a downbeat
-  // and milestone 3's expander would have no legitimate grid position to resolve against.
+  // Every bar must carry a `beatInBar: 0` event, or an arc, a hold or a note could not be anchored
+  // to a downbeat and milestone 3's expander would have no legitimate grid position to resolve
+  // against. (v3 has no row timeline, but the grid is still how a schedule names a bar and a beat.)
   const barsWithDownbeat = new Set(
     events.events.filter(event => event.beatInBar === 0).map(event => event.bar),
   );
@@ -273,22 +271,20 @@ function measureSong(song) {
   );
   const aliasesWithTwin = aliased.filter(event => canonicalSamples.has(event.sample));
 
-  // Per-tier achievability.
+  // Per-tier achievability. Every tier may use the whole six-lane layout, since v3 names a lane set
+  // rather than a row count and no tier pins one any more (`LANE_POLICY` pins *arcs*, not lanes).
   const tiers = DIFFICULTIES.map(difficulty => {
     const budget = BUDGETS[difficulty];
-    const policy = ROW_POLICY[difficulty];
-    const lanesAllowed = policy.constant ? policy.count : ROW_COUNT_MAX;
+    const lanesAllowed = LANE_COUNT_MAX;
     const required = Math.ceil(budget.notesPerSecond.low * spanSeconds);
     const achievable = achievableAtFloor(instants, lanesAllowed, budget.minSameLaneGapMs);
     return {
       difficulty,
       lanesAllowed,
-      lanesPinned: policy.constant,
       floorMs: budget.minSameLaneGapMs,
       required,
       achievable,
-      atFourLanes:
-        lanesAllowed === 4 ? achievable : achievableAtFloor(instants, 4, budget.minSameLaneGapMs),
+      atFourLanes: achievableAtFloor(instants, 4, budget.minSameLaneGapMs),
       ceiling: budget.notesPerSecond.high,
     };
   });
@@ -361,13 +357,13 @@ function assertSupply(measured) {
     }
   }
 
-  // 3. Every bar has a downbeat event, so a row change always has a grid position to resolve to.
+  // 3. Every bar has a downbeat event, so every gesture always has a grid position to resolve to.
   for (const song of measured) {
     if (song.barsWithDownbeat.size !== song.totalBars) {
       throw new AssetAssertionError(
         song.eventsFile,
-        `has a \`beatInBar: 0\` event in ${song.barsWithDownbeat.size} of ${song.totalBars} bars — a row ` +
-          'change could not be anchored to a downbeat in the rest',
+        `has a \`beatInBar: 0\` event in ${song.barsWithDownbeat.size} of ${song.totalBars} bars — an arc ` +
+          'or a hold could not be anchored to a downbeat in the rest',
       );
     }
   }
@@ -419,19 +415,7 @@ function assertSupply(measured) {
     );
   }
 
-  // 7. A row-count-pinned tier must pin a count the game supports.
-  for (const difficulty of DIFFICULTIES) {
-    const policy = ROW_POLICY[difficulty];
-    if (!policy.constant) continue;
-    if (typeof policy.count !== 'number' || policy.count < 2 || policy.count > ROW_COUNT_MAX) {
-      throw new AssetAssertionError(
-        'tools/validate-charts/budget.mjs',
-        `pins ${difficulty} at ${describe(policy.count)} rows, outside the game's 2–${ROW_COUNT_MAX}`,
-      );
-    }
-  }
-
-  // 8. Overclock's canonical labels are unique. Milestone 3's expander indexes events by
+  // 7. Overclock's canonical labels are unique. Milestone 3's expander indexes events by
   //    `(bar, beatInBar)` and excludes out-of-bar positions; two samples under one canonical label
   //    would make that index order-dependent, so it is asserted here rather than discovered there.
   const overclock = measured.find(song => song.songId === 'overclock');
@@ -545,8 +529,9 @@ function printTierTable(measured) {
   console.log(
     '  "required" is ceil(notesPerSecond.low x span); "achievable" is a greedy construction at that floor,\n' +
       '  so it is a lower bound on the tier\'s capacity — the assertion direction that matters\n' +
-      '  "at 4" is the same construction limited to four lanes: what an Expert chart that never asks\n' +
-      '  for a swipe would have',
+      '  "lanes" is the whole six-lane layout for every tier, since v3 names a lane set and no tier\n' +
+      '  pins a count; "at 4" is the same construction limited to the four corner lanes a chart opens\n' +
+      '  with, which is what a chart whose arcs are late has for most of its length',
   );
 }
 
