@@ -57,7 +57,7 @@ import {
   JUDGEMENT_WINDOWS,
   LANE_CHANGE_MAX_BACKTRACK_PX,
   LANE_CHANGE_MIN_DURATION_MS,
-  LANE_CHANGE_MIN_SPEED_PX_PER_S,
+  LANE_CHANGE_MIN_TRAVEL_FRACTION,
   MISS_GRACE_MS,
   hitRadiusPxFor,
   judgementWindowsFor,
@@ -807,7 +807,15 @@ describe('a lane change is judged at its release, against the authored end', () 
     assert.equal(judgementFor(end, release, EXPERT), 'bad');
     assert.equal(judgementFor(arc.timeMs, release, EXPERT), 'miss', 'the head delta is a miss');
 
-    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
+    /*
+     * The press point is passed as the reducer passes it. Without it, the judgement falls back to
+     * the trail's oldest *retained* sample — 800 ms of trace against 250 ms of retention — and the
+     * travel reads as a quarter of the chord. That fallback is only for callers with no record.
+     */
+    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, {
+      windows: EXPERT,
+      pressPoint: arc.target,
+    });
     assert.equal(result.judgement, 'bad', 'an early release is Bad, not Perfect');
     assert.equal(result.performed, true, 'a sloppy but in-window release still moves the lane');
     assert.equal(result.rejection, undefined);
@@ -875,53 +883,131 @@ describe('a lane change needs real travel', () => {
     assert.equal(neverMoved.rejection, 'end-ring-missed');
   });
 
-  test('all three thresholds accept exactly at their boundary', () => {
-    const { arc, endTarget, end, direction } = arcFixture();
-    // 15 design px over exactly 60 ms, sampled in 2.5 px steps: 250 px/s and 60 ms, both exact in
-    // binary on this arc's (0, 1) chord. One fixture, two of the three thresholds, and the release
-    // lands dead on the end target dead on the authored end.
-    const start = offset(endTarget, direction, -15);
-    const positions = [0, 2.5, 5, 7.5, 10, 12.5, 15];
-    const trail = chordTrail(start, direction, positions, end - 60);
+  test('an even trace of the whole arc performs it, however slowly', () => {
+    /*
+     * The reported bug: "I've not been able to hit it correctly yet."
+     *
+     * This is a finger that presses the start target and traces to the end target over the arc's
+     * whole authored duration — exactly the gesture the drawing asks for. The retired rule measured
+     * speed over the last 120 ms and required 250 px/s, so this trace was rejected as `no-travel`;
+     * 23 of the 40 arcs the shipped charts author trace slower than that.
+     *
+     * A 3000 ms arc is used because that is the length the floor actually excluded: the fixture's
+     * chord over three seconds is ~173 px/s, well under 250 and well over half the chord.
+     */
+    const { arc, endTarget, end, direction } = arcFixture(3000);
+    const chordLength = Math.hypot(endTarget.x - arc.target.x, endTarget.y - arc.target.y);
+    const steps = 100;
+    const positions = Array.from({ length: steps + 1 }, (_, index) => (chordLength * index) / steps);
+    const trail = chordTrail(arc.target, direction, positions, end - 3000, 30);
 
+    // The trace is genuinely below the retired floor, or this test would not be the regression.
+    assert.ok(chordLength / 3000 < 250, `the fixture traces at ${(chordLength / 3000).toFixed(0)} px/s`);
+    // And it crosses the whole chord from the press point.
     const motion = measureMotion(trail, direction, GESTURE_SAMPLE_WINDOW_MS);
-    assert.equal(motion.durationMs, 60);
-    assert.equal(motion.netForward, 15);
     assert.equal(motion.maxBacktrack, 0);
-    assert.equal(motion.forwardSpeed, LANE_CHANGE_MIN_SPEED_PX_PER_S);
 
-    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
-    assert.equal(result.performed, true, 'exactly at every threshold must perform');
+    /*
+     * The press point is passed exactly as the reducer passes it (`openLaneChanges[…]pressPoint`).
+     * It has to be: `GESTURE_TRAIL_MS` retention keeps only the last ~250 ms of a 3 s trace, so the
+     * trail's own oldest sample is a point near the end, not the press.
+     */
+    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, {
+      windows: EXPERT,
+      pressPoint: arc.target,
+    });
+    assert.equal(result.performed, true, 'an honest trace of the arc must perform it');
     assert.equal(result.judgement, 'perfect');
     assert.equal(result.rejection, undefined);
   });
 
-  test('one millisecond short of the speed threshold fails on speed alone', () => {
-    const { arc, endTarget, end, direction } = arcFixture();
-    // The same 15 px over 61 ms: 245.9 px/s, inside the duration and backtrack rules.
-    const start = offset(endTarget, direction, -15);
-    const trail = withRelease(straightTrail(start, endTarget, end, 61), endTarget, end);
+  test('the travel is measured from the press point, not from the trail’s oldest sample', () => {
+    /*
+     * An arc's authored span is up to two bars, so by the release the press has aged out of
+     * `GESTURE_TRAIL_MS` (250 ms) and the trail handed to the judgement begins partway along the
+     * chord. A rule measured from *that* sample sees only the tail of the gesture — which is exactly
+     * why the reducer records the press point on the open arc.
+     *
+     * This is the reported "I could never hit it": the finger traced the arc, and the evidence of
+     * the crossing had already been dropped by the time it let go.
+     */
+    const { arc, endTarget, end } = arcFixture(3000);
 
-    const motion = measureMotion(trail, direction, GESTURE_SAMPLE_WINDOW_MS);
-    assert.equal(motion.durationMs, 61);
-    assert.ok(motion.forwardSpeed < LANE_CHANGE_MIN_SPEED_PX_PER_S, `speed ${motion.forwardSpeed}`);
-    assert.ok(motion.durationMs >= LANE_CHANGE_MIN_DURATION_MS);
+    // A realistic trace: sampled throughout, of which retention keeps only the last ~250 ms.
+    const chordLength = Math.hypot(endTarget.x - arc.target.x, endTarget.y - arc.target.y);
+    const steps = 100;
+    const positions = Array.from({ length: steps + 1 }, (_, index) => (chordLength * index) / steps);
+    const trail = chordTrail(arc.target, { x: 0, y: 1 }, positions, end - 3000, 30);
+
+    // Evidence of the crossing is gone: the oldest retained sample is well along the chord.
+    const motion = measureMotion(trail, { x: 0, y: 1 }, GESTURE_SAMPLE_WINDOW_MS);
     assert.equal(motion.maxBacktrack, 0);
+    assert.ok(motion.durationMs >= LANE_CHANGE_MIN_DURATION_MS, 'retention still leaves a sustained gesture');
 
-    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
-    assert.equal(result.rejection, 'no-travel');
-    assert.equal(result.performed, false);
+    // Measured from the retained trail alone, the gesture looks like a short final drift.
+    const withoutPress = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
+    assert.equal(
+      withoutPress.performed,
+      false,
+      'the trail alone cannot see the crossing — this is the failure the press point fixes',
+    );
+
+    // With the press the reducer recorded, the same trail is the whole traversal.
+    const withPress = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, {
+      windows: EXPERT,
+      pressPoint: arc.target,
+    });
+    assert.equal(withPress.performed, true);
+    assert.equal(withPress.judgement, 'perfect');
+  });
+
+  test('exactly half the chord performs, and a hair less does not', () => {
+    /*
+     * The boundary, on a synthetic 10 px chord so `5/10` is exact in binary: with the fixture's real
+     * chord, `chordLength × 0.5 / chordLength` lands either side of 0.5 depending on the rounding, and
+     * a test that failed there would be about IEEE 754 rather than about the rule.
+     *
+     * The press is recorded explicitly, as the reducer records it, so the fraction is measured from
+     * the press and not from whatever the trail happened to retain.
+     */
+    const { arc, endTarget: realEnd, end } = arcFixture();
+    const press = arc.target;
+    const endTarget = { x: press.x + 10, y: press.y };
+
+    const trailFrom = (from: Point): PointerTrail =>
+      chordTrail(from, { x: 1, y: 0 }, [0, 2.5, 5].map(px => Math.min(px, 10)), end - 60);
+
+    // Exactly half: 5 px of the 10 px chord.
+    const atHalf = { x: press.x + 5, y: press.y };
+    const halfTrail = withRelease(trailFrom(press), atHalf, end);
+    const performed = laneChangeRelease(arc, releaseOf(halfTrail), halfTrail, endTarget, {
+      windows: EXPERT,
+      pressPoint: press,
+    });
+    assert.equal(performed.performed, true, 'exactly the fraction is travel, and it must perform');
+    assert.equal(performed.judgement, 'perfect');
+
+    // A hair short: the press sits 5.001 px back, so the finger covers 4.999 px.
+    const slightlyBack = { x: press.x + 0.001, y: press.y };
+    const shortTrail = withRelease(trailFrom(slightlyBack), atHalf, end);
+    const rejected = laneChangeRelease(arc, releaseOf(shortTrail), shortTrail, endTarget, {
+      windows: EXPERT,
+      pressPoint: slightlyBack,
+    });
+    assert.equal(rejected.performed, false);
+    assert.equal(rejected.rejection, 'no-travel');
+    assert.ok(realEnd.x !== endTarget.x, 'the synthetic end target must be the one passed in');
   });
 
   test('ten milliseconds short of the duration threshold fails on duration alone', () => {
-    const { arc, endTarget, end, direction } = arcFixture();
-    // The same 15 px over 50 ms: 300 px/s, so only the duration is short of its threshold.
-    const start = offset(endTarget, direction, -15);
-    const trail = withRelease(straightTrail(start, endTarget, end, 50), endTarget, end);
+    // A full traversal compressed into 50 ms: the distance is right, the gesture is too brief to be
+    // a trace. The duration floor is what refuses a single coalesced `move`.
+    const { arc, endTarget, end } = arcFixture();
+    const trail = withRelease(straightTrail(arc.target, endTarget, end, 50), endTarget, end);
 
-    const motion = measureMotion(trail, direction, GESTURE_SAMPLE_WINDOW_MS);
+    const motion = measureMotion(trail, { x: 0, y: 1 }, GESTURE_SAMPLE_WINDOW_MS);
     assert.equal(motion.durationMs, 50);
-    assert.ok(motion.forwardSpeed >= LANE_CHANGE_MIN_SPEED_PX_PER_S, `speed ${motion.forwardSpeed}`);
+    assert.ok(motion.durationMs < LANE_CHANGE_MIN_DURATION_MS);
 
     const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
     assert.equal(result.rejection, 'no-travel');
@@ -929,41 +1015,45 @@ describe('a lane change needs real travel', () => {
   });
 
   test('exactly the backtrack tolerance still performs the arc', () => {
-    const { arc, endTarget, end, direction } = arcFixture();
-    // A fast forward drag with one 6 px back-step in it: a shaky thumb, not a jitter.
-    const start = offset(endTarget, direction, -15);
-    const positions = [0, 9, 3, 9, 12, 15, 15];
-    const trail = chordTrail(start, direction, positions, end - 60);
+    const { arc, endTarget, end } = arcFixture();
+    const chordLength = Math.hypot(endTarget.x - arc.target.x, endTarget.y - arc.target.y);
+    // A full traversal with one 6 px back-step in it: a shaky thumb, not a jitter.
+    const positions = [0, 100, 94, 100, 200, chordLength, chordLength];
+    const trail = chordTrail(arc.target, { x: 0, y: 1 }, positions, end - 60);
 
-    const motion = measureMotion(trail, direction, GESTURE_SAMPLE_WINDOW_MS);
+    const motion = measureMotion(trail, { x: 0, y: 1 }, GESTURE_SAMPLE_WINDOW_MS);
     assert.equal(motion.maxBacktrack, LANE_CHANGE_MAX_BACKTRACK_PX);
-    assert.equal(motion.forwardSpeed, LANE_CHANGE_MIN_SPEED_PX_PER_S);
 
-    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
+    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, {
+      windows: EXPERT,
+      pressPoint: arc.target,
+    });
     assert.equal(result.performed, true);
     assert.equal(result.judgement, 'perfect');
   });
 
   test('two pixels more backtrack than the tolerance does not perform the arc', () => {
-    const { arc, endTarget, end, direction } = arcFixture();
-    const start = offset(endTarget, direction, -15);
-    const positions = [0, 9, 1, 9, 12, 15, 15];
-    const trail = chordTrail(start, direction, positions, end - 60);
+    const { arc, endTarget, end } = arcFixture();
+    const chordLength = Math.hypot(endTarget.x - arc.target.x, endTarget.y - arc.target.y);
+    const positions = [0, 100, 92, 100, 200, chordLength, chordLength];
+    const trail = chordTrail(arc.target, { x: 0, y: 1 }, positions, end - 60);
 
-    const motion = measureMotion(trail, direction, GESTURE_SAMPLE_WINDOW_MS);
+    const motion = measureMotion(trail, { x: 0, y: 1 }, GESTURE_SAMPLE_WINDOW_MS);
     assert.equal(motion.maxBacktrack, LANE_CHANGE_MAX_BACKTRACK_PX + 2);
-    assert.equal(motion.forwardSpeed, LANE_CHANGE_MIN_SPEED_PX_PER_S);
     assert.equal(motion.durationMs, 60);
 
-    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
+    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, {
+      windows: EXPERT,
+      pressPoint: arc.target,
+    });
     assert.equal(result.rejection, 'no-travel');
     assert.equal(result.performed, false);
   });
 
   test('a drag the wrong way along the chord is not travel toward the end lane', () => {
     // The whole movement is *backwards* along the chord — 15 px in 60 ms — ending inside the end
-    // ring only because it started 79 px past it. This is the fixture that pins the axis's sign: with
-    // the chord reversed it would read +250 px/s with 15 px of net forward travel and perform the arc.
+    // ring only because it started 79 px past it. This is the fixture that pins the axis's sign: a
+    // reversed chord would read +15 px of travel and perform the arc.
     const { arc, endTarget, end, direction } = arcFixture();
     const start = offset(endTarget, direction, 79);
     const positions = [0, -2.5, -5, -7.5, -10, -12.5, -15];
@@ -971,7 +1061,6 @@ describe('a lane change needs real travel', () => {
 
     const motion = measureMotion(trail, direction, GESTURE_SAMPLE_WINDOW_MS);
     assert.equal(motion.netForward, -15);
-    assert.ok(motion.forwardSpeed < 0, `speed ${motion.forwardSpeed}`);
     assert.equal(motion.maxBacktrack, 2.5);
 
     const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
@@ -980,8 +1069,7 @@ describe('a lane change needs real travel', () => {
     assert.equal(result.rejection, 'no-travel');
   });
 
-  test('a missing trail is a failure rather than a pass', () => {
-    const { arc, endTarget, end } = arcFixture();
+  test('a missing trail is a failure rather than a pass', () => {    const { arc, endTarget, end } = arcFixture();
     const result = laneChangeRelease(arc, sample(endTarget, end, 'up'), undefined, endTarget, {
       windows: EXPERT,
     });

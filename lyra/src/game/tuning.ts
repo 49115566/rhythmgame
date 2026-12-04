@@ -199,23 +199,39 @@ export function hitRadiusPxFor(type: NoteType): number {
 export const FLICK_MIN_SPEED_PX_PER_S = 900;
 
 /**
- * `Tuning choice:` how fast a lane change's drag must run and for how long it must be
- * sustained, for the drag to count as **real travel**.
+ * `Tuning choice:` how much of an arc's chord the finger must actually *traverse*, for the drag to
+ * count as **real travel** — and how long it must take, and how far it may wobble.
  *
- * Measured along the arc's **chord**: the unit vector from the start lane's hit target to
- * the end lane's (`judgement.ts#chordAxis`), because a lane change travels across the
- * playfield rather than down a lane — neither `laneUnitOutward` nor a flick's inward axis
- * describes it. Chasing the drawn curve is deliberately *not* required (§4.2: "endpoints
- * plus real travel is the rule"), so the chord is the whole test.
+ * Measured along the arc's **chord**: the unit vector from the start lane's hit target to the end
+ * lane's (`judgement.ts#chordAxis`), because a lane change travels across the playfield rather than
+ * down a lane. Chasing the drawn curve is deliberately *not* required (§4.2: "endpoints plus real
+ * travel is the rule"), so the chord is the whole test.
  *
- * Slower than a flick because a lane change is a sweep, not a snap; sustained because a
- * single move sample is not a sweep. Both are well under what a thumb does when it means
- * it (a relaxed swipe is 1000–2000 px/s on the design canvas).
+ * # Why a fraction of the chord, and not a speed
  *
- * These are the retired slide's numbers, renamed and unchanged in value (§4.2 asks for
- * exactly that): the gesture they measure is new, the feel they were sized for is not.
+ * This replaces `LANE_CHANGE_MIN_SPEED_PX_PER_S = 250`, a floor on the finger's speed **over the last
+ * 120 ms**. That rule was sized for a flick — a gesture whose point is to be fast — and applied to a
+ * drag that is meant to be *drawn*: a player tracing an arc spends its whole authored duration going
+ * from one target to the other.
+ *
+ * Measured over every arc the shipped charts author (40 of them, chords 266 and 519 px): the natural
+ * trace speed, `chord / duration`, is **155–257 px/s**, and **23 of the 40 fall below the 250 floor**
+ * — every 266 px chord longer than about 1064 ms. So a finger tracing the arc evenly and releasing
+ * dead on the end target was rejected as `no-travel`, while a late flick through the last 200 ms
+ * passed. The rule rewarded the opposite of the picture the arc draws.
+ *
+ * 0.5 asks for half the chord: unambiguously a traversal, and clear of the measured floor by a wide
+ * margin. A press-and-release in one place moves 0; a jitter in place nets out to ~0; a drag that
+ * only starts near the end ring — the old rule's loophole — covers far less than half, which is the
+ * flick this rule now refuses. It is measured from the **press point**, not from a fixed fraction of
+ * the chord, so a player who presses slightly off-target still only has to cross half the distance
+ * *they* were given.
+ *
+ * `LANE_CHANGE_MAX_BACKTRACK_PX` exists so a shaky drag is accepted while a jitter — an oscillator
+ * whose net movement cancels — is not. `LANE_CHANGE_MIN_DURATION_MS` refuses a single-sample drag:
+ * one `move` is not a trace.
  */
-export const LANE_CHANGE_MIN_SPEED_PX_PER_S = 250;
+export const LANE_CHANGE_MIN_TRAVEL_FRACTION = 0.5;
 export const LANE_CHANGE_MIN_DURATION_MS = 60;
 
 /**

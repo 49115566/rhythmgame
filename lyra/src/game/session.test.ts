@@ -2378,6 +2378,70 @@ describe('the arc gesture in the reducer', () => {
     assert.equal(state.openLaneChanges[arc.index], undefined, 'and the arc is closed');
   });
 
+  test('a slow, even trace of the arc performs it — the gesture the drawing asks for', () => {
+    /*
+     * The reported "I've not been able to hit it correctly yet", at the reducer's own seam.
+     *
+     * The arc now unfurls at note speed, so the gesture it asks for is a trace: press the start
+     * target, follow the chord, release on the end target at the authored end. The retired rule
+     * measured the finger's speed over the last 120 ms and required 250 px/s, so this — a finger
+     * crossing the chord over the note's whole ~2 s life — was rejected as `no-travel`. That is why
+     * the gesture could not be performed as drawn.
+     *
+     * The trace here is deliberately *sparse* (one sample every 100 ms) and crosses in even steps,
+     * ending exactly on the end target at exactly the authored end.
+     */
+    const { state: fresh, arc, from, to } = rig([closingArc()]);
+    let state = input(fresh, down(from, ARC_HEAD_MS));
+
+    const spanMs = ARC_END_MS - ARC_HEAD_MS;
+    const steps = 10;
+    for (let step = 1; step <= steps; step += 1) {
+      const at = ARC_HEAD_MS + (spanMs * step) / steps;
+      const point = step === steps ? to : chordPoint(from, to, step / steps);
+      state = input(state, step === steps ? up(point, at) : move(point, at));
+    }
+
+    assert.equal(state.judgements[arc.index], 'perfect', 'an even trace released on the end is Perfect');
+    assert.equal(state.laneModel.changes[0].performed, true, 'and it moves the lane');
+    assert.deepEqual(state.openLaneChanges, {}, 'the arc is closed');
+  });
+
+  test('a drag that jitters across the chord is still not real travel', () => {
+    /*
+     * The rule the traversal test keeps from the retired one: `maxBacktrack`. A press at the start
+     * and a release on the end ring always cover most of the chord in net terms — which is why the
+     * *fraction* alone cannot tell a trace from a shaking finger, and why this rule still needs the
+     * wobble limit. Here the finger crosses while oscillating 10 % of the chord per step in the last
+     * 250 ms, so its net movement is right and its motion is not.
+     *
+     * It is measured on the **retained** trail, which is why the wobble is in the final stretch: a
+     * jitter at the start of a two-bar arc has aged out by the release.
+     */
+    const { state: fresh, arc, from, to } = rig([closingArc()]);
+    let state = input(fresh, down(from, ARC_HEAD_MS));
+
+    // A smooth trace for most of the gesture, so only the final wobble is in question.
+    for (let step = 1; step <= 5; step += 1) {
+      state = input(state, move(chordPoint(from, to, step / 10), ARC_HEAD_MS + step * 100));
+    }
+
+    // The last 250 ms, oscillating: 0.8 → 0.7 → 0.9 → 0.8, then released on the end.
+    const wobble: [number, number][] = [
+      [0.8, ARC_END_MS - 200],
+      [0.7, ARC_END_MS - 150],
+      [0.9, ARC_END_MS - 100],
+      [0.8, ARC_END_MS - 50],
+    ];
+    for (const [fraction, at] of wobble) {
+      state = input(state, move(chordPoint(from, to, fraction), at));
+    }
+    state = input(state, up(to, ARC_END_MS));
+
+    assert.equal(state.laneModel.changes[0].performed, false, 'a jitter is not a trace, however far it nets');
+    assert.equal(state.judgements[arc.index], 'miss');
+  });
+
   test('a paused run settles an open arc as a Miss and resumes with no arc open', () => {
     const { state: fresh, arc, from } = rig([closingArc()]);
     let state = input(fresh, down(from, ARC_HEAD_MS));

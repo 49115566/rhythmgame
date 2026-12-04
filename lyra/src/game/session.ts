@@ -258,6 +258,15 @@ export type OpenLaneChange = {
   pointerId: number;
   /** When the press landed, song ms. Carries no verdict — see the type's comment. */
   pressTimeMs: number;
+  /**
+   * Where the press landed. The origin the release's travel is measured from.
+   *
+   * Recorded here rather than read out of the pointer's trail at release, because the trail only
+   * retains `GESTURE_TRAIL_MS` — and an arc's authored span is up to two bars, so by the time the
+   * player releases, the press is long gone from the evidence. A travel test that started at the
+   * trail's oldest sample could never see the crossing it is meant to require.
+   */
+  pressPoint: Point;
 };
 
 /**
@@ -1121,7 +1130,7 @@ export function input(state: GameplayState, sample: PointerSample, wallClockMs?:
       ...withClaim,
       openLaneChanges: {
         ...withClaim.openLaneChanges,
-        [claimed.index]: { pointerId: sample.pointerId, pressTimeMs: sample.timeMs },
+        [claimed.index]: { pointerId: sample.pointerId, pressTimeMs: sample.timeMs, pressPoint: sample.point },
       },
     };
   }
@@ -1346,7 +1355,10 @@ function releasePointer(
     return { ...next, openLaneChanges };
   }
 
-  const release = laneChangeRelease(note, sample, trail, endTarget, { windows: next.config.windows });
+  const release = laneChangeRelease(note, sample, trail, endTarget, {
+    windows: next.config.windows,
+    pressPoint: arc.pressPoint,
+  });
 
   next = resolveNote({ ...next, openLaneChanges }, note, release.judgement, wallClockMs, {
     inputTimeMs: sample.timeMs,
