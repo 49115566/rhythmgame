@@ -87,7 +87,7 @@ import { DIFFICULTY_IDS, SONG_IDS, type DifficultyId, type SongEvents, type Song
 import { ChartValidationError, breakNotesOutsideSection, parseChart, type ChartTiming } from '@/game/chart';
 import { LANE_ORDER, LANES, type LaneId } from '@/game/geometry';
 import { SONG_LEVELS } from '@/game/handoff';
-import { foldLane, laneInvariantFindings, laneModelFrom, type LaneChangeSpec } from '@/game/lanes';
+import { foldLane, laneInvariantFindings, laneModelFrom, LANE_SIDES as GAME_LANE_SIDES, type LaneChangeSpec } from '@/game/lanes';
 import { chartTimingOf } from '@/game/song';
 import type { Chart, ChartNote } from '@/game/types';
 
@@ -120,8 +120,9 @@ import {
   BUDGETS,
   DIFFICULTIES,
   FIRST_NOTE_MIN_MS,
-  LANE_CHANGE_MIN_SPACING_BARS,
+  LANE_COUNT_MAX,
   LANE_POLICY,
+  LANE_SIDES as BUDGET_LANE_SIDES,
   OFFSET_MS_REQUIRED,
   budgetPolicyFindings,
   checkBudgets,
@@ -129,7 +130,9 @@ import {
 } from '../../tools/validate-charts/budget.mjs';
 
 import {
+  LANE_COUNT as FOLD_LANE_COUNT,
   LANE_SET_COUNT,
+  LANE_SIDES as FOLD_LANE_SIDES,
   describeFold,
   foldLane as foldLaneMirror,
   foldReport,
@@ -1410,6 +1413,50 @@ function runSelfTest(records: SongRecord[]): number {
               `${mismatched.length} disagreement(s) — fold.mjs's REFERENCE_TARGETS no longer stands in the same ` +
                 'order as geometry.ts\'s targets',
             ],
+    });
+  }
+
+  // The lane-model mirrors, compared against the game itself. `budget.mjs`'s header assigns this
+  // case to this self-test by name: `LANE_SIDES` and `LANE_COUNT_MAX` are restated in a `.mjs`
+  // because `tools/` cannot resolve `@/…` or the extensionless `./geometry` import, and a mirror's
+  // only honest oracle is the thing it mirrors. Importing both sides is what `tsx` is for, which is
+  // why the assertion lives here and not in either module.
+  //
+  // Three copies now exist — `lanes.ts` (the authority), `budget.mjs` (`checkLanePolicy`'s "are these
+  // two endpoints on one side") and `fold.mjs` (`foldLane`'s nearest-open-lane-on-a-side search) — so
+  // this asserts all three agree per lane, and that both restatements of the layout's size agree with
+  // `geometry.ts#LANE_ORDER`. A tuning or authoring edit that reordered one table and not the others
+  // would otherwise show up as a fold that disagrees with the game only on a chart nobody has written
+  // yet, which is the least findable kind of defect this validator can ship.
+  {
+    const disagreements: string[] = [];
+    for (const lane of LANE_ORDER) {
+      const drawn = GAME_LANE_SIDES[lane];
+      if (BUDGET_LANE_SIDES[lane] !== drawn) {
+        disagreements.push(`budget.mjs puts ${lane} on the ${BUDGET_LANE_SIDES[lane]} side, lanes.ts the ${drawn} side`);
+      }
+      if (FOLD_LANE_SIDES[lane] !== drawn) {
+        disagreements.push(`fold.mjs puts ${lane} on the ${FOLD_LANE_SIDES[lane]} side, lanes.ts the ${drawn} side`);
+      }
+    }
+    // Sizes, both directions: a restatement short a lane would make every "are these two lanes on one
+    // side" answer permissive (an unknown id compares `undefined === undefined`), and one long a lane
+    // would let a set name a lane the layout does not draw.
+    for (const [name, count] of [
+      ['budget.mjs#LANE_COUNT_MAX', LANE_COUNT_MAX],
+      ['fold.mjs#LANE_COUNT', FOLD_LANE_COUNT],
+    ] as const) {
+      if (count !== LANE_ORDER.length) {
+        disagreements.push(`${name} is ${count}, geometry.ts#LANE_ORDER has ${LANE_ORDER.length}`);
+      }
+    }
+    if (LANES.length !== LANE_ORDER.length) {
+      disagreements.push(`geometry.ts#LANES has ${LANES.length} lanes but LANE_ORDER has ${LANE_ORDER.length}`);
+    }
+    results.push({
+      name: 'LANE_SIDES and the layout size agree with lanes.ts and geometry.ts',
+      ok: disagreements.length === 0,
+      detail: disagreements,
     });
   }
 

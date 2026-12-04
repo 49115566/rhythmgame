@@ -85,8 +85,15 @@ export const LANE_ORDER = Object.freeze(['upperLeft', 'upperRight', 'lowerLeft',
 
 /**
  * `@/game/geometry.ts#LANE_ORDER.length` — the whole layout, and therefore how many lanes a set may
- * name at most. Exported because `supply.mjs` needs the same number to report how many lanes an
- * author may use, and a fourth copy of "six" is a fourth thing to keep in step.
+ * name at most. Derived from `LANE_ORDER` rather than written as a literal, and used below both as
+ * the enumeration's outer bound and as the ceiling its shape check reports.
+ *
+ * Phase 5 milestone 1's `budget.mjs` exports the same number as `LANE_COUNT_MAX`, and `supply.mjs`
+ * reads that one: it is the module that answers "how many lanes may an author use" without wanting a
+ * fold. Both are mirrors of the one constant, so the agreement worth asserting is against
+ * `geometry.ts#LANE_ORDER` itself rather than these numbers against each other — two copies agreeing
+ * is not the fact that matters. `validate-charts.ts#runSelfTest` is where that case lives, because it
+ * is the only file under `tsx` that can import the game and these mirrors together.
  */
 export const LANE_COUNT = LANE_ORDER.length;
 
