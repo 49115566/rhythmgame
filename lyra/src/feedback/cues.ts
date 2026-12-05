@@ -146,13 +146,13 @@ export type HapticJudgement = (typeof HAPTIC_JUDGEMENTS)[number];
  *
  * # A lane change's cue is its *release's*, and it arrives through that fallthrough
  *
- * An arc's press opens the note and carries no verdict at all: the sole judgement is
- * `laneChangeRelease`'s, graded against the authored **end** (`judgement.ts`), and that release
- * judgement is the `judgement` this function receives for a `laneChange` — from `app/game.tsx`'s
- * judgement effect, exactly as for a tap. So the row above is the *release's* row, not a head cue
+ * An arc's press opens the note and carries no verdict at all: the sole judgement is the crossing's,
+ * decided by `laneChangeJudge` (`judgement.ts`) on where the finger was when the gesture ended, and
+ * that verdict is the `judgement` this function receives for a `laneChange` — from `app/game.tsx`'s
+ * judgement effect, exactly as for a tap. So the row above is the *crossing's* row, not a head cue
  * the arc does not have. Three things follow:
  *
- * - a release graded `perfect`, `great` or `good` earns `tapHit`, and that light impact **is** the
+ * - a crossing graded `perfect`, `great` or `good` earns `tapHit`, and that light impact **is** the
  *   retired slide's slot — the description's one light impact, confirming the release of a gesture
  *   where it used to confirm the press of a slide;
  * - a release graded `bad` is silent like every other `bad` (see below);

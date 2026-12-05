@@ -36,7 +36,7 @@
  *
  * `ARC_COLOUR`, `ARC_STROKE_PX`, `ARC_FILL_COLOUR` and `ARC_FILL_OPACITY` are **presentation**
  * constants, not difficulty knobs, so they do not live in `tuning.ts` — `NoteSprite.tsx`'s
- * `HOLD_FILL_COLOUR` precedent, one layer over. They live here rather than in `layout.ts` because
+ * `HOLD_HELD_GREY` precedent, one layer over. They live here rather than in `layout.ts` because
  * they decide no arithmetic: `layout.ts` is where a Node test can read a number, and these are a
  * colour, a width and an opacity chosen against four skins' ink.
  *
@@ -128,7 +128,7 @@ export const ARC_COLOUR = '#E8B84B';
  */
 export const ARC_STROKE_PX = 3;
 
-/** The progress fill's colour and opacity — a white core at `HOLD_FILL_OPACITY`'s value. */
+/** The progress fill's colour and opacity — a white core, so it reads over four skins' arc colours. */
 export const ARC_FILL_COLOUR = '#FFFFFF';
 export const ARC_FILL_OPACITY = 0.6;
 

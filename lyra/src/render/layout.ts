@@ -11,9 +11,9 @@
  * - where a note sits at a given song time (`songTimeToProgress`, `noteScaleAt`),
  * - whether it is drawn at all (`alphaAt`, the cull bounds),
  * - which way its art has to be turned (`spriteRotationDeg`),
- * - how long a hold's stretched body is, and how much of it its progress fill covers at a
- *   given song time (`holdBodyLengthPx`, `holdBodyGeometry`, `holdFillSourcePx`, phase 4
- *   milestone 3),
+ * - how long a hold's stretched body is, and how much of it is still **behind the head** at a
+ *   given song time (`holdBodyLengthPx`, `holdBodyGeometry`, `holdRemainingSourcePx`,
+ *   `holdShrink`, phase 4 milestone 3),
  * - where the playfield's static surface goes — the rails' three bands, the diamond's vertex
  *   ticks and each target's corner bracket (`railSpan`, `railBandWidths`,
  *   `diamondVertexTicks`, `bracketArc`, phase 4 milestone 5),
@@ -44,7 +44,7 @@
  * every function this file exports that is called from inside a `useDerivedValue` carries a
  * `'worklet'` directive. That is `songTimeToProgress`, `noteScaleAt`, `isNoteVisible`,
  * `alphaAt`, since phase 4 milestone 2 `quadraticPointAt`, `arcProgressPath` and
- * `arcFillProgress`, and since phase 4 milestone 3 `holdFillSourcePx`.
+ * `arcFillProgress`, and since phase 4 milestone 3 `holdRemainingSourcePx` and `holdShrink`.
  *
  * The sprite positions and the arc's fill are computed on the UI runtime from the audio
  * clock's shared value (decision 2: the renderer never touches the JS thread), so these have
@@ -586,76 +586,113 @@ export function holdBodyGeometry(args: {
 }
 
 /**
- * How much of a hold's body its **progress fill** covers at `songTimeMs`, in the frame's own
- * source pixels: 0 at the head, `bodySourceLength` at the tail.
+ * How much of a hold's body is still **behind its head** at `songTimeMs`, in the frame's own source
+ * pixels: `bodySourceLength` while the note is still approaching, falling to 0 exactly at `endMs`.
+ *
+ * # The body is eaten at the target, and that is the picture the note wants to draw
+ *
+ * Once a hold's head reaches the hit target it stays there (`holdDrawProgress`), so from then on the
+ * body's inner end is the target and the *tail* is what closes in on it: the note is consumed at the
+ * pad it is being held on, and the body is gone at the instant its trailing end arrives. That is
+ * why a hold leaves the screen when its tail lands rather than travelling on past — `isHoldVisible`
+ * culls it at exactly `endMs`, and this function is what makes the body's length agree with that
+ * cull instead of contradicting it.
+ *
+ * It replaces `holdFillSourcePx`, which measured the opposite thing: a *fill* that grew from the
+ * head toward the tail, drawn over a body whose length never changed. With the body itself receding
+ * the fill has nothing left to mark, and two indicators of one progress would be one too many.
  *
  * # Why source px, and not design px or a fraction
  *
- * The fill is a length *inside the body*, so it is measured in the same unit the body is —
- * `holdBodyGeometry`'s `bodySourceLength`, which has been source px since phase 3 for exactly
- * that reason: the perspective multiplier (`noteScaleAt`) scales the whole sprite uniformly, so
- * a fill expressed in the frame's own pixels is scaled by the same number as the body it sits in.
- * The fill therefore cannot creep relative to the head as the note travels, and the renderer
- * needs no second scale — it subtracts the result from the band's right edge and draws.
+ * The body is measured this way — `holdBodyGeometry`'s `bodySourceLength` has been source px since
+ * phase 3 because the perspective multiplier (`noteScaleAt`) scales the whole sprite uniformly. A
+ * remaining length in the frame's own pixels is therefore scaled by the same number as the body it
+ * belongs to, so it cannot creep relative to the head as the note travels, and the renderer needs
+ * no second scale.
  *
- * `playfield.test.ts` states that as a property rather than a restatement: doubling
- * `NOTE_CELL_DESIGN_PX` halves `bodySourceLength` and halves the fill with it, while
- * `fill × sourceScale` is unchanged.
+ * # The three degenerate inputs, chosen rather than left to fall out
  *
- * # The denominator is `durationMs`, and `endMs` is redundant with it
+ * - `durationMs === 0` (or negative, or `NaN`) returns **0**: a zero-length hold has no body left
+ *   by the instant it is reached, and its tail is its head. `!(durationMs > 0)` is written so a
+ *   `NaN` duration lands here too rather than producing `NaN` pixels.
+ * - a `NaN` **song time** — the clock before its first anchor — returns `bodySourceLength`, the
+ *   "nothing has been eaten yet" answer, the same posture `alphaAt` takes for the same input. The
+ *   sprite is culled at that instant anyway (`isHoldVisible`'s `!(songTimeMs >= …)`), so this is
+ *   the invisible value that is also the truthful one.
+ * - a **non-positive body** returns 0, so a degenerate hold cannot ask for a negative-length body.
  *
- * `NoteSprite.tsx#holdBodyFor` resolves both from one `endTimeMs` (`durationMs = end - time`), so
- * `endMs === headMs + durationMs` always holds at the call site. `durationMs` is the denominator
- * because it is the number the *body length* was derived from — using `endMs - headMs` for one and
- * `durationMs` for the other would be two truths that could disagree. `endMs` stays in the
- * signature because the milestone's exit bar names it, and because a caller holding only the two
- * instants should not have to subtract them first.
- *
- * # The two degenerate inputs, chosen rather than left to fall out
- *
- * - `durationMs === 0` (or negative, or `NaN`) returns **`bodySourceLength`**, not `0/0`. A
- *   zero-length hold is satisfied at every instant at or after its head, which is the truthful
- *   picture; it is `arcFillProgress`'s `!(endMs > headMs) → 1` answer in the units this function
- *   returns. `!(durationMs > 0)` is written so a `NaN` duration lands here too.
- * - a `NaN` **song time** — the clock's state before its first anchor — returns 0 rather than
- *   `NaN`, the same posture `alphaAt` and `arcFillProgress` take for the same input. That is why
- *   the below-the-head test is `!(fraction > 0)` rather than `fraction <= 0`.
- *
- * # Why it is not `arcFillProgress`
- *
- * The two are near-twins and will be read side by side: same clamp at the head, same monotone
- * ramp, different output units (a fraction vs source px) and a different *shape* of answer for the
- * zero-duration case. Neither calls the other — `holdFillSourcePx` must call nothing at all, since
- * `NoteSprite.tsx` calls it from a `useDerivedValue` and `workletCalls.test.ts` is the alarm for a
- * worklet calling a non-worklet. The clamp is three lines; sharing it is not worth a second
- * callable on the UI runtime.
- *
- * **A worklet**: the fill advances on the UI runtime from the run's one `songTime` shared value, so
+ * **A worklet**: the body shrinks on the UI runtime from the run's one `songTime` shared value, so
  * a pause freezes it with no code in the sprite.
  */
-export function holdFillSourcePx(args: {
+export function holdRemainingSourcePx(args: {
   /** The hold's body length in the frame's own source px — `holdBodyGeometry(...).bodySourceLength`. */
   bodySourceLength: number;
   /** The hold's authored length in ms: `endTimeMs - timeMs`, floored at 0 by the caller. */
   durationMs: number;
   /** The hold's head, i.e. its `timeMs`. */
   headMs: number;
-  /** The hold's resolved `endTimeMs`; redundant with `headMs + durationMs` (see above). */
-  endMs: number;
   /** The clock's song position, ms. */
   songTimeMs: number;
 }): number {
   'worklet';
-  // A degenerate body has no length to fill, and a negative one would draw a negative-width rect.
+  // A degenerate body has no length to consume, and a negative one would draw a negative-width body.
   if (!(args.bodySourceLength > 0)) return 0;
-  // A hold with no span is satisfied the moment it is reached — `arcFillProgress`'s answer, in px.
-  if (!(args.durationMs > 0)) return args.bodySourceLength;
+  // A hold with no span is spent the moment it is reached.
+  if (!(args.durationMs > 0)) return 0;
 
   const fraction = (args.songTimeMs - args.headMs) / args.durationMs;
-  // Covers a `NaN` song time (the clock before its first anchor) as well as "before the head".
-  if (!(fraction > 0)) return 0;
-  if (fraction >= 1) return args.bodySourceLength;
-  return fraction * args.bodySourceLength;
+  // Covers a `NaN` song time (the clock before its first anchor) as well as "still approaching".
+  if (!(fraction > 0)) return args.bodySourceLength;
+  if (fraction >= 1) return 0;
+  return (1 - fraction) * args.bodySourceLength;
+}
+
+/**
+ * The two transforms that turn the drawn 9-slice into a body of `remainingSourcePx`.
+ *
+ * The pieces are laid out once, at the hold's full length (`holdPieces`), and the sprite's derived
+ * value can only animate **transforms** — its rects are fixed at mount. So the shortening is
+ * expressed as:
+ *
+ * - **`tailShift`** — how far the tail cap slides toward the head, in source px. Positive, and 0
+ *   while the body is whole.
+ * - **`bandScale`** — the factor the band is scaled by **about its right edge**, so its left edge
+ *   travels with the tail cap while its right edge stays welded to the head. 1 while the body is
+ *   whole and 0 once there is no band left.
+ *
+ * Scaling the band horizontally is exact rather than approximate: the atlas generator *requires* a
+ * hold's stretch band to be flat (`tools/artgen/atlas.mjs` measures the spread across its columns
+ * and refuses a non-uniform one), so a narrower band drawn from it is the same pixels the 9-slice
+ * would have produced had the body been authored that short. The band's own clip scales with it,
+ * because the clip lives inside the group carrying the scale.
+ *
+ * The sum is the invariant worth stating: the tail cap and the band tile exactly `remainingSourcePx`
+ * behind the anchor, and the head cap is never touched — so the body's inner end is the hit target
+ * at every instant, which is the whole point of the picture.
+ */
+export function holdShrink(args: {
+  /** The body's full length behind the anchor, source px. */
+  bodySourceLength: number;
+  /** How much of it is left — `holdRemainingSourcePx` at this instant. */
+  remainingSourcePx: number;
+  /** The band's left and right edges, source px from the anchor — `holdPieces(...).band`. */
+  bandLeft: number;
+  bandRight: number;
+}): { tailShift: number; bandScale: number } {
+  'worklet';
+  const remaining = Math.max(0, Math.min(args.remainingSourcePx, args.bodySourceLength));
+  const tailShift = args.bodySourceLength - remaining;
+
+  const bandWidth = args.bandRight - args.bandLeft;
+  /*
+   * The band gives up exactly the length the tail cap moved: the two pieces meet at the tail cap's
+   * inner edge, so shrinking the band by `tailShift` is what keeps them tiled. A band with no width
+   * to begin with (a hold shorter than its own two caps) cannot be scaled at all, and 1 draws it as
+   * the art has it.
+   */
+  if (!(bandWidth > 0)) return { tailShift, bandScale: 1 };
+  const bandScale = Math.max(0, Math.min(1, (bandWidth - tailShift) / bandWidth));
+  return { tailShift, bandScale };
 }
 
 /* -------------------------------------------------------------------------- */

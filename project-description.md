@@ -40,10 +40,10 @@ the gold note **is** the lane change — see §4.2.
 Make those two elements behave like their rhythm-game counterparts.
 
 1. **A hold expects a hold of a certain length, and its body says how much is left.** Hold durations are
-   re-authored to between half a bar and two bars (typically about one bar), their judgement stays exactly
-   as it is today (one judgement per hold, at the head), and the body gains a progress fill so a player can
-   see how much longer to hold. The existing tiering — early release drops one tier, near-instant release is
-   a Miss — now actually bites, because a two-bar hold has two bars in which to be dropped.
+   re-authored to between half a bar and two bars (typically about one bar). A hold held to its tail is a
+   **Perfect** whatever tier its press scored, and the body is **eaten at the hit target** so a player can
+   see how much longer to hold. A release well before the tail costs one tier, and a near-instant release is
+   a Miss — which now actually bites, because a two-bar hold has two bars in which to be dropped.
 2. **The up/down lane change becomes a gold note the chart authors, on a curve the player traces.** It is
    the *only* way a lane opens or closes. It starts on one lane's target, ends on another's, stays on one
    side of the centre, and the lane's state changes when the note's authored end arrives — if the player
@@ -169,7 +169,8 @@ maximum), which is the "one to three lanes on each side" the game-flow document 
 ### 4.4 When the lane actually changes, and what is in flight
 
 - The lane changes at the **authored end** (`timeMs + durationMs`), never at the player's actual release
-  instant. Releasing 80 ms early inside the Bad window still settles the chart at the authored instant.
+  instant. Finishing the crossing early inside `LANE_CHANGE_TAIL_TOLERANCE_MS` still settles the chart at the
+  authored instant.
 - From the moment the arc **spawns** (`timeMs − travelMs`) the lane it settles is treated as **closed** for
   routing: no new note is routed onto a lane in flux. For an opening arc that is simply "the lane is not
   open yet"; for a closing arc it means traffic stops arriving at a lane that is about to disappear.
@@ -181,12 +182,14 @@ maximum), which is the "one to three lanes on each side" the game-flow document 
 
 ### 4.5 What a miss costs
 
-A lane change that is never performed — no press, or a release outside the arc's **Bad** window, or a press
-with no real travel — is a **Miss**, and the lane **does not change**. A Miss on a lane change costs exactly
-what a Miss on a tap costs today: the same judgement count, combo break and health deduction.
+A lane change that is never performed — no press, or a finished gesture that is not on the end lane's
+target, or a press with no real travel — is a **Miss**, and the lane **does not change**. A Miss on a lane
+change costs exactly what a Miss on a tap costs today: the same judgement count, combo break and health
+deduction.
 
-A lane change that *is* performed but sloppily **is graded and still moves the lane**. Only a release inside
-the Bad window moves it; within that, the tier comes from the release delta against the authored end.
+A lane change that *is* performed but sloppily **is graded and still moves the lane**. The crossing decides:
+a gesture that finishes inside the tail's tolerance is a Perfect, and one finished earlier is a Great. Finishing
+*later* is never penalised — a finger still on the end pad past the authored end has done what the note asks.
 
 ### 4.6 When an arc's own endpoints no longer hold
 
@@ -207,18 +210,20 @@ its kind re-derived:
 |---|---|---|
 | `tap` | press delta | none |
 | `flick` | press + velocity | none |
-| `hold` | **one** judgement at the head; early release drops one tier; release before `HOLD_MIN_SUSTAIN_MS` (120 ms) is a Miss | **none** — the tail matters because holds are now up to two bars long, not because the rule changed |
+| `hold` | **its sustain**: held to the tail (or released inside `HOLD_TAIL_TOLERANCE_MS` of it) is a Perfect; released earlier after `HOLD_MIN_SUSTAIN_MS` is one tier down; a tap is a Miss | the head's tier no longer grades it — a press past the Bad window still never opens the hold |
 | `break` | binary | none |
-| `laneChange` | **release delta** against the authored end; a full timing tier, counted like a tap in accuracy, combo and health | new |
+| `laneChange` | **the crossing**: on the end target when the gesture ends — at the release, or at the authored end if the finger is still down — after real travel; Perfect inside `LANE_CHANGE_TAIL_TOLERANCE_MS` of the end, one tier down before it, never penalised for finishing late | new |
 
-A lane change's press earns no judgement; it opens the note. A release inside the Bad window grades (Bad, or
-better) and still moves the lane. Outside it, a Miss (§4.5).
+A lane change's press earns no judgement; it opens the note. A gesture that ends on the end target after a
+real crossing grades and moves the lane. One that never arrives, or never travels, is a Miss (§4.5).
 
 ## 6. What the player sees
 
-- **Hold body progress fill.** A hold's body already grows with its duration (the 9-slice). It gains a fill
-  drawn over the body that advances with song time, so the remaining hold is visible, and the fill reaches
-  the tail exactly when the note is satisfied.
+- **The hold body is eaten at the hit target.** A hold's body grows with its duration (the 9-slice), and once
+  its head reaches the hit target the body **shortens from the tail** at exactly note speed: the trailing end
+  is the note's remaining length, it stands over the pad the player is holding, and it arrives on the target
+  at the note's end — which is also when the sprite leaves the screen. While the hold is actually being held
+  its body is greyed; a hold nobody claimed keeps the skin's own colours.
 - **The lane-change arc.** A drawn arc between the two targets, in gold, plus the lane-change marker sprite
   at the head:
 
@@ -330,8 +335,9 @@ The game-flow document specifies a good deal more than this run builds. Explicit
 - Every hold's duration is between half a bar and two bars.
 - A simulated missed arc leaves a chart whose resolved notes are byte-identical to the same chart played with
   the same miss by a second run, and whose every note sits on a live lane at its spawn.
-- A lane-change arc released inside the Bad window settles the lane at its authored end; released outside,
-  the lane does not move and the note counts as a Miss.
+- A lane-change arc finished on its end target inside `LANE_CHANGE_TAIL_TOLERANCE_MS` of the authored end
+  settles the lane there; one whose gesture never reaches the end target does not move the lane and counts as
+  a Miss.
 
 **The on-device checklist is written** into `lyra/docs/device-testing.md`, naming what a person with a phone
 must confirm — the hold fill visible and reaching the tail, the arc readable against the lane targets, the

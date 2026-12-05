@@ -583,19 +583,23 @@ How to read a row:
   that is always late means `FLICK_MIN_SPEED_PX_PER_S` is high enough that the player has to start
   moving before the note is in the window; it is one of §7's values and one of the few this document
   can point at a number for.
-- **`laneChange`** — one judgement per arc, and it is the **release's**, graded against the authored end
-  lane (`src/game/judgement.ts`); the press opens the note and carries no verdict. So a biased lane change
-  points at `LANE_CHANGE_MIN_TRAVEL_FRACTION` / `LANE_CHANGE_MIN_DURATION_MS`, and a `FAIL` with a clean
-  mean is more likely `LANE_CHANGE_MAX_BACKTRACK_PX` or a release that never arrived — a release past
-  the authored end's window is a miss, not a late hit.
-- **`hold`** — a hold yields **one** judgement (plan decision 3): its head is judged like a tap, its
-  tail decides whether the tier stands or drops one. The recorded delta is the **head's press**, never
-  the tail's resolve instant, so a hold's mean should sit with the taps. A hold mean that is later than
-  the taps by any consistent amount is a bug in that attribution, not a tuning finding; a *verdict*
-  failure with a clean mean is the sustain rule (`HOLD_MIN_SUSTAIN_MS`, `HOLD_TAIL_TOLERANCE_MS`). A
-  held finger's tail is resolved one `HOLD_TAIL_GRACE_MS` past the authored end so a late `up` decides
-  it — if tails are resolving as the clock's rather than the input's, that is the number, and the
-  late-input count in §3.5 is the measurement it was sized from.
+- **`laneChange`** — one judgement per arc, and it is the **crossing's**, graded by where the finger is when
+  the gesture ends (`src/game/judgement.ts#laneChangeJudge`); the press opens the note and carries no verdict.
+  A verdict failure with a clean mean points at `LANE_CHANGE_MIN_TRAVEL_FRACTION` /
+  `LANE_CHANGE_MIN_DURATION_MS` (the finger never really went anywhere) or `LANE_CHANGE_MAX_BACKTRACK_PX` (a
+  jitter), and the rejections name which. Latency is *not* graded: finishing late is never penalised, and a
+  gesture finished early only costs one tier through `LANE_CHANGE_TAIL_TOLERANCE_MS`. So the recorded delta
+  no longer predicts the verdict, and a lane change whose mean is biased but which always passes is a
+  *timing* reading about the player, not a threshold to move.
+- **`hold`** — a hold yields **one** judgement: its **sustain** decides it. Held to the tail is a Perfect
+  whatever the press scored, an early release after `HOLD_MIN_SUSTAIN_MS` is one tier down, and a tap is a
+  Miss. The head's own tier therefore no longer grades the note — it only gates whether the hold opens at all
+  — so a hold verdict failure with a clean mean is the sustain rule (`HOLD_MIN_SUSTAIN_MS`,
+  `HOLD_TAIL_TOLERANCE_MS`), never the press's lateness. The recorded delta is the **head's press**, never
+  the tail's resolve instant, so a hold's mean should sit with the taps; a consistent offset from them is a
+  bug in that attribution, not a tuning finding. A held finger's tail is resolved one `HOLD_TAIL_GRACE_MS`
+  past the authored end so a late `up` decides it — if tails are resolving as the clock's rather than the
+  input's, that is the number, and the late-input count in §3.5 is the measurement it was sized from.
 - **`break`** — 3 notes in one section. `FAIL` here with nothing else failing is the section gate
   (`break-outside-section`) or the break radius, not the timing.
 

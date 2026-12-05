@@ -66,7 +66,7 @@ import {
 import { chartTimingOf, resolveSong } from '@/game/song';
 import { laneSetOf, laneStatesAt, refoldChange } from '@/game/lanes';
 import type { PointerSample } from '@/game/judgement';
-import { HOLD_TAIL_GRACE_MS, HOLD_TAIL_TOLERANCE_MS, MISS_GRACE_MS, NOTE_SPEED_DEFAULT, judgementWindowsFor, travelMsFor } from '@/game/tuning';
+import { HOLD_TAIL_GRACE_MS, HOLD_TAIL_TOLERANCE_MS, LANE_CHANGE_TAIL_GRACE_MS, MISS_GRACE_MS, NOTE_SPEED_DEFAULT, judgementWindowsFor, travelMsFor } from '@/game/tuning';
 import type { NoteInstance } from '@/game/types';
 import type { NoteType } from '@/assets/types';
 import { designPointToStage, sampleFromTouch } from '@/input/mapping';
@@ -683,11 +683,23 @@ describe('a hold yields exactly one judgement', () => {
     assert.equal(judgedCount(state), 1);
   });
 
-  test('the downgraded verdict also applies to a Great head (Great → Good)', () => {
-    // Press 50 ms late: Great. Released early: Good.
+  test('a Great head held to the tail is still a Perfect', () => {
+    // Press 50 ms late — a Great press — and hold it all the way: the sustain is what the note
+    // asked for, so the head's lateness does not survive to the verdict.
     let state = press(50);
-    state = input(state, up(hold.target, 1500, 1));
-    assert.equal(state.counts.good, 1);
+    state = playTo(state, (hold.endTimeMs ?? 0) + HOLD_TAIL_GRACE_MS + 10);
+    assert.equal(state.counts.perfect, 1);
+    assert.equal(state.counts.great, 0);
+  });
+
+  test('a Bad head held to the tail is a Perfect too', () => {
+    // 150 ms late is inside Expert's Bad window, so the hold opens; holding it to the end is a
+    // Perfect. The head only gates the note — it never grades it.
+    let state = press(150);
+    assert.equal(judgedCount(state), 0, 'inside the window, so the hold opened');
+    state = playTo(state, (hold.endTimeMs ?? 0) + HOLD_TAIL_GRACE_MS + 10);
+    assert.equal(state.counts.perfect, 1);
+    assert.equal(state.counts.bad, 0, 'the press’s own tier is recorded nowhere');
   });
 
   test('a hold whose head is already a Miss is judged Miss and never opened', () => {
@@ -1121,7 +1133,7 @@ describe('the counting invariants hold for every sequence', () => {
      * - a **flick** is swept inward, 120 design px over 120 ms — 1000 px/s, clearing its 900;
      * - a **laneChange** is a press on the head target, a drag along the chord, and a release
      *   **exactly on the end target at `endTimeMs`** — the four travel conditions in
-     *   `laneChangeRelease` are met by a straight drag, and the release delta is zero, so its
+     *   `laneChangeJudge` are met by a straight drag, and the decision is the end instant itself, so its
      *   verdict is `perfect` like every other note's.
      *
      * # The target is read from `state.notes`, not from `song.notes`
@@ -1238,7 +1250,8 @@ describe('the counting invariants hold for every sequence', () => {
          * even though a `laneChange` always carries it, hence the narrow above.
          *
          * The two moves at `end − 80` and `end − 40` are the ones the 250 ms trail keeps, and the
-         * `up` at `end` is the release `laneChangeRelease` grades — a delta of 0, so `perfect`.
+         * `up` at `end` is the crossing `laneChangeJudge` grades — on the end pad at the authored end,
+         * so `perfect`.
          */
         const to = endTarget();
         const end = note.endTimeMs;
@@ -2184,37 +2197,71 @@ describe('the arc gesture in the reducer', () => {
     return { fresh, hold, arc, play };
   }
 
-  test('an early release inside the Bad window settles the lane at the authored end', () => {
+  test('a release inside the tail tolerance settles the lane and is Perfect', () => {
     const { state: fresh, arc, from, to, affected } = rig([closingArc()]);
     let state = input(fresh, down(from, ARC_HEAD_MS));
-    // Released 100 ms early: inside the Good window on Expert (110), so the arc is performed — and
-    // the lane must still be drawn at 11 999 and gone at 12 000, not gone at 11 900.
+    // Released 100 ms early: inside `LANE_CHANGE_TAIL_TOLERANCE_MS` (160), so the crossing is
+    // Perfect — and the lane must still be drawn at 11 999 and gone at 12 000, not gone at 11 900.
     state = feed(state, dragTravel(from, to, ARC_END_MS - 100));
 
-    assert.equal(state.judgements[arc.index], 'good', 'the tier comes from the release delta');
+    assert.equal(state.judgements[arc.index], 'perfect', 'inside the tolerance, the crossing is Perfect');
     assert.equal(state.laneModel.changes[0].performed, true);
 
     assert.ok(drawn(playTo(state, ARC_END_MS - 1), affected), 'still drawn at the instant before the authored end');
     assert.ok(!drawn(playTo(state, ARC_END_MS), affected), 'gone at the authored end — not at the early release');
   });
 
-  test('a release outside the Bad window is a Miss that moves nothing and costs a tap Miss', () => {
+  test('a release well before the tolerance is Great, and still moves the lane', () => {
+    // Early enough to cost a tier, but the crossing happened — so it performs, and the lane still
+    // settles at the authored end. This is what makes `performed` independent of the tier (§4.4).
     const { state: fresh, arc, from, to, affected } = rig([closingArc()]);
     let state = input(fresh, down(from, ARC_HEAD_MS));
+    state = feed(state, dragTravel(from, to, ARC_END_MS - 400));
 
-    // D8's other half: the open arc is *not* auto-missed on the way past its own head, so this
-    // frame judges nothing and the release below is the first verdict.
-    state = playTo(state, ARC_END_MS + 200);
+    assert.equal(state.judgements[arc.index], 'great', 'finishing early costs one tier, not the note');
+    assert.equal(state.laneModel.changes[0].performed, true, 'a Great arc still moves the lane');
+    assert.ok(!drawn(playTo(state, ARC_END_MS), affected), 'and the lane settles at the authored end regardless');
+  });
+
+  test('a finger that never crossed is decided by the clock at the tail, as a Miss', () => {
+    const { state: fresh, arc, from, affected } = rig([closingArc()]);
+    let state = input(fresh, down(from, ARC_HEAD_MS));
+
+    // D8's other half: the open arc is *not* auto-missed on the way past its own head.
+    state = playTo(state, ARC_HEAD_MS + HEAD_EXPIRY_MS + 1);
     assert.equal(state.judgements[arc.index], undefined, 'an arc being played is never auto-missed');
 
-    state = feed(state, dragTravel(from, to, ARC_END_MS + 200));
-
+    /*
+     * At `endTimeMs + LANE_CHANGE_TAIL_GRACE_MS` the clock decides the still-open arc from where the
+     * finger was last seen — the head target, since it never moved. That is off the end ring, so it
+     * is a Miss that moves nothing.
+     */
+    state = playTo(state, ARC_END_MS + LANE_CHANGE_TAIL_GRACE_MS + 1);
     assert.equal(state.judgements[arc.index], 'miss');
     assert.deepEqual(state.counts, { perfect: 0, great: 0, good: 0, bad: 0, miss: 1 }, 'one count, as a tap');
     assert.equal(state.combo, 0, 'combo break');
     assert.equal(state.health, 92, '−8, exactly what a tap Miss costs');
     assert.equal(state.laneModel.changes[0].performed, false);
     assert.ok(drawn(playTo(state, ARC_END_MS), affected), 'a missed arc moves nothing');
+    assert.deepEqual(state.openLaneChanges, {}, 'and the gesture is closed, so the run can finish');
+  });
+
+  test('a release long past the authored end is Perfect and moves the lane', () => {
+    /*
+     * The reported bug. This used to be the `outside-window` Miss: a release past the Bad window was
+     * mistimed however well it was drawn, which made a hold-length arc unhittable. The note asks for
+     * the crossing, so a finger that stays on the end pad and lifts late has done exactly right.
+     */
+    const { state: fresh, arc, from, to, affected } = rig([closingArc()]);
+    let state = input(fresh, down(from, ARC_HEAD_MS));
+    state = feed(state, dragTravel(from, to, ARC_END_MS + 200));
+
+    assert.equal(state.judgements[arc.index], 'perfect', 'lateness is never penalised');
+    assert.equal(state.counts.perfect, 1);
+    assert.equal(state.laneModel.changes[0].performed, true, 'and the lane moves');
+    // The settle is the *authored end*, which this release is past — so the lane is already closed
+    // once the clock catches up to where the release happened.
+    assert.ok(!drawn(playTo(state, ARC_END_MS + 200), affected), 'the lane settled at the authored end');
   });
 
   test('a press with no real travel fails: no movement, and a Miss', () => {
@@ -2250,8 +2297,7 @@ describe('the arc gesture in the reducer', () => {
     state = playTo(state, ARC_END_MS - 150);
     state = feed(state, dragTravel(from, to, ARC_END_MS - 100));
     assert.equal(state.laneModel.changes[0].performed, true);
-    assert.equal(state.judgements[arc.index], 'good');
-
+    assert.equal(state.judgements[arc.index], 'perfect');
     assert.equal(state.notes[1].geometry.id, 'upperLeft', 'a note already in flight keeps the lane it was drawn on');
     assert.equal(state.notes[2].geometry.id, 'left', 'a note that has not spawned folds onto the new set');
 
@@ -2304,7 +2350,7 @@ describe('the arc gesture in the reducer', () => {
     assert.equal(state.notes[1].geometry.id, 'upperLeft', 'spawned in the gap, drawn before the settlement');
 
     state = feed(state, dragTravel(from, to, ARC_END_MS + 100));
-    assert.equal(state.judgements[arc.index], 'good', 'released after the end but inside the Bad window');
+    assert.equal(state.judgements[arc.index], 'perfect', 'released after the end — lateness is not penalised');
     assert.equal(state.laneModel.changes[0].performed, true, 'a late-but-in-window release moves the lane');
 
     assert.equal(state.notes[1].geometry.id, 'upperLeft', 'the gap note keeps the lane it was drawn on');
@@ -2312,14 +2358,21 @@ describe('the arc gesture in the reducer', () => {
     assert.ok(drawn(state, 'left'));
   });
 
-  test('an arc is not auto-missed while it is being played, and is when nobody presses (D8)', () => {
+  test('an arc is never auto-missed at its head, and its tail decision is the clock’s (D8)', () => {
     // Played: the head's own expiry instant passes with the arc open, and nothing is judged.
     const played = rig([closingArc()]);
     let held = input(played.state, down(played.from, ARC_HEAD_MS));
     held = playTo(held, ARC_HEAD_MS + HEAD_EXPIRY_MS + 1);
     assert.equal(held.judgements[played.arc.index], undefined, 'a head-anchored expiry would have missed it here');
-    held = playTo(held, ARC_END_MS + 1_000);
-    assert.equal(held.judgements[played.arc.index], undefined, 'still open, so still not judged');
+
+    /*
+     * Then the clock's own tail. A finger that pressed and never left the head is decided from its
+     * last sighting, which is off the end ring — so it is the tail that Misses it, one grace past the
+     * authored end, and the run can go on to finish rather than being wedged by an open gesture.
+     */
+    held = playTo(held, ARC_END_MS + LANE_CHANGE_TAIL_GRACE_MS + 1);
+    assert.equal(held.judgements[played.arc.index], 'miss', 'the clock decides a gesture nobody finished');
+    assert.deepEqual(held.openLaneChanges, {});
 
     // Unpressed: the anchor is the authored end, so the head's expiry passes harmlessly...
     const unplayed = rig([closingArc()]);
@@ -2460,7 +2513,7 @@ describe('the arc gesture in the reducer', () => {
 
   test('an arc’s delta is release-against-authored-end, not release-against-head', () => {
     // The third anchor. A tap's delta is its head's, a hold's is its press, and an arc's is the
-    // authored end — because that is the instant `laneChangeRelease` grades against, so it is the
+    // authored end — because that is the instant `laneChangeJudge` decides against, so it is the
     // only anchor whose sign means "released early".
     const { state: fresh, arc, from, to } = rig([closingArc()]);
     let state = input(fresh, down(from, ARC_HEAD_MS));
@@ -2469,7 +2522,7 @@ describe('the arc gesture in the reducer', () => {
     assert.deepEqual(state.lastJudgedTiming, {
       noteIndex: arc.index,
       type: 'laneChange',
-      judgement: 'good',
+      judgement: 'perfect',
       deltaMs: -100,
     });
     assert.equal(state.lastJudgedIndex, arc.index);
@@ -2490,7 +2543,7 @@ describe('the arc gesture in the reducer', () => {
       beforeRelease.laneModel.changes[0].spec,
       'the spec stays authored',
     );
-    assert.equal(released.judgements[arc.index], 'good');
+    assert.equal(released.judgements[arc.index], 'perfect');
   });
 
   test('the whole arc lifecycle keeps the one-judgement-per-note rule', () => {
@@ -2503,7 +2556,7 @@ describe('the arc gesture in the reducer', () => {
 
     assert.equal(judgedCount(state), 1);
     assert.equal(countedTotal(state), 1);
-    assert.equal(state.judgements[arc.index], 'good', 'the second release changed nothing');
+    assert.equal(state.judgements[arc.index], 'perfect', 'the second release changed nothing');
   });
 
   /* ------------------------------------------------------------------------ */
@@ -2590,7 +2643,7 @@ describe('the arc gesture in the reducer', () => {
       assert.equal(targetOf(state, 'left'), 'ghost', 'a ghost right up to the release');
 
       state = feed(state, dragTravel(from, to, ARC_END_MS - 100));
-      assert.equal(state.judgements[arc.index], 'good', 'the tier comes from the release delta');
+      assert.equal(state.judgements[arc.index], 'perfect', 'inside the tolerance, so the crossing is Perfect');
       assert.equal(state.laneModel.changes[0].performed, true);
 
       const beforeSettle = playTo(state, ARC_END_MS - 1);
@@ -2665,7 +2718,7 @@ describe('the arc gesture in the reducer', () => {
       const { hold, arc, play } = closingArcWithHoldInFlight();
       const closed = play();
 
-      assert.equal(closed.judgements[arc.index], 'good', 'the arc performed');
+      assert.equal(closed.judgements[arc.index], 'perfect', 'the arc performed');
       assert.equal(closed.laneModel.changes[0].performed, true);
       assert.ok(
         !activeLaneIndicesFor(closed).includes(LANE_ORDER.indexOf('left') as LaneIndex),
@@ -2843,7 +2896,7 @@ describe('the arc gesture in the reducer', () => {
       const closed = play();
       const picture = lanePictureOf(closed);
 
-      assert.equal(closed.judgements[arc.index], 'good', 'the arc performed');
+      assert.equal(closed.judgements[arc.index], 'perfect', 'the arc performed');
       assert.equal(picture.targets.left, 'solid', 'the target is still there');
       assert.ok(!idsOf(closed).includes('left'), 'while its rail has gone');
       assert.ok(!inFlux(closed, 'left'), 'and it is not in flux either — it is closed, and only its target remains');
@@ -3089,7 +3142,7 @@ describe('the arc gesture in the reducer', () => {
       samples.push(up(to, ARC_END_MS - 100));
       const performed = playTo(feed(fresh, samples), ARC_END_MS + 1);
 
-      assert.equal(performed.judgements[0], 'good', 'the first arc performed');
+      assert.equal(performed.judgements[0], 'perfect', 'the first arc performed');
       assert.equal(performed.laneModel.changes[0].performed, true);
 
       const performedArcs = lanePictureOf(performed).arcs;

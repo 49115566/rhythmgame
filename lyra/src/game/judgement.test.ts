@@ -41,10 +41,11 @@ import {
   isExpired,
   isWithinWindow,
   judgementFor,
-  laneChangeRelease,
+  laneChangeJudge,
   measureMotion,
   type ClaimOptions,
   type ClaimResult,
+  type LaneChangeDecision,
   type PointerSample,
   type PointerTrail,
 } from '@/game/judgement';
@@ -700,7 +701,7 @@ describe('slide needs sustained movement along the lane — retired with schema 
    * direction for the rule to be right or wrong about.
    *
    * A `laneChange` is not the same gesture, so these five are still not resurrected here — but the
-   * travel rule they pinned *did* survive, renamed: it is now `laneChangeRelease`'s third test, on
+   * travel rule they pinned *did* survive, renamed: it is now `laneChangeJudge`'s second test, on
    * the arc's own chord axis, and `a lane change needs real travel` below restates what still
    * holds. What does not carry over is the *direction*: a slide swept along its lane, while a lane
    * change sweeps from one lane's target to another's, so the axis is the chord rather than
@@ -770,6 +771,18 @@ function releaseOf(trail: PointerTrail): PointerSample {
   return trail.samples[trail.samples.length - 1];
 }
 
+/**
+ * The decision a release produces: where the finger was, when, and that it let go.
+ *
+ * The reducer builds exactly this from the `up` sample in `releasePointer`, and the clock builds it
+ * from an arc's `lastPoint` for a finger that never lifted — so a trail's last sample is the honest
+ * stand-in for the first and the tests below use it rather than restating the shape every time.
+ */
+function decisionOf(trail: PointerTrail): LaneChangeDecision {
+  const last = releaseOf(trail);
+  return { point: last.point, pointMs: last.timeMs, released: last.phase === 'up' };
+}
+
 /** A trail with a release sample appended — the shape the reducer hands to a release judgement. */
 function withRelease(trail: PointerTrail, point: Point, timeMs: number): PointerTrail {
   return appendPointerSample(trail, sample(point, timeMs, 'up', trail.pointerId), GESTURE_TRAIL_MS);
@@ -796,68 +809,104 @@ function chordTrail(
   return trail;
 }
 
-describe('a lane change is judged at its release, against the authored end', () => {
-  test('an early release inside the Bad window is graded by the release delta, not the head', () => {
-    // 155 ms early: inside Expert's 160 ms Bad window, and 845 ms from the head.
+describe('a lane change is judged by its crossing, not by when the finger left', () => {
+  test('a crossing finished before the authored end is Great, not Perfect', () => {
+    // 200 ms early: past Expert's 160 ms tail tolerance, so the crossing is real but was finished
+    // before the note asked for it. One tier down — and the *head* delta is irrelevant, which is
+    // the whole rework.
     const { arc, endTarget, end } = arcFixture();
-    const release = end - 155;
+    const release = end - 200;
     const trail = withRelease(straightTrail(arc.target, endTarget, release, 800), endTarget, release);
-
-    // The two deltas, side by side — this pair is what proves the tier came from the end.
-    assert.equal(judgementFor(end, release, EXPERT), 'bad');
-    assert.equal(judgementFor(arc.timeMs, release, EXPERT), 'miss', 'the head delta is a miss');
 
     /*
      * The press point is passed as the reducer passes it. Without it, the judgement falls back to
      * the trail's oldest *retained* sample — 800 ms of trace against 250 ms of retention — and the
      * travel reads as a quarter of the chord. That fallback is only for callers with no record.
      */
-    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, {
-      windows: EXPERT,
+    const result = laneChangeJudge(arc, decisionOf(trail), trail, endTarget, {
       pressPoint: arc.target,
     });
-    assert.equal(result.judgement, 'bad', 'an early release is Bad, not Perfect');
-    assert.equal(result.performed, true, 'a sloppy but in-window release still moves the lane');
+    assert.equal(result.judgement, 'great', 'finishing early costs one tier, not the note');
+    assert.equal(result.performed, true, 'a Great arc still moves the lane');
+    assert.equal(result.rejection, 'released-early');
+  });
+
+  test('a release 155 ms early — inside the tolerance — is Perfect', () => {
+    const { arc, endTarget, end } = arcFixture();
+    const release = end - 155;
+    const trail = withRelease(straightTrail(arc.target, endTarget, release, 800), endTarget, release);
+
+    const result = laneChangeJudge(arc, decisionOf(trail), trail, endTarget, {
+      pressPoint: arc.target,
+    });
+    assert.equal(result.judgement, 'perfect');
+    assert.equal(result.performed, true);
     assert.equal(result.rejection, undefined);
   });
 
-  test('a release outside the Bad window is a Miss and performs nothing', () => {
+  test('a release long after the authored end is Perfect — lateness is never penalised', () => {
+    /*
+     * The reported bug, in one assertion. This used to be the `outside-window` Miss: a release half
+     * a second past the authored end was mistimed no matter how well it was drawn, which made a
+     * hold-length arc unhittable. What the note asks for is the crossing, so a finger that stays on
+     * the end pad is doing exactly the right thing.
+     */
     const { arc, endTarget, end } = arcFixture();
-    const release = end + 161;
-    const trail = withRelease(straightTrail(arc.target, endTarget, release, 800), endTarget, release);
-    assert.equal(judgementFor(end, release, EXPERT), 'miss');
-
-    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
-    assert.equal(result.judgement, 'miss');
-    assert.equal(result.performed, false, 'the lane must not move');
-    assert.equal(result.rejection, 'outside-window');
+    for (const late of [161, 500, 2000]) {
+      const release = end + late;
+      const trail = withRelease(straightTrail(arc.target, endTarget, release, 800), endTarget, release);
+      const result = laneChangeJudge(arc, decisionOf(trail), trail, endTarget, {
+        pressPoint: arc.target,
+      });
+      assert.equal(result.judgement, 'perfect', `released ${late} ms late`);
+      assert.equal(result.performed, true, `released ${late} ms late must still move the lane`);
+      assert.equal(result.rejection, undefined);
+    }
   });
 
-  test('a release inside the window but off the end ring does not perform the arc', () => {
+  test('a finger still down at the authored end decides on where it is, and is Perfect', () => {
+    // The clock's tail decision: no `up` ever arrived, so the decision carries the last sighting.
+    // This is the case that used to be unreachable entirely — see `session.ts#resolveArc`.
+    const { arc, endTarget, end } = arcFixture();
+    const trail = straightTrail(arc.target, endTarget, end, 800);
+    const last = releaseOf(trail);
+
+    const result = laneChangeJudge(
+      arc,
+      { point: last.point, pointMs: last.timeMs, released: false },
+      trail,
+      endTarget,
+      { pressPoint: arc.target },
+    );
+    assert.equal(result.judgement, 'perfect');
+    assert.equal(result.performed, true);
+  });
+
+  test('a release off the end ring does not perform the arc', () => {
     const { arc, endTarget, end, direction } = arcFixture();
     // One design px outside the ring the renderer draws for the end lane's target.
     const short = offset(endTarget, direction, -(HIT_RADIUS_DESIGN_PX + 1));
     assert.ok(Math.hypot(short.x - endTarget.x, short.y - endTarget.y) > HIT_RADIUS_DESIGN_PX);
     const trail = withRelease(straightTrail(arc.target, short, end, 800), short, end);
 
-    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
+    const result = laneChangeJudge(arc, decisionOf(trail), trail, endTarget, {});
     assert.equal(result.judgement, 'miss');
     assert.equal(result.performed, false);
     assert.equal(result.rejection, 'end-ring-missed');
   });
 
-  test('the three rejections are ordered: window, then ring, then travel', () => {
-    // Outside the window *and* far off the end ring: the timing failure is the one reported, because
-    // it is the cheaper test and the more fundamental one. The order is pinned because the
-    // diagnostics overlay counts these three separately, so a silent swap would move three counters
-    // at once.
-    const { arc, endTarget, end, direction } = arcFixture();
-    const release = end + 200;
+  test('the two rejections are ordered: ring, then travel', () => {
+    /*
+     * Off the end ring *and* with no travel at all: the aim failure is reported, because it is the
+     * test the player can see themselves failing. The order is pinned because the diagnostics
+     * overlay counts these separately, so a silent swap would move two counters at once.
+     */
+    const { arc, endTarget, direction } = arcFixture();
     const far = offset(endTarget, direction, -(HIT_RADIUS_DESIGN_PX + 200));
-    const trail = withRelease(straightTrail(arc.target, far, release, 800), far, release);
+    const trail = withRelease(straightTrail(arc.target, far, 1800, 800), far, 1800);
 
-    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
-    assert.equal(result.rejection, 'outside-window');
+    const result = laneChangeJudge(arc, decisionOf(trail), trail, endTarget, {});
+    assert.equal(result.rejection, 'end-ring-missed');
     assert.equal(result.performed, false);
   });
 });
@@ -871,14 +920,14 @@ describe('a lane change needs real travel', () => {
 
     let jitter = appendPointerSample(undefined, sample(endTarget, end - 20, 'down'), GESTURE_TRAIL_MS);
     jitter = appendPointerSample(jitter, sample(endTarget, end, 'up'), GESTURE_TRAIL_MS);
-    const still = laneChangeRelease(arc, releaseOf(jitter), jitter, endTarget, { windows: EXPERT });
+    const still = laneChangeJudge(arc, decisionOf(jitter), jitter, endTarget, {});
     assert.equal(still.judgement, 'miss');
     assert.equal(still.performed, false);
     assert.equal(still.rejection, 'no-travel');
 
     let atStart = appendPointerSample(undefined, sample(arc.target, end - 20, 'down'), GESTURE_TRAIL_MS);
     atStart = appendPointerSample(atStart, sample(arc.target, end, 'up'), GESTURE_TRAIL_MS);
-    const neverMoved = laneChangeRelease(arc, releaseOf(atStart), atStart, endTarget, { windows: EXPERT });
+    const neverMoved = laneChangeJudge(arc, decisionOf(atStart), atStart, endTarget, {});
     assert.equal(neverMoved.performed, false);
     assert.equal(neverMoved.rejection, 'end-ring-missed');
   });
@@ -912,8 +961,7 @@ describe('a lane change needs real travel', () => {
      * It has to be: `GESTURE_TRAIL_MS` retention keeps only the last ~250 ms of a 3 s trace, so the
      * trail's own oldest sample is a point near the end, not the press.
      */
-    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, {
-      windows: EXPERT,
+    const result = laneChangeJudge(arc, decisionOf(trail), trail, endTarget, {
       pressPoint: arc.target,
     });
     assert.equal(result.performed, true, 'an honest trace of the arc must perform it');
@@ -945,7 +993,7 @@ describe('a lane change needs real travel', () => {
     assert.ok(motion.durationMs >= LANE_CHANGE_MIN_DURATION_MS, 'retention still leaves a sustained gesture');
 
     // Measured from the retained trail alone, the gesture looks like a short final drift.
-    const withoutPress = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
+    const withoutPress = laneChangeJudge(arc, decisionOf(trail), trail, endTarget, {});
     assert.equal(
       withoutPress.performed,
       false,
@@ -953,8 +1001,7 @@ describe('a lane change needs real travel', () => {
     );
 
     // With the press the reducer recorded, the same trail is the whole traversal.
-    const withPress = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, {
-      windows: EXPERT,
+    const withPress = laneChangeJudge(arc, decisionOf(trail), trail, endTarget, {
       pressPoint: arc.target,
     });
     assert.equal(withPress.performed, true);
@@ -980,8 +1027,7 @@ describe('a lane change needs real travel', () => {
     // Exactly half: 5 px of the 10 px chord.
     const atHalf = { x: press.x + 5, y: press.y };
     const halfTrail = withRelease(trailFrom(press), atHalf, end);
-    const performed = laneChangeRelease(arc, releaseOf(halfTrail), halfTrail, endTarget, {
-      windows: EXPERT,
+    const performed = laneChangeJudge(arc, decisionOf(halfTrail), halfTrail, endTarget, {
       pressPoint: press,
     });
     assert.equal(performed.performed, true, 'exactly the fraction is travel, and it must perform');
@@ -990,8 +1036,7 @@ describe('a lane change needs real travel', () => {
     // A hair short: the press sits 5.001 px back, so the finger covers 4.999 px.
     const slightlyBack = { x: press.x + 0.001, y: press.y };
     const shortTrail = withRelease(trailFrom(slightlyBack), atHalf, end);
-    const rejected = laneChangeRelease(arc, releaseOf(shortTrail), shortTrail, endTarget, {
-      windows: EXPERT,
+    const rejected = laneChangeJudge(arc, decisionOf(shortTrail), shortTrail, endTarget, {
       pressPoint: slightlyBack,
     });
     assert.equal(rejected.performed, false);
@@ -1009,7 +1054,7 @@ describe('a lane change needs real travel', () => {
     assert.equal(motion.durationMs, 50);
     assert.ok(motion.durationMs < LANE_CHANGE_MIN_DURATION_MS);
 
-    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
+    const result = laneChangeJudge(arc, decisionOf(trail), trail, endTarget, {});
     assert.equal(result.rejection, 'no-travel');
     assert.equal(result.performed, false);
   });
@@ -1024,8 +1069,7 @@ describe('a lane change needs real travel', () => {
     const motion = measureMotion(trail, { x: 0, y: 1 }, GESTURE_SAMPLE_WINDOW_MS);
     assert.equal(motion.maxBacktrack, LANE_CHANGE_MAX_BACKTRACK_PX);
 
-    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, {
-      windows: EXPERT,
+    const result = laneChangeJudge(arc, decisionOf(trail), trail, endTarget, {
       pressPoint: arc.target,
     });
     assert.equal(result.performed, true);
@@ -1042,8 +1086,7 @@ describe('a lane change needs real travel', () => {
     assert.equal(motion.maxBacktrack, LANE_CHANGE_MAX_BACKTRACK_PX + 2);
     assert.equal(motion.durationMs, 60);
 
-    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, {
-      windows: EXPERT,
+    const result = laneChangeJudge(arc, decisionOf(trail), trail, endTarget, {
       pressPoint: arc.target,
     });
     assert.equal(result.rejection, 'no-travel');
@@ -1063,15 +1106,14 @@ describe('a lane change needs real travel', () => {
     assert.equal(motion.netForward, -15);
     assert.equal(motion.maxBacktrack, 2.5);
 
-    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
+    const result = laneChangeJudge(arc, decisionOf(trail), trail, endTarget, {});
     assert.equal(result.judgement, 'miss');
     assert.equal(result.performed, false);
     assert.equal(result.rejection, 'no-travel');
   });
 
   test('a missing trail is a failure rather than a pass', () => {    const { arc, endTarget, end } = arcFixture();
-    const result = laneChangeRelease(arc, sample(endTarget, end, 'up'), undefined, endTarget, {
-      windows: EXPERT,
+    const result = laneChangeJudge(arc, { point: endTarget, pointMs: end, released: true }, undefined, endTarget, {
     });
     assert.equal(result.performed, false);
     assert.equal(result.rejection, 'no-travel');
@@ -1089,7 +1131,7 @@ describe('a lane change needs real travel', () => {
       end,
     );
 
-    const result = laneChangeRelease(arc, releaseOf(trail), trail, endTarget, { windows: EXPERT });
+    const result = laneChangeJudge(arc, decisionOf(trail), trail, endTarget, {});
     assert.equal(result.performed, false);
     assert.equal(result.rejection, 'no-travel');
     assert.equal(result.judgement, 'miss');
@@ -1104,9 +1146,8 @@ describe('a lane change without an authored end cannot be judged', () => {
 
     assert.throws(
       () =>
-        laneChangeRelease(withoutEnd, sample(endTarget, 2000, 'up'), undefined, endTarget, {
-          windows: EXPERT,
-        }),
+        laneChangeJudge(withoutEnd, { point: endTarget, pointMs: 2000, released: true }, undefined, endTarget, {
+            }),
       /endTimeMs/,
     );
   });
