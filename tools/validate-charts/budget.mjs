@@ -101,6 +101,51 @@
 //
 // Both numbers are what milestones 3–6 author against, so they are stated here as measurement rather
 // than intent: a reader of a failing chart should be able to tell whether the chart or a band moved.
+//
+// # The per-hand census this phase was planned against — measured, not estimated
+//
+// `minSameSideGapMs` (phase 1, milestone 1) has its own baseline, because unlike every other band cell
+// it is **expected to fail on all sixteen committed charts** until milestones 2–4 re-author them. The
+// table below is that baseline: the pairs each chart breaks today at its own tier's floor, counted
+// over **every** same-side pair (not only consecutive ones), with `break` exempt and each note's
+// commitment time as its end — `durationMs` for a `hold`/`laneChange`, `GESTURE_SAMPLE_WINDOW_MS`
+// (120 ms) for a `flick`, nothing for a `tap`. `worst` is the smallest gap found, negative when the
+// later note starts inside the earlier one.
+//
+//   chart                      notes  pairs  involved  inside  after  hand-rate  worst ms
+//   bloom-theory easy             76      7        11       4      3          0      -800
+//   bloom-theory normal          127     50        67      13      1         36     -1400
+//   bloom-theory hard            153     75       118      15      5         55     -1400
+//   bloom-theory expert          196     47        66      25      5         17     -1400
+//   neon-skyline easy             92      7        11       4      3          0      -715
+//   neon-skyline normal          131     15        22      11      1          3     -1250
+//   neon-skyline hard            179     90       142      15      5         70     -1250
+//   neon-skyline expert          199    124       179      20      9         95     -1250
+//   overclock easy                93      8        12       4      4          0      -690
+//   overclock normal             135     18        25       8      2          8     -1034
+//   overclock hard               187     93       148      15      5         73     -1207
+//   overclock expert             207    119       177      18      8         93     -1207
+//   pixel-heart easy              76      7        11       4      3          0      -858
+//   pixel-heart normal           107     15        20      12      2          1     -1500
+//   pixel-heart hard             145     74       116      15      5         54     -1500
+//   pixel-heart expert           193     73       106      29      6         38     -1500
+//   sixteen                    2296    822      1231     212     67        543
+//
+// Per tier: Easy 29 pairs, Normal 98, Hard 332, Expert 363. "inside" is a note starting inside an
+// earlier sustain on its side; "after" is a gap of 0 … floor−1 after one; "hand-rate" is neither note
+// sustaining, i.e. the defect that is not a hold problem at all.
+//
+// **The count is all-pairs, deliberately.** A consecutive-only walk — the `sameLaneFindings` idiom —
+// finds 637 of these 822 and would miss 114 notes that a sustain swallows. `minSameSideGapMs` *the
+// number* is the same under both readings (a minimum is always attained on a consecutive pair), so
+// only the finding count depends on the choice, and the census is what the phase's milestones 2–4
+// are measured against.
+//
+// **`charts:check` is expected to be red on all sixteen after phase 1 milestone 1**, for this rule
+// and no other new reason. That red is the phase's census, not a regression: the re-authoring in
+// milestones 2–4 is what turns it green, and the numbers above are the before-column they report
+// against. A green run here would mean the rule had been weakened or a chart exempted — see
+// `validate-charts.ts#handFindings` and the fixture's arithmetic in its `--self-test`.
 
 import { assert, describe } from '../lib/assert.mjs';
 
@@ -303,6 +348,15 @@ export const LANE_POLICY_INVARIANTS = Object.freeze([
  *                     window means two same-lane notes can still have overlapping judgement windows
  *                     (handled nearest-first by `judgement.ts`) but never a gap a finger cannot
  *                     separate; Easy's 380 ms is outside every window including its own 215 ms.
+ *   minSameSideGapMs  the same question one level out: how long **one hand** needs between the notes
+ *                     it plays, whatever lane on its side they are in. Measured from the earlier
+ *                     note's *commitment* — its `durationMs` for a hold or a laneChange, its
+ *                     `GESTURE_SAMPLE_WINDOW_MS` (120 ms) for a flick, nothing for a tap — to the
+ *                     later note's start, so a note inside a sustain has a negative gap and no floor
+ *                     admits it. It deliberately **mirrors the lane ladder** (380/300/240/180): one
+ *                     finger's lane, 380 ms at Easy; one hand's side, 380 ms at Easy. That is what
+ *                     lets the two rules share one monotonicity entry instead of needing a second
+ *                     justification. The census this floor was set against is in the header.
  *   maxConcurrent     overlapping `[timeMs, endMs]` intervals — i.e. sustained holds at once.
  *   holdShareMax / tapShareMin   the tap-and-hold half of the type mix. `tap` is the readable
  *                     default, so its floor falls with the tier while the hold cap rises.
@@ -328,6 +382,7 @@ export const BUDGETS = Object.freeze({
     notesPerSecond: Object.freeze({ low: 1.5, high: 2.6 }),
     peakIn2s: 7,
     minSameLaneGapMs: 380,
+    minSameSideGapMs: 380,
     maxConcurrent: 2,
     holdShareMax: 0.15,
     tapShareMin: 0.65,
@@ -339,6 +394,7 @@ export const BUDGETS = Object.freeze({
     notesPerSecond: Object.freeze({ low: 2.6, high: 3.6 }),
     peakIn2s: 10,
     minSameLaneGapMs: 300,
+    minSameSideGapMs: 300,
     maxConcurrent: 2,
     holdShareMax: 0.2,
     tapShareMin: 0.55,
@@ -350,6 +406,7 @@ export const BUDGETS = Object.freeze({
     notesPerSecond: Object.freeze({ low: 3.4, high: 4.4 }),
     peakIn2s: 14,
     minSameLaneGapMs: 240,
+    minSameSideGapMs: 240,
     maxConcurrent: 3,
     holdShareMax: 0.25,
     tapShareMin: 0.45,
@@ -361,6 +418,7 @@ export const BUDGETS = Object.freeze({
     notesPerSecond: Object.freeze({ low: 4.2, high: 5.0 }),
     peakIn2s: 18,
     minSameLaneGapMs: 180,
+    minSameSideGapMs: 180,
     maxConcurrent: 3,
     holdShareMax: 0.25,
     tapShareMin: 0.35,
@@ -514,11 +572,18 @@ export function budgetPolicyFindings() {
           `${describe(LANE_POLICY[lower].count)} — a harder tier must ask for more of the mechanic`,
       );
     }
-    // Descending: the gap floor falls and the tap floor falls.
+    // Descending: the gap floor falls and the tap floor falls, and the per-hand gap falls with the
+    // per-lane one because it *is* the same ladder one level out (see `BUDGETS`' field block).
     if (!(b.minSameLaneGapMs <= a.minSameLaneGapMs)) {
       findings.push(
         `${upper}: minSameLaneGapMs (${describe(b.minSameLaneGapMs)}) is above ${lower}'s ` +
           `${describe(a.minSameLaneGapMs)} — a harder tier may not require a wider lane gap`,
+      );
+    }
+    if (!(b.minSameSideGapMs <= a.minSameSideGapMs)) {
+      findings.push(
+        `${upper}: minSameSideGapMs (${describe(b.minSameSideGapMs)}) is above ${lower}'s ` +
+          `${describe(a.minSameSideGapMs)} — a harder tier may not require a wider per-hand gap`,
       );
     }
     if (!(b.tapShareMin <= a.tapShareMin)) {
@@ -566,6 +631,7 @@ const BUDGET_FIELDS = Object.freeze([
   'notesPerSecond',
   'peakIn2s',
   'minSameLaneGapMs',
+  'minSameSideGapMs',
   'maxConcurrent',
   'holdShare',
   'tapShare',
@@ -590,6 +656,7 @@ const BUDGET_FIELDS = Object.freeze([
  *     notesPerSecond,      // over the chart's own first-to-last span
  *     peakIn2s,            // busiest 2 s sliding window
  *     minSameLaneGapMs,    // start-to-start, and after a hold's end — the smaller of the two
+ *     minSameSideGapMs,    // per hand: from the earlier note's commitment time to the later's start
  *     maxConcurrent,       // peak overlapping [timeMs, endMs] intervals
  *     holdShare, tapShare,
  *     laneChangeShare,     // laneChange notes / total notes — the band's measure
@@ -623,7 +690,7 @@ export function checkBudgets(summary) {
     return findings;
   }
 
-  const { notesPerSecond, peakIn2s, minSameLaneGapMs, maxConcurrent, breakCount } = summary;
+  const { notesPerSecond, peakIn2s, minSameLaneGapMs, minSameSideGapMs, maxConcurrent, breakCount } = summary;
 
   if (notesPerSecond < budget.notesPerSecond.low) {
     findings.push(
@@ -647,6 +714,13 @@ export function checkBudgets(summary) {
     findings.push(
       `${difficulty}: minSameLaneGapMs is ${describe(minSameLaneGapMs)} ms, below the tier's floor ` +
         `${describe(budget.minSameLaneGapMs)} ms — two notes in one lane are closer than a finger can separate`,
+    );
+  }
+  if (minSameSideGapMs < budget.minSameSideGapMs) {
+    findings.push(
+      `${difficulty}: minSameSideGapMs is ${describe(minSameSideGapMs)} ms, below the tier's floor ` +
+        `${describe(budget.minSameSideGapMs)} ms — one hand is asked for two notes closer than it can play ` +
+        'them, measured from the earlier note\'s end',
     );
   }
   if (maxConcurrent > budget.maxConcurrent) {

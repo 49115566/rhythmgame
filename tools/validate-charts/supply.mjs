@@ -16,6 +16,10 @@
 //     Pixel Heart's 11 is what makes the break budget a range rather than a number;
 //   * the **achievable note count at each tier's own same-lane gap floor**, which is the assertion
 //     that matters: every tier's `notesPerSecond.low` must be reachable on every song;
+//   * the **two-hand capacity at each tier's `minSameSideGapMs` floor** (phase 1, milestone 1),
+//     asserted against every committed chart's current note count: because the construction is a
+//     lower bound, `capacity >= notes today` means a per-hand-legal placement of the same note count
+//     exists on that song, so no chart has to be thinned by the per-hand rule;
 //   * Overclock's `beatInBar` alias defect, measured, because milestone 3's expander has to route
 //     around it and a comment is weaker evidence than a count.
 //
@@ -197,11 +201,65 @@ function achievableAtFloor(instants, laneCount, floorMs) {
 }
 
 /**
+ * The most notes two hands can carry at this tier's per-hand floor, by construction — phase 1.
+ *
+ * The same greedy shape as `achievableAtFloor`, one level coarser: walk the instants in time order
+ * and give each one to the hand that has been free longest, placing it only if that hand is at least
+ * `floorMs` past its own last note. Because the algorithm never places a note it did not have to, the
+ * count is a **lower bound** on the two-hand capacity — a cleverer assignment might fit one or two
+ * more — and that is the direction the assertion needs: if this construction already clears a chart's
+ * note count, a per-hand-legal placement of that many notes certainly exists.
+ *
+ * What it deliberately does not model: sustains. A hold commits its hand for its duration rather than
+ * to the next note, and a flick for its sample window. So this is the capacity for **taps at that
+ * spacing**, which is the honest statement the report makes — the tier's `holdShareMax` then trades
+ * some of it away, exactly as `achievableAtFloor`'s doc-block says of the lane version. It proves the
+ * *instants* are there, which is the question "does the per-hand floor leave room for every chart's
+ * current note count".
+ */
+function achievableOnTwoHands(instants, floorMs) {
+  const handFreeAt = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY];
+  let placed = 0;
+  for (const sample of [...instants.keys()].sort((a, b) => a - b)) {
+    const timeMs = timeMsOf(sample);
+    // The hand that has been idle longest — the choice that leaves the most room for what follows,
+    // and the only one needed: both hands are interchangeable, and a tie picks the first.
+    const hand = handFreeAt[0] <= handFreeAt[1] ? 0 : 1;
+    if (timeMs < handFreeAt[hand] + floorMs) continue;
+    handFreeAt[hand] = timeMs;
+    placed += 1;
+  }
+  return placed;
+}
+
+/**
+ * Every committed chart's note count, by tier — what the two-hand capacity is asserted against.
+ *
+ * Read from `lyra/charts/`, the same files `charts:check` validates, so the number this command
+ * proves feasible is the number the gate actually holds. A missing chart is `null` rather than an
+ * error: this command is about the *audio*, and an absent chart is the inventory's business. A pair
+ * with no chart is reported as `—` and skipped by the assertion rather than silently passing as 0.
+ */
+function chartNoteCounts(songId) {
+  const counts = {};
+  for (const difficulty of DIFFICULTIES) {
+    const file = path.join(REPO_ROOT, 'lyra/charts', songId, `${songId}.${difficulty}.json`);
+    try {
+      const chart = readJson(file);
+      counts[difficulty] = Array.isArray(chart.notes) ? chart.notes.length : null;
+    } catch {
+      counts[difficulty] = null;
+    }
+  }
+  return counts;
+}
+
+/**
  * Everything the report and the assertions need about one song.
  *
  * Pure given the two records, so a future `--self-test` could drive it with a fixture.
  */
-function measureSong(song) {
+function measureSong(song, notesToday = {}) {
   const { meta, events, schema, sectionA } = song;
 
   // The play window, in samples — see the header for why not milliseconds.
@@ -286,6 +344,10 @@ function measureSong(song) {
       achievable,
       atFourLanes: achievableAtFloor(instants, 4, budget.minSameLaneGapMs),
       ceiling: budget.notesPerSecond.high,
+      // The per-hand rule's two numbers — phase 1, milestone 1.
+      handFloorMs: budget.minSameSideGapMs,
+      twoHands: achievableOnTwoHands(instants, budget.minSameSideGapMs),
+      notesToday: notesToday[difficulty] ?? null,
     };
   });
 
@@ -402,7 +464,28 @@ function assertSupply(measured) {
     }
   }
 
-  // 6. Bloom Theory Expert specifically, because it is the tightest case in the phase and the one the
+  // 7. Every committed chart's current note count fits under its tier's two-hand capacity at that
+  //    tier's per-hand floor — phase 1's feasibility proof, and the reason the per-hand rule is a
+  //    re-authoring job rather than a thinning job. `twoHands` is a lower bound, so
+  //    `twoHands >= notesToday` means a per-hand-legal placement of the same number of notes exists.
+  //    Checked against the committed chart files rather than a pasted table, so a chart that grows past
+  //    what the music can carry two-handed fails this command instead of a milestone's prose.
+  for (const song of measured) {
+    for (const tier of song.tiers) {
+      if (tier.notesToday === null) continue;
+      if (tier.twoHands < tier.notesToday) {
+        throw new AssetAssertionError(
+          song.metaFile,
+          `${song.songId}.${tier.difficulty} carries ${tier.notesToday} note(s), but at ${tier.difficulty}'s ` +
+            `${tier.handFloorMs} ms per-hand floor this song's ${song.instantCount} attack instants admit at ` +
+            `most ${tier.twoHands} two-hand placements — the chart cannot be made per-hand-legal without ` +
+            'dropping notes or the floor moving. Do not thin the assertion',
+        );
+      }
+    }
+  }
+
+  // 8. Bloom Theory Expert specifically, because it is the tightest case in the phase and the one the
   //    plan's own reasoning leans on. Named separately so its number appears in a log even when the
   //    general assertion above passes.
   const bloom = measured.find(song => song.songId === 'bloom-theory');
@@ -535,6 +618,35 @@ function printTierTable(measured) {
   );
 }
 
+function printTwoHandTable(measured) {
+  console.log(
+    '\ntwo-hand capacity at each tier\'s per-hand floor, vs every chart\'s note count today ' +
+      '(phase 1, milestone 1)',
+  );
+  console.log(
+    `  ${pad('chart', 26)}${padStart('notes today', 12)}${padStart('instants', 9)}` +
+      `${padStart('floor', 7)}${padStart('2-hand', 8)}${padStart('slack', 8)}`,
+  );
+  for (const song of measured) {
+    for (const tier of song.tiers) {
+      const notes = tier.notesToday === null ? '—' : `${tier.notesToday}`;
+      const slack = tier.notesToday === null ? '—' : `${tier.twoHands - tier.notesToday >= 0 ? '+' : ''}${tier.twoHands - tier.notesToday}`;
+      console.log(
+        `  ${pad(`${song.songId} ${tier.difficulty}`, 26)}${padStart(notes, 12)}` +
+          `${padStart(song.instantCount, 9)}${padStart(`${tier.handFloorMs}ms`, 7)}` +
+          `${padStart(tier.twoHands, 8)}${padStart(slack, 8)}`,
+      );
+    }
+  }
+  console.log(
+    '  "2-hand" is a greedy assignment of attack instants to the two hands at that floor, so it is a\n' +
+      '  LOWER BOUND on capacity: capacity >= notes today means a per-hand-legal placement of the same\n' +
+      '  note count exists on that song, so the per-hand rule never requires a chart to be thinned.\n' +
+      '  It counts taps; a tier\'s holdShareMax trades some of it away, as the lane table above says of\n' +
+      '  its own number.',
+  );
+}
+
 function printCeilingTable(measured) {
   console.log('\nband ceilings against each song\'s whole supply');
   for (const song of measured) {
@@ -644,12 +756,13 @@ function main(argv) {
     return 2;
   }
 
-  const measured = SONG_IDS.map(songId => measureSong(loadSong(songId)));
+  const measured = SONG_IDS.map(songId => measureSong(loadSong(songId), chartNoteCounts(songId)));
 
   printSupplyTable(measured);
   printSectionTable(measured);
   printBreakTable(measured);
   printTierTable(measured);
+  printTwoHandTable(measured);
   printCeilingTable(measured);
   printVoiceTable(measured);
   printAliasReport(measured);
