@@ -42,6 +42,7 @@
  *   2. lanes valid for the note's time        `parseChart` (`lanesAt` per note, schema v2)
  *   3. tap/hold onsets on a real transient    `align.mjs#checkOnsets` — exact instant, attack voice
  *   4. no same-lane overlap, holds included   `sameLaneFindings` here
+ *   4a. no same-side pair closer than a hand   `handFindings` here, against `BUDGETS[tier].minSameSideGapMs`
  *   5. density and simultaneity in the band   `budget.mjs#checkBudgets`, measured here
  *   6. at least one BREAK section, breaks in it  `breakFindings` here + `chart.ts#breakNotesOutsideSection`
  *
@@ -58,6 +59,14 @@
  * by both: the band finding says "this chart is outside its tier", and the rule finding names the
  * two notes. That is deliberate; a pair-level number without the band reads as a fact without a
  * verdict, and a band without the pair sends the author counting notes in a 200-line file.
+ *
+ * The **per-hand rule** (`handFindings`, phase 1) is that same pairing one level out, in exactly the
+ * same words: `minSameSideGapMs` in `budget.mjs#BUDGETS` and `handFindings` here are one measurement
+ * seen twice. Rule 4 asks what one *finger* can separate on one lane; the per-hand rule asks what one
+ * *hand* can separate on one side, from the earlier note's commitment time (a sustain's duration, a
+ * flick's sample window, nothing for a tap) rather than its start. The sustain corollary — "no note
+ * inside a sustain on its side" — is the `gap < 0` case of it, not a seventh rule, because no positive
+ * floor admits a negative gap.
  *
  * # The report
  *
@@ -89,6 +98,7 @@ import { LANE_ORDER, LANES, type LaneId } from '@/game/geometry';
 import { SONG_LEVELS } from '@/game/handoff';
 import { foldLane, laneInvariantFindings, laneModelFrom, LANE_SIDES as GAME_LANE_SIDES, type LaneChangeSpec } from '@/game/lanes';
 import { chartTimingOf } from '@/game/song';
+import { GESTURE_SAMPLE_WINDOW_MS } from '@/game/tuning';
 import type { Chart, ChartNote } from '@/game/types';
 
 import { describe } from '../../tools/lib/assert.mjs';
@@ -228,6 +238,12 @@ class CouldNotRead extends Error {
  *     and it is the smaller of the two — so rule 4 and `budget.mjs`'s field are one number, not two
  *     spellings. `null` when no two non-break notes share a lane, because there is no pair to
  *     measure; the caller substitutes the tier's floor, which such a chart cannot breach.
+ *   * `minSameSideGapMs` is that same measurement one level out: the minimum over **every** same-side
+ *     pair, in time order, of `next.timeMs − (previous.timeMs + previous's commitment)`, where the
+ *     commitment is `durationMs` for a hold or a laneChange, `GESTURE_SAMPLE_WINDOW_MS` for a flick
+ *     and nothing for a tap (`commitmentMsOf`). `null` when no side carries two notes. Every pair
+ *     rather than consecutive ones, because a sustain's body can swallow a note two indices later —
+ *     the census in `budget.mjs`'s header is 822 pairs against a consecutive walk's 637.
  *   * `maxConcurrent` is an edge sweep over `[timeMs, timeMs + durationMs]`, with ends processed
  *     before starts at one instant, so a tap at exactly the instant a hold ends is not counted as
  *     overlapping it. The tie-break is stated here because it is the one that decides whether a
@@ -250,10 +266,46 @@ export type ChartSummary = {
   firstNoteMs: number;
   /** How many same-lane pairs the gap was measured over; 0 means `minSameLaneGapMs` is `null`. */
   sameLanePairs: number;
+  /**
+   * The smallest gap between two notes on **one side**, measured from the earlier note's commitment
+   * time to the later one's start — `null` when no side carries two notes.
+   *
+   * The per-hand counterpart of `minSameLaneGapMs`, and a *measured* number rather than a verdict:
+   * the band that compares it is `BUDGETS[tier].minSameSideGapMs`, and the rule that names the
+   * offending notes is `handFindings` below.
+   */
+  minSameSideGapMs: number | null;
+  /** How many same-side pairs were walked — **measured**, not violating. See the note in `summarise`. */
+  sameSidePairs: number;
 };
 
 /** The two-second window the density rule counts inside: about one bar at these tempos. */
 const PEAK_WINDOW_MS = 2000;
+
+/**
+ * How long a note keeps **its hand** busy, in ms — the commitment time the per-hand rule turns on.
+ *
+ * Three cases, each with its own justification, and the middle one is the one that has to be imported
+ * rather than restated:
+ *
+ *   * a `hold` or a `laneChange` holds the hand for its authored `durationMs` — the lane settles at
+ *     the end, so that is when the hand is free;
+ *   * a `flick` holds it for `GESTURE_SAMPLE_WINDOW_MS` (120 ms), the window `measureMotion` reads
+ *     the swipe's speed over. Treating a flick as instantaneous would make every chart with flicks
+ *     easier than it is, and 120 ms is the game's own answer to "how long is the gesture", so a
+ *     literal here would be a second copy of a tuning constant;
+ *   * a `tap` (and a `break`, which is exempt anyway) holds it for nothing: the hand is free the
+ *     instant it lands.
+ *
+ * Defined once and read by both `summarise`'s measurement and `handFindings`' rule, because a
+ * summary that measures with one definition and a rule that reports with another is how a chart
+ * passes one and fails its twin.
+ */
+function commitmentMsOf(note: ChartNote): number {
+  if (note.type === 'hold' || note.type === 'laneChange') return note.durationMs ?? 0;
+  if (note.type === 'flick') return GESTURE_SAMPLE_WINDOW_MS;
+  return 0;
+}
 
 export function summarise(notes: readonly ChartNote[]): ChartSummary {
   const firstNoteMs = notes[0]?.timeMs ?? 0;
@@ -311,6 +363,44 @@ export function summarise(notes: readonly ChartNote[]): ChartSummary {
     }
   }
 
+  // Same-side pairs — the per-hand rule's measurement (phase 1, milestone 1), and the deliberate
+  // mirror of the lane block above. Sides come from `LANE_ORDER`, first-appearance order, so the walk
+  // is deterministic (left then right, because `upperLeft` is `LANE_ORDER[0]`) rather than depending on
+  // a `Map`'s insertion order.
+  //
+  // **Every pair, not only consecutive ones.** A note two indices after a hold on its own side is just
+  // as unplayable as the one immediately after it, and it is the sustain's *body* that swallows it, so
+  // a consecutive-only walk would undercount exactly the defect this rule exists for: 637 of the
+  // sixteen committed charts' 822 violating pairs, with 114 notes inside a sustain missed (the census
+  // is in `budget.mjs`'s header). The minimum is identical under either reading, because a minimum is
+  // always attained on a consecutive pair; only the pair count and the findings depend on it, and they
+  // use the same walk so a report's number and the rule's list cannot disagree.
+  const bySide = new Map<string, ChartNote[]>();
+  for (const lane of LANE_ORDER) {
+    const onSide = GAME_LANE_SIDES[lane];
+    if (bySide.has(onSide)) continue;
+    bySide.set(
+      onSide,
+      notes.filter(note => note.type !== 'break' && GAME_LANE_SIDES[note.lane] === onSide),
+    );
+  }
+  let minSameSideGapMs: number | null = null;
+  let sameSidePairs = 0;
+  for (const inSide of bySide.values()) {
+    // Sorted rather than assumed: `parseChart` guarantees strictly increasing times, but
+    // `handFindings` drives the same walk from hand-built lists in `--self-test`, and the rule is
+    // about time order rather than about file order.
+    const ordered = [...inSide].sort((a, b) => a.timeMs - b.timeMs);
+    for (let earlier = 0; earlier < ordered.length; earlier += 1) {
+      const settledMs = ordered[earlier].timeMs + commitmentMsOf(ordered[earlier]);
+      for (let later = earlier + 1; later < ordered.length; later += 1) {
+        const gap = ordered[later].timeMs - settledMs;
+        sameSidePairs += 1;
+        if (minSameSideGapMs === null || gap < minSameSideGapMs) minSameSideGapMs = gap;
+      }
+    }
+  }
+
   const counts: Record<string, number> = {};
   for (const note of notes) counts[note.type] = (counts[note.type] ?? 0) + 1;
   const total = notes.length === 0 ? 1 : notes.length;
@@ -337,6 +427,8 @@ export function summarise(notes: readonly ChartNote[]): ChartSummary {
     breakCount: counts.break ?? 0,
     firstNoteMs,
     sameLanePairs,
+    minSameSideGapMs,
+    sameSidePairs,
   };
 }
 
@@ -394,11 +486,99 @@ export function sameLaneFindings(notes: readonly ChartNote[], difficulty: Diffic
 }
 
 /**
+ * The per-hand rule: two notes **on one side** must be far enough apart for one hand to play both.
+ *
+ * Phase 1's rule, and the deliberate mirror of rule 4 one level out. A hand reaches across the three
+ * targets on its own side of the playfield, so "one finger cannot separate two notes in one lane" and
+ * "one hand cannot separate two notes on one side" are the same statement about different targets —
+ * which is why the floor is the same ladder (`BUDGETS[tier].minSameSideGapMs`, 380/300/240/180) and
+ * joins the same monotonicity check.
+ *
+ * The gap is measured from the earlier note's **commitment times**, which is what makes the rule
+ * cover a sustain without a second rule:
+ *
+ *   * a `hold` or `laneChange` is busy for its `durationMs` — the lane settles at the authored end, so
+ *     a note that starts inside that body has a *negative* gap, and no positive floor admits it. The
+ *     sustain corollary is therefore the `gap < 0` case rather than an extra clause;
+ *   * a `flick` is busy for `GESTURE_SAMPLE_WINDOW_MS` (120 ms), the window the gesture is measured
+ *     over — the committed, not instantaneous, reading that makes the charts as demanding as they are;
+ *   * a `tap` is busy for nothing.
+ *
+ * `break` is exempt, for the reason rule 4 and `chart.ts` both give: it is drawn at the playfield
+ * centre and never travels a lane, so it is not played by either hand's reach.
+ *
+ * The side comes from `lanes.ts#LANE_SIDES` (`GAME_LANE_SIDES`), the table the fold and the renderer
+ * read — not a second mirror. An arc's side is its head `lane`: `checkCentralCrossing` (§4.1) forbids
+ * an arc across the centre and `laneInvariantFindings` refuses one, so `toLane` is always on the head's
+ * side and one side covers the whole drag.
+ *
+ * **Every pair, not only consecutive ones** — see `summarise`'s block for the measurement argument
+ * and the census it was checked against (822 pairs, of which a consecutive walk finds 637).
+ *
+ * The comparison is `gap >= floor` passes, so `floor − 1` fails and a note landing exactly as a
+ * sustain settles (gap 0) fails.
+ *
+ * @param notes a chart's notes
+ * @param difficulty the tier whose floor applies
+ * @returns {string[]} one finding per offending pair, naming both notes by index
+ */
+export function handFindings(notes: readonly ChartNote[], difficulty: DifficultyId): string[] {
+  const floorMs = BUDGETS[difficulty].minSameSideGapMs;
+  const findings: string[] = [];
+
+  // `LANE_ORDER` order rather than a `Map`'s insertion order, exactly as `summarise` does it, so the
+  // findings print left side first on every run.
+  const sides: { side: string; notes: { note: ChartNote; index: number }[] }[] = [];
+  const seen = new Set<string>();
+  for (const lane of LANE_ORDER) {
+    const side = GAME_LANE_SIDES[lane];
+    if (seen.has(side)) continue;
+    seen.add(side);
+    sides.push({
+      side,
+      notes: notes
+        .map((note, index) => ({ note, index }))
+        .filter(({ note }) => note.type !== 'break' && GAME_LANE_SIDES[note.lane] === side)
+        .sort((a, b) => a.note.timeMs - b.note.timeMs),
+    });
+  }
+
+  for (const { side, notes: onSide } of sides) {
+    for (let earlier = 0; earlier < onSide.length; earlier += 1) {
+      const previous = onSide[earlier];
+      const busyMs = commitmentMsOf(previous.note);
+      const settledMs = previous.note.timeMs + busyMs;
+      for (let later = earlier + 1; later < onSide.length; later += 1) {
+        const current = onSide[later];
+        const gapMs = current.note.timeMs - settledMs;
+        if (gapMs >= floorMs) continue;
+
+        const after =
+          busyMs === 0
+            ? `note ${previous.index} (${previous.note.type} at ${previous.note.timeMs} ms, lane ${previous.note.lane})`
+            : `note ${previous.index}'s ${previous.note.type}, which keeps the hand busy until ${settledMs} ms`;
+        findings.push(
+          `note ${current.index} (${current.note.type} at ${current.note.timeMs} ms, lane ${current.note.lane}) ` +
+            `is ${gapMs} ms after ${after} — both are on the ${side} hand, and the ${difficulty} tier needs ` +
+            `${floorMs} ms between notes one hand plays`,
+        );
+      }
+    }
+  }
+
+  return findings;
+}
+
+/**
  * Rule 5: the measured summary against the tier's band — `checkBudgets`, with one substitution.
  *
  * A chart with no same-lane pair has `minSameLaneGapMs: null`, and `checkBudgets` refuses a
  * non-numeric field. Passing the tier's own floor is the honest substitution: such a chart cannot
  * breach a *minimum* gap, and rule 4 reports the vacuous case in its own words if it ever matters.
+ *
+ * `minSameSideGapMs` gets the identical substitution for the identical reason: a chart with one note
+ * per side, or none, has no per-hand gap to breach, and passing the floor keeps a measure it never
+ * made out of a comparison it cannot fail.
  */
 export function budgetFindings(summary: ChartSummary, difficulty: DifficultyId): string[] {
   const measured = {
@@ -407,6 +587,7 @@ export function budgetFindings(summary: ChartSummary, difficulty: DifficultyId):
     notesPerSecond: summary.notesPerSecond,
     peakIn2s: summary.peakIn2s,
     minSameLaneGapMs: summary.minSameLaneGapMs ?? BUDGETS[difficulty].minSameLaneGapMs,
+    minSameSideGapMs: summary.minSameSideGapMs ?? BUDGETS[difficulty].minSameSideGapMs,
     maxConcurrent: summary.maxConcurrent,
     holdShare: summary.holdShare,
     tapShare: summary.tapShare,
@@ -716,6 +897,7 @@ export function validateChartValue(
 
   findings.push(
     ...sameLaneFindings(chart.notes, chart.difficulty),
+    ...handFindings(chart.notes, chart.difficulty),
     ...budgetFindings(summary, chart.difficulty),
     ...breakFindings(chart, context.timing),
     ...headerFindings(chart),
@@ -768,6 +950,7 @@ function percent(share: number): string {
 export function reportLine(songId: string, difficulty: string, report: ChartReport): string {
   const { summary, onsets } = report;
   const minGap = summary.minSameLaneGapMs === null ? '—' : `${summary.minSameLaneGapMs}ms`;
+  const handGap = summary.minSameSideGapMs === null ? '—' : `${summary.minSameSideGapMs}ms`;
   return [
     songId.padEnd(14),
     difficulty.padEnd(9),
@@ -777,6 +960,7 @@ export function reportLine(songId: string, difficulty: string, report: ChartRepo
     `${summary.notesPerSecond.toFixed(2)}/s`,
     `peak ${summary.peakIn2s}/2s`,
     `minGap ${minGap}`,
+    `hand ${handGap}`,
     `sim ${summary.maxConcurrent}`,
     `hold ${percent(summary.holdShare)}`,
     `break ${summary.breakCount}`,
@@ -984,6 +1168,20 @@ async function audioSection(
 const FIXTURE_LANES = ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight'] as const;
 
 /**
+ * The fixture's tap spacing, in ms — one constant, used everywhere the fixture is built except the
+ * density case.
+ *
+ * 550 rather than 500 because of the per-hand rule's arithmetic: consecutive same-side notes are two
+ * taps apart, and the fixture's sustains commit a hand for half a bar (714 ms), so the spacing has to
+ * clear `2 × spacing ≥ 714 + 380 = 1094` in principle (≥ 547). Measured, the real tap grid clears it
+ * a little earlier — **538 ms** is the first spacing that selects the sparse grid (61 taps rather
+ * than 80) and holds a 715 ms same-side minimum, so 550 is the first round number above the
+ * boundary. See `fixtureChart`'s doc-block for the measurement, including the 0.8 % density margin
+ * this value leaves.
+ */
+const FIXTURE_SPACING_MS = 550;
+
+/**
  * A layer that re-types fixture notes before they are sorted — how the arc and hold cases are built.
  *
  * Keyed by the note's position in the **tap list** rather than by time, so a case says "the eleventh
@@ -1000,16 +1198,21 @@ type FixtureLayer = {
  * The fixture's one legal arc, in place of the eleventh tap.
  *
  * `lowerLeft → left` is an **opening** arc at the four-corner opening set — the one shape Easy's
- * single mandated arc takes — and its length is one bar at Neon Skyline's 168 bpm, which is inside
- * §4.1's half-a-bar-to-two-bars range. The four corners stay the opening set, so this is a chart
- * that differs from a bare tap pattern only by the gesture the tier requires.
+ * single mandated arc takes — and its length is **half a bar** at Neon Skyline's 168 bpm (714 ms),
+ * which is inside §4.1's half-a-bar-to-two-bars range and at its lower edge.
+ *
+ * Phase 1 gave it that length. It was one bar (1429 ms) before, and the per-hand rule refused it: the
+ * arc's span ended 1429 ms after its head, which swallowed the left-side tap two taps later, 1100 ms
+ * after the head at the fixture's spacing. An arc is a *commitment* — the hand is busy until the lane
+ * settles — so a one-bar arc on a 1100 ms same-side grid is genuinely unplayable, and the fix is
+ * arithmetic rather than a policy hole: half a bar clears the floor with 1100 − 714 = 386 ms to spare.
  */
 function fixtureArc(record: SongRecord): Record<string, unknown> {
   return {
     type: 'laneChange',
     lane: 'lowerLeft',
     toLane: 'left',
-    durationMs: Math.round(barMsOf(record.meta.schema.bpm)),
+    durationMs: Math.round(barMsOf(record.meta.schema.bpm) / 2),
   };
 }
 
@@ -1018,13 +1221,32 @@ function fixtureArc(record: SongRecord): Record<string, unknown> {
  *
  * It has to be built from real events, because rule 3's first half is exact: no invented timestamp
  * on any of the four songs satisfies "this instant is one the synth wrote". So the fixture selects
- * real attack instants from section A onward, at least 500 ms apart, and spreads them over the four
- * corner lanes — giving an Easy-shaped chart that sits inside every band of Neon Skyline Easy by
- * measurement rather than by hope:
+ * real attack instants from section A onward, at least `FIXTURE_SPACING_MS` apart, and spreads them
+ * over the four corner lanes — giving an Easy-shaped chart that sits inside every band of Neon
+ * Skyline Easy by measurement rather than by hope:
  *
- *   83 notes over 42.3 s = 1.96 notes/s (band 1.5–2.6), peak 5 in 2 s (≤ 7),
- *   smallest same-lane gap 2142 ms (≥ 380), 3 breaks inside the BREAK window (2–3),
- *   first note 8571 ms, `lanes` = the four corners, `level: 3`, one opening arc of one bar.
+ *   64 notes over 42.322 s = 1.5122 notes/s (band 1.5–2.6), peak 4 in 2 s (≤ 7),
+ *   smallest same-lane gap 2143 ms (≥ 380), smallest same-side gap 715 ms (≥ 380),
+ *   3 breaks inside the BREAK window (2–3), first note 8571 ms,
+ *   `lanes` = the four corners, `level: 3`, one opening arc of half a bar.
+ *
+ * **The spacing is 550 ms, and that number is arithmetic rather than taste** (phase 1, milestone 1).
+ * The per-hand rule gives a note on one side 380 ms at Easy measured from the *other* note's
+ * commitment, and the fixture's two sustains are half a bar (714 ms), so same-side notes must be at
+ * least 714 + 380 = 1094 ms apart. The four-corner rotation puts consecutive same-side notes two
+ * taps apart, which asks for spacing ≥ 547 in principle; measured on this song's grid the tap pattern
+ * switches from 80 taps to 61 at **538 ms**, and every spacing from 538 to 625 produces the same
+ * 64 notes with a 715 ms same-side minimum. 550 is the first round number above that boundary. At the
+ * old 500 ms the arc (then a full bar, 1429 ms) swallowed the left-side tap two indices later, and the
+ * half-bar hold left only 357 ms before the next left note — two violations, refused.
+ *
+ * **The density is the tight edge of this fixture, and it is stated rather than glossed.** The 61-tap
+ * grid gives 64 notes over 42.322 s = 1.5122 notes/s against a 1.5 floor — **0.8 % of margin**. Every
+ * spacing from 538 to 625 produces identically 1.5122, so this is a plateau rather than a knife-edge:
+ * there is no value in that range that improves it, and none below 538 that clears the hand rule. A
+ * fourth break is not available (Easy's `breakCount` is 2–3) and a denser grid re-breaks the hand
+ * rule. It is still the right fixture: it is a *legal* chart, which is the one thing the passing case
+ * has to prove, and it proves it with 0.8 % to spare rather than comfortably.
  *
  * **Schema v3 as of phase 2 milestone 2.** The value carries `schemaVersion: 3` and a `lanes` header
  * instead of `rows`, and every note names a `LaneId`.
@@ -1122,7 +1344,7 @@ function runSelfTest(records: SongRecord[]): number {
   const record = records.find(candidate => candidate.songId === 'neon-skyline');
   if (record === undefined) throw new CouldNotRead('neon-skyline is not among the loaded songs');
 
-  const baseline = fixtureChart(record, 500, {
+  const baseline = fixtureChart(record, FIXTURE_SPACING_MS, {
     replacements: {
       [FIXTURE_ARC_INDEX]: fixtureArc(record),
       // Exactly half a bar, rounded down — the `HOLD_DURATION_SLACK_MS` case. At 168 bpm half a bar is
@@ -1208,6 +1430,15 @@ function runSelfTest(records: SongRecord[]): number {
   }
 
   // 5. Density above the band's ceiling: the same fixture at 250 ms spacing (3.45 notes/s).
+  //
+  //    This case keeps its deliberate 250 ms while every other build of the fixture uses
+  //    `FIXTURE_SPACING_MS`: the whole point is the density, and 250 is the value that breaches the
+  //    ceiling. Its hand rule is checked rather than assumed, because a denser grid is exactly where a
+  //    reviewer would expect a second fault: the same-side minimum measures **535 ms** (taps are
+  //    250 ms apart and the rotation puts the same side two taps apart), which clears Easy's 380 ms
+  //    floor with `handFindings` empty. So density is the only thing wrong here, and that is measured
+  //    rather than asserted — if a future rotation made it two faults, the assertion below would still
+  //    pass, and this comment would be the thing that was wrong.
   cases.push({
     name: 'density above the band ceiling is refused',
     value: fixtureChart(record, 250),
@@ -1292,10 +1523,12 @@ function runSelfTest(records: SongRecord[]): number {
 
   // 13. Easy with two arcs — the count rule, driven through `validateChartValue` so it is proved
   //     through the real path. The second arc sits head-to-tail clear of the first by more than four
-  //     bars, so the count is the only thing wrong: a case that failed on two rules would not prove
-  //     the count rule ran.
+  //     bars, so the count is the only policy thing wrong: a case that failed on two rules would not
+  //     prove the count rule ran. (Since phase 1 it also carries hand findings, because a second
+  //     one-bar arc commits the left hand for a bar on a 1100 ms same-side grid — the assertion is on
+  //     the count substring, and that is stated rather than papered over.)
   {
-    const value = fixtureChart(record, 500, {
+    const value = fixtureChart(record, FIXTURE_SPACING_MS, {
       replacements: {
         [FIXTURE_ARC_INDEX]: fixtureArc(record),
         [FIXTURE_SECOND_INDEX]: { type: 'laneChange', lane: 'left', toLane: 'lowerLeft', durationMs: Math.round(barMsOf(record.meta.schema.bpm)) },
@@ -1309,7 +1542,7 @@ function runSelfTest(records: SongRecord[]): number {
   //     the accumulated pass see the same §4.3.1, so either finding is a correct answer and the case
   //     asserts the invariant's own words.
   {
-    const value = fixtureChart(record, 500, {
+    const value = fixtureChart(record, FIXTURE_SPACING_MS, {
       replacements: {
         [FIXTURE_ARC_INDEX]: { ...fixtureArc(record), lane: 'upperLeft', toLane: 'right' },
       },
@@ -1318,17 +1551,85 @@ function runSelfTest(records: SongRecord[]): number {
   }
 
   // 15. A hold of three bars — §4.1's two-bar ceiling. Easy's bars are 1428.571 ms, so 3 bars is
-  //     4285 ms; the tap it replaces keeps its real event instant, so the duration rule is the only
-  //     thing the note breaks.
+  //     4285 ms; the tap it replaces keeps its real event instant, so the duration rule is what this
+  //     case is about. It also carries three hand findings (measured: same-side minimum −2857 ms),
+  //     because a 4285 ms hold swallows the two left-side taps that follow it — which is correct, and
+  //     the assertion is on the duration substring rather than a claim that duration is the only fault.
   {
     const barMs = barMsOf(record.meta.schema.bpm);
-    const value = fixtureChart(record, 500, {
+    const value = fixtureChart(record, FIXTURE_SPACING_MS, {
       replacements: {
         [FIXTURE_ARC_INDEX]: fixtureArc(record),
         [FIXTURE_SECOND_INDEX]: { type: 'hold', durationMs: Math.round(barMs * 3) },
       },
     });
     cases.push({ name: 'a hold of three bars is refused', value, expect: 'lasts between half a bar and two bars' });
+  }
+
+  // 16–18. The per-hand rule, driven through `validateChartValue` — phase 1's rule, and the pair of
+  //     cases (16 refused / 17 passing) that proves it is "a hand is busy", not "no notes during a
+  //     hold".
+  //
+  //     The fixture rotates `upperLeft, upperRight, lowerLeft, lowerRight`, so even tap indices are on
+  //     the **left** and consecutive same-side notes are two taps apart — 1100 ms at
+  //     `FIXTURE_SPACING_MS`. A one-bar hold (1429 ms) at an even index therefore swallows the
+  //     left-side tap two indices later; a half-bar one does not (the baseline's own hold is the
+  //     half-bar case and passes). `tapIndex` walks the non-break notes, so the three breaks in the
+  //     BREAK section cannot shift the index a case names.
+  {
+    const barMs = barMsOf(record.meta.schema.bpm);
+    type MutableNote = { timeMs: number; lane: string; type: string; durationMs?: number };
+    const tapIndex = (value: { notes: { type: string }[] }, index: number) =>
+      value.notes.filter(note => note.type !== 'break')[index] as MutableNote;
+
+    // 16. A note inside a sustain **on the same side**, refused through the real path.
+    {
+      const value = clone(baseline) as { notes: { type: string }[] };
+      const head = tapIndex(value, 20);
+      head.type = 'hold';
+      head.durationMs = Math.round(barMs);
+      cases.push({
+        name: 'a note inside a same-side hold is refused',
+        value,
+        expect: 'both are on the left hand',
+      });
+    }
+
+    // 17. The **same** note on the other side passes. This is the case that separates "a hand is
+    //     busy" from "no notes during a hold": the hold is still ringing and the chart is legal,
+    //     because the hold is on the left and the swallowed tap is now on the right. Asserted as
+    //     passing *every* rule, so a rule that refused any note during a hold would fail it.
+    {
+      const value = clone(baseline) as { notes: { type: string; lane: string }[] };
+      const head = tapIndex(value, 20);
+      head.type = 'hold';
+      head.durationMs = Math.round(barMs);
+      tapIndex(value, 22).lane = 'upperRight';
+      cases.push({
+        name: 'the same note on the other side of the hold passes',
+        value,
+        expect: null,
+      });
+    }
+
+    // 18. A note at exactly the instant a hold settles — gap 0, the boundary the definition is exact
+    //     about. The duration is read from the pair rather than assumed: the fixture's spacing is a
+    //     *floor* on the tap grid ("at least 550 ms apart"), not an exact period, so the same-side
+    //     gap is ≥ 1100 ms and case 17's numbers will not do. Setting the hold to the actual distance
+    //     between the two left-side notes makes it settle on the instant the second lands, which is
+    //     gap 0 for the hand and still a legal hold inside half a bar to two bars.
+    {
+      const value = clone(baseline) as { notes: { type: string }[] };
+      const head = tapIndex(value, 20);
+      const settled = tapIndex(value, 22).timeMs;
+      head.type = 'hold';
+      head.durationMs = settled - head.timeMs;
+      cases.push({
+        name: 'a note at the instant a hold settles (gap 0) is refused',
+        value,
+        expect: 'is 0 ms after',
+      });
+    }
   }
 
   const results: { name: string; ok: boolean; detail: string[] }[] = [];
@@ -1354,6 +1655,71 @@ function runSelfTest(records: SongRecord[]): number {
         detail: matched ? [] : [...findings, `(no finding contained ${describe(testCase.expect)})`],
       });
     }
+  }
+
+  // 19. The differential pair that proves `GESTURE_SAMPLE_WINDOW_MS` is **in** the rule rather than
+  //     beside it: the same time difference, once after a flick and once after a tap.
+  //
+  //     Driven against `handFindings` directly, because the timestamps are invented and rule 3
+  //     (`checkOnsets`) would refuse them before the hand rule was reached — the reason this and case
+  //     20 are the two pure-rule drives rather than `validateChartValue` cases. 420 ms apart at Easy
+  //     is 420 ms for a tap (≥ 380, legal) and 300 ms after a flick's 120 ms commitment (< 380,
+  //     refused): the only thing that differs between the two lists is the earlier note's type.
+  {
+    const floorMs = BUDGETS.easy.minSameSideGapMs;
+    const gapMs = 420;
+    const base = { timeMs: 10_000, lane: 'upperLeft' as LaneId };
+    const afterFlick = handFindings(
+      [
+        { ...base, type: 'flick' },
+        { timeMs: base.timeMs + gapMs, lane: 'lowerLeft', type: 'tap' },
+      ],
+      'easy',
+    );
+    const afterTap = handFindings(
+      [
+        { ...base, type: 'tap' },
+        { timeMs: base.timeMs + gapMs, lane: 'lowerLeft', type: 'tap' },
+      ],
+      'easy',
+    );
+    const flickRefused = afterFlick.length === 1 && afterFlick[0].includes(`${gapMs - GESTURE_SAMPLE_WINDOW_MS} ms after`);
+    results.push({
+      name: `a tap ${gapMs} ms after a flick on one side is refused, and after a tap it passes`,
+      ok: flickRefused && afterTap.length === 0,
+      detail:
+        flickRefused && afterTap.length === 0
+          ? []
+          : [
+              `after a flick (${GESTURE_SAMPLE_WINDOW_MS} ms commitment, so ${gapMs - GESTURE_SAMPLE_WINDOW_MS} ms of ` +
+                `gap against ${floorMs}): ${afterFlick.length === 0 ? 'no finding — the flick is being treated as instantaneous' : afterFlick.join(' | ')}`,
+              `after a tap (${gapMs} ms of gap): ${afterTap.length === 0 ? 'passed, as it must' : afterTap.join(' | ')}`,
+            ],
+    });
+  }
+
+  // 20. The pure-rule drive, cheap and exact: a two-note list 100 ms apart on one side is **exactly
+  //     one** finding, and the same pair with the second note re-sided is none. Case 16 proves the
+  //     rule through the whole validator; this proves the rule itself counts pairs the way it says it
+  //     does, with no fixture, no song and no other rule in the answer.
+  {
+    const first: ChartNote = { timeMs: 10_000, lane: 'upperLeft', type: 'tap' };
+    const second: ChartNote = { timeMs: 10_100, lane: 'lowerLeft', type: 'tap' };
+    const violation = handFindings([first, second], 'easy');
+    const reSided = handFindings([first, { ...second, lane: 'lowerRight' }], 'easy');
+    results.push({
+      name: 'handFindings returns one finding for a two-note violation and none for the same pair re-sided',
+      ok: violation.length === 1 && reSided.length === 0,
+      detail:
+        violation.length === 1 && reSided.length === 0
+          ? []
+          : [
+              `same side: ${violation.length} finding(s), expected exactly 1` +
+                (violation.length === 0 ? '' : ` — ${violation.join(' | ')}`),
+              `re-sided: ${reSided.length} finding(s), expected 0` +
+                (reSided.length === 0 ? '' : ` — ${reSided.join(' | ')}`),
+            ],
+    });
   }
 
   // The lane-change policy, driven directly, because the Easy fixture cannot reach the spacing rule
