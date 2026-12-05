@@ -76,7 +76,7 @@
       "timeMs": 11200,
       "lane": "upperLeft",
       "type": "hold",
-      "durationMs": 1600
+      "durationMs": 800
     },
     {
       "timeMs": 11600,
@@ -85,7 +85,7 @@
     },
     {
       "timeMs": 12000,
-      "lane": "lowerLeft",
+      "lane": "upperRight",
       "type": "tap"
     },
     {
@@ -95,7 +95,7 @@
     },
     {
       "timeMs": 12800,
-      "lane": "lowerLeft",
+      "lane": "upperLeft",
       "type": "tap"
     },
     {
@@ -105,7 +105,7 @@
     },
     {
       "timeMs": 13600,
-      "lane": "upperLeft",
+      "lane": "lowerLeft",
       "type": "tap"
     },
     {
@@ -157,7 +157,7 @@
       "timeMs": 17600,
       "lane": "upperLeft",
       "type": "hold",
-      "durationMs": 1600
+      "durationMs": 800
     },
     {
       "timeMs": 18000,
@@ -166,7 +166,7 @@
     },
     {
       "timeMs": 18400,
-      "lane": "lowerLeft",
+      "lane": "upperRight",
       "type": "tap"
     },
     {
@@ -176,7 +176,7 @@
     },
     {
       "timeMs": 19200,
-      "lane": "lowerLeft",
+      "lane": "upperLeft",
       "type": "tap"
     },
     {
@@ -186,7 +186,7 @@
     },
     {
       "timeMs": 20000,
-      "lane": "upperLeft",
+      "lane": "lowerLeft",
       "type": "tap"
     },
     {
@@ -238,7 +238,7 @@
       "timeMs": 24000,
       "lane": "upperLeft",
       "type": "hold",
-      "durationMs": 1600
+      "durationMs": 800
     },
     {
       "timeMs": 24400,
@@ -247,7 +247,7 @@
     },
     {
       "timeMs": 24800,
-      "lane": "lowerLeft",
+      "lane": "upperRight",
       "type": "tap"
     },
     {
@@ -257,7 +257,7 @@
     },
     {
       "timeMs": 25600,
-      "lane": "lowerLeft",
+      "lane": "upperLeft",
       "type": "tap"
     },
     {
@@ -267,7 +267,7 @@
     },
     {
       "timeMs": 26400,
-      "lane": "upperLeft",
+      "lane": "lowerLeft",
       "type": "tap"
     },
     {
@@ -319,7 +319,7 @@
       "timeMs": 30400,
       "lane": "upperLeft",
       "type": "hold",
-      "durationMs": 1600
+      "durationMs": 800
     },
     {
       "timeMs": 30800,
@@ -328,7 +328,7 @@
     },
     {
       "timeMs": 31200,
-      "lane": "lowerLeft",
+      "lane": "upperRight",
       "type": "tap"
     },
     {
