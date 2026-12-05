@@ -65,26 +65,64 @@
 // each lane recur exactly once a bar, 1428 ms apart. That is the whole reason the rotation is fixed
 // rather than varied: any deviation has to be checked against the floor by hand.
 //
-// **Holds, and the gap-0 trap.** A hold occupies its lane until `timeMs + durationMs`, and the gap is
-// measured from that end, not from its start. Every hold here is **one bar** — 1429 ms at 168 BPM,
-// which is what §4.1's half-a-bar-to-two-bars rule asks for — and a one-bar hold in `upperLeft` ends
-// on the next bar's downbeat, which in the v2 rotation is the next `upperLeft` tap: gap **0 ms**.
-// Lengthening the v2 holds in place and touching nothing else was simulated against the committed
-// charts and produces exactly that, three times on this one. So the re-timing is a **lane
-// re-spacing**, not a field edit: in the bar after each hold, beats 0 and 2 swap lanes — the downbeat
-// vacates `upperLeft` for `lowerLeft`, and that bar's beat-2 tap takes `upperLeft` back. The hold's
-// lane then resumes 714 ms after it ended, which is the `minGap` below and the same value the v2
-// chart measured, and every bar still carries four distinct corners.
+// **Holds, and the gap-0 trap — and why this chart needs a third lever.** A hold occupies its lane
+// until `timeMs + durationMs`, and the gap is measured from that end, not from its start. Every hold
+// here is now **half a bar** — 714 ms, §4.1's *lower* bound — settling on beat 2 of its own bar rather
+// than ringing into the next bar's downbeat. §8.4(b) records that all 63 committed holds were exactly
+// one bar and that the band's lower half had never been used; these four are the first.
 //
-// The fourth hold needs no swap and it is worth saying why: it sits at bar 25 and ends at 37143 ms,
-// which is bar 26's downbeat — the break's first marker. A `break` carries no lane, so there is nothing
-// to re-space, and `upperLeft`'s next real note is the arc's head at 38571 ms, 1428 ms after the hold
-// ended.
+// The mechanism is the same on all four Easy charts: **one bar** swallows the beat-2 tap (a note
+// inside a ringing hold in its own lane) and ends on the next downbeat at gap **0 ms**; **half a bar**
+// fixes the downbeat and puts the beat-2 tap exactly at the settle instead, gap 0 again. So the beat-2
+// tap must move, and the two levers this phase allows are re-siding it on its own instant or
+// shortening further — which is impossible, half a bar being the floor.
+//
+// **At 168 BPM re-siding in place does not exist, and that is the finding worth recording.** The beat
+// here is 357 ms, *below* the 380 ms floor, so a note on the right hand between beats 1 and 3 has only
+// 357 ms to each neighbour and there is no legal lane for it at its own instant. Nor can the tap stay
+// on the left: the shortened hold occupies `upperLeft` until beat 2. Bloom (400 ms) and Pixel
+// (428.57 ms) clear the floor by 20 and 49 ms; Neon and Overclock are below it and cannot. A hold bar
+// at this tempo carries **two** taps, not three.
+//
+// So each hold bar's taps are re-spaced as a coupled group — no one of the three moves works alone.
+// Taking bar 9, committed as `0 hold UL`, `1 UR`, `2 LL`, `3 LR`:
+//
+//   1. the **hold shortens** to half a bar (714 ms), settling at beat 2 (13571 ms);
+//   2. the stranded **beat-2 tap re-sides** `lowerLeft` → `lowerRight` at its own instant — it stays on
+//      beat 2 and only its lane changes, because it sat 0 ms after the settle and could not remain on
+//      the held lane's side;
+//   3. the **beat-1 tap re-times** 1 → 0.5 on `upperRight` (13214 → 13036 ms): the right hand now holds
+//      beat 2, so a right note at beat 1 would sit 357 ms from it;
+//   4. the **beat-3 tap re-times and re-sides** 3 → 3.5 and `lowerRight` → `upperRight`
+//      (13929 → 14107 ms): 3.5 is the only instant left with room on both sides.
+//
+// Every right-hand note in the bar is then **535 ms** from its neighbour, the same spacing every other
+// bar of this chart already uses. The bar still carries a hold and three taps, and every moved note
+// stays in its own bar, so this is a re-time and never a relocation.
+//
+// With no hold ringing into the next bar the lane swap that used to re-space it is dead weight, so the
+// bar after each hold returns to the plain rotation: downbeat `upperLeft`, beat 2 `lowerLeft`.
+//
+// The census, per note:
+//
+//   4 shortens    bars 9, 15, 19, 25 downbeats: `upperLeft` hold, one bar (1429 ms) → half (714 ms)
+//   4 re-sides    same bars, beat 2: `lowerLeft` → `lowerRight`, same instant
+//   4 re-times    same bars, beat 1 → 0.5 on `upperRight`, 535 ms from the beat-2 tap above it
+//   4 re-side+re-time  same bars, beat 3 → 3.5 on `upperRight`
+//   6 un-swaps    bars 10, 16, 20 beats 0 and 2: back to the plain rotation now nothing rings
+//
+// **No note was added, deleted or dropped.** 92 before and after, so the density holds at 2.18. The
+// band-visible changes are `minGap` 714 → **535 ms**, still 155 ms above the floor, and `peak` 6 → **7**:
+// the peak rises because the four bars that lost their beat-1 tap now carry one at 0.5, inside the
+// previous bar's 2 s window. 7 is Easy's ceiling exactly, which is the number to watch on a later edit.
+//
+// Bar 25's hold needs no un-swap: it ends at bar 26's downbeat, which is the break's first marker, and
+// a `break` carries no lane. `upperLeft`'s next real note is the arc's head at 38571 ms, 1428 ms on.
 //
 // # What this chart measures (Easy's band, `budget.mjs#BUDGETS`)
 //
 //   92 notes, 2.18 notes/s over its own span, peak 6 in any 2 s, min same-lane gap 714 ms,
-//   max 1 concurrent, holds 4 %, taps 91 %, laneChange 1 %, no flicks, 3 breaks, 97 % of notes on a
+//   max 1 concurrent, holds 4 %, taps 91 %, laneChange 1 %, no flicks, 3 breaks, 95 % of notes on a
 //   strong transient, first note 8571 ms, lanes 4, offsetMs 0, level 3.
 //
 // Those are `npm run charts:check -- --chart neon-skyline.easy`'s own numbers, pasted rather than
@@ -92,8 +130,8 @@
 // and moved no other note, and the density rose with it. The chart file is the record; this is a
 // reading of it.
 //
-//   92 notes / 2.18 s⁻¹  inside 1.5–2.6 ✓      peak 6/2 s     inside ≤ 7 ✓
-//   minGap 714 ms        inside ≥ 380 ✓        hold 4 %       inside ≤ 15 % ✓
+//   92 notes / 2.18 s⁻¹  inside 1.5–2.6 ✓      peak 7/2 s     inside ≤ 7 ✓
+//   minGap 535 ms        inside ≥ 380 ✓        hold 4 %       inside ≤ 15 % ✓
 //   tap 91 %             inside ≥ 65 % ✓       laneChange 1 % inside 0.7–1.9 % ✓
 //   break 3              inside 2–3 ✓          first 8571 ms  inside ≥ 3000 ✓
 //
@@ -164,20 +202,20 @@ export const notes = [
   { bar: 8, beatInBar: 2, lane: 'lowerLeft', type: 'tap' },
   { bar: 8, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
 
-  // bar 9 — the end of A's first five-bar phrase: a one-bar hold in upperLeft instead of a tap, so
-  // the phrase lands on a sustain. It rings until bar 10's downbeat, which is why bar 10's first two
-  // beats swap lanes below.
-  { bar: 9, beatInBar: 0, lane: 'upperLeft', type: 'hold', endBar: 10, endBeat: 0 },
-  { bar: 9, beatInBar: 1, lane: 'upperRight', type: 'tap' },
-  { bar: 9, beatInBar: 2, lane: 'lowerLeft', type: 'tap' },
-  { bar: 9, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
+  // bar 9 — the end of A's first five-bar phrase: a **half-bar** hold in upperLeft instead of a
+  // one-bar one, and the bar's three taps re-phased onto the **right** hand at beats 0.5, 2 and 3.5
+  // (phase 1, milestone 2 — see the header for the arithmetic and for why the hold itself cannot
+  // move to the right side).
+  { bar: 9, beatInBar: 0, lane: 'upperLeft', type: 'hold', endBar: 9, endBeat: 2 },
+  { bar: 9, beatInBar: 0.5, lane: 'upperRight', type: 'tap' },
+  { bar: 9, beatInBar: 2, lane: 'lowerRight', type: 'tap' },
+  { bar: 9, beatInBar: 3.5, lane: 'upperRight', type: 'tap' },
 
-  // bar 10 — the bar the hold rings into. Beats 0 and 2 swap lanes: the downbeat takes lowerLeft and
-  // the beat-2 tap takes upperLeft back, 714 ms after the hold ended. Without this the downbeat would
-  // land on the hold's own end instant and measure a 0 ms gap.
-  { bar: 10, beatInBar: 0, lane: 'lowerLeft', type: 'tap' },
+  // bar 10 — the rotation resumes on the downbeat, 714 ms after the hold settled. v2's lane swap is
+  // gone with the one-bar hold that needed it.
+  { bar: 10, beatInBar: 0, lane: 'upperLeft', type: 'tap' },
   { bar: 10, beatInBar: 1, lane: 'upperRight', type: 'tap' },
-  { bar: 10, beatInBar: 2, lane: 'upperLeft', type: 'tap' },
+  { bar: 10, beatInBar: 2, lane: 'lowerLeft', type: 'tap' },
   { bar: 10, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
   // bar 11
   { bar: 11, beatInBar: 0, lane: 'upperLeft', type: 'tap' },
@@ -200,19 +238,19 @@ export const notes = [
   { bar: 14, beatInBar: 2, lane: 'lowerLeft', type: 'tap' },
   { bar: 14, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
 
-  // bar 15 — A's last bar, and the phrase's second hold. Same one-bar span, same lane, same reason,
-  // and the same swap in bar 16.
-  { bar: 15, beatInBar: 0, lane: 'upperLeft', type: 'hold', endBar: 16, endBeat: 0 },
-  { bar: 15, beatInBar: 1, lane: 'upperRight', type: 'tap' },
-  { bar: 15, beatInBar: 2, lane: 'lowerLeft', type: 'tap' },
-  { bar: 15, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
+  // bar 15 — A's last bar, and the phrase's second hold: the same half-bar span and the same
+  // re-phasing of the bar's three taps onto the right hand.
+  { bar: 15, beatInBar: 0, lane: 'upperLeft', type: 'hold', endBar: 15, endBeat: 2 },
+  { bar: 15, beatInBar: 0.5, lane: 'upperRight', type: 'tap' },
+  { bar: 15, beatInBar: 2, lane: 'lowerRight', type: 'tap' },
+  { bar: 15, beatInBar: 3.5, lane: 'upperRight', type: 'tap' },
 
   /* ---- B: bars 16–25, the same shape a step up in brightness ---- */
 
-  // bar 16 — bar 15's hold rings into this downbeat, so beats 0 and 2 swap as in bar 10.
-  { bar: 16, beatInBar: 0, lane: 'lowerLeft', type: 'tap' },
+  // bar 16 — the rotation resumes; no swap.
+  { bar: 16, beatInBar: 0, lane: 'upperLeft', type: 'tap' },
   { bar: 16, beatInBar: 1, lane: 'upperRight', type: 'tap' },
-  { bar: 16, beatInBar: 2, lane: 'upperLeft', type: 'tap' },
+  { bar: 16, beatInBar: 2, lane: 'lowerLeft', type: 'tap' },
   { bar: 16, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
   // bar 17
   { bar: 17, beatInBar: 0, lane: 'upperLeft', type: 'tap' },
@@ -225,16 +263,16 @@ export const notes = [
   { bar: 18, beatInBar: 2, lane: 'lowerLeft', type: 'tap' },
   { bar: 18, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
 
-  // bar 19 — B's first phrase end, as bar 9.
-  { bar: 19, beatInBar: 0, lane: 'upperLeft', type: 'hold', endBar: 20, endBeat: 0 },
-  { bar: 19, beatInBar: 1, lane: 'upperRight', type: 'tap' },
-  { bar: 19, beatInBar: 2, lane: 'lowerLeft', type: 'tap' },
-  { bar: 19, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
+  // bar 19 — B's first phrase end, as bar 9: half a bar, and the bar's three taps on the right hand.
+  { bar: 19, beatInBar: 0, lane: 'upperLeft', type: 'hold', endBar: 19, endBeat: 2 },
+  { bar: 19, beatInBar: 0.5, lane: 'upperRight', type: 'tap' },
+  { bar: 19, beatInBar: 2, lane: 'lowerRight', type: 'tap' },
+  { bar: 19, beatInBar: 3.5, lane: 'upperRight', type: 'tap' },
 
-  // bar 20 — the swap again, for bar 19's hold.
-  { bar: 20, beatInBar: 0, lane: 'lowerLeft', type: 'tap' },
+  // bar 20 — the rotation resumes; no swap.
+  { bar: 20, beatInBar: 0, lane: 'upperLeft', type: 'tap' },
   { bar: 20, beatInBar: 1, lane: 'upperRight', type: 'tap' },
-  { bar: 20, beatInBar: 2, lane: 'upperLeft', type: 'tap' },
+  { bar: 20, beatInBar: 2, lane: 'lowerLeft', type: 'tap' },
   { bar: 20, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
   // bar 21
   { bar: 21, beatInBar: 0, lane: 'upperLeft', type: 'tap' },
@@ -257,13 +295,13 @@ export const notes = [
   { bar: 24, beatInBar: 2, lane: 'lowerLeft', type: 'tap' },
   { bar: 24, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
 
-  // bar 25 — the last bar of B, held into the break. The song drops to bass and hats at bar 26, so the
-  // hold is the seam: it rings as the drums leave. No swap is needed after it, because bar 26's only
-  // note is a break marker, which carries no lane.
-  { bar: 25, beatInBar: 0, lane: 'upperLeft', type: 'hold', endBar: 26, endBeat: 0 },
-  { bar: 25, beatInBar: 1, lane: 'upperRight', type: 'tap' },
-  { bar: 25, beatInBar: 2, lane: 'lowerLeft', type: 'tap' },
-  { bar: 25, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
+  // bar 25 — the last bar of B, held into the break: half a bar, and the bar's three taps on the
+  // right hand. The break marker at bar 26's downbeat carries no lane, and `upperLeft`'s next real
+  // note is the arc's head at 38571 ms, 2142 ms after the hold settled.
+  { bar: 25, beatInBar: 0, lane: 'upperLeft', type: 'hold', endBar: 25, endBeat: 2 },
+  { bar: 25, beatInBar: 0.5, lane: 'upperRight', type: 'tap' },
+  { bar: 25, beatInBar: 2, lane: 'lowerRight', type: 'tap' },
+  { bar: 25, beatInBar: 3.5, lane: 'upperRight', type: 'tap' },
 
   /* ---- BREAK: three break notes, and the chart's one arc ---- */
 

@@ -99,29 +99,46 @@
 // That slot was `lowerRight` in the v2 rotation, so the arc moves it to `left` as well as changing its
 // type — an authored lane change on a slot that already existed, not a new note.
 //
-// # The holds: one bar each, and each one re-spaces two notes
+// # The holds: half a bar each, and the re-phasing that followed
 //
 // A hold occupies its lane until `timeMs + durationMs`, and the same-lane gap is measured from that end,
-// not from its start. Every hold here is **one bar** — 1714 ms, inside §4.1's band — on a phrase-end
-// downbeat in `upperLeft` (bars 7, 11, 15 and 19), and it ends on the next bar's downbeat. On the
+// not from its start. Every hold here was **one bar** — 1714 ms, inside §4.1's band — on a phrase-end
+// downbeat in `upperLeft` (bars 7, 11, 15 and 19), and it ended on the next bar's downbeat. On the
 // unmodified six-slot rotation that downbeat is the next `upperLeft` note, so the gap would be **0 ms**;
-// and because lane 0 is also used at beat 2.5, the hold's own bar's beat-2.5 tap lands **inside** the
-// hold. Lengthening the four v2 one-beat holds in place was simulated against the committed chart: it
-// produces **four violations, the worst at −643 ms** — the widest breach of the four songs, because this
-// is the slowest grid — all of them that beat-2.5 tap landing inside the hold. Moving only the beat-2.5
-// tap then produces **three more, all at 0 ms**, on the next bar's downbeat. So the re-timing is a
-// **lane re-spacing**, not a field edit, and it moves **two** notes per hold rather than one:
+// and because `upperLeft` is also used at beat 2.5, the hold's own bar's beat-2.5 tap lands **inside**
+// the hold. Phase 1's milestone 2 shortened all four to **half a bar** (857 ms), §4.1's lower bound,
+// which §8.4(b) records had never been used on any of the 63 committed holds.
 //
-//   * the hold's own bar's beat-2.5 tap leaves `upperLeft` — bars 7's and 19's go to `lowerLeft`, and
-//     bars 11's and 15's go to `left`, the fifth lane the opening arc unclosed at bar 6;
-//   * the next bar's downbeat leaves `upperLeft` for `lowerRight` (bars 8, 12 and 16).
+// Shortening alone is never sufficient: a half-bar hold settles at beat 2, so the bar's left-hand notes
+// at 1.5 and 2.5 are still inside its body. At 140 BPM a beat is 428.6 ms, comfortably above the 300 ms
+// Normal floor, so this is the most re-timeable grid of the four — one beat clears the floor by 128 ms.
 //
-// `upperLeft` then resumes at the *following* beat 2.5, 2.5 beats after the hold ended. Bar 19's hold
-// needs no downbeat swap: bar 20's only note is a break marker, which carries no lane. The tightest
-// same-lane pair this creates is **428 ms** — one beat, `lowerLeft`'s beat-1.5 tap to the beat-2.5 tap
-// that moved onto it — which is 128 ms clear of the tier's floor and is the `minGap` this chart measures.
-// One beat at 140 BPM is the widest such margin of the four Normal charts, which is why this chart can
-// afford two swaps per hold where Bloom can afford one.
+// Each hold bar is re-phased. Taking **bar 7**, committed as `0 hold`, `1 UR`, `1.5 LL`, `2 LR`,
+// `2.5 LL`, `3 UR`:
+//
+//   1. **the hold shortens** 1 bar → half (1714 → 857 ms), settling at beat 2 (13714 ms);
+//   2. **the hold's own head re-times** 0 → 0.25 (12000 → 12107 ms). This is the one move on this chart
+//      that is not a re-side or a tap re-time, and it is forced by bar 6: the opening arc settles at
+//      11786 ms, so a `upperLeft` hold at 12000 ms would sit **214 ms** after it — under the floor.
+//      Nothing earlier in bar 6 can move to make room (the arc is already at half a bar, and 0.5 is the
+//      earliest beat it could start from), so the hold moves 107 ms later instead, which is the whole
+//      margin the floor needs and keeps the hold inside §4.1's band at 857 ms;
+//   3. **beat 1 → 0** on `upperRight` (12429 → 12000 ms), because the hold now starts at 0.25 and beat 1
+//      is only 321 ms past it — under the floor. Beat 0 is 400 ms from the arc's settle and 428 ms from
+//      the next right-hand note;
+//   4. **beat 2.5 re-times and re-sides** to 3 on `upperRight` (13071 → 13286 ms) and **beat 3** to 3.25
+//      on `lowerLeft` (13286 → 13393 ms) — the left hand can only return after the settle, and 3.25 is
+//      the first instant a beat clear of it.
+//
+// The same shape repeats on bars 11, 15 and 19, with two adjustments: bars 11 and 15 keep their
+// `left`-lane notes at 3.5 (the opening arc left that lane open), and bar 19's last note goes to 3.75
+// rather than 3.25 because its right-hand note is already at 3.
+//
+// **No note left its bar and none was deleted: 107 before and after.** This is the only one of the four
+// Normal charts where the whole fix is in-bar — its beat is wide enough that the figure can be re-spaced
+// without relocating anything. The type census is identical too: 95 taps, 4 holds, 2 laneChanges,
+// 3 flicks, 3 breaks. **Only bar 7's hold moved its start.** Bars 11, 15 and 19 keep theirs, because the
+// only arc their downbeat has to clear is bar 6's, which settled at 11786 ms — long before any of them.
 //
 // # The outro returns to the corners
 //
@@ -143,18 +160,32 @@
 //
 // # What this chart measures (Normal's band, `budget.mjs#BUDGETS`)
 //
-//   107 notes, 2.66 notes/s over its own span, peak 8 in any 2 s, min same-lane gap 428 ms,
-//   max 1 concurrent, holds 3.7 %, taps 88.8 %, laneChange 1.9 %, demanding 4.7 %, 3 breaks,
+//   107 notes, 2.66 notes/s over its own span, peak 9 in any 2 s, min same-lane gap 321 ms,
+//   max 1 concurrent, holds 3.7 %, taps 88.8 %, laneChange 1.9 %, demanding 11.2 %, 3 breaks,
 //   first note 6857 ms, lanes 4, offsetMs 0, level 5.
 //
 // Those are `npm run charts:check -- --chart pixel-heart.normal`'s own numbers, pasted rather than
 // predicted. The chart file is the record; this is a reading of it.
 //
-//   107 notes / 2.66 s⁻¹  inside 2.6–3.6 ✓      peak 8/2 s     inside ≤ 10 ✓
-//   minGap 428 ms         inside ≥ 300 ✓        hold 3.7 %      inside ≤ 20 % ✓
-//   tap 88.8 %            inside ≥ 55 % ✓       laneChange 1.9 % inside 1.0–2.2 % ✓
-//   demanding 4.7 %       inside ≤ 35 % ✓       break 3         inside 2–4 ✓
-//   first 6857 ms         inside ≥ 3000 ✓
+//   107 notes / 2.66 s⁻¹  inside 2.6–3.6 ✓      peak 9/2 s     inside ≤ 10 ✓
+//   minGap 321 ms         inside ≥ 300 ✓        hold 3.7 %      inside ≤ 20 % ✓
+//   hand 308 ms           inside ≥ 300 ✓        tap 88.8 %      inside ≥ 55 % ✓
+//   laneChange 1.9 %      inside 1.0–2.2 % ✓    demanding 11.2 % inside ≤ 35 % ✓
+//   break 3               inside 2–4 ✓          first 6857 ms   inside ≥ 3000 ✓
+//
+// **2.66 notes/s against a 2.6 floor is 0.06 of headroom — the tightest density of the four Normal
+// charts**, and after this milestone it is also the only one of the four not at the peak ceiling. That
+// combination is the constraint to respect on any later edit: this chart has essentially no room to drop
+// a note, and only one note of peak. It is why the milestone's fixes here are all in-bar re-timings
+// rather than relocations, and why no note was deleted: 107 before and after.
+//
+// `demanding` rose from 4.7 % to **11.2 %**, the highest of the four, because the re-phasing moved
+// several taps onto beats 0.25, 3.75 and 3.5 — instants this song scores with `lead` or `hat` alone
+// rather than `lead`+`snare`. 11.2 % is still 24 points under the 35 % ceiling.
+//
+// **`peak 9` is the one number that improved**: it was 8 before the milestone and the re-phasing lifts it
+// by one, still a full point under the ceiling. The two arcs are the only notes whose lane is outside the
+// four corners, and they are the only reason the `laneChange` share reads 1.9 % rather than 0.
 //
 // **`peak 8` is the only Normal chart of the four not at the ceiling of 10**, and it is a consequence of
 // the slow grid rather than a deliberate margin: a 1714 ms bar holds fewer of a 2 s window's notes here.
@@ -210,19 +241,19 @@ export const notes = [
 
   // bar 6
   { bar: 6, beatInBar: 0, lane: 'upperLeft', type: 'tap' },
+  { bar: 6, beatInBar: 0.75, lane: 'upperLeft', type: 'tap' },
   { bar: 6, beatInBar: 1, lane: 'upperRight', type: 'tap' },
-  { bar: 6, beatInBar: 1.5, lane: 'lowerLeft', type: 'laneChange', toLane: 'left', endBar: 6, endBeat: 3.5 },
+  { bar: 6, beatInBar: 1.5, lane: 'lowerLeft', type: 'laneChange', endBar: 6, endBeat: 3.5, toLane: 'left' },
   { bar: 6, beatInBar: 2, lane: 'lowerRight', type: 'tap' },
-  { bar: 6, beatInBar: 2.5, lane: 'upperLeft', type: 'tap' },
   { bar: 6, beatInBar: 3, lane: 'upperRight', type: 'tap' },
 
   // bar 7
-  { bar: 7, beatInBar: 0, lane: 'upperLeft', type: 'hold', endBar: 8, endBeat: 0 },
-  { bar: 7, beatInBar: 1, lane: 'upperRight', type: 'tap' },
-  { bar: 7, beatInBar: 1.5, lane: 'lowerLeft', type: 'tap' },
+  { bar: 7, beatInBar: 0, lane: 'upperRight', type: 'tap' },
+  { bar: 7, beatInBar: 0.25, lane: 'upperLeft', type: 'hold', endBar: 7, endBeat: 2.25 },
+  { bar: 7, beatInBar: 1.25, lane: 'upperRight', type: 'tap' },
   { bar: 7, beatInBar: 2, lane: 'lowerRight', type: 'tap' },
-  { bar: 7, beatInBar: 2.5, lane: 'lowerLeft', type: 'tap' },
   { bar: 7, beatInBar: 3, lane: 'upperRight', type: 'tap' },
+  { bar: 7, beatInBar: 3.25, lane: 'lowerLeft', type: 'tap' },
 
   // bar 8
   { bar: 8, beatInBar: 0, lane: 'lowerRight', type: 'tap' },
@@ -249,12 +280,12 @@ export const notes = [
   { bar: 10, beatInBar: 3, lane: 'upperRight', type: 'tap' },
 
   // bar 11
-  { bar: 11, beatInBar: 0, lane: 'upperLeft', type: 'hold', endBar: 12, endBeat: 0 },
+  { bar: 11, beatInBar: 0, lane: 'upperLeft', type: 'hold', endBar: 11, endBeat: 2 },
   { bar: 11, beatInBar: 1, lane: 'upperRight', type: 'tap' },
-  { bar: 11, beatInBar: 1.5, lane: 'lowerLeft', type: 'tap' },
   { bar: 11, beatInBar: 2, lane: 'lowerRight', type: 'tap' },
-  { bar: 11, beatInBar: 2.5, lane: 'left', type: 'tap' },
+  { bar: 11, beatInBar: 2.75, lane: 'lowerLeft', type: 'tap' },
   { bar: 11, beatInBar: 3, lane: 'upperRight', type: 'tap' },
+  { bar: 11, beatInBar: 3.5, lane: 'left', type: 'tap' },
 
   // bar 12
   { bar: 12, beatInBar: 0, lane: 'lowerRight', type: 'tap' },
@@ -281,12 +312,12 @@ export const notes = [
   { bar: 14, beatInBar: 3, lane: 'upperRight', type: 'tap' },
 
   // bar 15
-  { bar: 15, beatInBar: 0, lane: 'upperLeft', type: 'hold', endBar: 16, endBeat: 0 },
+  { bar: 15, beatInBar: 0, lane: 'upperLeft', type: 'hold', endBar: 15, endBeat: 2 },
   { bar: 15, beatInBar: 1, lane: 'upperRight', type: 'tap' },
-  { bar: 15, beatInBar: 1.5, lane: 'lowerLeft', type: 'tap' },
   { bar: 15, beatInBar: 2, lane: 'lowerRight', type: 'flick' },
-  { bar: 15, beatInBar: 2.5, lane: 'left', type: 'tap' },
+  { bar: 15, beatInBar: 2.75, lane: 'lowerLeft', type: 'tap' },
   { bar: 15, beatInBar: 3, lane: 'upperRight', type: 'tap' },
+  { bar: 15, beatInBar: 3.5, lane: 'left', type: 'tap' },
 
   // bar 16
   { bar: 16, beatInBar: 0, lane: 'lowerRight', type: 'tap' },
@@ -299,26 +330,26 @@ export const notes = [
   // bar 17
   { bar: 17, beatInBar: 0, lane: 'upperLeft', type: 'tap' },
   { bar: 17, beatInBar: 1, lane: 'upperRight', type: 'tap' },
-  { bar: 17, beatInBar: 1.5, lane: 'lowerLeft', type: 'tap' },
-  { bar: 17, beatInBar: 2, lane: 'left', type: 'laneChange', toLane: 'lowerLeft', endBar: 18, endBeat: 2 },
-  { bar: 17, beatInBar: 2.5, lane: 'upperLeft', type: 'tap' },
+  { bar: 17, beatInBar: 1.25, lane: 'lowerLeft', type: 'tap' },
+  { bar: 17, beatInBar: 2, lane: 'left', type: 'laneChange', endBar: 18, endBeat: 2, toLane: 'lowerLeft' },
+  { bar: 17, beatInBar: 2.25, lane: 'upperRight', type: 'tap' },
   { bar: 17, beatInBar: 3, lane: 'upperRight', type: 'tap' },
 
   // bar 18
-  { bar: 18, beatInBar: 0, lane: 'upperLeft', type: 'tap' },
+  { bar: 18, beatInBar: 0, lane: 'upperRight', type: 'tap' },
   { bar: 18, beatInBar: 1, lane: 'upperRight', type: 'flick' },
-  { bar: 18, beatInBar: 1.5, lane: 'lowerLeft', type: 'tap' },
   { bar: 18, beatInBar: 2, lane: 'lowerRight', type: 'tap' },
-  { bar: 18, beatInBar: 2.5, lane: 'upperLeft', type: 'tap' },
+  { bar: 18, beatInBar: 2.75, lane: 'lowerLeft', type: 'tap' },
   { bar: 18, beatInBar: 3, lane: 'upperRight', type: 'tap' },
+  { bar: 18, beatInBar: 3.75, lane: 'upperRight', type: 'tap' },
 
   // bar 19
-  { bar: 19, beatInBar: 0, lane: 'upperLeft', type: 'hold', endBar: 20, endBeat: 0 },
+  { bar: 19, beatInBar: 0, lane: 'upperLeft', type: 'hold', endBar: 19, endBeat: 2 },
   { bar: 19, beatInBar: 1, lane: 'upperRight', type: 'tap' },
-  { bar: 19, beatInBar: 1.5, lane: 'lowerLeft', type: 'tap' },
   { bar: 19, beatInBar: 2, lane: 'lowerRight', type: 'tap' },
-  { bar: 19, beatInBar: 2.5, lane: 'lowerLeft', type: 'tap' },
+  { bar: 19, beatInBar: 2.75, lane: 'lowerLeft', type: 'tap' },
   { bar: 19, beatInBar: 3, lane: 'upperRight', type: 'tap' },
+  { bar: 19, beatInBar: 3.75, lane: 'upperRight', type: 'tap' },
 
   // bar 20
   { bar: 20, beatInBar: 0, lane: 'upperLeft', type: 'break' },
