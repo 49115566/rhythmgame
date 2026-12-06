@@ -22,7 +22,17 @@
  * the instant its note was *judged*, so the number that can put bursts on screen at once is how many
  * notes fall inside a 420 ms window. Measured over all sixteen shipped charts in `budget.test.ts`:
  * **4**, on `neon-skyline.expert`, `overclock.expert`, `bloom-theory.expert`, `bloom-theory.hard`,
- * `bloom-theory.normal` and `pixel-heart.expert`.
+ * `bloom-theory.normal`, `pixel-heart.expert`, `neon-skyline.hard` and `overclock.hard` — **eight**
+ * charts. (This file named six until phase 1's close, and the undercount predates phase 1: the same
+ * eight measured at the baseline `47a9cdf`. It was a hand-maintained list that had already drifted,
+ * which is the failure a measured list exists to stop, so it is corrected here rather than left as a
+ * second stale copy in a file this milestone edits.)
+ *
+ * **The re-derivation at phase 1's close did not move either number.** Phase 1 re-authored the
+ * sixteen charts for per-hand usability and moved 399 of 2296 notes to new attack instants, so the
+ * peak was measured again on the committed set (`9ef8854`, 2026-12-06 UTC, node v24.18.0 / tsx
+ * 4.23.15): still **4** nominal and still **7** pessimistic (`pixel-heart.expert`), so the budget's
+ * arithmetic is unchanged and its headroom is a confirmation rather than a re-inflation.
  *
  * **`npm run charts:check`'s `maxConcurrent` is a different question, and the trap worth naming.**
  * That field (`scripts/validate-charts.ts#summarise`) is an edge sweep over

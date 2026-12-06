@@ -21,6 +21,27 @@
  *    be `burstSlots × (1 + BURST_SPARKS) + 1` *and* the mount count `EffectsLayer.tsx` actually
  *    produces — which the source scan below reads out of the file.
  *
+ * # The re-derivation at phase 1's close, and why nothing here moved
+ *
+ * Phase 1 re-authored all sixteen charts for per-hand usability, moving 399 of 2296 notes to new
+ * attack instants. Notes moving in time is exactly what this file's measurement is sensitive to, so
+ * the peaks were re-derived from the committed charts at **`9ef8854`, 2026-12-06 (UTC)**, node
+ * v24.18.0 / tsx 4.23.15 — and **neither moved**:
+ *
+ * - the **nominal** peak is still **4** notes inside one `BURST_LIFETIME_MS` (420 ms) window, now on
+ *   **eight** charts — `bloom-theory.{normal,hard,expert}`, `neon-skyline.{hard,expert}`,
+ *   `overclock.{hard,expert}` — and `pixel-heart.expert`, with `neon-skyline.expert` still among
+ *   them, so the assertion below is met by the same chart it was written for;
+ * - the **pessimistic** peak is still **7**, still on `pixel-heart.expert` alone;
+ * - therefore `EFFECT_BUDGET.burstSlots`, `burstSlotsFor(4) === 24`, `bursts.ts#BURST_SLOTS` and
+ *   `EffectsLayer`'s mount count are all unchanged at **24**. Open question 3 of the phase plan
+ *   ("accept a raised budget or bound Expert's simultaneity instead") resolved to **neither**: the
+ *   peak did not rise, so no rendering decision was owed and none was taken.
+ *
+ * Re-authoring can move a peak in either direction, so this is a *measurement* and not a
+ * preservation-by-construction: the assertions below are unchanged numbers that were re-checked
+ * against a chart set that changed underneath them, which is the strongest form this file can give.
+ *
  * # The source scans
  *
  * `EffectsLayer.tsx` is the half nothing can import, so three things are checked as text with
@@ -213,6 +234,11 @@ describe('the slot count is derived from the shipped charts, not chosen', () => 
     // The number `bursts.ts` has claimed since milestone 2 ("six times the measured worst case of
     // 4"). Asserted as a value, not an inequality: if a chart is re-authored denser, this line has
     // to be changed deliberately and the headroom re-argued, which is the whole point of pinning it.
+    //
+    // **Re-derived at phase 1's close and unchanged.** Phase 1 moved 399 of 2296 notes to new
+    // instants; the peak is still 4 (on eight charts, `neon-skyline.expert` among them — the chart
+    // this assertion names). The value below is therefore measured against the re-authored set
+    // rather than carried from before it. `9ef8854`, 2026-12-06 (UTC).
     assert.equal(
       WORST_NOMINAL.peak,
       4,
@@ -248,6 +274,12 @@ describe('the slot count is derived from the shipped charts, not chosen', () => 
      * (`pixel-heart.expert`), not 4 — the plan's prose assumed slop would not change the answer and
      * it does. The budget must cover the pessimistic number, or a slow player makes the table drop a
      * burst they earned.
+     *
+     * **Re-derived at phase 1's close and unchanged.** Phase 1 re-timed notes; the slop bound is
+     * still 7, still `pixel-heart.expert` and no other chart. So the budget's cushion is untouched
+     * and the headroom argument is a **confirmation** rather than a re-inflation: the 24 shipped
+     * slots cover 7 with 17 to spare, exactly as they did before, and this phase did not spend a
+     * slot of it. `9ef8854`, 2026-12-06 (UTC).
      */
     assert.equal(
       WORST_PESSIMISTIC.peak,
