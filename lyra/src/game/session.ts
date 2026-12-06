@@ -44,6 +44,16 @@
  * returning a card that does not add up. A failed run resolves fewer notes than the chart
  * holds, and that is the honest card — see `fail()` below.
  *
+ * # A completed chart cannot fail
+ *
+ * The same "what can a card say" question, from the other end, and the invariant the grading
+ * rework added: **failure requires an unjudged note to remain.** A run that has judged every
+ * note in the chart is `cleared`, whatever the health bar reads — so `resolveNote` tests
+ * completion before it takes its failure branch (see the comment there), and `chartComplete`
+ * is the one spelling of "every note is judged" that `advanceTo`'s completion path shares.
+ * The complement matters as much: `fail()` is **not** unreachable, and every run with chart
+ * left to play still dies on an empty bar exactly as before.
+ *
  * # The clock is injected, including the wall clock
  *
  * The reducer takes `songTimeMs` from the caller (the audio clock) and `wallClockMs`
