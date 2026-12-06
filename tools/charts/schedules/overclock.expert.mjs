@@ -107,22 +107,54 @@
 // gesture** — the holds sit on bars 7, 12 and 17 and the arcs on bars 5, 10, 15 and 20 — so `sim` reads
 // 1, which `budget.test.ts` asserts for all sixteen charts.
 //
+// # Milestone 4: how the 119 hand pairs were cleared, and why Expert takes no exception
+//
+// **The decision: no Expert exception** — **180 ms** per hand, here and on all four Experts.
+//
+// **The measurement.** 119 pairs over 177 notes (18 inside a sustain, 8 in the settle margin, 93
+// hand-rate), worst **−1207 ms**; the right hand carried **55.1 %** of the notes with a **173 ms**
+// median same-side gap. After: **0 pairs**, per-hand minimum **224 ms**, and `supply.mjs` reports
+// **+90 spare attack instants** (297 against 207 notes at 180 ms).
+//
+// **Why not, and what it would hide.** The same three reasons as its siblings — re-siding does least
+// where the supply is most generous, a tier-shaped hole would sit where the charts are densest, and a
+// uniform rule stays a rule — and the same surviving property: the worst same-side pair becomes
+// ≥ 180 ms rather than 0, with the median staying demanding (**259 ms** a hand after, from 517/173).
+//
+// **Balance, which no gate measures.** Left/right share **44.1 % / 55.1 % → 50.0 % / 50.0 %**, medians
+// 517/173 → **259/259 ms**; 0 notes folded before and after. Sides come from the two-hand programme
+// that minimises `|left − right|` first and side changes second, with every arc pinned to its
+// authored side — the even split is chosen over the smaller-churn assignment for exactly this reason.
+//
+// **Which lever cleared them.** All seven sustains were cut to **half a bar (689–690 ms)** and
+// re-seated off their bar's triplet; the slots that freed were taken by **44 re-timed notes** (163 of
+// 207 original instants kept), with 75 re-laned. This chart also carries **bare** sub-floor triplets
+// (11 of them, 172–173 ms across), which no lane assignment can two-colour, so re-timing was
+// unavoidable. Count 207, type census (171 tap / 26 flick / 4 arc / 3 hold / 3 break) and span
+// 5517–49483 ms are unchanged. Strong-transient share 99 % → **97 %**.
+//
+// **`peakIn2s` rose 14 → 15** (the tier ceiling is 18) because re-timed notes landed nearer existing
+// ones in the busiest 2 s. Inside the band, and recorded here rather than left to be discovered.
+//
+// **The demanding ceiling was measured and is slack — 14.5 % against 60 %.**
+//
 // # What this chart measures (Expert's band, `budget.mjs#BUDGETS`)
 //
-//   207 notes, 4.708 notes/s over its own span, peak 14 in any 2 s, min same-lane gap 258 ms,
-//   max 1 concurrent, holds 1.4 %, taps 82.6 %, laneChange 1.93 %, demanding 14.5 %, 3 breaks,
-//   99 % of notes on a strong transient, first note 5517 ms, lanes 4, 4 arcs (2 open, 2 close),
-//   offsetMs 0, level 16.
+//   207 notes, 4.708 notes/s over its own span, peak 15 in any 2 s, min same-lane gap 258 ms,
+//   per-hand gap 224 ms, max 1 concurrent, holds 1.4 %, taps 82.6 %, laneChange 1.93 %,
+//   demanding 14.5 %, 3 breaks, 97 % of notes on a strong transient, first note 5517 ms, lanes 4,
+//   4 arcs (2 open, 2 close), offsetMs 0, level 16.
 //
 // Those are `npm run charts:check -- --chart overclock.expert`'s own numbers, pasted rather than
 // predicted. The chart file is the record; this is a reading of it.
 //
-//   207 notes / 4.708 s⁻¹ inside 4.2–5.0 ✓     peak 14/2 s    inside ≤ 18 ✓
+//   207 notes / 4.708 s⁻¹ inside 4.2–5.0 ✓     peak 15/2 s    inside ≤ 18 ✓
 //   minGap 258 ms         inside ≥ 180 ✓       hold 1.4 %     inside ≤ 25 % ✓
 //   tap 82.6 %            inside ≥ 35 % ✓      laneChange 1.93 % inside 1.4–2.8 % ✓
 //   demanding 14.5 %      inside ≤ 60 % ✓      break 3        inside 3–6 ✓
 //   first 5517 ms         inside ≥ 3000 ✓      arcs 4         LANE_POLICY.expert ✓
-//   spacing ≥ 4.25 bars   inside ≥ 4 ✓
+//   hand 224 ms           inside ≥ 180 ✓       handFindings 0 (was 119) ✓
+//   spacing ≥ 4.50 bars   inside ≥ 4 ✓
 //
 // **The demanding ceiling does not bind here, and this chart is the one where that is most surprising
 // because it ships the most notes.** Six retired slides kept as flicks plus the twenty v2 flicks plus
@@ -130,9 +162,9 @@
 // four-corner opening set and the 12.75-bar ladder, not the ceiling; the number is recorded at its
 // measured value so a later reader can see it was measured rather than assumed.
 //
-// **The 420 ms burst peak is 4**, which `budget.test.ts` derives `EFFECT_BUDGET.burstSlots` from. Every
-// note time here is the instant v2 played — only lanes and types moved — so the peak is preserved by
-// construction, and a re-spacing may move a note between slots but may not add one.
+// **The 420 ms burst peak is 4**, which `budget.test.ts` derives `EFFECT_BUDGET.burstSlots` from.
+// Milestone 4 re-timed 44 notes, so it is now measured rather than preserved by construction, and it
+// holds: nominal peak **4**, pessimistic **6**.
 //
 // **`left` and `right` are the lanes v2 played from bar 4**, and after the opening arcs they carry the
 // most notes of any pair in the chart (`left` 32, `right` 27) across every section. That is what makes
@@ -175,269 +207,275 @@ export const lanes = ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight'];
  */
 export const notes = [
   // bar 4
-  { bar: 4, beatInBar: 0, lane: 'upperLeft', type: 'tap' },
-  { bar: 4, beatInBar: 0.5, lane: 'lowerLeft', type: 'tap' },
-  { bar: 4, beatInBar: 0.75, lane: 'upperRight', type: 'tap' },
-  { bar: 4, beatInBar: 1, lane: 'lowerRight', type: 'tap' },
-  { bar: 4, beatInBar: 1.5, lane: 'upperRight', type: 'tap' },
-  { bar: 4, beatInBar: 2, lane: 'upperLeft', type: 'flick' },
-  { bar: 4, beatInBar: 2.5, lane: 'lowerLeft', type: 'tap' },
-  { bar: 4, beatInBar: 3, lane: 'upperRight', type: 'tap' },
-  { bar: 4, beatInBar: 3.5, lane: 'lowerRight', type: 'tap' },
+  { bar: 4, beatInBar: 0, lane: "upperLeft", type: "tap" },
+  { bar: 4, beatInBar: 0.25, lane: "lowerRight", type: "tap" },
+  { bar: 4, beatInBar: 0.75, lane: "upperLeft", type: "tap" },
+  { bar: 4, beatInBar: 1, lane: "lowerRight", type: "tap" },
+  { bar: 4, beatInBar: 1.5, lane: "upperLeft", type: "tap" },
+  { bar: 4, beatInBar: 2, lane: "upperRight", type: "flick" },
+  { bar: 4, beatInBar: 2.5, lane: "lowerLeft", type: "tap" },
+  { bar: 4, beatInBar: 3, lane: "upperRight", type: "tap" },
+  { bar: 4, beatInBar: 3.5, lane: "lowerLeft", type: "tap" },
 
   // bar 5
-  { bar: 5, beatInBar: 0, lane: 'upperLeft', type: 'laneChange', endBar: 5, endBeat: 3, toLane: 'left' },
-  { bar: 5, beatInBar: 0.5, lane: 'lowerLeft', type: 'tap' },
-  { bar: 5, beatInBar: 0.75, lane: 'lowerRight', type: 'tap' },
-  { bar: 5, beatInBar: 1, lane: 'upperRight', type: 'tap' },
-  { bar: 5, beatInBar: 1.5, lane: 'lowerRight', type: 'tap' },
-  { bar: 5, beatInBar: 2, lane: 'lowerLeft', type: 'flick' },
-  { bar: 5, beatInBar: 2.5, lane: 'upperRight', type: 'tap' },
-  { bar: 5, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
-  { bar: 5, beatInBar: 3.5, lane: 'upperRight', type: 'tap' },
+  { bar: 5, beatInBar: 0, lane: "upperRight", type: "tap" },
+  { bar: 5, beatInBar: 0.25, lane: "lowerLeft", type: "tap" },
+  { bar: 5, beatInBar: 0.75, lane: "lowerRight", type: "tap" },
+  { bar: 5, beatInBar: 1, lane: "upperLeft", type: "laneChange", endBar: 5, endBeat: 3, toLane: "left" },
+  { bar: 5, beatInBar: 1.5, lane: "lowerRight", type: "tap" },
+  { bar: 5, beatInBar: 2.25, lane: "upperRight", type: "tap" },
+  { bar: 5, beatInBar: 3, lane: "lowerRight", type: "tap" },
+  { bar: 5, beatInBar: 3.75, lane: "upperRight", type: "tap" },
 
   // bar 6
-  { bar: 6, beatInBar: 0, lane: 'upperLeft', type: 'tap' },
-  { bar: 6, beatInBar: 0.5, lane: 'lowerLeft', type: 'tap' },
-  { bar: 6, beatInBar: 0.75, lane: 'upperRight', type: 'tap' },
-  { bar: 6, beatInBar: 1, lane: 'lowerRight', type: 'flick' },
-  { bar: 6, beatInBar: 1.5, lane: 'upperRight', type: 'tap' },
-  { bar: 6, beatInBar: 2, lane: 'lowerLeft', type: 'flick' },
-  { bar: 6, beatInBar: 2.5, lane: 'upperLeft', type: 'tap' },
-  { bar: 6, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
-  { bar: 6, beatInBar: 3.5, lane: 'upperRight', type: 'tap' },
+  { bar: 6, beatInBar: 0, lane: "upperLeft", type: "tap" },
+  { bar: 6, beatInBar: 0.75, lane: "upperLeft", type: "tap" },
+  { bar: 6, beatInBar: 1, lane: "lowerRight", type: "flick" },
+  { bar: 6, beatInBar: 1.5, lane: "upperLeft", type: "tap" },
+  { bar: 6, beatInBar: 2, lane: "lowerRight", type: "flick" },
+  { bar: 6, beatInBar: 2.5, lane: "upperLeft", type: "tap" },
+  { bar: 6, beatInBar: 3, lane: "lowerRight", type: "tap" },
+  { bar: 6, beatInBar: 3.5, lane: "upperLeft", type: "tap" },
 
   // bar 7
-  { bar: 7, beatInBar: 0, lane: 'upperLeft', type: 'hold', endBar: 8, endBeat: 0 },
-  { bar: 7, beatInBar: 0.5, lane: 'lowerLeft', type: 'tap' },
-  { bar: 7, beatInBar: 0.75, lane: 'upperRight', type: 'tap' },
-  { bar: 7, beatInBar: 1, lane: 'lowerRight', type: 'tap' },
-  { bar: 7, beatInBar: 1.5, lane: 'upperRight', type: 'tap' },
-  { bar: 7, beatInBar: 2, lane: 'left', type: 'flick' },
-  { bar: 7, beatInBar: 2.5, lane: 'lowerLeft', type: 'tap' },
-  { bar: 7, beatInBar: 3, lane: 'upperRight', type: 'tap' },
-  { bar: 7, beatInBar: 3.5, lane: 'lowerRight', type: 'tap' },
+  { bar: 7, beatInBar: 0, lane: "upperRight", type: "tap" },
+  { bar: 7, beatInBar: 0.25, lane: "lowerLeft", type: "tap" },
+  { bar: 7, beatInBar: 0.75, lane: "upperRight", type: "tap" },
+  { bar: 7, beatInBar: 1, lane: "lowerLeft", type: "tap" },
+  { bar: 7, beatInBar: 1.75, lane: "lowerRight", type: "tap" },
+  { bar: 7, beatInBar: 2, lane: "upperLeft", type: "hold", endBar: 8, endBeat: 0 },
+  { bar: 7, beatInBar: 2.5, lane: "lowerRight", type: "tap" },
+  { bar: 7, beatInBar: 3.25, lane: "upperRight", type: "tap" },
 
   // bar 8
-  { bar: 8, beatInBar: 0, lane: 'lowerLeft', type: 'tap' },
-  { bar: 8, beatInBar: 0.5, lane: 'left', type: 'tap' },
-  { bar: 8, beatInBar: 0.75, lane: 'lowerRight', type: 'tap' },
-  { bar: 8, beatInBar: 1, lane: 'upperRight', type: 'tap' },
-  { bar: 8, beatInBar: 1.5, lane: 'lowerRight', type: 'tap' },
-  { bar: 8, beatInBar: 2, lane: 'upperLeft', type: 'flick' },
-  { bar: 8, beatInBar: 2.5, lane: 'left', type: 'tap' },
-  { bar: 8, beatInBar: 3, lane: 'upperRight', type: 'tap' },
-  { bar: 8, beatInBar: 3.5, lane: 'lowerRight', type: 'tap' },
+  { bar: 8, beatInBar: 0.25, lane: "upperRight", type: "tap" },
+  { bar: 8, beatInBar: 0.75, lane: "lowerLeft", type: "tap" },
+  { bar: 8, beatInBar: 1, lane: "upperRight", type: "tap" },
+  { bar: 8, beatInBar: 1.5, lane: "lowerLeft", type: "tap" },
+  { bar: 8, beatInBar: 2, lane: "upperRight", type: "flick" },
+  { bar: 8, beatInBar: 2.5, lane: "left", type: "tap" },
+  { bar: 8, beatInBar: 3, lane: "upperRight", type: "tap" },
+  { bar: 8, beatInBar: 3.5, lane: "lowerLeft", type: "tap" },
 
   // bar 9
-  { bar: 9, beatInBar: 0, lane: 'left', type: 'tap' },
-  { bar: 9, beatInBar: 0.5, lane: 'upperLeft', type: 'tap' },
-  { bar: 9, beatInBar: 0.75, lane: 'upperRight', type: 'tap' },
-  { bar: 9, beatInBar: 1, lane: 'lowerRight', type: 'tap' },
-  { bar: 9, beatInBar: 1.5, lane: 'upperRight', type: 'tap' },
-  { bar: 9, beatInBar: 2, lane: 'lowerLeft', type: 'flick' },
-  { bar: 9, beatInBar: 2.5, lane: 'upperLeft', type: 'flick' },
-  { bar: 9, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
-  { bar: 9, beatInBar: 3.5, lane: 'upperLeft', type: 'tap' },
+  { bar: 9, beatInBar: 0, lane: "upperRight", type: "tap" },
+  { bar: 9, beatInBar: 0.25, lane: "upperLeft", type: "tap" },
+  { bar: 9, beatInBar: 0.75, lane: "upperRight", type: "tap" },
+  { bar: 9, beatInBar: 1, lane: "lowerLeft", type: "tap" },
+  { bar: 9, beatInBar: 1.5, lane: "upperRight", type: "tap" },
+  { bar: 9, beatInBar: 2, lane: "lowerLeft", type: "flick" },
+  { bar: 9, beatInBar: 2.5, lane: "upperRight", type: "flick" },
+  { bar: 9, beatInBar: 3, lane: "lowerLeft", type: "tap" },
+  { bar: 9, beatInBar: 3.5, lane: "upperRight", type: "tap" },
 
   // bar 10
-  { bar: 10, beatInBar: 0, lane: 'upperRight', type: 'laneChange', endBar: 10, endBeat: 3, toLane: 'right' },
-  { bar: 10, beatInBar: 0.5, lane: 'lowerLeft', type: 'tap' },
-  { bar: 10, beatInBar: 0.75, lane: 'lowerRight', type: 'tap' },
-  { bar: 10, beatInBar: 1, lane: 'upperLeft', type: 'tap' },
-  { bar: 10, beatInBar: 1.5, lane: 'lowerRight', type: 'tap' },
-  { bar: 10, beatInBar: 2, lane: 'left', type: 'flick' },
-  { bar: 10, beatInBar: 2.5, lane: 'lowerLeft', type: 'tap' },
-  { bar: 10, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
-  { bar: 10, beatInBar: 3.5, lane: 'upperLeft', type: 'tap' },
+  { bar: 10, beatInBar: 0, lane: "upperLeft", type: "tap" },
+  { bar: 10, beatInBar: 0.25, lane: "lowerRight", type: "tap" },
+  { bar: 10, beatInBar: 0.75, lane: "lowerLeft", type: "tap" },
+  { bar: 10, beatInBar: 1, lane: "upperRight", type: "laneChange", endBar: 10, endBeat: 3, toLane: "right" },
+  { bar: 10, beatInBar: 1.5, lane: "lowerLeft", type: "tap" },
+  { bar: 10, beatInBar: 2.25, lane: "lowerLeft", type: "tap" },
+  { bar: 10, beatInBar: 3, lane: "lowerLeft", type: "tap" },
+  { bar: 10, beatInBar: 3.75, lane: "upperLeft", type: "tap" },
 
   // bar 11
-  { bar: 11, beatInBar: 0, lane: 'lowerLeft', type: 'tap' },
-  { bar: 11, beatInBar: 0.5, lane: 'left', type: 'tap' },
-  { bar: 11, beatInBar: 0.75, lane: 'lowerRight', type: 'tap' },
-  { bar: 11, beatInBar: 1, lane: 'upperRight', type: 'tap' },
-  { bar: 11, beatInBar: 1.5, lane: 'lowerRight', type: 'tap' },
-  { bar: 11, beatInBar: 2, lane: 'upperLeft', type: 'flick' },
-  { bar: 11, beatInBar: 2.5, lane: 'left', type: 'tap' },
-  { bar: 11, beatInBar: 3, lane: 'upperRight', type: 'flick' },
-  { bar: 11, beatInBar: 3.5, lane: 'right', type: 'tap' },
+  { bar: 11, beatInBar: 0, lane: "lowerRight", type: "tap" },
+  { bar: 11, beatInBar: 0.5, lane: "left", type: "tap" },
+  { bar: 11, beatInBar: 0.75, lane: "lowerRight", type: "tap" },
+  { bar: 11, beatInBar: 1.25, lane: "upperLeft", type: "tap" },
+  { bar: 11, beatInBar: 1.5, lane: "lowerRight", type: "tap" },
+  { bar: 11, beatInBar: 2, lane: "upperLeft", type: "flick" },
+  { bar: 11, beatInBar: 2.5, lane: "right", type: "tap" },
+  { bar: 11, beatInBar: 3, lane: "upperLeft", type: "flick" },
+  { bar: 11, beatInBar: 3.5, lane: "right", type: "tap" },
 
   // bar 12
-  { bar: 12, beatInBar: 0, lane: 'left', type: 'hold', endBar: 13, endBeat: 0 },
-  { bar: 12, beatInBar: 0.5, lane: 'upperLeft', type: 'tap' },
-  { bar: 12, beatInBar: 0.75, lane: 'right', type: 'tap' },
-  { bar: 12, beatInBar: 1, lane: 'upperRight', type: 'tap' },
-  { bar: 12, beatInBar: 1.5, lane: 'right', type: 'tap' },
-  { bar: 12, beatInBar: 2, lane: 'lowerLeft', type: 'flick' },
-  { bar: 12, beatInBar: 2.5, lane: 'upperLeft', type: 'tap' },
-  { bar: 12, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
-  { bar: 12, beatInBar: 3.5, lane: 'upperRight', type: 'tap' },
+  { bar: 12, beatInBar: 0, lane: "left", type: "tap" },
+  { bar: 12, beatInBar: 0.25, lane: "upperRight", type: "tap" },
+  { bar: 12, beatInBar: 0.75, lane: "left", type: "tap" },
+  { bar: 12, beatInBar: 1, lane: "upperRight", type: "tap" },
+  { bar: 12, beatInBar: 1.5, lane: "lowerLeft", type: "flick" },
+  { bar: 12, beatInBar: 2, lane: "right", type: "hold", endBar: 13, endBeat: 0 },
+  { bar: 12, beatInBar: 2.75, lane: "lowerLeft", type: "tap" },
+  { bar: 12, beatInBar: 3.75, lane: "upperLeft", type: "tap" },
 
   // bar 13
-  { bar: 13, beatInBar: 0, lane: 'upperLeft', type: 'tap' },
-  { bar: 13, beatInBar: 0.5, lane: 'lowerLeft', type: 'tap' },
-  { bar: 13, beatInBar: 0.75, lane: 'upperRight', type: 'tap' },
-  { bar: 13, beatInBar: 1, lane: 'lowerRight', type: 'tap' },
-  { bar: 13, beatInBar: 1.5, lane: 'upperRight', type: 'tap' },
-  { bar: 13, beatInBar: 2, lane: 'left', type: 'flick' },
-  { bar: 13, beatInBar: 2.5, lane: 'lowerLeft', type: 'tap' },
-  { bar: 13, beatInBar: 3, lane: 'right', type: 'tap' },
-  { bar: 13, beatInBar: 3.5, lane: 'lowerRight', type: 'tap' },
+  { bar: 13, beatInBar: 0.5, lane: "lowerLeft", type: "tap" },
+  { bar: 13, beatInBar: 0.75, lane: "upperRight", type: "tap" },
+  { bar: 13, beatInBar: 1.25, lane: "lowerLeft", type: "tap" },
+  { bar: 13, beatInBar: 1.5, lane: "upperRight", type: "tap" },
+  { bar: 13, beatInBar: 2, lane: "left", type: "flick" },
+  { bar: 13, beatInBar: 2.5, lane: "lowerRight", type: "tap" },
+  { bar: 13, beatInBar: 3, lane: "left", type: "tap" },
+  { bar: 13, beatInBar: 3.5, lane: "lowerRight", type: "tap" },
 
   // bar 14
-  { bar: 14, beatInBar: 0, lane: 'lowerLeft', type: 'tap' },
-  { bar: 14, beatInBar: 0.5, lane: 'left', type: 'tap' },
-  { bar: 14, beatInBar: 0.75, lane: 'lowerRight', type: 'tap' },
-  { bar: 14, beatInBar: 1, lane: 'right', type: 'tap' },
-  { bar: 14, beatInBar: 1.5, lane: 'lowerRight', type: 'tap' },
-  { bar: 14, beatInBar: 2, lane: 'upperLeft', type: 'flick' },
-  { bar: 14, beatInBar: 2.5, lane: 'left', type: 'tap' },
-  { bar: 14, beatInBar: 3, lane: 'upperRight', type: 'tap' },
-  { bar: 14, beatInBar: 3.5, lane: 'right', type: 'tap' },
+  { bar: 14, beatInBar: 0, lane: "lowerLeft", type: "tap" },
+  { bar: 14, beatInBar: 0.25, lane: "right", type: "tap" },
+  { bar: 14, beatInBar: 0.75, lane: "lowerLeft", type: "tap" },
+  { bar: 14, beatInBar: 1, lane: "right", type: "tap" },
+  { bar: 14, beatInBar: 1.5, lane: "lowerLeft", type: "tap" },
+  { bar: 14, beatInBar: 2, lane: "upperRight", type: "flick" },
+  { bar: 14, beatInBar: 2.5, lane: "left", type: "tap" },
+  { bar: 14, beatInBar: 3, lane: "upperRight", type: "tap" },
+  { bar: 14, beatInBar: 3.5, lane: "left", type: "tap" },
 
   // bar 15
-  { bar: 15, beatInBar: 0, lane: 'upperLeft', type: 'laneChange', endBar: 15, endBeat: 3, toLane: 'lowerLeft' },
-  { bar: 15, beatInBar: 0.5, lane: 'lowerLeft', type: 'tap' },
-  { bar: 15, beatInBar: 0.75, lane: 'right', type: 'tap' },
-  { bar: 15, beatInBar: 1, lane: 'upperRight', type: 'tap' },
-  { bar: 15, beatInBar: 1.5, lane: 'right', type: 'tap' },
-  { bar: 15, beatInBar: 2, lane: 'lowerLeft', type: 'flick' },
-  { bar: 15, beatInBar: 2.5, lane: 'left', type: 'tap' },
-  { bar: 15, beatInBar: 3, lane: 'lowerRight', type: 'flick' },
-  { bar: 15, beatInBar: 3.5, lane: 'upperRight', type: 'tap' },
+  { bar: 15, beatInBar: 0, lane: "upperRight", type: "tap" },
+  { bar: 15, beatInBar: 0.25, lane: "lowerLeft", type: "tap" },
+  { bar: 15, beatInBar: 0.75, lane: "right", type: "tap" },
+  { bar: 15, beatInBar: 1, lane: "upperLeft", type: "laneChange", endBar: 15, endBeat: 3, toLane: "lowerLeft" },
+  { bar: 15, beatInBar: 1.5, lane: "right", type: "tap" },
+  { bar: 15, beatInBar: 2.25, lane: "right", type: "tap" },
+  { bar: 15, beatInBar: 3, lane: "lowerRight", type: "flick" },
+  { bar: 15, beatInBar: 3.75, lane: "lowerLeft", type: "tap" },
 
   // bar 16
-  { bar: 16, beatInBar: 0, lane: 'lowerLeft', type: 'tap' },
-  { bar: 16, beatInBar: 0.5, lane: 'left', type: 'tap' },
-  { bar: 16, beatInBar: 0.75, lane: 'upperRight', type: 'tap' },
-  { bar: 16, beatInBar: 1, lane: 'lowerRight', type: 'tap' },
-  { bar: 16, beatInBar: 1.5, lane: 'upperRight', type: 'tap' },
-  { bar: 16, beatInBar: 2, lane: 'left', type: 'flick' },
-  { bar: 16, beatInBar: 2.5, lane: 'lowerLeft', type: 'tap' },
-  { bar: 16, beatInBar: 3, lane: 'right', type: 'tap' },
-  { bar: 16, beatInBar: 3.5, lane: 'lowerRight', type: 'tap' },
+  { bar: 16, beatInBar: 0, lane: "lowerRight", type: "tap" },
+  { bar: 16, beatInBar: 0.5, lane: "left", type: "tap" },
+  { bar: 16, beatInBar: 0.75, lane: "upperRight", type: "tap" },
+  { bar: 16, beatInBar: 1.25, lane: "lowerLeft", type: "tap" },
+  { bar: 16, beatInBar: 1.5, lane: "upperRight", type: "tap" },
+  { bar: 16, beatInBar: 2, lane: "left", type: "flick" },
+  { bar: 16, beatInBar: 2.5, lane: "lowerRight", type: "tap" },
+  { bar: 16, beatInBar: 3, lane: "left", type: "tap" },
+  { bar: 16, beatInBar: 3.5, lane: "lowerRight", type: "tap" },
 
   // bar 17
-  { bar: 17, beatInBar: 0, lane: 'lowerLeft', type: 'hold', endBar: 18, endBeat: 0 },
-  { bar: 17, beatInBar: 0.5, lane: 'left', type: 'tap' },
-  { bar: 17, beatInBar: 0.75, lane: 'lowerRight', type: 'tap' },
-  { bar: 17, beatInBar: 1, lane: 'right', type: 'tap' },
-  { bar: 17, beatInBar: 1.5, lane: 'lowerRight', type: 'tap' },
-  { bar: 17, beatInBar: 2, lane: 'left', type: 'flick' },
-  { bar: 17, beatInBar: 2.5, lane: 'upperRight', type: 'tap' },
-  { bar: 17, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
-  { bar: 17, beatInBar: 3.5, lane: 'right', type: 'tap' },
+  { bar: 17, beatInBar: 0, lane: "lowerLeft", type: "tap" },
+  { bar: 17, beatInBar: 0.25, lane: "right", type: "tap" },
+  { bar: 17, beatInBar: 0.75, lane: "lowerLeft", type: "tap" },
+  { bar: 17, beatInBar: 1, lane: "right", type: "tap" },
+  { bar: 17, beatInBar: 1.5, lane: "left", type: "flick" },
+  { bar: 17, beatInBar: 2, lane: "lowerRight", type: "hold", endBar: 18, endBeat: 0 },
+  { bar: 17, beatInBar: 2.75, lane: "lowerLeft", type: "tap" },
+  { bar: 17, beatInBar: 3.75, lane: "left", type: "tap" },
 
   // bar 18
-  { bar: 18, beatInBar: 0, lane: 'left', type: 'tap' },
-  { bar: 18, beatInBar: 0.5, lane: 'upperRight', type: 'tap' },
-  { bar: 18, beatInBar: 0.75, lane: 'right', type: 'tap' },
-  { bar: 18, beatInBar: 1, lane: 'lowerRight', type: 'flick' },
-  { bar: 18, beatInBar: 1.5, lane: 'right', type: 'tap' },
-  { bar: 18, beatInBar: 2, lane: 'lowerLeft', type: 'flick' },
-  { bar: 18, beatInBar: 2.5, lane: 'left', type: 'tap' },
-  { bar: 18, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
-  { bar: 18, beatInBar: 3.5, lane: 'upperRight', type: 'tap' },
+  { bar: 18, beatInBar: 0.75, lane: "left", type: "tap" },
+  { bar: 18, beatInBar: 1, lane: "lowerRight", type: "flick" },
+  { bar: 18, beatInBar: 1.5, lane: "left", type: "tap" },
+  { bar: 18, beatInBar: 2, lane: "lowerRight", type: "flick" },
+  { bar: 18, beatInBar: 2.5, lane: "left", type: "tap" },
+  { bar: 18, beatInBar: 3, lane: "lowerRight", type: "tap" },
+  { bar: 18, beatInBar: 3.5, lane: "lowerLeft", type: "tap" },
 
   // bar 19
-  { bar: 19, beatInBar: 0, lane: 'lowerLeft', type: 'tap' },
-  { bar: 19, beatInBar: 0.5, lane: 'left', type: 'tap' },
-  { bar: 19, beatInBar: 0.75, lane: 'upperRight', type: 'tap' },
-  { bar: 19, beatInBar: 1, lane: 'lowerRight', type: 'tap' },
-  { bar: 19, beatInBar: 1.5, lane: 'upperRight', type: 'tap' },
-  { bar: 19, beatInBar: 2, lane: 'left', type: 'flick' },
-  { bar: 19, beatInBar: 2.5, lane: 'lowerLeft', type: 'tap' },
-  { bar: 19, beatInBar: 3, lane: 'right', type: 'tap' },
-  { bar: 19, beatInBar: 3.5, lane: 'lowerRight', type: 'tap' },
+  { bar: 19, beatInBar: 0, lane: "lowerRight", type: "tap" },
+  { bar: 19, beatInBar: 0.25, lane: "left", type: "tap" },
+  { bar: 19, beatInBar: 0.75, lane: "upperRight", type: "tap" },
+  { bar: 19, beatInBar: 1, lane: "lowerLeft", type: "tap" },
+  { bar: 19, beatInBar: 1.5, lane: "upperRight", type: "tap" },
+  { bar: 19, beatInBar: 2, lane: "left", type: "flick" },
+  { bar: 19, beatInBar: 2.5, lane: "lowerRight", type: "tap" },
+  { bar: 19, beatInBar: 3, lane: "left", type: "tap" },
+  { bar: 19, beatInBar: 3.5, lane: "lowerRight", type: "tap" },
 
   // bar 20
-  { bar: 20, beatInBar: 0, lane: 'upperRight', type: 'laneChange', endBar: 20, endBeat: 3, toLane: 'lowerRight' },
-  { bar: 20, beatInBar: 0.5, lane: 'left', type: 'tap' },
-  { bar: 20, beatInBar: 0.75, lane: 'lowerRight', type: 'tap' },
-  { bar: 20, beatInBar: 1, lane: 'right', type: 'tap' },
-  { bar: 20, beatInBar: 1.5, lane: 'lowerRight', type: 'tap' },
-  { bar: 20, beatInBar: 2, lane: 'lowerLeft', type: 'flick' },
-  { bar: 20, beatInBar: 2.5, lane: 'left', type: 'tap' },
-  { bar: 20, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
-  { bar: 20, beatInBar: 3.5, lane: 'right', type: 'tap' },
+  { bar: 20, beatInBar: 0, lane: "left", type: "tap" },
+  { bar: 20, beatInBar: 0.25, lane: "right", type: "tap" },
+  { bar: 20, beatInBar: 0.75, lane: "lowerLeft", type: "tap" },
+  { bar: 20, beatInBar: 1, lane: "upperRight", type: "laneChange", endBar: 20, endBeat: 3, toLane: "lowerRight" },
+  { bar: 20, beatInBar: 1.5, lane: "lowerLeft", type: "tap" },
+  { bar: 20, beatInBar: 2.25, lane: "left", type: "tap" },
+  { bar: 20, beatInBar: 3, lane: "lowerLeft", type: "tap" },
+  { bar: 20, beatInBar: 3.75, lane: "left", type: "tap" },
 
   // bar 21
-  { bar: 21, beatInBar: 0, lane: 'left', type: 'tap' },
-  { bar: 21, beatInBar: 0.5, lane: 'lowerLeft', type: 'tap' },
-  { bar: 21, beatInBar: 0.75, lane: 'right', type: 'tap' },
-  { bar: 21, beatInBar: 1, lane: 'lowerRight', type: 'tap' },
-  { bar: 21, beatInBar: 1.5, lane: 'right', type: 'tap' },
-  { bar: 21, beatInBar: 2, lane: 'lowerLeft', type: 'flick' },
-  { bar: 21, beatInBar: 2.5, lane: 'left', type: 'tap' },
-  { bar: 21, beatInBar: 3, lane: 'lowerRight', type: 'flick' },
-  { bar: 21, beatInBar: 3.5, lane: 'right', type: 'tap' },
+  { bar: 21, beatInBar: 0, lane: "right", type: "tap" },
+  { bar: 21, beatInBar: 0.5, lane: "lowerLeft", type: "tap" },
+  { bar: 21, beatInBar: 0.75, lane: "right", type: "tap" },
+  { bar: 21, beatInBar: 1.25, lane: "lowerLeft", type: "tap" },
+  { bar: 21, beatInBar: 1.5, lane: "right", type: "tap" },
+  { bar: 21, beatInBar: 2, lane: "lowerLeft", type: "flick" },
+  { bar: 21, beatInBar: 2.5, lane: "right", type: "tap" },
+  { bar: 21, beatInBar: 3, lane: "lowerLeft", type: "flick" },
+  { bar: 21, beatInBar: 3.5, lane: "right", type: "tap" },
 
   // bar 22
-  { bar: 22, beatInBar: 0, lane: 'lowerLeft', type: 'tap' },
-  { bar: 22, beatInBar: 0.5, lane: 'left', type: 'tap' },
-  { bar: 22, beatInBar: 0.75, lane: 'lowerRight', type: 'tap' },
-  { bar: 22, beatInBar: 1, lane: 'right', type: 'tap' },
-  { bar: 22, beatInBar: 1.5, lane: 'lowerRight', type: 'tap' },
-  { bar: 22, beatInBar: 2, lane: 'left', type: 'flick' },
-  { bar: 22, beatInBar: 2.5, lane: 'lowerLeft', type: 'tap' },
-  { bar: 22, beatInBar: 3, lane: 'right', type: 'tap' },
-  { bar: 22, beatInBar: 3.5, lane: 'lowerRight', type: 'tap' },
+  { bar: 22, beatInBar: 0, lane: "lowerLeft", type: "tap" },
+  { bar: 22, beatInBar: 0.25, lane: "right", type: "tap" },
+  { bar: 22, beatInBar: 0.75, lane: "lowerLeft", type: "tap" },
+  { bar: 22, beatInBar: 1, lane: "right", type: "tap" },
+  { bar: 22, beatInBar: 1.5, lane: "lowerLeft", type: "tap" },
+  { bar: 22, beatInBar: 2, lane: "right", type: "flick" },
+  { bar: 22, beatInBar: 2.5, lane: "lowerLeft", type: "tap" },
+  { bar: 22, beatInBar: 3, lane: "right", type: "tap" },
+  { bar: 22, beatInBar: 3.5, lane: "lowerLeft", type: "tap" },
 
   // bar 23
-  { bar: 23, beatInBar: 0, lane: 'lowerLeft', type: 'tap' },
-  { bar: 23, beatInBar: 0.5, lane: 'left', type: 'tap' },
-  { bar: 23, beatInBar: 0.75, lane: 'lowerRight', type: 'tap' },
-  { bar: 23, beatInBar: 1, lane: 'right', type: 'tap' },
-  { bar: 23, beatInBar: 1.5, lane: 'lowerRight', type: 'tap' },
-  { bar: 23, beatInBar: 2, lane: 'lowerLeft', type: 'flick' },
-  { bar: 23, beatInBar: 2.5, lane: 'left', type: 'tap' },
-  { bar: 23, beatInBar: 3, lane: 'lowerRight', type: 'tap' },
-  { bar: 23, beatInBar: 3.5, lane: 'right', type: 'tap' },
+  { bar: 23, beatInBar: 0, lane: "lowerRight", type: "tap" },
+  { bar: 23, beatInBar: 0.25, lane: "left", type: "tap" },
+  { bar: 23, beatInBar: 0.75, lane: "lowerRight", type: "tap" },
+  { bar: 23, beatInBar: 1, lane: "left", type: "tap" },
+  { bar: 23, beatInBar: 1.5, lane: "lowerRight", type: "tap" },
+  { bar: 23, beatInBar: 2, lane: "lowerLeft", type: "flick" },
+  { bar: 23, beatInBar: 2.5, lane: "right", type: "tap" },
+  { bar: 23, beatInBar: 3, lane: "lowerLeft", type: "tap" },
+  { bar: 23, beatInBar: 3.5, lane: "right", type: "tap" },
+  { bar: 23, beatInBar: 3.75, lane: "lowerLeft", type: "flick" },
+
+  // bar 24
+  { bar: 24, beatInBar: 2, lane: "lowerLeft", type: "tap" },
 
   // bar 25, a break marker
-  { bar: 25, beatInBar: 0, lane: 'upperLeft', type: 'break' },
+  { bar: 25, beatInBar: 0, lane: "upperLeft", type: "break" },
+  { bar: 25, beatInBar: 2, lane: "right", type: "flick" },
+
+  // bar 26
+  { bar: 26, beatInBar: 0, lane: "lowerLeft", type: "tap" },
+  { bar: 26, beatInBar: 2, lane: "right", type: "flick" },
 
   // bar 27, a break marker
-  { bar: 27, beatInBar: 0, lane: 'upperLeft', type: 'break' },
+  { bar: 27, beatInBar: 0, lane: "upperLeft", type: "break" },
+  { bar: 27, beatInBar: 2, lane: "lowerLeft", type: "tap" },
+
+  // bar 28
+  { bar: 28, beatInBar: 0, lane: "lowerRight", type: "tap" },
+  { bar: 28, beatInBar: 0.25, lane: "lowerLeft", type: "flick" },
+  { bar: 28, beatInBar: 0.75, lane: "lowerRight", type: "tap" },
+  { bar: 28, beatInBar: 1.25, lane: "left", type: "tap" },
+  { bar: 28, beatInBar: 1.5, lane: "lowerRight", type: "tap" },
+  { bar: 28, beatInBar: 2, lane: "lowerLeft", type: "flick" },
 
   // bar 29, a break marker
-  { bar: 29, beatInBar: 0, lane: 'upperLeft', type: 'break' },
+  { bar: 29, beatInBar: 0, lane: "upperLeft", type: "break" },
 
   // bar 30
-  { bar: 30, beatInBar: 0, lane: 'lowerLeft', type: 'tap' },
-  { bar: 30, beatInBar: 1, lane: 'lowerRight', type: 'tap' },
-  { bar: 30, beatInBar: 2.5, lane: 'lowerLeft', type: 'tap' },
-  { bar: 30, beatInBar: 3.5, lane: 'lowerRight', type: 'tap' },
+  { bar: 30, beatInBar: 0, lane: "lowerRight", type: "tap" },
+  { bar: 30, beatInBar: 1, lane: "lowerRight", type: "tap" },
+  { bar: 30, beatInBar: 2.5, lane: "lowerLeft", type: "tap" },
+  { bar: 30, beatInBar: 3.5, lane: "lowerRight", type: "tap" },
 
   // bar 31
-  { bar: 31, beatInBar: 0, lane: 'left', type: 'tap' },
-  { bar: 31, beatInBar: 1, lane: 'right', type: 'tap' },
-  { bar: 31, beatInBar: 2.5, lane: 'lowerLeft', type: 'tap' },
-  { bar: 31, beatInBar: 3.5, lane: 'lowerRight', type: 'tap' },
+  { bar: 31, beatInBar: 0, lane: "left", type: "tap" },
+  { bar: 31, beatInBar: 1, lane: "right", type: "tap" },
+  { bar: 31, beatInBar: 2.5, lane: "lowerLeft", type: "tap" },
+  { bar: 31, beatInBar: 3.5, lane: "lowerRight", type: "tap" },
 
   // bar 32
-  { bar: 32, beatInBar: 0, lane: 'lowerLeft', type: 'tap' },
-  { bar: 32, beatInBar: 1, lane: 'lowerRight', type: 'tap' },
-  { bar: 32, beatInBar: 2.5, lane: 'left', type: 'tap' },
-  { bar: 32, beatInBar: 3.5, lane: 'right', type: 'tap' },
+  { bar: 32, beatInBar: 0, lane: "lowerLeft", type: "tap" },
+  { bar: 32, beatInBar: 1, lane: "lowerRight", type: "tap" },
+  { bar: 32, beatInBar: 2.5, lane: "left", type: "tap" },
+  { bar: 32, beatInBar: 3.5, lane: "right", type: "tap" },
 
   // bar 33
-  { bar: 33, beatInBar: 0, lane: 'lowerLeft', type: 'tap' },
-  { bar: 33, beatInBar: 1, lane: 'lowerRight', type: 'tap' },
-  { bar: 33, beatInBar: 2.5, lane: 'lowerLeft', type: 'tap' },
-  { bar: 33, beatInBar: 3.5, lane: 'lowerRight', type: 'tap' },
+  { bar: 33, beatInBar: 0, lane: "lowerLeft", type: "tap" },
+  { bar: 33, beatInBar: 1, lane: "lowerRight", type: "tap" },
+  { bar: 33, beatInBar: 2.5, lane: "lowerLeft", type: "tap" },
+  { bar: 33, beatInBar: 3.5, lane: "lowerRight", type: "tap" },
 
   // bar 34
-  { bar: 34, beatInBar: 0, lane: 'left', type: 'tap' },
-  { bar: 34, beatInBar: 1, lane: 'right', type: 'tap' },
-  { bar: 34, beatInBar: 2.5, lane: 'lowerLeft', type: 'tap' },
-  { bar: 34, beatInBar: 3.5, lane: 'lowerRight', type: 'tap' },
+  { bar: 34, beatInBar: 0, lane: "left", type: "tap" },
+  { bar: 34, beatInBar: 1, lane: "right", type: "tap" },
+  { bar: 34, beatInBar: 2.5, lane: "lowerRight", type: "tap" },
+  { bar: 34, beatInBar: 3.5, lane: "lowerRight", type: "tap" },
 
   // bar 35
-  { bar: 35, beatInBar: 0, lane: 'lowerLeft', type: 'tap' },
-  { bar: 35, beatInBar: 1, lane: 'lowerRight', type: 'tap' },
-  { bar: 35, beatInBar: 2.5, lane: 'left', type: 'tap' },
-  { bar: 35, beatInBar: 3.5, lane: 'right', type: 'tap' },
+  { bar: 35, beatInBar: 0, lane: "lowerLeft", type: "tap" },
+  { bar: 35, beatInBar: 1, lane: "lowerRight", type: "tap" },
+  { bar: 35, beatInBar: 2.5, lane: "right", type: "tap" },
+  { bar: 35, beatInBar: 3.5, lane: "right", type: "tap" },
 ];
 
 /** The one export the expander reads. */
