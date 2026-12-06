@@ -938,15 +938,93 @@ that this row of the vocabulary stays true here **even after Route B runs**, bec
 does not measure scoring or health; what keeps the no-placeholder gate satisfiable here is the stated
 absence, never an invented score.
 
+**One row is the exception, and it moved for a stated reason rather than a session finding:**
+`GRADE_THRESHOLDS_TENTHS` was reworked in the grading rework below, because the letter ladder was
+mis-calibrated against the deliverable it had to satisfy. That is the kind of change this section's
+opening sentence allows — a reason the document can state — and it is recorded in full rather than
+folded into the `unchanged` vocabulary.
+
 | Constant | Current | Kind | Tuned |
 |---|---|---|---|
 | `BASE_POINTS.perfect / great / good / bad / miss` | 10000 / 7000 / 4000 / 1000 / 0 | tuning choice | unchanged — not exercised (Route B not run, §8) |
 | `COMBO_LADDER` (minCombo → tenths) | 0→10, 10→11, 25→12, 50→13, 100→15 | tuning choice | unchanged — not exercised (Route B not run, §8) |
 | `BREAK_MULTIPLIER_TENTHS` | 20 | tuning choice | unchanged — not exercised (Route B not run, §8) |
 | `ACCURACY_WEIGHT_TENTHS` | perfect 10, great 7, good 4, bad 1, miss 0 | tuning choice | unchanged — not exercised (Route B not run, §8) |
-| `GRADE_THRESHOLDS_TENTHS` | SS 995, S 970, A 940, B 900, C 850, D 700 | wireframe fact (letters), tuning choice (thresholds) | unchanged — not exercised (Route B not run, §8) |
+| `GRADE_THRESHOLDS_TENTHS` | SS 995, S 920, A 720, B 550, C 350, D 0 | wireframe fact (letters), tuning choice (thresholds) | **moved** — from `S 970, A 940, B 900, C 850, D 700`; see below |
 | `HEALTH_DELTA` | perfect +1.5, great +1, good +0.5, bad −4, miss −8 | tuning choice | unchanged — not exercised (Route B not run, §8) |
 | `HEALTH_MIN` / `HEALTH_MAX` | 0 / 100 | tuning choice | unchanged — not exercised (Route B not run, §8) |
+
+#### The grading rework: a forgiving ladder, and a clear that cannot fail
+
+Two complaints from the person who owns the game, in their words: *"the grading is way too harsh — it's
+nearly impossible to get a good grade once you complete the song"*, and *"people shouldn't be able to
+still fail after successfully having completed the song."* Read together they are one mis-calibrated
+ladder and one violated invariant, and both are fixed here.
+
+**The anchor is the wireframe's own results card.** `wireframe_notes_and_annotations.md:62` records the
+Results screen's visible copy as `Perfect 152`, `Good 27`, `Bad 15`, `Miss 30`, `GRADE A`. Under
+`ACCURACY_WEIGHT_TENTHS` those counts are weighted `152×10 + 27×4 + 15×1 = 1643` of `2240`, i.e.
+**73.35 %** — and under the old ladder that graded **`D`**. The design record's own example of an `A`
+was being scored as a near-failure.
+
+That settles the question of *which* lever to move, because the weights cannot do it: a Miss is 30 of
+those 224 notes (13.4 % of the chart), and reaching a conventional `A ≥ 94 %` would require a Miss to
+be worth ~55 % of a note — which makes missing nearly free and the tier meaningless. So the ladder
+moved, toward what its author evidently expected.
+
+| Letter | Before | After | The play it now describes (199-note chart) |
+|---|---|---|---|
+| `SS` | 99.5 | **99.5** | all Perfect, or a single slip |
+| `S` | 97.0 | **92.0** | ~16 missed notes in 199 — strong, with visible mistakes |
+| `A` | 94.0 | **72.0** | the wireframe's own card; 10 % missed lands here |
+| `B` | 90.0 | **55.0** | a rough run that held together |
+| `C` | 85.0 | **35.0** | a rough run that did not |
+| `D` | 70.0 | **0.0** | finished the song |
+| `F` | below 70 | — | the run failed |
+
+`SS` is deliberately **unchanged**: the top of the scale already behaved (all-Perfect is `SS`, one Miss
+in 199 is `S`) and it is the rung the `allPerfect` stamp is tied to, so moving it would make the
+hardest badge cheaper for no calibration reason. The old `C` (85–90 %) and `D` (70–85 %) bands were
+dead in practice — a 40/40/18/2 profile fell through them at 75.4 % — and **every** rung from 0–70 %
+was `F`.
+
+What the same profiles report, measured by `scoring.test.ts`'s arithmetic:
+
+| Play profile | Accuracy | Before | After |
+|---|---|---|---|
+| all Perfect | 100.00 % | SS | **SS** |
+| 198 Perfect + 1 Miss of 199 | 99.50 % | S | **S** |
+| 189 Perfect + 10 Miss of 199 | 94.97 % | A | **S** |
+| 179 Perfect + 20 Miss of 199 | 89.95 % | C | **A** |
+| wireframe card, 152P/27Gd/15B/30M | 73.35 % | D | **A** |
+| every note Great (full combo) | 70.00 % | D | **B** |
+| 100 Great + 99 Good | 55.08 % | F | **B** |
+| every note Good | 40.00 % | F | **C** |
+| every note Bad | 10.00 % | F | **D** |
+| 20 Perfect + 179 Miss, completed | 10.05 % | F | **D** |
+
+A clean run graded `D` before — no Miss, no Bad, a full combo — which is the complaint in one row.
+
+**`F` now means one thing only: the run failed.** `D` sits at `0`, so every record with at least one
+judged note grades at least `D`, and there is no rung left for a completed chart to fall through. The
+sole remaining non-failure path to `F` is the zero-note record, which is not a run at all and which no
+shipped chart (76–207 notes) can produce. `scoring.test.ts` proves the property exhaustively — every
+judgement mix over 24 notes, 20,475 records, none graded `F` after clearing — and pins the wireframe's
+152/27/15/30 as a named `A`.
+
+**The second half is a bug fix, not a tuning choice.** The failure branch in `session.ts#resolveNote`
+ran unconditionally on the state being produced, while `advanceTo`'s completion check ran after the
+event loop — so a Miss that emptied the health bar on the chart's **last** note failed a run that had
+already judged every note. The card then read `outcome: 'failed'`, `grade: 'F'`, `stamp: 'failed'` and
+paid 0 coins, for a player who finished the song; a hold or arc depleting on its tail reached the same
+state. The rule is now stated once, in `chartComplete`: **failure requires an unjudged note to
+remain**, and a depleted-but-complete run clears at the last note's authored end. No health value is
+rewritten — the bar stays at its floor — and `fail()` is untouched for every run with chart left to
+play.
+
+`HEALTH_DELTA` was **not** moved in this rework. It is a separate question (how punishing the game
+should be, rather than what a completed run reports) and it still needs a session or a decision; the
+invariant above guarantees a *finished* run cannot fail without it.
 
 ### 7.7 Values outside `tuning.ts` this document also records
 
