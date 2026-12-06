@@ -196,6 +196,13 @@ describe('coinsFor', () => {
   });
 
   test('a cleared run graded F pays no coins — it cleared, but there is no grade to pay for', () => {
+    /*
+     * **No session produces this card any more.** Since the grading rework the ladder's floor is
+     * `D ≥ 0`, so a cleared run grades at least `D` and only a failed run is `F`. The pair is built
+     * by hand here on purpose: `coinsFor` is total over `GameplayResult`, and a total function's
+     * unreachable inputs are still worth pinning — this is the assertion that would catch the gate
+     * being rewritten as `grade !== 'F'` and then paying a card whose outcome says otherwise.
+     */
     const lowAccuracyClear = card({ outcome: 'cleared', grade: 'F', stamp: 'clear', accuracy: 0.65 });
     assert.equal(coinsFor(lowAccuracyClear), 0);
   });
@@ -240,6 +247,12 @@ describe('xpFor', () => {
   });
 
   test('a cleared run graded F still earns XP — it finished the song', () => {
+    /*
+     * Like `coinsFor`'s counterpart above: a hand-built card no session produces any more, kept
+     * because `xpFor` is total over `GameplayResult`. XP is gated on the *outcome* rather than the
+     * grade, so a run that finished the song is paid for finishing it even by a card the ladder can
+     * no longer emit.
+     */
     const gain = xpFor(card({ outcome: 'cleared', grade: 'F', accuracy: 0.65 }));
     assert.ok(gain > 0, 'a cleared run paid no XP at all');
     assert.ok(Number.isInteger(gain));

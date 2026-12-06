@@ -118,11 +118,22 @@ function weightedAccuracyTenths(counts: JudgementCounts): number {
 }
 
 /**
- * The grade the counts earn — `F` when the run failed, whatever the accuracy.
+ * The grade the counts earn — `F` when the run failed, and **only** then.
  *
- * The plan's rule and the wireframe's letters: `SS ≥ 99.5, S ≥ 97, A ≥ 94, B ≥ 90,
- * C ≥ 85, D ≥ 70`, else `F`. `failed` short-circuits: a run that died at 98 % accuracy
- * is a failed run, and phase 3's acceptance table says it routes with `FAILED`.
+ * `F` used to be reachable two ways: a failed run, and a cleared run whose accuracy fell
+ * below `D`'s threshold. The second is gone — `D` now sits at 0, so every record with at
+ * least one judged note grades at least `D` and the letter carries exactly one meaning.
+ * **A run that finished the song cannot be graded `F`**, whatever it scored; the
+ * `clear`/`fullCombo`/`allPerfect` stamp and the accuracy figure are what describe how
+ * well it went.
+ *
+ * `failed` still short-circuits: a run that died at 98 % accuracy is a failed run, and
+ * phase 3's acceptance table says it routes with `FAILED`.
+ *
+ * The one record that answers `F` without failing is the **zero-note** one, on the honest
+ * grounds that a record of no notes is not a run at all (the header's rule). No shipped
+ * chart can reach it — they hold 76–207 notes — and `scoring.test.ts` pins it as the sole
+ * non-failure path to `F`.
  *
  * The comparison is integer cross-multiplication — see the header. `≥` is inclusive at
  * every boundary by construction.

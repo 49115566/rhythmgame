@@ -150,16 +150,26 @@ describe('accuracy', () => {
 
 describe('grade at its exact boundaries', () => {
   // Each row's counts have a weighted accuracy exactly on the threshold, chosen so the
-  // arithmetic is integral: e.g. 1990 / (10 × 200) = 0.995 exactly, by construction.
+  // arithmetic is integral: e.g. 1990 / (10 × 200) = 0.995 exactly, by construction. The
+  // literal percentage is written into each row's name so a reader can check the
+  // arithmetic without running anything.
+  //
+  // The ladder since phase 10: `SS 99.5, S 92, A 72, B 55, C 35, D 0`. `S`–`D` moved
+  // down — see `tuning.ts#GRADE_THRESHOLDS_TENTHS` for the anchor (the wireframe's own
+  // results card) and the measurement that forced it. `SS` is unmoved.
   const rows: { grade: string; record: JudgementCounts; note: string }[] = [
-    { grade: 'SS', record: counts({ perfect: 199, miss: 1 }), note: '199P+1M of 200 = 99.5 %' },
-    { grade: 'S', record: counts({ perfect: 198, miss: 2 }), note: '198P+2M of 200 = 99.0 %' },
-    { grade: 'S', record: counts({ perfect: 97, miss: 3 }), note: '97P+3M of 100 = 97.0 %' },
-    { grade: 'A', record: counts({ perfect: 94, miss: 6 }), note: '94P+6M of 100 = 94.0 %' },
-    { grade: 'B', record: counts({ perfect: 18, miss: 2 }), note: '18P+2M of 20 = 90.0 %' },
-    { grade: 'C', record: counts({ perfect: 17, miss: 3 }), note: '17P+3M of 20 = 85.0 %' },
-    { grade: 'D', record: counts({ great: 10 }), note: '10G of 10 = 70.0 %' },
-    { grade: 'F', record: counts({ great: 9, miss: 1 }), note: '9G+1M of 10 = 63.0 %' },
+    { grade: 'SS', record: counts({ perfect: 199, miss: 1 }), note: 'SS exactly — 199P+1M of 200 = 99.5 %' },
+    { grade: 'S', record: counts({ perfect: 497, miss: 3 }), note: 'one below SS — 497P+3M of 500 = 99.4 %' },
+    { grade: 'S', record: counts({ perfect: 23, miss: 2 }), note: 'S exactly — 23P+2M of 25 = 92.0 %' },
+    { grade: 'A', record: counts({ perfect: 91, miss: 9 }), note: 'one below S — 91P+9M of 100 = 91.0 %' },
+    { grade: 'A', record: counts({ perfect: 18, miss: 7 }), note: 'A exactly — 18P+7M of 25 = 72.0 %' },
+    { grade: 'B', record: counts({ perfect: 71, miss: 29 }), note: 'one below A — 71P+29M of 100 = 71.0 %' },
+    { grade: 'B', record: counts({ perfect: 11, miss: 9 }), note: 'B exactly — 11P+9M of 20 = 55.0 %' },
+    { grade: 'C', record: counts({ perfect: 54, miss: 46 }), note: 'one below B — 54P+46M of 100 = 54.0 %' },
+    { grade: 'C', record: counts({ perfect: 7, miss: 13 }), note: 'C exactly — 7P+13M of 20 = 35.0 %' },
+    { grade: 'D', record: counts({ perfect: 34, miss: 66 }), note: 'one below C — 34P+66M of 100 = 34.0 %' },
+    { grade: 'D', record: counts({ miss: 1 }), note: 'the D floor — 1M of 1 = 0.0 %' },
+    { grade: 'D', record: counts({ bad: 10 }), note: 'the D floor with only Bad hits — 10B of 10 = 10.0 %' },
   ];
 
   for (const row of rows) {
@@ -168,24 +178,16 @@ describe('grade at its exact boundaries', () => {
     });
   }
 
-  test('the inclusive side of each threshold is taken, and one step below is not', () => {
-    // 99.4 % is below SS's 99.5: 497P+3M of 500 → 4970/5000.
-    assert.equal(gradeFor(counts({ perfect: 497, miss: 3 }), false), 'S');
-    // 96.9 %: 969P+31M of 1000 → 0.969, below S's 97.
-    assert.equal(gradeFor(counts({ perfect: 969, miss: 31 }), false), 'A');
-    // 93.9 %: 939P+61M of 1000 → 0.939, below A's 94.
-    assert.equal(gradeFor(counts({ perfect: 939, miss: 61 }), false), 'B');
-    // 69.9 %: 699P+301M of 1000 → below D's 70, so F.
-    assert.equal(gradeFor(counts({ perfect: 699, miss: 301 }), false), 'F');
-  });
-
   test('mixed tiers reach the threshold too — the weights add, not just Perfects', () => {
-    // 90 Perfect + 10 Great of 100: (900 + 70) / 1000 = 0.97 → S exactly.
+    // 90 Perfect + 10 Great of 100: (900 + 70) / 1000 = 0.97 → S.
     assert.equal(gradeFor(counts({ perfect: 90, great: 10 }), false), 'S');
-    // 50 Perfect + 50 Good of 100: (500 + 200) / 1000 = 0.70 → D exactly.
-    assert.equal(gradeFor(counts({ perfect: 50, good: 50 }), false), 'D');
-    // 100 Bad of 100: 100 / 1000 = 0.10 → F.
-    assert.equal(gradeFor(counts({ bad: 100 }), false), 'F');
+    // 50 Perfect + 50 Good of 100: (500 + 200) / 1000 = 0.70 → B (A is 72 %).
+    assert.equal(gradeFor(counts({ perfect: 50, good: 50 }), false), 'B');
+    // A full combo of Greats — no Miss, no Bad — is not a near-failure any more.
+    // 100 Great of 100: 700 / 1000 = 0.70 → B.
+    assert.equal(gradeFor(counts({ great: 100 }), false), 'B');
+    // 100 Bad of 100: 100 / 1000 = 0.10 → D, the floor. It cleared; it did not fail.
+    assert.equal(gradeFor(counts({ bad: 100 }), false), 'D');
   });
 
   test('a flawless run is SS', () => {
@@ -201,6 +203,58 @@ describe('grade at its exact boundaries', () => {
 
   test('an empty record is F, not SS', () => {
     assert.equal(gradeFor(emptyJudgementCounts(), false), 'F');
+  });
+});
+
+describe('a cleared run can never be graded F', () => {
+  /*
+   * The invariant phase 10 exists to establish: **`F` means the run failed, and nothing
+   * else.** `D` sits at 0 %, so `100 × weighted >= 0 × total` holds for every record with
+   * at least one judged note and the ladder can never fall through to the failure letter.
+   *
+   * The sweep is exhaustive over a fixed note count rather than sampled, because the
+   * property is about *every* shape: it enumerates every way 24 judgements can be spread
+   * over the five tiers (that is C(28,4) = 20,475 records) and asserts none of them is
+   * `F`. It is small enough to run exhaustively and wide enough to cover every reachable
+   * mix — including "all Miss", the worst card a completed chart can produce.
+   *
+   * This test exists to stop a future tuning pass from re-introducing a reachable `F` by
+   * lifting `D` above zero. It was verified red by setting `D: 700` and watching it fail.
+   */
+  test('every judgement mix over 24 notes grades at least D', () => {
+    const noteCount = 24;
+    // `miss` is the remainder, so the four loops below enumerate every split of 24.
+    for (let perfect = 0; perfect <= noteCount; perfect += 1) {
+      for (let great = 0; perfect + great <= noteCount; great += 1) {
+        for (let good = 0; perfect + great + good <= noteCount; good += 1) {
+          for (let bad = 0; perfect + great + good + bad <= noteCount; bad += 1) {
+            const miss = noteCount - perfect - great - good - bad;
+            const record = counts({ perfect, great, good, bad, miss });
+            assert.equal(judgementCountTotal(record), noteCount);
+            assert.notEqual(
+              gradeFor(record, false),
+              'F',
+              `${perfect}P/${great}Gt/${good}Gd/${bad}B/${miss}M graded F after clearing`,
+            );
+          }
+        }
+      }
+    }
+  });
+
+  test('the wireframe’s own results card is an A — the ladder’s anchor', () => {
+    /*
+     * `wireframe_notes_and_annotations.md:62` records the Results screen's visible copy:
+     *
+     *     Perfect 152   Good 27   Bad 15   Miss 30   GRADE A
+     *
+     * Weighted: 152×10 + 27×4 + 15×1 + 30×0 = 1643 of a possible 2240 → 73.35 %. The
+     * design record's own example of an `A` is pinned here so the table cannot drift away
+     * from it silently; it graded `D` before phase 10, which is the defect this fixes.
+     */
+    const wireframeCard = counts({ perfect: 152, good: 27, bad: 15, miss: 30 });
+    assert.equal(accuracyFor(wireframeCard), 1643 / 2240);
+    assert.equal(gradeFor(wireframeCard, false), 'A');
   });
 });
 

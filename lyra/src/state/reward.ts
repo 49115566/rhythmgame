@@ -84,7 +84,10 @@ export const XP_STAMP_BONUS: Record<GameplayStamp, number> = {
  * than by this comment, because the property that matters ("a better run never pays less") is what
  * a tuning pass could break while every number still looks reasonable.
  *
- * `F` is 0: below 70 % accuracy or below "cleared", there is nothing to pay for.
+ * `F` is 0: it is the failure grade, and a failed run pays nothing. Since the grading rework `F`
+ * also means *only* that — `GRADE_THRESHOLDS_TENTHS`' floor is `D ≥ 0`, so a cleared run is never
+ * graded `F` and this entry is unreachable for a card `session.result()` can produce. It stays in
+ * the record because the map is total over `GameplayResult['grade']`, which still has the letter.
  */
 export const COINS_BY_GRADE: Record<GameplayResult['grade'], number> = {
   SS: 60,
@@ -121,9 +124,14 @@ const COUNTS_AS_FULL_COMBO: Record<GameplayStamp, boolean> = {
  * What a run pays in coins: its grade's value, plus the full-combo bonus.
  *
  * `0` unless the run was **cleared** — gated on `outcome`, not on `grade`, so a card whose grade
- * field disagrees with its outcome cannot be paid. A cleared run graded `F` (accuracy below 70 %,
- * song finished) is a legal card and pays 0 coins: it is not a failed run, but there is no grade to
- * pay for.
+ * field disagrees with its outcome cannot be paid.
+ *
+ * A cleared run graded `F` used to be described here as a legal card: finished, but below the old
+ * `D ≥ 70` floor, so there was no grade to pay for. **No session produces that card any more** — the
+ * floor is `D ≥ 0`, so a cleared run grades at least `D` (`tuning.ts#GRADE_THRESHOLDS_TENTHS`). The
+ * total form is kept rather than narrowed: this function is total over `GameplayResult` by
+ * contract, and `reward.test.ts` still builds the pair by hand to prove it pays 0 rather than
+ * trusting the type.
  */
 export function coinsFor(card: GameplayResult): number {
   if (card.outcome !== 'cleared') return 0;
