@@ -486,24 +486,51 @@ export const ACCURACY_WEIGHT_TENTHS: Record<Judgement, number> = {
  * `Wireframe fact:` the seven grade letters and their order, `SS ≥ S ≥ A ≥ B ≥ C ≥ D
  * ≥ F`, drawn on the Results card (`02_results_screen.json`: `GRADE A`).
  *
- * `Tuning choice:` every threshold below them. The wireframe shows the letters and one
- * letter's use; the plan supplies `SS ≥ 99.5, S ≥ 97, A ≥ 94, B ≥ 90, C ≥ 85, D ≥ 70`
- * and the tuning pass owns them.
+ * `Tuning choice:` every threshold below them — and, since phase 10, the **floor** as
+ * well. `D` sits at 0, so any record with at least one judged note grades at least `D`
+ * and **`F` means one thing only: the run failed.** That is the semantic `gradeFor` has
+ * always given the letter on its first line (`if (failed) return 'F'`), made true from
+ * the bottom of the ladder too. A player who finished the song cannot be shown the
+ * failure letter, because there is no rung below `D` left to fall through.
+ *
+ * # The anchor: the wireframe's own results card
+ *
+ * `wireframe_notes_and_annotations.md` records the Results screen's visible copy as
+ * `Perfect 152`, `Good 27`, `Bad 15`, `Miss 30`, `GRADE A`. Under
+ * `ACCURACY_WEIGHT_TENTHS` those counts are **73.35 %**, and under the previous ladder
+ * (`SS 995, S 970, A 940, B 900, C 850, D 700`) they graded **`D`** — the design record's
+ * own example of an `A` was scored as a near-failure. That is the calibration datum this
+ * table is now chosen against, and it cannot be met by moving the weights instead: a Miss
+ * is 30 of those 224 notes, and reaching a conventional `94 %` would require a Miss to be
+ * worth ~55 % of a note, which makes missing nearly free and the tier meaningless. So the
+ * **ladder** moved, toward what its author evidently expected.
+ *
+ * # What moved, and what deliberately did not
+ *
+ * The old ladder was `995 / 970 / 940 / 900 / 850 / 700`; the new one is
+ * `995 / 920 / 720 / 550 / 350 / 0`. `SS` is **unchanged**: the top of the scale already
+ * behaved (all-Perfect is `SS`, one Miss in 199 is `S`) and it is the rung `stampFor`'s
+ * `allPerfect` badge rides on, so moving it would make the hardest badge cheaper for no
+ * calibration reason. The change is concentrated in the middle and bottom, which is where
+ * the measured defect was: `C` (85–90 %) and `D` (70–85 %) were dead bands in practice,
+ * and **every** rung from 0–70 % was `F`. A full-combo run with no Miss and no Bad — every
+ * note Great or better — graded `D`; it now grades `B`.
  *
  * In integer **tenths of a percent**, for the boundary comparison documented in the
- * file header. `F` is the absence of an entry: below the last threshold there is no
- * grade but the failure grade, so a caller asks `gradeFor` rather than looking one up.
+ * file header. `F` is the absence of a threshold: nothing at or below `D`'s 0 can match it,
+ * so a caller asks `gradeFor` rather than looking one up, and a zero-note record is the one
+ * input that still answers `F` (see that function).
  */
 export const GRADE_THRESHOLDS_TENTHS: readonly {
   readonly grade: 'SS' | 'S' | 'A' | 'B' | 'C' | 'D';
   readonly minTenths: number;
 }[] = [
   { grade: 'SS', minTenths: 995 },
-  { grade: 'S', minTenths: 970 },
-  { grade: 'A', minTenths: 940 },
-  { grade: 'B', minTenths: 900 },
-  { grade: 'C', minTenths: 850 },
-  { grade: 'D', minTenths: 700 },
+  { grade: 'S', minTenths: 920 },
+  { grade: 'A', minTenths: 720 },
+  { grade: 'B', minTenths: 550 },
+  { grade: 'C', minTenths: 350 },
+  { grade: 'D', minTenths: 0 },
 ];
 
 /* -------------------------------------------------------------------------- */

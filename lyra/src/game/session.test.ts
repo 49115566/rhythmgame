@@ -473,7 +473,10 @@ describe('accuracy is a hand-computed value for a small fixed chart', () => {
     assert.equal(finished.score, 10000 + 7000, 'Perfect at 1.0, then Great at combo 1 → still 1.0');
     assert.equal(finished.maxCombo, 2);
     assert.equal(finished.stamp, 'clear');
-    assert.equal(finished.grade, 'F');
+    // 42.5 % lands in the `C` band (35–55 %) — under the old `D ≥ 70` ladder it was `F`,
+    // which was the defect: a completed song graded as a failure. See
+    // `tuning.ts#GRADE_THRESHOLDS_TENTHS`.
+    assert.equal(finished.grade, 'C');
   });
 });
 
