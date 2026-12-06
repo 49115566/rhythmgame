@@ -545,6 +545,21 @@ const committedChart = parseChart(
  * reverse-engineer it.
  *
  * 160 + 28 + 4 + 4 + 3 = 199.
+ *
+ * **Verified rather than assumed, at phase 1's close.** The per-hand re-authoring (phase 1,
+ * milestones 2–4) moved 399 of the sixteen charts' 2296 notes to new attack instants and 705 of the
+ * 1897 that kept theirs to another lane, and **retyped none**: the type census is identical before
+ * and after on every one of the sixteen — 2023 `tap` / 122 `flick` / 40 `laneChange` / 63 `hold` /
+ * 48 `break` across the set, and this chart's own 160 / 28 / 4 / 4 / 3 = 199 unchanged. So this pin
+ * and `session.test.ts`'s `199` are the *successful* outcome of a re-siding strategy rather than a
+ * number that moved: the levers were re-lane, re-time and shorten, none of which adds, drops or
+ * retypes a note, so no count was forced and no pin needed re-deriving. Measured on the committed
+ * JSON at **`9ef8854`, 2026-12-06 (UTC)**, node v24.18.0 / tsx 4.23.15 — `npm run charts:check`
+ * reading `neon-skyline expert … 199 notes`, and `npm test` green with this constant untouched.
+ *
+ * A count that *does* move in future is still a deliberate edit in three places together — here,
+ * `session.test.ts`'s pin and the schedule the expander reads — and the comment says which chart
+ * forced it and which lever was refused.
  */
 const SHIPPED_TYPE_COUNTS: Readonly<Record<NoteType, number>> = {
   tap: 160,

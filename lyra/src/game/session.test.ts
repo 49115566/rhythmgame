@@ -1311,6 +1311,13 @@ describe('the counting invariants hold for every sequence', () => {
     // The pin that ties this file to the schedule: the same total `chart.test.ts`'s
     // `SHIPPED_TYPE_COUNTS` adds up to. A re-authored chart changes one line in each file, and the
     // two disagreeing is the failure rather than a coincidence to be re-derived.
+    //
+    // **Verified rather than assumed, at phase 1's close.** The per-hand re-authoring moved this
+    // chart's 44 notes off their instants and re-laned 72 of the 155 that kept theirs, and the total
+    // is still 199: re-lane, re-time and shorten never add, drop or retype a note, so the census was
+    // never at risk. Measured on the committed JSON at `9ef8854`, 2026-12-06 (UTC), node v24.18.0 /
+    // tsx 4.23.15 — no numeric change here, and `chart.test.ts`'s per-type pin is the same 160 / 28
+    // / 4 / 4 / 3.
     assert.equal(noteCount, 199, 'the authored Expert chart is 199 notes');
 
     let state = session({

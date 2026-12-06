@@ -62,6 +62,15 @@ import type { Judgement, NoteInstance } from '@/game/types';
  * `EffectsLayer` mounts unconditionally — the count may not depend on data, or the hook order
  * would move — so this constant *is* the layer's node budget. Milestone 7 measures what it
  * costs; this is the number it starts from.
+ *
+ * **Re-derived at phase 1's close, and the constant did not move.** The per-hand re-authoring moved
+ * 399 of the sixteen charts' 2296 notes to new attack instants, which is exactly what could have
+ * changed this number; measured again on the committed charts (`9ef8854`, 2026-12-06 UTC, node
+ * v24.18.0 / tsx 4.23.15) the worst nominal peak is still **4** in 420 ms and the pessimistic
+ * (judgement-slop) peak still **7**, so the six-times-four derivation still returns the shipped 24
+ * and `EffectsLayer`'s mount count is unchanged. The "four Expert charts" scope above is still true;
+ * the peak is now reached by eight charts in all (§ `budget.test.ts`), of which these four are a
+ * subset. A peak that rose would have had to move this constant in the same commit — it did not.
  */
 export const BURST_SLOTS = 24;
 
