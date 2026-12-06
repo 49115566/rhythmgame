@@ -19,37 +19,37 @@
     },
     {
       "timeMs": 7071,
-      "lane": "lowerLeft",
-      "type": "tap"
-    },
-    {
-      "timeMs": 7179,
-      "lane": "lowerRight",
-      "type": "tap"
-    },
-    {
-      "timeMs": 7286,
       "lane": "upperRight",
       "type": "tap"
     },
     {
-      "timeMs": 7500,
+      "timeMs": 7286,
+      "lane": "lowerLeft",
+      "type": "tap"
+    },
+    {
+      "timeMs": 7393,
       "lane": "lowerRight",
       "type": "tap"
     },
     {
       "timeMs": 7714,
-      "lane": "lowerLeft",
-      "type": "tap"
-    },
-    {
-      "timeMs": 7929,
       "lane": "upperLeft",
       "type": "tap"
     },
     {
-      "timeMs": 8143,
+      "timeMs": 7929,
       "lane": "upperRight",
+      "type": "tap"
+    },
+    {
+      "timeMs": 8143,
+      "lane": "lowerLeft",
+      "type": "tap"
+    },
+    {
+      "timeMs": 8357,
+      "lane": "lowerRight",
       "type": "tap"
     },
     {
@@ -59,113 +59,108 @@
     },
     {
       "timeMs": 8786,
-      "lane": "lowerLeft",
-      "type": "tap"
-    },
-    {
-      "timeMs": 8893,
-      "lane": "lowerRight",
+      "lane": "upperRight",
       "type": "tap"
     },
     {
       "timeMs": 9000,
-      "lane": "upperRight",
-      "type": "tap"
-    },
-    {
-      "timeMs": 9214,
-      "lane": "lowerRight",
-      "type": "tap"
-    },
-    {
-      "timeMs": 9429,
       "lane": "lowerLeft",
       "type": "tap"
     },
     {
-      "timeMs": 9643,
+      "timeMs": 9107,
+      "lane": "lowerRight",
+      "type": "tap"
+    },
+    {
+      "timeMs": 9321,
       "lane": "upperLeft",
       "type": "tap"
     },
     {
-      "timeMs": 9857,
+      "timeMs": 9429,
       "lane": "upperRight",
+      "type": "tap"
+    },
+    {
+      "timeMs": 9643,
+      "lane": "lowerLeft",
+      "type": "tap"
+    },
+    {
+      "timeMs": 9857,
+      "lane": "lowerRight",
       "type": "tap"
     },
     {
       "timeMs": 10286,
       "lane": "upperLeft",
       "type": "hold",
-      "durationMs": 1714
+      "durationMs": 857
     },
     {
-      "timeMs": 10500,
-      "lane": "lowerLeft",
-      "type": "tap"
-    },
-    {
-      "timeMs": 10607,
-      "lane": "lowerRight",
-      "type": "tap"
-    },
-    {
-      "timeMs": 10714,
+      "timeMs": 10393,
       "lane": "upperRight",
       "type": "tap"
     },
     {
-      "timeMs": 10929,
+      "timeMs": 10714,
       "lane": "lowerRight",
-      "type": "flick"
+      "type": "tap"
     },
     {
-      "timeMs": 11143,
-      "lane": "lowerLeft",
+      "timeMs": 11036,
+      "lane": "upperRight",
       "type": "tap"
     },
     {
       "timeMs": 11357,
       "lane": "lowerRight",
-      "type": "tap"
+      "type": "flick"
     },
     {
       "timeMs": 11571,
+      "lane": "lowerLeft",
+      "type": "tap"
+    },
+    {
+      "timeMs": 11786,
       "lane": "upperRight",
       "type": "tap"
     },
     {
       "timeMs": 12000,
-      "lane": "upperRight",
+      "lane": "upperLeft",
       "type": "tap"
     },
     {
       "timeMs": 12214,
-      "lane": "lowerLeft",
-      "type": "tap"
-    },
-    {
-      "timeMs": 12321,
       "lane": "lowerRight",
       "type": "tap"
     },
     {
       "timeMs": 12429,
-      "lane": "upperRight",
-      "type": "tap"
-    },
-    {
-      "timeMs": 12643,
-      "lane": "lowerRight",
-      "type": "tap"
-    },
-    {
-      "timeMs": 12857,
       "lane": "lowerLeft",
       "type": "tap"
     },
     {
-      "timeMs": 13071,
+      "timeMs": 12536,
+      "lane": "upperRight",
+      "type": "tap"
+    },
+    {
+      "timeMs": 12750,
       "lane": "upperLeft",
+      "type": "tap"
+    },
+    {
+      "timeMs": 12857,
+      "lane": "lowerRight",
+      "type": "tap"
+    },
+    {
+      "timeMs": 13071,
+      "lane": "lowerLeft",
       "type": "tap"
     },
     {
@@ -177,16 +172,11 @@
       "timeMs": 13714,
       "lane": "upperLeft",
       "type": "laneChange",
-      "durationMs": 1286,
+      "durationMs": 857,
       "toLane": "left"
     },
     {
-      "timeMs": 13929,
-      "lane": "lowerLeft",
-      "type": "tap"
-    },
-    {
-      "timeMs": 14036,
+      "timeMs": 13821,
       "lane": "lowerRight",
       "type": "tap"
     },
@@ -196,23 +186,23 @@
       "type": "tap"
     },
     {
-      "timeMs": 14357,
+      "timeMs": 14464,
       "lane": "lowerRight",
-      "type": "tap"
-    },
-    {
-      "timeMs": 14571,
-      "lane": "lowerLeft",
       "type": "tap"
     },
     {
       "timeMs": 14786,
-      "lane": "lowerRight",
+      "lane": "upperRight",
       "type": "tap"
     },
     {
       "timeMs": 15000,
-      "lane": "upperRight",
+      "lane": "lowerLeft",
+      "type": "tap"
+    },
+    {
+      "timeMs": 15214,
+      "lane": "lowerRight",
       "type": "tap"
     },
     {
@@ -222,113 +212,108 @@
     },
     {
       "timeMs": 15643,
-      "lane": "lowerLeft",
-      "type": "tap"
-    },
-    {
-      "timeMs": 15750,
-      "lane": "lowerRight",
-      "type": "tap"
-    },
-    {
-      "timeMs": 15857,
       "lane": "upperRight",
       "type": "tap"
     },
     {
-      "timeMs": 16071,
+      "timeMs": 15857,
+      "lane": "lowerLeft",
+      "type": "tap"
+    },
+    {
+      "timeMs": 15964,
       "lane": "lowerRight",
       "type": "tap"
     },
     {
+      "timeMs": 16179,
+      "lane": "left",
+      "type": "tap"
+    },
+    {
       "timeMs": 16286,
-      "lane": "lowerLeft",
+      "lane": "upperRight",
       "type": "tap"
     },
     {
       "timeMs": 16500,
       "lane": "upperLeft",
-      "type": "flick"
+      "type": "tap"
     },
     {
       "timeMs": 16714,
-      "lane": "upperRight",
+      "lane": "lowerRight",
       "type": "tap"
     },
     {
       "timeMs": 17143,
       "lane": "upperLeft",
       "type": "hold",
-      "durationMs": 1714
+      "durationMs": 857
     },
     {
-      "timeMs": 17357,
-      "lane": "lowerLeft",
-      "type": "tap"
-    },
-    {
-      "timeMs": 17464,
-      "lane": "lowerRight",
-      "type": "tap"
-    },
-    {
-      "timeMs": 17571,
+      "timeMs": 17250,
       "lane": "upperRight",
       "type": "tap"
     },
     {
-      "timeMs": 17786,
+      "timeMs": 17571,
       "lane": "lowerRight",
       "type": "tap"
     },
     {
-      "timeMs": 18000,
-      "lane": "left",
+      "timeMs": 17893,
+      "lane": "upperRight",
       "type": "tap"
     },
     {
       "timeMs": 18214,
       "lane": "lowerRight",
-      "type": "tap"
-    },
-    {
-      "timeMs": 18429,
-      "lane": "upperRight",
       "type": "flick"
     },
     {
-      "timeMs": 18857,
-      "lane": "upperRight",
-      "type": "tap"
-    },
-    {
-      "timeMs": 19071,
+      "timeMs": 18429,
       "lane": "lowerLeft",
       "type": "tap"
     },
     {
-      "timeMs": 19179,
+      "timeMs": 18643,
+      "lane": "upperRight",
+      "type": "tap"
+    },
+    {
+      "timeMs": 18857,
+      "lane": "left",
+      "type": "tap"
+    },
+    {
+      "timeMs": 19071,
       "lane": "lowerRight",
       "type": "tap"
     },
     {
       "timeMs": 19286,
+      "lane": "upperLeft",
+      "type": "tap"
+    },
+    {
+      "timeMs": 19393,
       "lane": "upperRight",
       "type": "tap"
     },
     {
-      "timeMs": 19500,
-      "lane": "lowerRight",
+      "timeMs": 19607,
+      "lane": "lowerLeft",
       "type": "tap"
     },
     {
       "timeMs": 19714,
-      "lane": "left",
+      "lane": "lowerRight",
       "type": "tap"
     },
     {
       "timeMs": 19929,
-      "lane": "upperLeft",
+      "lane": "left",
       "type": "tap"
     },
     {
@@ -343,32 +328,27 @@
     },
     {
       "timeMs": 20786,
-      "lane": "lowerLeft",
-      "type": "tap"
-    },
-    {
-      "timeMs": 20893,
       "lane": "lowerRight",
       "type": "tap"
     },
     {
       "timeMs": 21000,
+      "lane": "lowerLeft",
+      "type": "tap"
+    },
+    {
+      "timeMs": 21107,
       "lane": "upperRight",
       "type": "tap"
     },
     {
-      "timeMs": 21214,
+      "timeMs": 21429,
       "lane": "lowerRight",
       "type": "tap"
     },
     {
-      "timeMs": 21429,
-      "lane": "left",
-      "type": "tap"
-    },
-    {
       "timeMs": 21643,
-      "lane": "upperLeft",
+      "lane": "left",
       "type": "tap"
     },
     {
@@ -377,40 +357,35 @@
       "type": "tap"
     },
     {
+      "timeMs": 22071,
+      "lane": "upperLeft",
+      "type": "tap"
+    },
+    {
       "timeMs": 22286,
       "lane": "upperRight",
       "type": "laneChange",
-      "durationMs": 1285,
+      "durationMs": 857,
       "toLane": "right"
     },
     {
-      "timeMs": 22500,
+      "timeMs": 22393,
       "lane": "lowerLeft",
       "type": "tap"
     },
     {
-      "timeMs": 22607,
-      "lane": "lowerRight",
-      "type": "tap"
-    },
-    {
       "timeMs": 22714,
-      "lane": "upperLeft",
-      "type": "tap"
-    },
-    {
-      "timeMs": 22929,
-      "lane": "lowerRight",
-      "type": "tap"
-    },
-    {
-      "timeMs": 23143,
       "lane": "left",
       "type": "tap"
     },
     {
-      "timeMs": 23357,
+      "timeMs": 23143,
       "lane": "upperLeft",
+      "type": "tap"
+    },
+    {
+      "timeMs": 23464,
+      "lane": "lowerRight",
       "type": "tap"
     },
     {
@@ -419,18 +394,18 @@
       "type": "tap"
     },
     {
-      "timeMs": 24000,
-      "lane": "upperLeft",
-      "type": "hold",
-      "durationMs": 1714
-    },
-    {
-      "timeMs": 24214,
-      "lane": "lowerLeft",
+      "timeMs": 23786,
+      "lane": "upperRight",
       "type": "tap"
     },
     {
-      "timeMs": 24321,
+      "timeMs": 24000,
+      "lane": "upperLeft",
+      "type": "hold",
+      "durationMs": 857
+    },
+    {
+      "timeMs": 24107,
       "lane": "lowerRight",
       "type": "tap"
     },
@@ -440,47 +415,42 @@
       "type": "tap"
     },
     {
-      "timeMs": 24643,
-      "lane": "lowerRight",
-      "type": "tap"
-    },
-    {
-      "timeMs": 24857,
-      "lane": "left",
+      "timeMs": 24750,
+      "lane": "right",
       "type": "tap"
     },
     {
       "timeMs": 25071,
       "lane": "lowerRight",
-      "type": "tap"
+      "type": "flick"
     },
     {
       "timeMs": 25286,
+      "lane": "left",
+      "type": "tap"
+    },
+    {
+      "timeMs": 25500,
       "lane": "upperRight",
       "type": "tap"
     },
     {
       "timeMs": 25714,
-      "lane": "upperRight",
-      "type": "tap"
-    },
-    {
-      "timeMs": 25929,
       "lane": "lowerLeft",
       "type": "tap"
     },
     {
-      "timeMs": 26036,
-      "lane": "lowerRight",
+      "timeMs": 25929,
+      "lane": "right",
       "type": "tap"
     },
     {
       "timeMs": 26143,
-      "lane": "upperRight",
+      "lane": "upperLeft",
       "type": "tap"
     },
     {
-      "timeMs": 26357,
+      "timeMs": 26250,
       "lane": "lowerRight",
       "type": "tap"
     },
@@ -491,12 +461,17 @@
     },
     {
       "timeMs": 26786,
-      "lane": "right",
+      "lane": "upperRight",
       "type": "tap"
     },
     {
       "timeMs": 27000,
-      "lane": "upperRight",
+      "lane": "lowerLeft",
+      "type": "tap"
+    },
+    {
+      "timeMs": 27214,
+      "lane": "right",
       "type": "tap"
     },
     {
@@ -506,27 +481,22 @@
     },
     {
       "timeMs": 27643,
-      "lane": "lowerLeft",
-      "type": "tap"
-    },
-    {
-      "timeMs": 27750,
       "lane": "lowerRight",
       "type": "tap"
     },
     {
       "timeMs": 27857,
+      "lane": "left",
+      "type": "tap"
+    },
+    {
+      "timeMs": 27964,
       "lane": "upperRight",
       "type": "tap"
     },
     {
-      "timeMs": 28071,
-      "lane": "lowerRight",
-      "type": "tap"
-    },
-    {
       "timeMs": 28286,
-      "lane": "left",
+      "lane": "lowerLeft",
       "type": "tap"
     },
     {
@@ -536,46 +506,51 @@
     },
     {
       "timeMs": 28714,
-      "lane": "upperRight",
-      "type": "tap"
-    },
-    {
-      "timeMs": 29143,
       "lane": "upperLeft",
       "type": "tap"
     },
     {
-      "timeMs": 29357,
-      "lane": "lowerLeft",
-      "type": "tap"
-    },
-    {
-      "timeMs": 29464,
+      "timeMs": 28929,
       "lane": "lowerRight",
       "type": "tap"
     },
     {
-      "timeMs": 29571,
+      "timeMs": 29143,
+      "lane": "left",
+      "type": "tap"
+    },
+    {
+      "timeMs": 29357,
       "lane": "upperRight",
       "type": "tap"
     },
     {
-      "timeMs": 29786,
-      "lane": "lowerRight",
+      "timeMs": 29571,
+      "lane": "lowerLeft",
       "type": "tap"
     },
     {
-      "timeMs": 30000,
-      "lane": "left",
-      "type": "flick"
-    },
-    {
-      "timeMs": 30214,
+      "timeMs": 29679,
       "lane": "right",
       "type": "tap"
     },
     {
+      "timeMs": 30000,
+      "lane": "upperLeft",
+      "type": "tap"
+    },
+    {
+      "timeMs": 30214,
+      "lane": "lowerRight",
+      "type": "tap"
+    },
+    {
       "timeMs": 30429,
+      "lane": "left",
+      "type": "tap"
+    },
+    {
+      "timeMs": 30643,
       "lane": "upperRight",
       "type": "tap"
     },
@@ -583,73 +558,58 @@
       "timeMs": 30857,
       "lane": "upperLeft",
       "type": "hold",
-      "durationMs": 1714
+      "durationMs": 857
     },
     {
-      "timeMs": 31071,
-      "lane": "lowerLeft",
-      "type": "tap"
-    },
-    {
-      "timeMs": 31179,
-      "lane": "lowerRight",
-      "type": "tap"
-    },
-    {
-      "timeMs": 31286,
-      "lane": "upperRight",
-      "type": "tap"
-    },
-    {
-      "timeMs": 31500,
-      "lane": "lowerRight",
-      "type": "tap"
-    },
-    {
-      "timeMs": 31714,
-      "lane": "left",
-      "type": "tap"
-    },
-    {
-      "timeMs": 31929,
+      "timeMs": 30964,
       "lane": "right",
       "type": "tap"
     },
     {
-      "timeMs": 32143,
+      "timeMs": 31286,
+      "lane": "lowerRight",
+      "type": "flick"
+    },
+    {
+      "timeMs": 31714,
       "lane": "upperRight",
+      "type": "tap"
+    },
+    {
+      "timeMs": 32036,
+      "lane": "lowerLeft",
+      "type": "tap"
+    },
+    {
+      "timeMs": 32143,
+      "lane": "right",
+      "type": "tap"
+    },
+    {
+      "timeMs": 32357,
+      "lane": "left",
       "type": "tap"
     },
     {
       "timeMs": 32571,
       "lane": "right",
       "type": "laneChange",
-      "durationMs": 1286,
+      "durationMs": 858,
       "toLane": "upperRight"
     },
     {
-      "timeMs": 32786,
-      "lane": "lowerLeft",
-      "type": "tap"
-    },
-    {
-      "timeMs": 32893,
-      "lane": "lowerRight",
+      "timeMs": 32679,
+      "lane": "upperLeft",
       "type": "tap"
     },
     {
       "timeMs": 33000,
-      "lane": "upperRight",
-      "type": "tap"
-    },
-    {
-      "timeMs": 33214,
-      "lane": "lowerRight",
-      "type": "tap"
-    },
-    {
-      "timeMs": 33429,
       "lane": "lowerLeft",
+      "type": "tap"
+    },
+    {
+      "timeMs": 33321,
+      "lane": "left",
       "type": "tap"
     },
     {
@@ -659,6 +619,16 @@
     },
     {
       "timeMs": 33857,
+      "lane": "lowerRight",
+      "type": "tap"
+    },
+    {
+      "timeMs": 34071,
+      "lane": "lowerLeft",
+      "type": "tap"
+    },
+    {
+      "timeMs": 34179,
       "lane": "upperRight",
       "type": "tap"
     },
@@ -684,6 +654,11 @@
     },
     {
       "timeMs": 41571,
+      "lane": "upperRight",
+      "type": "tap"
+    },
+    {
+      "timeMs": 41786,
       "lane": "lowerLeft",
       "type": "tap"
     },
@@ -693,22 +668,32 @@
       "type": "tap"
     },
     {
-      "timeMs": 42429,
-      "lane": "upperRight",
-      "type": "tap"
-    },
-    {
-      "timeMs": 42857,
+      "timeMs": 42107,
       "lane": "left",
       "type": "tap"
     },
     {
+      "timeMs": 42429,
+      "lane": "upperLeft",
+      "type": "tap"
+    },
+    {
       "timeMs": 43286,
+      "lane": "lowerRight",
+      "type": "tap"
+    },
+    {
+      "timeMs": 43500,
       "lane": "upperLeft",
       "type": "tap"
     },
     {
       "timeMs": 43714,
+      "lane": "upperRight",
+      "type": "tap"
+    },
+    {
+      "timeMs": 43929,
       "lane": "lowerLeft",
       "type": "tap"
     },
@@ -719,12 +704,17 @@
     },
     {
       "timeMs": 44571,
+      "lane": "left",
+      "type": "tap"
+    },
+    {
+      "timeMs": 44679,
       "lane": "upperRight",
       "type": "tap"
     },
     {
-      "timeMs": 45000,
-      "lane": "left",
+      "timeMs": 44893,
+      "lane": "upperLeft",
       "type": "tap"
     },
     {
@@ -734,17 +724,27 @@
     },
     {
       "timeMs": 46286,
-      "lane": "lowerLeft",
+      "lane": "upperLeft",
+      "type": "tap"
+    },
+    {
+      "timeMs": 46393,
+      "lane": "upperRight",
+      "type": "tap"
+    },
+    {
+      "timeMs": 46607,
+      "lane": "upperLeft",
       "type": "tap"
     },
     {
       "timeMs": 46714,
-      "lane": "lowerRight",
+      "lane": "upperRight",
       "type": "tap"
     },
     {
       "timeMs": 47143,
-      "lane": "upperRight",
+      "lane": "lowerLeft",
       "type": "tap"
     }
   ]
