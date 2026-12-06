@@ -910,11 +910,60 @@ function resolveNote(
     lastJudgedTiming: timing,
   };
 
-  return applied.depleted ? fail(next, wallClockMs) : next;
+  /*
+   * # A completed chart cannot fail
+   *
+   * **Failure requires an unjudged note to remain.** The failure branch used to be unconditional —
+   * `applied.depleted ? fail(...) : next` — and because it runs on the state being *produced*,
+   * while `advanceTo`'s completion check runs after the event loop, a Miss that emptied the bar on
+   * the chart's **last** note called `fail()` on a run that had already judged every note. The card
+   * then read `outcome: 'failed'`, `grade: 'F'`, `stamp: 'failed'` and paid 0 coins — for a player
+   * who finished the song. A hold or arc depleting on its tail reached the same state.
+   *
+   * So completion is tested *here*, against `next` rather than against the incoming `state`: `state`
+   * is the run before this note was judged, so it would still see the note being judged as unjudged
+   * and fail it — the same bug inverted and harder to spot. When every note is judged the run stays
+   * `playing` at health 0, and `advanceTo`'s existing completion path clears it at `lastEndMs`.
+   *
+   * Two things this deliberately leaves alone:
+   *
+   * - **No health value is rewritten.** The bar stays at its floor; nothing pretends the run was
+   *   healthier than it was. `result()` reports what actually happened.
+   * - **`fail()` is not made unreachable.** It stays the answer for every run with a note still to
+   *   play, and it is the only place `failed` is set.
+   *
+   * `advanceTo` keeps its own *two* conditions (all judged **and** past the last end). They are not
+   * redundant: an arc judged at an early release is judged before its authored `endTimeMs`, so "all
+   * judged" does not imply "past the last end".
+   */
+  if (!applied.depleted) return next;
+  if (chartComplete(next)) return next;
+  return fail(next, wallClockMs);
+}
+
+/**
+ * Is every note in the chart judged — i.e. has the chart been **completed**?
+ *
+ * The one statement of completion in this module, read by both `resolveNote` (which must not fail a
+ * completed run) and `advanceTo` (which clears one). Spelling it once is what keeps the two from
+ * disagreeing about the instant a chart becomes complete, which is exactly the seam the invariant
+ * lives on.
+ *
+ * Note what it does **not** say: nothing about song time. A chart can be fully judged before the
+ * song reaches its last note's authored end — an arc released early, or a hold whose tail resolves
+ * after a later tap — which is why `advanceTo` checks this *and* `time >= lastEndMs` before it
+ * clears. Completion is about the judgements; clearing is about the clock.
+ */
+function chartComplete(state: GameplayState): boolean {
+  return state.notes.every(note => state.judgements[note.index] !== undefined);
 }
 
 /**
  * End the run as failed.
+ *
+ * **A run that has judged every note cannot fail — that rule lives in `resolveNote`, not here.**
+ * `fail` still means what it always meant, and every run with a note left to play still reaches it
+ * on the same conditions.
  *
  * **Notes the player never reached are not judged.** This used to stamp every unjudged note
  * `miss`, which made a run that died 20 notes in report the other 380 as misses — the reported
@@ -1780,9 +1829,9 @@ export function advanceTo(
 
   if (next.status !== 'playing') return next;
 
-  // Cleared: every note judged, and the song past the last note's end.
-  const allJudged = next.notes.every(note => next.judgements[note.index] !== undefined);
-  if (!allJudged) return next;
+  // Cleared: every note judged (`chartComplete`, the same rule `resolveNote` must not fail on), and
+  // the song past the last note's end.
+  if (!chartComplete(next)) return next;
 
   const lastEndMs = next.notes.reduce(
     (latest, note) => Math.max(latest, note.endTimeMs ?? note.timeMs),

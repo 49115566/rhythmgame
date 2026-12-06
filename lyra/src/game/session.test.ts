@@ -480,6 +480,139 @@ describe('accuracy is a hand-computed value for a small fixed chart', () => {
   });
 });
 
+/* -------------------------------------------------------------------------- */
+/* A completed chart cannot fail                                              */
+/* -------------------------------------------------------------------------- */
+
+/*
+ * The invariant this block exists to establish: **a run that has judged every note in the chart is
+ * `cleared`, whatever the health bar reads.**
+ *
+ * It used to be reachable, and as an ordinary bug rather than a hypothetical one. The failure
+ * branch in `resolveNote` ran unconditionally on the state being produced, while `advanceTo`'s
+ * completion check ran after the event loop — so a Miss that emptied the bar on the chart's **last**
+ * note failed a run that had already judged everything. The card read `outcome: 'failed'`,
+ * `grade: 'F'`, `stamp: 'failed'` and paid 0 coins, for a player who finished the song.
+ *
+ * Each case below is built with the same arithmetic so the depletion is exact rather than
+ * approximate: `HEALTH_DELTA.miss` is `−8` and the bar holds 100, so **twelve** auto-missed notes
+ * leave it at exactly 4 and a thirteenth Miss takes it to exactly 0 (the values are binary-exact —
+ * `health.test.ts` leans on the same fact).
+ */
+describe('a completed chart cannot fail', () => {
+  /** `count` taps a second apart from 1000 ms, so each auto-misses in turn. */
+  function missTaps(count: number): NoteInstance[] {
+    return Array.from({ length: count }, (_, index) => note(index, { timeMs: 1000 + index * 1000 }));
+  }
+
+  test('the final note emptying the bar still clears — the reported bug', () => {
+    const notes = missTaps(13);
+    let state = playTo(session({ notes }), 0);
+
+    // Notes 0–11 have expired: twelve misses, so the bar reads exactly 4 and the run is alive.
+    state = playTo(state, 13000);
+    assert.equal(state.status, 'playing');
+    assert.equal(state.counts.miss, 12);
+    assert.equal(state.health, 4);
+
+    // Note 12, tapped 200 ms late: past Expert's Bad window (160) but inside the claim grace, so it
+    // is judged a Miss — and that Miss empties the bar on the chart's last note.
+    state = input(state, tap(notes[12].target, notes[12].timeMs + 200));
+    assert.equal(state.counts.miss, 13);
+    assert.equal(state.health, 0, 'the bar is at its floor');
+    assert.equal(state.status, 'playing', 'every note is judged, so the run is not failed');
+
+    state = playTo(state, 13500);
+    assert.equal(state.status, 'cleared');
+
+    const finished = result(state);
+    assert.equal(finished.outcome, 'cleared');
+    assert.equal(finished.stamp, 'clear');
+    assert.equal(finished.grade, 'D', 'the floor — finished, and not much else');
+    assert.equal(finished.noteCount, 13);
+  });
+
+  test('the same depletion with notes still to play fails, unchanged', () => {
+    // The guard is not a global amnesty: the run still dies while there is chart left to play.
+    const notes = missTaps(14);
+    let state = playTo(session({ notes }), 0);
+
+    // Thirteen expiries by 13500: the bar empties on note 12, and note 13 has not been reached.
+    state = playTo(state, 13500);
+    assert.equal(state.status, 'failed');
+    assert.equal(state.counts.miss, 13);
+
+    const finished = result(state);
+    assert.equal(finished.outcome, 'failed');
+    assert.equal(finished.stamp, 'failed');
+    assert.equal(finished.grade, 'F', 'a run with chart left to play still fails');
+  });
+
+  test('a hold dropped on the last note clears, at the tail and not before', () => {
+    const hold = note(12, { type: 'hold', lane: 'upperRight', timeMs: 20000, durationMs: 400 });
+    let state = playTo(session({ notes: [...missTaps(12), hold] }), 0);
+
+    state = playTo(state, 12500);
+    assert.equal(state.health, 4);
+
+    // The press opens the hold with no verdict — a hold is judged by its sustain.
+    state = input(state, down(hold.target, 20000));
+    assert.equal(judgedCount(state), 12, 'the hold is open, not judged');
+
+    // 50 ms of contact is a tap on a hold, not a sustain: a Miss, and it empties the bar.
+    state = input(state, up(hold.target, 20050));
+    assert.equal(state.counts.miss, 13);
+    assert.equal(state.health, 0);
+    assert.equal(state.status, 'playing');
+
+    /*
+     * Every note is judged, but the run does **not** clear yet: `advanceTo` requires all-judged
+     * *and* past the last note's end, and the hold's authored tail is 20400. That second condition
+     * is what keeps SONG CLEAR off a run whose last hold still has 350 ms to sound.
+     */
+    state = playTo(state, 20300);
+    assert.equal(state.status, 'playing', 'a depleted, completed run does not clear early');
+    state = playTo(state, 20400);
+    assert.equal(state.status, 'cleared');
+    assert.equal(result(state).outcome, 'cleared');
+  });
+
+  test('an arc missed on the last note clears', () => {
+    const arc = note(12, {
+      type: 'laneChange',
+      lane: 'lowerLeft',
+      toLane: 'left',
+      timeMs: 20000,
+      durationMs: 400,
+    });
+    let state = playTo(session({ notes: [...missTaps(12), arc] }), 0);
+
+    state = playTo(state, 12500);
+    assert.equal(state.health, 4);
+
+    /*
+     * The **resolved** note, not the authored one: `laneModelFrom` folds an arc's spawn lane onto the
+     * set the chart opens in, so the target the player must press is `state.notes`', and the authored
+     * `arc.target` can be a different lane's corner entirely. Pressing the authored one lands on no
+     * note at all and the arc is never claimed — which is the fixture bug this line avoids, and the
+     * reason every arc fixture in this file reads its target back out of the state.
+     */
+    const resolved = state.notes[12];
+    state = input(state, down(resolved.target, 20000));
+    assert.equal(Object.keys(state.openLaneChanges).length, 1, 'the arc opened');
+
+    // Released on the start pad, so the end ring was never reached — a Miss, which empties the bar.
+    state = input(state, up(resolved.target, 20050));
+    assert.equal(state.counts.miss, 13);
+    assert.equal(state.health, 0);
+    assert.equal(state.status, 'playing');
+
+    state = playTo(state, 20400);
+    assert.equal(state.status, 'cleared');
+    assert.equal(result(state).outcome, 'cleared');
+  });
+});
+
 describe('combo', () => {
   test('increments on hits, breaks on Miss and on Bad, and never exceeds the note count', () => {
     let state = playTo(session({ notes: FOUR_TAPS }), 0);
